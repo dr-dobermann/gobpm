@@ -153,7 +153,7 @@ COVER_PROFILES = $$(for d in $(CORE_MODULES); do \
 # linker and require the exact CI pin.
 # ---------------------------------------------------------------------------
 
-MOCKERY_VERSION     := v3.9.1
+MOCKERY_VERSION     := v3.9.2
 GOLANGCI_VERSION    := v2.15.0
 GOVULNCHECK_VERSION := v1.10.0
 COVERCHECK_VERSION  := v0.2.0
