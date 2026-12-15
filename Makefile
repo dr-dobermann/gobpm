@@ -154,8 +154,8 @@ COVER_PROFILES = $$(for d in $(CORE_MODULES); do \
 # ---------------------------------------------------------------------------
 
 MOCKERY_VERSION     := v3.9.2
-GOLANGCI_VERSION    := v2.15.0
-GOVULNCHECK_VERSION := v1.10.0
+GOLANGCI_VERSION    := v2.16.0
+GOVULNCHECK_VERSION := v1.11.0
 COVERCHECK_VERSION  := v0.2.0
 LINKCHECK_VERSION   := v0.1.3
 
