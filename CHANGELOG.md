@@ -74,6 +74,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 
+- **`TestMessageWaiterKeyedDelivery` no longer fails intermittently.** The
+  waiter reports a fire to the hub only after `ProcessEvent` returns, but the
+  test returned as soon as the processor saw the event, so on a slow runner
+  the mock's cleanup checked for `WaiterFired` before the service goroutine
+  had made the call — `0 out of 1 expectation(s) were met`, which reddened
+  `check` on a PR that touched nothing but tool pins. The test now waits for
+  the hub report itself, then stops the waiter and waits for `Done`, as its
+  sibling `TestMessageWaiterDelivery` already did. Holding `WaiterFired` back
+  by 300 ms reproduces the CI failure with the old test and passes with the
+  new one. The engine code is unchanged.
 - **`incident_id` is a registered key.** It names which incident a fact or
   log record is about, so ADR-022 §2.5 required it in the canonical
   vocabulary, but it was hand-typed at every call site — the vocabulary test
