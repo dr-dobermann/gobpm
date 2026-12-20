@@ -74,6 +74,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 
+- **The Go toolchain is pinned to `go1.27.5`.** Two standard-library
+  vulnerabilities reachable from the engine were published against
+  `go1.27.4` — GO-2026-7052 in `net/http/internal/http2` and GO-2026-7038 in
+  `encoding/json`, both fixed in `go1.27.5` — and `govulncheck` has failed
+  the weekly `vuln` run on master since 2026-12-14 and would fail the
+  `vuln-core` step of every PR. Every `go.mod` moves together, as
+  `TestToolchainPinIsUniform` requires; the `go 1.27` language line is
+  unchanged.
 - **`TestMessageWaiterKeyedDelivery` no longer fails intermittently.** The
   waiter reports a fire to the hub only after `ProcessEvent` returns, but the
   test returned as soon as the processor saw the event, so on a slow runner

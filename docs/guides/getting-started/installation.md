@@ -20,7 +20,7 @@ flowchart LR
 ## Requirements
 
 - **Go 1.27 or newer.** Every module, the adapters included, declares
-  `go 1.27` and pins `toolchain go1.27.4`; an older toolchain will refuse to
+  `go 1.27` and pins `toolchain go1.27.5`; an older toolchain will refuse to
   build it.
 - **A module-enabled project** (a `go.mod`). Starting fresh:
 
