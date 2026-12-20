@@ -74,6 +74,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 
+- **The Go toolchain is pinned to `go1.27.5`.** Two standard-library
+  vulnerabilities reachable from the engine were published against
+  `go1.27.4` — GO-2026-7052 in `net/http/internal/http2` and GO-2026-7038 in
+  `encoding/json`, both fixed in `go1.27.5` — and `govulncheck` has failed
+  the weekly `vuln` run on master since 2026-12-14 and would fail the
+  `vuln-core` step of every PR. Every `go.mod` moves together, as
+  `TestToolchainPinIsUniform` requires; the `go 1.27` language line is
+  unchanged.
 - **`incident_id` is a registered key.** It names which incident a fact or
   log record is about, so ADR-022 §2.5 required it in the canonical
   vocabulary, but it was hand-typed at every call site — the vocabulary test
