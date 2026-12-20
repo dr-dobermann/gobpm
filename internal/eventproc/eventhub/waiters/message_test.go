@@ -202,7 +202,18 @@ func TestMessageWaiterKeyedDelivery(t *testing.T) {
 
 	rt := enginert.Default()
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Once()
+
+	// The waiter reports the fire to the hub only AFTER ProcessEvent returns,
+	// so receiving on done does not mean WaiterFired has run yet. Signal it
+	// separately and wait for it, or the mock's cleanup assertion can run
+	// before the service goroutine reaches the call.
+	fired := make(chan struct{}, 1)
+	hub.EXPECT().WaiterFired(eDef.ID()).
+		RunAndReturn(func(string) error {
+			fired <- struct{}{}
+
+			return nil
+		}).Once()
 
 	done := make(chan flow.EventDefinition, 1)
 	mep := mockeventproc.NewMockEventProcessor(t)
@@ -239,6 +250,20 @@ func TestMessageWaiterKeyedDelivery(t *testing.T) {
 		require.Equal(t, "ORD-1", ed.GetItemsList()[0].Structure().Get(ctx))
 	case <-time.After(2 * time.Second):
 		t.Fatal("keyed receiver did not wake on the matching key")
+	}
+
+	select {
+	case <-fired:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the matching fire was not reported to the hub")
+	}
+
+	require.NoError(t, w.Stop())
+
+	select {
+	case <-w.Done():
+	case <-time.After(time.Second):
+		t.Fatal("message waiter Done did not close after Stop")
 	}
 }
 
