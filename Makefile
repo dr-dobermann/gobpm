@@ -451,10 +451,13 @@ tidy-check-all:
 		(echo "ERROR: go.mod or go.sum drifted after 'go mod tidy'. Commit the changes."; exit 1)
 .PHONY: tidy-check-all
 
+# GOTOOLCHAIN alone is not enough for govulncheck: with a base Go older than the
+# pin first on PATH it fails to load the pinned stdlib ("requires go1.27 or
+# later"). Put the pinned toolchain's own bin directory first.
 vuln:
 	$(call require-go-tool,govulncheck,golang.org/x/vuln,$(GOVULNCHECK_VERSION))
 	@MODULE_JOBS="$(MODULE_JOBS)" ./scripts/run-modules.sh govulncheck \
-		'govulncheck ./...' $(MODULES)
+		'PATH="$$($(GO) env GOROOT)/bin:$$PATH" govulncheck ./...' $(MODULES)
 .PHONY: vuln
 
 # consumer-smoke proves gobpm is cleanly consumable via `go get` (FIX-024): a
