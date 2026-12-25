@@ -292,6 +292,13 @@ GoBPM is a BPMN v2 compliant Business Process Management engine with an event-dr
 
 **Library, Not Framework:** Designed to be embedded in applications rather than controlling the application structure.
 
+## Panics
+
+Library code panics only through `errs.Panic`, in two cases: in a `Must…`
+constructor, and in a guard for a state that only a defect of the engine can
+produce. A comment at the guard says why the state is unreachable. Whatever a
+caller can cause is returned as an error.
+
 ## Testing Strategy
 
 - **Mock Generation:** Uses mockery to generate mocks for interfaces (`.mockery.yaml` configuration)
@@ -321,6 +328,7 @@ GoBPM is a BPMN v2 compliant Business Process Management engine with an event-dr
 1. Run `make gen_mock_files` after interface changes
 2. Create unit tests with mocks
 3. Add integration tests in examples/
+4. Ensure coverage with `make test_coverage`
 
 ## Vocabulary — "instance" means the process instance
 
@@ -353,8 +361,8 @@ purpose, and renaming them is a mistake rather than a cleanup:
 
 ## Design docs — BPMN standard grounding (ADR/SAD)
 
-gobpm's governing external standard is **BPMN 2.0**. Per the `/sdd-fix` and
-`/review-srd` evidence-first rules, every **standard-claim** in an ADR or SAD —
+gobpm's governing external standard is **BPMN 2.0**. Per the `/sdd` and
+`/doc-review` evidence-first rules, every **standard-claim** in an ADR or SAD —
 an element/object-model name, a cardinality, a semantic ("the spec says X"), a
 lifecycle/state rule, terminology, or a "the standard requires / permits / is
 **silent** on Y" — MUST be verified against the authoritative source and **cited
@@ -371,9 +379,8 @@ Cite `§N` on every standard-claim (`§8.4.2`, `§13.5.1`, …). Where gobpm
 deliberately diverges from the standard, call it out as an explicit **engine
 choice** (a "Engine notes" subsection), never as if the standard said so —
 matches the "preserve standard taxonomy" and "ADR is prescriptive,
-standard-grounded" project rules. `/review-srd` flags an un-pinned standard-claim
+standard-grounded" project rules. `/doc-review` flags an un-pinned standard-claim
 🟠 before approval.
-4. Ensure coverage with `make test_coverage`
 
 ## Design docs — versioning and lifecycle
 
@@ -407,7 +414,7 @@ Consequences worth stating, because they are the mistakes this rule prevents:
 - **Do not version an SRD at all.** If it is `Draft`, edit it. If it is
   `Accepted` and something changed, that is a new SRD (or a FIX), not `v.1.1`.
 - **Status flips at the PR handover**, once the work is landed and the
-  `/check-srd` audit passes — never mid-implementation, and never as a way of
+  `/doc-check` audit passes — never mid-implementation, and never as a way of
   "freezing" a document you intend to keep editing.
 
 **Existing versioned SRDs stay as they are.** Several SRDs predating this rule
