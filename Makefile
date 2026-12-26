@@ -184,8 +184,11 @@ endef
 # supply-chain).
 tools:
 	$(GO) install github.com/vektra/mockery/v3@$(MOCKERY_VERSION)
-	curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/$(GOLANGCI_VERSION)/install.sh \
-		| sh -s -- -b "$$($(GO) env GOPATH)/bin" $(GOLANGCI_VERSION)
+	@# not `curl | sh`: the pipe hides a failed download, and the step passes
+	script="$$(mktemp)" && trap 'rm -f "$$script"' EXIT && \
+		curl -sSfL --retry 5 -o "$$script" \
+			https://raw.githubusercontent.com/golangci/golangci-lint/$(GOLANGCI_VERSION)/install.sh && \
+		sh "$$script" -b "$$($(GO) env GOPATH)/bin" $(GOLANGCI_VERSION)
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 	$(GO) install github.com/dr-dobermann/covercheck/cmd/covercheck@$(COVERCHECK_VERSION)
 	$(GO) install github.com/dr-dobermann/linkcheck/cmd/linkcheck@$(LINKCHECK_VERSION)
