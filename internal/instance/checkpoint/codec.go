@@ -91,7 +91,7 @@ func EncodeData(
 			return nil, encErr(scopePath, "", "a nil datum isn't allowed")
 		}
 
-		n, err := encodeValue(ctx, scopePath, d.Name(), d.Value())
+		n, err := encodeValue(ctx, scopePath, d.Name(), 0, d.Value())
 		if err != nil {
 			return nil, err
 		}
@@ -121,7 +121,7 @@ func EncodeData(
 func EncodeValue(
 	ctx context.Context, where string, v data.Value,
 ) (json.RawMessage, error) {
-	n, err := encodeValue(ctx, where, "staging", v)
+	n, err := encodeValue(ctx, where, "staging", 0, v)
 	if err != nil {
 		return nil, err
 	}
@@ -194,30 +194,35 @@ func encErr(scopePath, name, msg string) error {
 // encodeValue encodes a data.Value: composites by their structural
 // capability (a Value implements at most one), scalars by Get.
 func encodeValue(
-	ctx context.Context, scopePath, name string, v data.Value,
+	ctx context.Context, scopePath, name string, depth int, v data.Value,
 ) (node, error) {
-	if v == nil {
+	if data.IsNil(v) {
 		return node{}, encErr(scopePath, name, "a nil value isn't allowed")
+	}
+
+	if err := data.CheckDepth(name, depth); err != nil {
+		return node{}, encErr(scopePath, "", err.Error())
 	}
 
 	switch t := v.(type) {
 	case data.Record:
-		return encodeRecord(ctx, scopePath, name, t)
+		if data.IsComposite(v) { // and not time.Time, which is a scalar
+			return encodeRecord(ctx, scopePath, name, depth, t)
+		}
 
 	case data.Map:
-		return encodeMap(ctx, scopePath, name, t)
+		return encodeMap(ctx, scopePath, name, depth, t)
 
 	case data.Collection:
-		return encodeArray(ctx, scopePath, name, t)
-
-	default:
-		return encodeAny(ctx, scopePath, name, v.Get(ctx))
+		return encodeArray(ctx, scopePath, name, depth, t)
 	}
+
+	return encodeAny(ctx, scopePath, name, depth+1, v.Get(ctx))
 }
 
 // encodeRecord walks the fields in insertion order.
 func encodeRecord(
-	ctx context.Context, scopePath, name string, r data.Record,
+	ctx context.Context, scopePath, name string, depth int, r data.Record,
 ) (node, error) {
 	n := node{Kind: kindRecord, Fields: []field{}}
 
@@ -228,7 +233,7 @@ func encodeRecord(
 				"record field "+key+" isn't readable: "+err.Error())
 		}
 
-		fn, err := encodeValue(ctx, scopePath, name+"."+key, fv)
+		fn, err := encodeValue(ctx, scopePath, name+"."+key, depth+1, fv)
 		if err != nil {
 			return node{}, err
 		}
@@ -241,7 +246,7 @@ func encodeRecord(
 
 // encodeMap walks the entries in sorted-key order.
 func encodeMap(
-	ctx context.Context, scopePath, name string, m data.Map,
+	ctx context.Context, scopePath, name string, depth int, m data.Map,
 ) (node, error) {
 	n := node{Kind: kindMap, Entries: map[string]node{}}
 
@@ -252,7 +257,8 @@ func encodeMap(
 				"map entry "+key+" isn't readable: "+err.Error())
 		}
 
-		en, err := encodeAny(ctx, scopePath, name+"["+key+"]", ev)
+		en, err := encodeAny(
+			ctx, scopePath, name+"["+key+"]", depth+1, ev)
 		if err != nil {
 			return node{}, err
 		}
@@ -265,13 +271,13 @@ func encodeMap(
 
 // encodeArray encodes the elements positionally.
 func encodeArray(
-	ctx context.Context, scopePath, name string, c data.Collection,
+	ctx context.Context, scopePath, name string, depth int, c data.Collection,
 ) (node, error) {
 	n := node{Kind: kindArray, Items: []node{}}
 
 	for i, el := range c.GetAll(ctx) {
 		en, err := encodeAny(ctx, scopePath,
-			name+"["+strconv.Itoa(i)+"]", el)
+			name+"["+strconv.Itoa(i)+"]", depth+1, el)
 		if err != nil {
 			return node{}, err
 		}
@@ -285,14 +291,18 @@ func encodeArray(
 // encodeAny encodes a raw element: a nested data.Value recurses, a
 // scalar takes its kind tag, anything else is loud.
 func encodeAny(
-	ctx context.Context, scopePath, name string, x any,
+	ctx context.Context, scopePath, name string, depth int, x any,
 ) (node, error) {
 	if x == nil {
 		return node{Kind: kindNil}, nil
 	}
 
 	if v, ok := x.(data.Value); ok {
-		return encodeValue(ctx, scopePath, name, v)
+		if data.IsNil(v) {
+			return node{Kind: kindNil}, nil
+		}
+
+		return encodeValue(ctx, scopePath, name, depth, v)
 	}
 
 	if n, ok := encodeIntScalar(x); ok {

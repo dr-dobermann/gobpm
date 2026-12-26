@@ -136,6 +136,10 @@ func (r *DataStoreReference) AssociateSource(
 	transformation data.FormalExpression,
 	shape ...options.Option,
 ) error {
+	if err := options.CheckNil("datastores.DataStoreReference.AssociateSource", shape...); err != nil {
+		return err
+	}
+
 	if n == nil {
 		return errs.New(
 			errs.M("empty Node isn't allowed"),
@@ -190,6 +194,10 @@ func (r *DataStoreReference) AssociateTarget(
 	transformation data.FormalExpression,
 	shape ...options.Option,
 ) error {
+	if err := options.CheckNil("datastores.DataStoreReference.AssociateTarget", shape...); err != nil {
+		return err
+	}
+
 	itemID := r.ItemDefinition().ID()
 
 	return r.associateTarget(n, transformation, "#"+itemID,
@@ -208,6 +216,10 @@ func (r *DataStoreReference) AssociateTargetInput(
 	transformation data.FormalExpression,
 	shape ...options.Option,
 ) error {
+	if err := options.CheckNil("datastores.DataStoreReference.AssociateTargetInput", shape...); err != nil {
+		return err
+	}
+
 	return r.associateTarget(n, transformation, strconv.Quote(inputID),
 		func(iae *data.ItemAwareElement) bool {
 			return iae.ID() == inputID

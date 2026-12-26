@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Version | v.2 |
-| Date | 2026-06-16 |
+| Version | v.3 |
+| Date | 2026-12-26 |
 | Owner | Ruslan Gabitov |
 | Supersedes | — |
 | Refines | [SAD-001 v.1 §11 Extension Model](SAD-001-vision-and-architecture.md) |
@@ -321,6 +321,8 @@ func New(id string, opts ...Option) (*Thresher, error) {
 ```
 
 This pattern means "default" is an internal implementation detail of `New`, not a user-facing alternative constructor. The public API is one function.
+
+**A nil option is an error.** This holds for every constructor of the library that takes options, not only for `thresher.New`. A nil option, typed or untyped, is refused with an error that names the constructor: an option set only under a condition, and then forgotten, must not vanish without a word. A constructor that returns no error skips a nil option, and its comment says so. No constructor panics on one, except a `Must…` twin.
 
 #### 4.4.1 Startup configuration logging
 
@@ -693,3 +695,4 @@ This separation lets one runtime serve both "no classification needed" (internal
 |---|---|---|---|
 | v.1 | 2026-06-09 | Ruslan Gabitov | **Accepted.** Extension architecture landed via the one foundational extension-skeleton SRD: nine engine-level extension contracts in `pkg/` with bundled defaults, functional-options assembly, the public `EngineRuntime` / internal `RuntimeEnvironment` split, and `ExpressionEngine`/`Clock` wired into execution. Key decisions folded into this Draft before acceptance (no per-round rows): `EventHub` kept internal (not an extension point); human-interaction `TaskDistributor` deferred to its own ADR; cost-tiered telemetry defaults; bounded-in-memory-defaults principle (§4.2); cross-adapter composition via injected `EngineRuntime` (§3.5 Pattern C). §7 defaults-only acceptance suite green (`make ci`). ADR-001 pins bumped v.3 → v.4. RU twin deferred (batched). |
 | v.2 | 2026-06-16 | Ruslan Gabitov | **§4.4.1 startup logging revised.** Relax v.1's "required, not optional" stance: the startup report is now two independently opt-out blocks — `WithoutBanner()` and `WithoutStartupConfig()` — still visible by default (opt-out, never opt-in). Reconciles §4.4.1's prose with what shipped (a banner + one INFO record per extension, replacing the originally-illustrated single structured `thresher.starting` line); the separator closes the report only when a block printed, so suppressing both is fully silent. §6 decision row and §7 acceptance row updated. Landed by its accompanying implementing SRD. |
+| v.3 | 2026-12-26 | Ruslan Gabitov | **§4.4: a nil option is an error** in every constructor that takes options; one without an error result skips it. Until now each constructor decided for itself, and most of them panicked. |

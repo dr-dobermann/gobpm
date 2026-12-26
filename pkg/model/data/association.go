@@ -121,6 +121,10 @@ func NewAssociation(
 	target *ItemAwareElement,
 	opts ...options.Option,
 ) (*Association, error) {
+	if err := options.CheckNil("data.NewAssociation", opts...); err != nil {
+		return nil, err
+	}
+
 	if target == nil {
 		return nil, errs.New(
 			errs.M("no target"),

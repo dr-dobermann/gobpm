@@ -155,38 +155,150 @@ func TestDiffValues(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := data.DiffValues("order", tt.old, tt.new)
+			got, err := data.DiffValues("order", tt.old, tt.new)
+			require.NoError(t, err)
 			require.Equal(t, tt.want, got)
 		})
 	}
 }
 
 // brokenCollection lies about its contract: Count reports the embedded
-// array's length but GetAt always fails — the FIX-028 corrupted-implementation
-// case the walk must surface loudly instead of diffing the slot as nil.
+// array's length but GetAt fails with the given error.
 type brokenCollection struct {
 	*values.Array[int]
+	err error
 }
 
 func (b brokenCollection) GetAt(_ context.Context, _ any) (any, error) {
-	return nil, errs.New(errs.M("broken GetAt"))
+	return nil, b.err
 }
 
-// TestDiffCollectionsFailFastOnBrokenGetAt is the FIX-028 §4.1 canary: a
-// Collection whose GetAt fails inside the [0, Count()) invariant panics the
-// walk instead of emitting a nil-slot diff.
-func TestDiffCollectionsFailFastOnBrokenGetAt(t *testing.T) {
-	broken := brokenCollection{Array: values.NewArray(1)}
+// TestDiffCollectionsReturnsBrokenGetAt (FIX-043, replacing the FIX-028 panic): a failed
+// read is an error that names the path, never a slot taken for nil. An
+// EmptyNotAllowed error says that the element is nil, so it is absent.
+func TestDiffCollectionsReturnsBrokenGetAt(t *testing.T) {
+	broken := brokenCollection{
+		Array: values.NewArray(1), err: errs.New(errs.M("broken GetAt"))}
 
-	t.Run("old side", func(t *testing.T) {
-		require.Panics(t, func() {
-			data.DiffValues("order", broken, broken)
-		})
-	})
+	for name, old := range map[string]data.Value{
+		"both sides": broken,
+		"new side":   values.NewArray[int](),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := data.DiffValues("order", old, broken)
+			require.Nil(t, got)
 
-	t.Run("new side", func(t *testing.T) {
-		require.Panics(t, func() {
-			data.DiffValues("order", values.NewArray[int](), broken)
+			var ae *errs.ApplicationError
+			require.ErrorAs(t, err, &ae)
+			require.True(t, ae.HasClass(errs.OperationFailed))
+			require.ErrorContains(t, err, "order[0]")
+			require.ErrorContains(t, err, "broken GetAt")
 		})
+	}
+
+	t.Run("a nil element is absent", func(t *testing.T) {
+		gap := brokenCollection{Array: values.NewArray(1),
+			err: errs.New(errs.M("nil"), errs.C(errs.EmptyNotAllowed))}
+
+		got, err := data.DiffValues("order", gap, values.NewArray(1))
+		require.NoError(t, err)
+		require.Equal(t,
+			[]data.Change{{Path: "order[0]", Type: data.ValueAdded}}, got)
 	})
+}
+
+// brokenPart is a record and a map whose only part can't be read.
+type brokenPart struct {
+	data.Value
+	err error
+}
+
+func (b brokenPart) Keys() []string { return []string{"k"} }
+
+type brokenRecord struct{ brokenPart }
+
+func (b brokenRecord) Field(context.Context, string) (data.Value, error) {
+	return nil, b.err
+}
+
+func (b brokenRecord) SetField(context.Context, string, data.Value) error {
+	return b.err
+}
+
+type brokenMap struct{ brokenPart }
+
+func (b brokenMap) Entry(context.Context, string) (any, error)  { return nil, b.err }
+func (b brokenMap) SetEntry(context.Context, string, any) error { return b.err }
+func (b brokenMap) DeleteEntry(context.Context, string) error   { return b.err }
+
+// TestDiffNilPart (FIX-043) covers a field and an entry: a failed read is an
+// error that names the path, a nil part is an absent one.
+func TestDiffNilPart(t *testing.T) {
+	part := func(err error) brokenPart {
+		return brokenPart{Value: values.NewVariable(0), err: err}
+	}
+
+	failed := errs.New(errs.M("broken read"))
+	gone := errs.New(errs.M("nil"), errs.C(errs.EmptyNotAllowed))
+	one := values.NewVariable(1)
+
+	for _, tt := range []struct {
+		name, path   string
+		bad, gap, ok data.Value
+	}{
+		{"field", "r.k", brokenRecord{part(failed)}, brokenRecord{part(gone)},
+			values.MustRecord(values.F("k", one))},
+		{"entry", `r["k"]`, brokenMap{part(failed)}, brokenMap{part(gone)},
+			values.MustMap(map[string]int{"k": 1})},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := data.DiffValues("r", tt.ok, tt.bad)
+			require.Nil(t, got)
+			require.ErrorContains(t, err, "broken read")
+
+			got, err = data.DiffValues("r", tt.bad, empty(tt.ok))
+			require.Nil(t, got)
+			require.ErrorContains(t, err, "broken read")
+
+			got, err = data.DiffValues("r", tt.gap, tt.ok)
+			require.NoError(t, err)
+			require.Equal(t, []data.Change{{Path: tt.path, Type: data.ValueAdded}}, got)
+
+			got, err = data.DiffValues("r", tt.ok, tt.gap)
+			require.NoError(t, err)
+			require.Equal(t, []data.Change{{Path: tt.path, Type: data.ValueDeleted}}, got)
+		})
+	}
+}
+
+// TestDiffNilElement (FIX-043): a nil element of a list counts as absent.
+func TestDiffNilElement(t *testing.T) {
+	list := func(vv ...any) data.Value { return values.NewArray(vv...) }
+
+	for name, tt := range map[string]struct {
+		old, new data.Value
+		want     []data.Change
+	}{
+		"nil to item": {list(nil), list(1),
+			[]data.Change{{Path: "l[0]", Type: data.ValueAdded}}},
+		"item to nil": {list(1), list(nil),
+			[]data.Change{{Path: "l[0]", Type: data.ValueDeleted}}},
+		"nil to nil":      {list(nil), list(nil), nil},
+		"an appended nil": {list(1), list(1, nil), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := data.DiffValues("l", tt.old, tt.new)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// empty returns a record or a map without parts, of the kind of v.
+func empty(v data.Value) data.Value {
+	if _, ok := v.(data.Record); ok {
+		return values.EmptyRecord()
+	}
+
+	return values.EmptyMap[int]()
 }

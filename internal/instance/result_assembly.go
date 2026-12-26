@@ -93,7 +93,7 @@ func (a *resultAssembly) take(
 		return nil
 	}
 
-	v := d.Value().Get(ctx)
+	v := iterationResult(ctx, d.Value())
 
 	if a.byOrdinal != nil {
 		a.m.Lock()

@@ -392,11 +392,73 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 	ls.checkpointNow(context.WithoutCancel(ctx))
 }
 
+// interrupt ends one track from outside: an interrupting event, or the cancel of
+// the scope it runs in. Called only on the loop goroutine.
+//
+// The track's goroutine notices the cancel later, and until then its state still
+// reads as live. A checkpoint written in between must not carry it, or a restart
+// would bring the interrupted work back beside the flow that replaced it; that is
+// what the mark is for.
+//
+// What the track waits for goes with it at once, and not when its goroutine
+// reports its end: until then a message, a completed task or a boundary would be
+// spent on a dead activity, and a crash would leave a called instance running with
+// nobody to stop it.
+//
+// A restored track has no cancel until it is spawned, and a track spawned before
+// it may already interrupt it.
+func (ls *loopState) interrupt(t *track) {
+	t.interrupted = true
+
+	if t.cancel != nil {
+		t.cancel()
+	}
+
+	ls.flipNotParked(t)
+	// not the context of the track, which has just been canceled
+	ls.cleanupTask(context.Background(), t)
+	ls.cleanupJob(t)
+	ls.cleanupCall(t)
+	ls.disarmBoundaries(t.ID())
+}
+
+// continuations are the events by which a track goes on with its work.
+var continuations = set.New(
+	evFork, evParked, evWaiting, evTaskWaiting, evJobWaiting, evCallWaiting)
+
+// settled adjusts an event that a track sent before it noticed that it was
+// interrupted, and reports whether the event still counts. Work it would begin is
+// dropped, and a failure is only its end: nobody is left to catch it.
+func settled(ev trackEvent) (trackEvent, bool) {
+	if ev.track == nil || !ev.track.interrupted {
+		return ev, true
+	}
+
+	if ev.kind == evFailed {
+		ev.kind = evEnded
+	}
+
+	return ev, !continuations.Has(ev.kind)
+}
+
 // spawn registers a track, adds it to the read snapshot, counts it active, and
 // runs it in its own goroutine. Called only on the loop goroutine.
+//
+// A track of a stopping instance, or one interrupted before its turn, isn't
+// started: a restored instance knows all its tracks before the first of them runs.
 func (ls *loopState) spawn(ctx context.Context, t *track) {
 	ls.inst.tracks[t.ID()] = t
 	ls.inst.addToSnap(t)
+
+	if ls.stopping || t.interrupted {
+		// no end will be reported, so the holds of a restored wait go here
+		t.releaseHolds()
+		t.stop()
+		t.updateState(TrackCanceled)
+
+		return
+	}
+
 	ls.active++
 	ls.incScope(t)
 
@@ -491,8 +553,11 @@ func (ls *loopState) stopAll() {
 		// blocked in Exec) is interrupted — stopIt is only checked between nodes, not
 		// mid-Exec (SRD-030 §3.3, the cooperative-cancellation contract of SRD-029).
 		// On the abort/fault paths the instance ctx is already canceled, so this is a
-		// no-op there (CancelFunc is idempotent).
-		t.cancel()
+		// no-op there (CancelFunc is idempotent). A restored track that spawn has
+		// not reached yet has nothing to cancel.
+		if t.cancel != nil {
+			t.cancel()
+		}
 		// Wake a track parked on evtCh: the loop is its sole sender, so closing
 		// here is safe and doubles as teardown (SRD-027 FR-7). stopIt covers the
 		// between-node path, t.cancel() the running one, the closed channel the parked one.
@@ -535,28 +600,17 @@ func (ls *loopState) drop() {
 // apply applies one track→loop event to the loop-owned state on the loop
 // goroutine. Called only by loop().
 func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
+	ev, ok := settled(ev)
+	if !ok {
+		return
+	}
+
 	switch ev.kind {
 	case evFork:
 		ls.spawnForks(ctx, ev)
 
 	case evMoved:
-		// the track advanced onto a new node — update the loop-owned position view and
-		// clear any parked-at-join record (moving ⟹ not parked anymore). SRD-028 FR-2.
-		// The track left its previous node, so tear down any boundaries that guarded it
-		// there and arm those guarding the new node (SRD-029 FR-5/FR-6).
-		// Moving off a node is its successful completion — if it is a leaf with
-		// a Compensation boundary, it enters the completion ledger (SRD-059
-		// FR-3; a failed node arrives as evFailed, so only successes ledger).
-		if departed := ls.position[ev.track.ID()]; departed != nil {
-			ls.recordLeafCompletion(ev, departed)
-		}
-		ls.disarmBoundaries(ev.track.ID())
-		ls.position[ev.track.ID()] = ev.node
-		delete(ls.parked, ev.track.ID())
-		ls.armBoundaries(ctx, ev.track, ev.node)
-		// a retry attempt moving past its incident's node closed the
-		// incident — the retry succeeded (SRD-079 §3.4).
-		ls.closeIncidentsOnProgress(ev.track)
+		ls.applyMoved(ctx, ev)
 
 	case evEnded:
 		// a compensation-handler track's end advances its sweep (SRD-059
@@ -652,6 +706,27 @@ func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 		// the terminate track's own evEnded (FIFO-after this event) accounts for it.
 		ls.stopAll()
 	}
+}
+
+// applyMoved handles a track's step onto its next node. Called only from apply.
+func (ls *loopState) applyMoved(ctx context.Context, ev trackEvent) {
+	// the track advanced onto a new node — update the loop-owned position view and
+	// clear any parked-at-join record (moving ⟹ not parked anymore). SRD-028 FR-2.
+	// The track left its previous node, so tear down any boundaries that guarded it
+	// there and arm those guarding the new node (SRD-029 FR-5/FR-6).
+	// Moving off a node is its successful completion — if it is a leaf with
+	// a Compensation boundary, it enters the completion ledger (SRD-059
+	// FR-3; a failed node arrives as evFailed, so only successes ledger).
+	if departed := ls.position[ev.track.ID()]; departed != nil {
+		ls.recordLeafCompletion(ev, departed)
+	}
+	ls.disarmBoundaries(ev.track.ID())
+	ls.position[ev.track.ID()] = ev.node
+	delete(ls.parked, ev.track.ID())
+	ls.armBoundaries(ctx, ev.track, ev.node)
+	// a retry attempt moving past its incident's node closed the
+	// incident — the retry succeeded (SRD-079 §3.4).
+	ls.closeIncidentsOnProgress(ev.track)
 }
 
 // applyScopeAbort dispatches the scope-local end-event resolutions: a scoped

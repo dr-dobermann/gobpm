@@ -133,15 +133,6 @@ func TestMustCloneFlow(t *testing.T) {
 		})
 }
 
-func TestBaseNodeCloneStub(t *testing.T) {
-	bn, err := flow.NewBaseNode("bn")
-	require.NoError(t, err)
-
-	// The generic BaseNode has no standalone identity as a graph node: each
-	// concrete node type implements Clone; calling it on the bare base panics.
-	require.Panics(t, func() { _, _ = bn.Clone() })
-}
-
 // errAddFlowSource/Target wrap a real endpoint and force AddFlow to fail, so
 // CloneFlow's error-propagation branches (FIX-022 A9/A10) are exercised — the
 // wiring error is returned, not discarded (ADR-022 v.1 §2.3 logger-less

@@ -19,6 +19,11 @@ type taskOption func(cfg *multyInstance) error
 // the func directly after its type-switch matches.
 func (taskOption) Option() {}
 
+// IsNil reports whether the taskOption is a nil function.
+func (o taskOption) IsNil() bool {
+	return o == nil
+}
+
 // WithMultyInstance sets multyinstance flag of the Task.
 func WithMultyInstance() options.Option {
 	f := func(cfg *multyInstance) error {

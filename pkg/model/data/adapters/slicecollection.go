@@ -2,7 +2,6 @@ package adapters
 
 import (
 	"context"
-	"io"
 	"reflect"
 	"sync"
 
@@ -12,9 +11,7 @@ import (
 
 // sliceCollection is the live data.Collection view over a slice field: reads
 // and mutations go through the addressable field, so the host's slice IS the
-// collection. The iteration cursor belongs to the view (each Field call hands
-// out a fresh one); the mutex is the root wrapper's (SRD-045 §4.6). Element
-// access follows the §4.10 resolution order, resolved once at construction —
+// collection. The mutex is the root wrapper's (SRD-045 §4.6). Element access follows the §4.10 resolution order, resolved once at construction —
 // struct elements come back as live sub-record views, scalars raw (the
 // values.Array precedent).
 type sliceCollection struct {
@@ -22,22 +19,15 @@ type sliceCollection struct {
 	slice reflect.Value
 	typ   string
 	elem  fieldInfo
-	index int
 }
 
 // newSliceCollection builds the view over an addressable slice field.
 func newSliceCollection(fld reflect.Value, mu *sync.Mutex) *sliceCollection {
-	idx := -1
-	if fld.Len() > 0 {
-		idx = 0
-	}
-
 	return &sliceCollection{
 		slice: fld,
 		elem:  classifyType(fld.Type().Elem()),
 		mu:    mu,
 		typ:   fld.Type().String(),
-		index: idx,
 	}
 }
 
@@ -51,7 +41,7 @@ func (s *sliceCollection) elemView(i int) (any, error) {
 	case kindCustom:
 		ta, _ := customFor(s.elem.goType)
 
-		return ta.custom(el.Addr()), nil
+		return ta.view(el.Addr())
 
 	case kindRecord:
 		if s.elem.isPtr {
@@ -64,12 +54,7 @@ func (s *sliceCollection) elemView(i int) (any, error) {
 			el = el.Elem()
 		}
 
-		ta, err := adapterFor(s.elem.goType)
-		if err != nil {
-			return nil, err
-		}
-
-		return &structRecord{ptr: el, ta: ta, mu: s.mu}, nil
+		return recordView(el, s.elem, s.mu)
 
 	default: // kindPassthrough and kindLeaf both surface the raw value
 		return el.Interface(), nil
@@ -78,38 +63,101 @@ func (s *sliceCollection) elemView(i int) (any, error) {
 
 // ******************** data.Value ********************
 
-// Get returns the element at the current cursor; an empty collection panics
-// (the values.Array contract).
+// Get returns a snapshot of the whole list: a new slice of the element type,
+// empty for a nil slice. It is unnamed even if the field has a named slice type,
+// so that a values.Array of the same element type accepts it. An element that is
+// a data.Value is cloned, any other one is copied as Go assigns it.
 func (s *sliceCollection) Get(_ context.Context) any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.index < 0 {
-		errs.Panic("collection is empty")
-	}
-
-	return s.slice.Index(s.index).Interface()
+	return s.snapshot(s.slice).Interface()
 }
 
-// Update replaces the element at the current cursor (type-checked).
-func (s *sliceCollection) Update(ctx context.Context, value any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// snapshot copies src, a slice with the element type of the list.
+func (s *sliceCollection) snapshot(src reflect.Value) reflect.Value {
+	out := reflect.MakeSlice(
+		reflect.SliceOf(s.slice.Type().Elem()), src.Len(), src.Len())
+	reflect.Copy(out, src)
 
-	if s.index < 0 {
-		return errs.New(
-			errs.M("collection is empty"),
-			errs.C(errorClass, errs.EmptyCollectionError))
+	if holdsValues(s.elem, out.Type().Elem()) {
+		for i := range out.Len() {
+			cloneHeld(out.Index(i))
+		}
 	}
 
-	rv, err := coerce(ctx, "Update", s.slice.Type().Elem(), value)
+	return out
+}
+
+// Update replaces all elements of the live slice. It accepts a slice of the
+// element type, or a []any whose every element is assignable to it; nothing is
+// converted. Any other value is refused and the slice stays as it was.
+func (s *sliceCollection) Update(_ context.Context, value any) error {
+	list, err := s.listOf(value)
 	if err != nil {
 		return err
 	}
 
-	s.slice.Index(s.index).Set(rv)
+	// before the lock: an element may be a view into the same struct
+	fresh := s.snapshot(list)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.slice.Set(fresh)
 
 	return nil
+}
+
+// listOf resolves the payload of a whole-list Update.
+func (s *sliceCollection) listOf(value any) (reflect.Value, error) {
+	elem := s.slice.Type().Elem()
+
+	if value == nil {
+		return reflect.Value{}, errs.New(
+			errs.M("Update: a nil value isn't allowed for a list of %s",
+				elem.String()),
+			errs.C(errorClass, errs.TypeCastingError))
+	}
+
+	rv := reflect.ValueOf(value)
+	if rv.Kind() == reflect.Slice && rv.Type().Elem() == elem {
+		return rv, nil
+	}
+
+	raw, ok := value.([]any)
+	if !ok {
+		return reflect.Value{}, errs.New(
+			errs.M("Update: a value of type %s isn't a list of %s",
+				rv.Type().String(), elem.String()),
+			errs.C(errorClass, errs.TypeCastingError))
+	}
+
+	list := reflect.MakeSlice(reflect.SliceOf(elem), len(raw), len(raw))
+
+	for i, el := range raw {
+		if el == nil {
+			if elem.Kind() == reflect.Interface {
+				continue // a recorded gap, as in values.Array
+			}
+
+			return reflect.Value{}, errs.New(
+				errs.M("Update: element %d is nil, not a %s", i, elem.String()),
+				errs.C(errorClass, errs.TypeCastingError))
+		}
+
+		ev := reflect.ValueOf(el)
+		if !ev.Type().AssignableTo(elem) {
+			return reflect.Value{}, errs.New(
+				errs.M("Update: element %d of type %s isn't assignable to %s",
+					i, ev.Type().String(), elem.String()),
+				errs.C(errorClass, errs.TypeCastingError))
+		}
+
+		list.Index(i).Set(ev)
+	}
+
+	return list, nil
 }
 
 // Lock locks the root mutex shared with every view into the wrapped struct.
@@ -121,25 +169,13 @@ func (s *sliceCollection) Unlock() { s.mu.Unlock() }
 // Type returns the cached slice type name.
 func (s *sliceCollection) Type() string { return s.typ }
 
-// Clone returns a DETACHED copy of the collection: a fresh backing array
-// (elements value-copied) over its own storage, cursor preserved, its own
-// mutex — mutating the clone never touches the live struct.
+// Clone returns a DETACHED copy of the collection over its own storage and mutex:
+// nothing a path can reach is shared with the live struct (ADR-011 v.11 §2.9.1).
 func (s *sliceCollection) Clone() data.Value {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	fresh := reflect.New(s.slice.Type()).Elem()
-	cp := reflect.MakeSlice(s.slice.Type(), s.slice.Len(), s.slice.Len())
-	reflect.Copy(cp, s.slice)
-	fresh.Set(cp)
-
-	return &sliceCollection{
-		slice: fresh,
-		elem:  s.elem,
-		mu:    &sync.Mutex{},
-		typ:   s.typ,
-		index: s.index,
-	}
+	return newSliceCollection(cloneNative(s.slice), &sync.Mutex{})
 }
 
 // ******************** data.Collection ********************
@@ -150,70 +186,6 @@ func (s *sliceCollection) Count() int {
 	defer s.mu.Unlock()
 
 	return s.slice.Len()
-}
-
-// Rewind sets the cursor to the first element (a no-op when empty).
-func (s *sliceCollection) Rewind() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.index < 0 {
-		return
-	}
-
-	s.index = 0
-}
-
-// GoTo sets the cursor to position (an int; negative counts from the end —
-// the values.Array contract).
-func (s *sliceCollection) GoTo(position any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	idx, ok := position.(int)
-	if !ok {
-		return errs.New(
-			errs.M("GoTo: position (%v) isn't an int", position),
-			errs.C(errorClass, errs.TypeCastingError))
-	}
-
-	if idx < 0 {
-		idx = s.slice.Len() + idx
-	}
-
-	if err := s.checkIndex(idx); err != nil {
-		return err
-	}
-
-	s.index = idx
-
-	return nil
-}
-
-// Next shifts the cursor one step in dir; stepping past the end reports
-// io.EOF (the values.Array contract).
-func (s *sliceCollection) Next(dir data.StepDirection) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	idx := s.index
-	if dir == data.StepForward {
-		idx++
-	} else {
-		idx--
-	}
-
-	if idx == s.slice.Len() {
-		return io.EOF
-	}
-
-	if err := s.checkIndex(idx); err != nil {
-		return err
-	}
-
-	s.index = idx
-
-	return nil
 }
 
 // GetAll returns every element, struct elements as live sub-record views.
@@ -247,39 +219,25 @@ func (s *sliceCollection) GetKeys() []any {
 	return out
 }
 
-// Index returns the current cursor (-1 when empty).
-func (s *sliceCollection) Index() any {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	return s.index
-}
-
-// Clear empties the live slice and parks the cursor.
+// Clear empties the live slice.
 func (s *sliceCollection) Clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	s.slice.Set(reflect.MakeSlice(s.slice.Type(), 0, 0))
-	s.index = -1
 }
 
-// Add appends value to the live slice (type-checked), seating the cursor if
-// the collection was empty (the values.Array contract).
+// Add appends value to the live slice (type-checked).
 func (s *sliceCollection) Add(ctx context.Context, value any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	rv, err := coerce(ctx, "Add", s.slice.Type().Elem(), value)
 	if err != nil {
 		return err
 	}
 
-	s.slice.Set(reflect.Append(s.slice, rv))
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-	if s.index < 0 {
-		s.index = 0
-	}
+	s.slice.Set(reflect.Append(s.slice, rv))
 
 	return nil
 }
@@ -304,24 +262,22 @@ func (s *sliceCollection) GetAt(_ context.Context, index any) (any, error) {
 	return s.elemView(idx)
 }
 
-// SetAt sets the element at index — the atomic, cursor-free indexed write
-// with the S2 bounds: [0, len) replaces, index == len appends (seating the
-// cursor if the collection was empty), past-len errors.
+// SetAt sets the element at index with the S2 bounds: [0, len) replaces,
+// index == len appends, past-len errors.
 func (s *sliceCollection) SetAt(ctx context.Context, index, value any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	idx, ok := index.(int)
 	if !ok {
 		return errs.New(
 			errs.M("SetAt: index (%v) isn't an int", index),
 			errs.C(errorClass, errs.TypeCastingError))
 	}
-
 	rv, err := coerce(ctx, "SetAt", s.slice.Type().Elem(), value)
 	if err != nil {
 		return err
 	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	switch {
 	case idx >= 0 && idx < s.slice.Len():
@@ -329,10 +285,6 @@ func (s *sliceCollection) SetAt(ctx context.Context, index, value any) error {
 
 	case idx == s.slice.Len():
 		s.slice.Set(reflect.Append(s.slice, rv))
-
-		if s.index < 0 {
-			s.index = 0
-		}
 
 	default:
 		return errs.New(
@@ -344,20 +296,23 @@ func (s *sliceCollection) SetAt(ctx context.Context, index, value any) error {
 	return nil
 }
 
-// Insert places value at index in [0, len] (type-checked), seating the
-// cursor when inserting into an empty collection.
+// Insert places value at index in [0, len] (type-checked).
 func (s *sliceCollection) Insert(
 	ctx context.Context, value, index any,
 ) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	idx, ok := index.(int)
 	if !ok {
 		return errs.New(
 			errs.M("Insert: index (%v) isn't an int", index),
 			errs.C(errorClass, errs.TypeCastingError))
 	}
+	rv, err := coerce(ctx, "Insert", s.slice.Type().Elem(), value)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	if idx < 0 || idx > s.slice.Len() {
 		return errs.New(
@@ -366,27 +321,15 @@ func (s *sliceCollection) Insert(
 			errs.C(errorClass, errs.OutOfRangeError))
 	}
 
-	rv, err := coerce(ctx, "Insert", s.slice.Type().Elem(), value)
-	if err != nil {
-		return err
-	}
-
-	wasEmpty := s.slice.Len() == 0
-
 	grown := reflect.Append(s.slice, rv) // grow by one, then shift the tail
 	reflect.Copy(grown.Slice(idx+1, grown.Len()), grown.Slice(idx, grown.Len()))
 	grown.Index(idx).Set(rv)
 	s.slice.Set(grown)
 
-	if wasEmpty {
-		s.index = 0
-	}
-
 	return nil
 }
 
-// Delete removes the element at index, re-seating the cursor so the
-// collection stays usable (the values.Array contract).
+// Delete removes the element at index.
 func (s *sliceCollection) Delete(_ context.Context, index any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -405,12 +348,6 @@ func (s *sliceCollection) Delete(_ context.Context, index any) error {
 	head := s.slice.Slice(0, idx)
 	tail := s.slice.Slice(idx+1, s.slice.Len())
 	s.slice.Set(reflect.AppendSlice(head, tail))
-
-	if s.slice.Len() == 0 {
-		s.index = -1
-	} else if s.index >= s.slice.Len() {
-		s.index = s.slice.Len() - 1
-	}
 
 	return nil
 }

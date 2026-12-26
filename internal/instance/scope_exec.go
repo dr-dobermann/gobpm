@@ -139,6 +139,11 @@ func (e *scopeExec) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		e.t.updateState(TrackHostingScope)
 	}
 
+	// The body may have parked before this instance said that it waits. The loop
+	// then found the host at work and kept the process instance resident, and
+	// no other event would make it look again.
+	e.t.instance.emit(trackEvent{kind: evWaitArmed, track: e.t})
+
 	if err := e.awaitDrain(ctx); err != nil {
 		return nil, err
 	}
@@ -307,7 +312,7 @@ func (ls *loopState) captureIterationOutput(
 		return err
 	}
 
-	c.value = d.Value().Get(ctx)
+	c.value = iterationResult(ctx, d.Value())
 	c.filled = true
 
 	return nil

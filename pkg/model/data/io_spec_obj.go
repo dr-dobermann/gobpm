@@ -108,7 +108,13 @@ func NewParameter(
 		name:             name,
 	}
 
-	for _, opt := range opts {
+	for i, opt := range opts {
+		if opt == nil {
+			return nil, errs.New(
+				errs.M("NewParameter: option #%d is nil", i),
+				errs.C(errorClass, errs.InvalidParameter))
+		}
+
 		opt(p)
 	}
 

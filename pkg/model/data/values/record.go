@@ -45,7 +45,7 @@ func NewRecord(fields ...RecordField) (*Record, error) {
 			return nil, err
 		}
 
-		if f.V == nil {
+		if _, ok := heldValue(f.V); !ok {
 			return nil, errs.New(
 				errs.M("record field %q has a nil value", f.Name),
 				errs.C(errorClass, errs.EmptyNotAllowed))
@@ -106,6 +106,9 @@ func (r *Record) Get(ctx context.Context) any {
 // Update replaces matching fields from a map[string]any: each entry whose key is
 // an existing field updates that field's Value; unknown keys and a non-map value
 // are rejected, so whole-value Update stays shape-preserving.
+//
+// All names are checked before the first field is written. The fields are written one
+// by one, so a concurrent Get may see some of them new and others old.
 func (r *Record) Update(ctx context.Context, value any) error {
 	m, ok := value.(map[string]any)
 	if !ok {
@@ -114,18 +117,25 @@ func (r *Record) Update(ctx context.Context, value any) error {
 			errs.C(errorClass, errs.TypeCastingError))
 	}
 
-	r.lock.Lock()
-	defer r.lock.Unlock()
+	fields := make(map[string]data.Value, len(m))
 
 	for name, v := range m {
-		f, ok := r.fields[name]
-		if !ok {
-			return errs.New(
-				errs.M("record has no field %q to update", name),
-				errs.C(errorClass, errs.ObjectNotFound))
+		if err := refuseSelf("Record.Update", r, v); err != nil {
+			return err
 		}
 
-		if err := f.Update(ctx, v); err != nil {
+		f, err := r.Field(ctx, name)
+		if err != nil {
+			return err
+		}
+
+		fields[name] = f
+	}
+
+	// r isn't locked: a list that holds r is refused by the Update of the field,
+	// which reads r for that
+	for name, f := range fields {
+		if err := f.Update(ctx, m[name]); err != nil {
 			return err
 		}
 	}
@@ -145,6 +155,10 @@ func (r *Record) Type() string { return "record" }
 // Clone deep-clones the Record: a fresh Record with each field's Value.Clone,
 // preserving insertion order.
 func (r *Record) Clone() data.Value {
+	if r == nil {
+		return (*Record)(nil)
+	}
+
 	r.lock.Lock()
 	defer r.lock.Unlock()
 
@@ -197,10 +211,14 @@ func (r *Record) SetField(_ context.Context, name string, v data.Value) error {
 		return err
 	}
 
-	if v == nil {
+	if _, ok := heldValue(v); !ok {
 		return errs.New(
 			errs.M("record field %q value couldn't be nil", name),
 			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	if err := refuseSelf("Record.SetField", r, v); err != nil {
+		return err
 	}
 
 	r.lock.Lock()

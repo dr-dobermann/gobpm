@@ -216,6 +216,12 @@ func (ls *loopState) captureDocument(
 			continue
 		}
 
+		// an interrupted track is over, although its goroutine may not have
+		// noticed yet.
+		if t.interrupted {
+			continue
+		}
+
 		rec, live, err := trackRecord(ctx, ls, t, ls.iter[t.ID()])
 		if err != nil {
 			return nil, "encode: " + err.Error()
@@ -411,11 +417,11 @@ func (ls *loopState) sweepRecords(
 			Wait:      run.sweep.wait,
 		}
 
-		if run.sweep.thrower != nil {
+		if run.sweep.thrower != nil && !run.sweep.thrower.interrupted {
 			rec.ThrowerTrack = run.sweep.thrower.ID()
 		}
 
-		if run.sweep.txHost != nil {
+		if run.sweep.txHost != nil && !run.sweep.txHost.interrupted {
 			rec.TxHostTrack = run.sweep.txHost.ID()
 		}
 

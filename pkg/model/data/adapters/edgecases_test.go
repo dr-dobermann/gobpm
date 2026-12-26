@@ -103,19 +103,15 @@ func TestEdgeCases(t *testing.T) {
 		require.Len(t, all, 2)
 	})
 
-	t.Run("collection coercion and cursor bounds", func(t *testing.T) {
+	t.Run("collection coercion", func(t *testing.T) {
 		_, col := itemsOf(t)
 
 		require.ErrorContains(t,
-			col.(data.Value).Update(ctxb(), "junk"), "isn't assignable")
+			col.(data.Value).Update(ctxb(), "junk"), "isn't a list of")
 		require.ErrorContains(t,
 			col.Add(ctxb(), "junk"), "isn't assignable")
 		require.ErrorContains(t,
 			col.Insert(ctxb(), "junk", 0), "isn't assignable")
-
-		require.NoError(t, col.GoTo(0))
-		require.ErrorContains(t, // backward past the head
-			col.Next(data.StepBackward), "out of range")
 	})
 
 	t.Run("GetAt on an empty collection", func(t *testing.T) {
@@ -176,7 +172,7 @@ func TestEdgeCases(t *testing.T) {
 		require.Error(t, err)
 	})
 
-	t.Run("empty-collection seating: Add, Insert; Delete to empty", func(t *testing.T) {
+	t.Run("an empty collection: Add, Insert; Delete to empty", func(t *testing.T) {
 		type box struct {
 			Bits []int `gobpm:"bits"`
 		}
@@ -188,19 +184,19 @@ func TestEdgeCases(t *testing.T) {
 		require.NoError(t, err)
 
 		col := bits.(data.Collection)
-		require.Equal(t, -1, col.Index())
+		require.Equal(t, []int{}, col.Get(ctxb()))
 
-		require.NoError(t, col.Add(ctxb(), 1)) // Add on empty seats the cursor
-		require.Equal(t, 0, col.Index())
+		require.NoError(t, col.Add(ctxb(), 1))
+		require.Equal(t, []int{1}, col.Get(ctxb()))
 
 		require.ErrorContains(t, // out-of-range delete
 			col.Delete(ctxb(), 9), "out of range")
 
-		require.NoError(t, col.Delete(ctxb(), 0)) // delete to empty parks it
-		require.Equal(t, -1, col.Index())
+		require.NoError(t, col.Delete(ctxb(), 0))
+		require.Equal(t, []int{}, col.Get(ctxb()))
 
-		require.NoError(t, col.Insert(ctxb(), 5, 0)) // Insert on empty seats
-		require.Equal(t, 0, col.Index())
+		require.NoError(t, col.Insert(ctxb(), 5, 0))
+		require.Equal(t, []int{5}, col.Get(ctxb()))
 	})
 
 	t.Run("Clone with a nil slice field", func(t *testing.T) {

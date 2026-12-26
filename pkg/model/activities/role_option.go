@@ -21,6 +21,11 @@ type RoleOption func(cfg RoleConfigurator) error
 // applies it by calling the func with a config that implements RoleConfigurator.
 func (RoleOption) Option() {}
 
+// IsNil reports whether the RoleOption is a nil function.
+func (o RoleOption) IsNil() bool {
+	return o == nil
+}
+
 // WithRoles adds unique non-nil resources into the activityConfig.
 func WithRoles(ress ...*hi.ResourceRole) RoleOption {
 	f := func(cfg RoleConfigurator) error {

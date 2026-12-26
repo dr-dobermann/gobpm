@@ -252,7 +252,13 @@ func resolveIdentity(id string, cfg *thresherConfig) (string, string, error) {
 // should be called.
 func New(id string, opts ...Option) (*Thresher, error) {
 	cfg := defaultConfig()
-	for _, o := range opts {
+	for i, o := range opts {
+		if o == nil {
+			return nil, errs.New(
+				errs.M("New: option #%d is nil", i),
+				errs.C(errorClass, errs.InvalidParameter))
+		}
+
 		if err := o(&cfg); err != nil {
 			return nil,
 				errs.New(
@@ -1008,14 +1014,9 @@ func (t *Thresher) RegisterProcess(
 			errs.D("current_state", st.String()))
 	}
 
-	var rc registerConfig
-	for _, o := range opts {
-		if err := o(&rc); err != nil {
-			return nil, errs.New(
-				errs.M("invalid register option"),
-				errs.C(errorClass, errs.InvalidParameter),
-				errs.E(err))
-		}
+	rc, err := applyRegisterOptions(opts)
+	if err != nil {
+		return nil, err
 	}
 
 	// Snapshot the process: an isolated, immutable version of the definition

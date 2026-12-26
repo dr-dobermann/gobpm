@@ -15,6 +15,7 @@ package expressiontest
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -189,7 +190,7 @@ func testEvaluatesItsOwnSubject(t tb, s Subject) {
 		return
 	}
 
-	if v := got.Get(ctx); v != s.Want {
+	if v := got.Get(ctx); !reflect.DeepEqual(v, s.Want) {
 		t.Fatalf("Evaluate produced %v (%T), want %v (%T)",
 			v, v, s.Want, s.Want)
 	}

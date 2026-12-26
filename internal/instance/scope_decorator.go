@@ -63,6 +63,9 @@ type scopeRequest struct {
 	host  *track
 	node  flow.Node
 	reply chan scopeReply
+	// canceled is closed when the requester no longer needs the answer: the Done
+	// of the context it asks under. scopeExchange sets it.
+	canceled <-chan struct{}
 	// drain is the channel the requesting INSTANCE waits on for its scope's
 	// completion (SRD-090.A M3b). Recorded on the entry, closed when the
 	// scope drains.
@@ -181,6 +184,7 @@ func (inst *Instance) scopeExchange(
 	req scopeRequest,
 ) (scopeReply, error) {
 	req.reply = make(chan scopeReply, 1)
+	req.canceled = ctx.Done()
 
 	select {
 	case inst.scopeReq <- req:
@@ -351,6 +355,21 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 			errs.C(errorClass, errs.InvalidState))}
 
 		return
+	}
+
+	// A canceled requester opens nothing either: its activity is over. A body
+	// that aborts its Transaction before the restored host has re-attached takes
+	// the scope away, and the late request would open it anew and run the body
+	// a second time (FIX-043).
+	select {
+	case <-req.canceled:
+		req.reply <- scopeReply{err: errs.New(
+			errs.M("the track of %q is canceled — scope open refused",
+				req.node.ID()),
+			errs.C(errorClass, errs.InvalidState))}
+
+		return
+	default:
 	}
 
 	sh, ok := req.node.(scopeHost)

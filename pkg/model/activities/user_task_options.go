@@ -260,6 +260,11 @@ func WithTaskPriority(priority int) UsrTaskOption {
 // calling the func directly after its type-switch matches.
 func (UsrTaskOption) Option() {}
 
+// IsNil reports whether the UsrTaskOption is a nil function.
+func (o UsrTaskOption) IsNil() bool {
+	return o == nil
+}
+
 // ------------------ options.Configurator interface ---------------------------
 
 // Validate validates activityConfig fields.

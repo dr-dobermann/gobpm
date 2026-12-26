@@ -464,3 +464,80 @@ func TestIterationRoutingSurvivesRestore(t *testing.T) {
 
 	require.Equal(t, Completed, restored.State())
 }
+
+// fixedExpr evaluates to v.
+type fixedExpr struct {
+	data.FormalExpression
+	v data.Value
+}
+
+func (e fixedExpr) Evaluate(context.Context, data.Source) (data.Value, error) {
+	return e.v, nil
+}
+
+// TestIterationKeyRefuses (FIX-043): only a scalar is a key. Printed, a missing
+// key and an empty list would be equal for all iterations.
+func TestIterationKeyRefuses(t *testing.T) {
+	s, _ := routedMIProcess(t, "mr-key", nil, true)
+
+	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
+		&recordingProducer{}, nil)
+	require.NoError(t, err)
+
+	tr := &track{instance: inst, scopePath: inst.sc.root}
+	base := goexpr.Must(nil, data.MustItemDefinition(values.NewVariable("")),
+		func(context.Context, data.Source) (data.Value, error) {
+			return values.NewVariable(""), nil
+		})
+
+	key := func(v data.Value) (string, error) {
+		def := events.MustMessageEventDefinition(
+			bpmncommon.MustMessage("m",
+				data.MustItemDefinition(values.NewVariable(""))), nil)
+		catch, err := events.NewIntermediateCatchEvent("wait", def,
+			events.WithIterationCorrelation("iterKey",
+				fixedExpr{FormalExpression: base, v: v}))
+		require.NoError(t, err)
+
+		_, k, err := tr.iterationKey(catch, []string{def.ID()})
+
+		return k, err
+	}
+
+	k, err := key(values.NewVariable(7))
+	require.NoError(t, err)
+	require.Equal(t, "7", k)
+
+	for name, v := range map[string]data.Value{
+		"nil":        values.NewVariable[any](nil),
+		"nil string": values.NewVariable[*string](nil),
+		"pointer":    values.NewVariable(new(string)),
+		"raw map":    values.NewVariable(map[string]any{}),
+		"empty list": values.NewArray[int](),
+		"list":       values.NewArray(1),
+		"record":     values.EmptyRecord(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			k, err := key(v)
+			require.Empty(t, k)
+			require.ErrorContains(t, err, "gave no scalar key")
+			require.ErrorContains(t, err, "node_id")
+		})
+	}
+}
+
+// TestDatumValueClones (FIX-043 §3.2.8): an iteration writes into its own copy of
+// the element, not into the input list.
+func TestDatumValueClones(t *testing.T) {
+	ctx := context.Background()
+	el := values.MustRecord(values.F("price", values.NewVariable(1)))
+
+	bound := datumValue(el)
+	require.NoError(t, values.SetPath(ctx, bound, "price", values.NewVariable(2)))
+
+	price, err := el.Field(ctx, "price")
+	require.NoError(t, err)
+	require.Equal(t, 1, price.Get(ctx))
+
+	require.Equal(t, 7, datumValue(7).Get(ctx))
+}

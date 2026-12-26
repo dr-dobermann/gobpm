@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Version | v.1 |
-| Date | 2026-07-29 |
+| Version | v.2 |
+| Date | 2026-12-26 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-011 v.7 Process Data Flow](ADR-011-process-data-flow.md) |
 
@@ -121,6 +121,13 @@ value kind:
 - **Interop edge** — the adapter registry is generic at registration
   (`Register[T]`), resolving each host type once; the engine consumes the
   resulting value through the dynamic interface.
+
+**The twins of a list.** `Array.GetT` returns `[]T` and `UpdateT` takes `[]T`, by the
+rules of [ADR-011](ADR-011-process-data-flow.md) §2.9.8; a host iterates over the
+result with an ordinary `range`. `Variable.GetP`, which returns a pointer to the
+payload, has no counterpart on a list: the elements move when the list grows, and
+the pointer would lead to discarded data. From a bare `Value`, `data.As[[]T]`
+extracts a list whose element type is exactly `T`.
 
 ```mermaid
 flowchart LR
@@ -271,4 +278,5 @@ None.
 
 | Version | Date | Author | Changes |
 |---|---|---|---|
+| v.2 | 2026-12-26 | Ruslan Gabitov | **§2.2: the typed twins of a list work on the whole list**; `Array.GetP` is removed with the cursor. |
 | v.1 | 2026-07-29 | Ruslan Gabitov | **Accepted** (landed via the accompanying SRD; `make ci` green, diff-coverage 100% of changed lines, the extraction helper at 100% file coverage). Initial decision: the `Value` interface family stays dynamic (erasure boundary is inherent to late-bound, heterogeneous BPMN data; Go interfaces cannot carry generic methods); generics are confined to the edges under the named **T-suffix typed-twin convention** (generic constructors, `XxxT` accessors, registration-time adapters); the missing consumer edge is closed by **`data.As[T]`** — nil-guarded, self-identifying typed extraction replacing the discard-prone hand assertion. Non-goals: `Value[T]`, typed plane, codegen accessors, `MustAs`. |

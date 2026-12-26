@@ -103,7 +103,13 @@ func New(
 			errs.EmptyNotAllowed),
 	}
 
-	for _, opt := range opts {
+	for i, opt := range opts {
+		if opt == nil {
+			return nil, errs.New(
+				errs.M("gooper.New: option #%d is nil", i),
+				errs.C(errorClass, errs.InvalidParameter))
+		}
+
 		opt(g)
 	}
 
@@ -192,8 +198,8 @@ func (g *goOperation) Execute(
 	}
 
 	if out != nil && g.outMessage != nil && g.outMessage.Item() != nil {
-		if err := g.outMessage.Item().
-			Structure().Update(ctx, out.Structure().Get(ctx)); err != nil {
+		if err := data.CopyValue(ctx,
+			g.outMessage.Item().Structure(), out.Structure()); err != nil {
 			return nil, errs.New(
 				errs.M("go operation %q: couldn't fill the outgoing message",
 					g.name),

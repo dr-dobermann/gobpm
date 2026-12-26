@@ -56,7 +56,8 @@ func TestSeamsOverWrappedValues(t *testing.T) {
 		require.NoError(t, items.(data.Collection).SetAt(ctxb(), 2,
 			Item{SKU: "bolt", Price: 5}))
 
-		changes := data.DiffValues("order", prior, r.(data.Value))
+		changes, err := data.DiffValues("order", prior, r.(data.Value))
+		require.NoError(t, err)
 		require.Equal(t, []data.Change{
 			{Path: "order.total", Type: data.ValueUpdated},
 			{Path: "order.items[2]", Type: data.ValueAdded},
@@ -70,7 +71,8 @@ func TestSeamsOverWrappedValues(t *testing.T) {
 
 		d := values.MustRecord(values.F("zone", values.NewVariable("Z-2")))
 
-		changes := data.DiffValues("ship", w, d)
+		changes, err := data.DiffValues("ship", w, d)
+		require.NoError(t, err)
 		require.Equal(t, []data.Change{
 			{Path: "ship.zone", Type: data.ValueUpdated}}, changes)
 	})

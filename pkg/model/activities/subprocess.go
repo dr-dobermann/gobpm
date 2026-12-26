@@ -72,6 +72,10 @@ func NewSubProcess(
 	name string,
 	opts ...options.Option,
 ) (*SubProcess, error) {
+	if err := options.CheckNil("activities.NewSubProcess", opts...); err != nil {
+		return nil, err
+	}
+
 	cfg := subProcessConfig{}
 	actOpts := make([]options.Option, 0, len(opts))
 

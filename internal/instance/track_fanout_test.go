@@ -102,7 +102,6 @@ func TestAFanOutReadsBusyWhileItHasWorkToApply(t *testing.T) {
 			"take the track away before it was applied")
 
 	d.takeDeliveries()
-	d.delivering()
 	require.True(t, tr.iterationsBusy(), "and now it is being applied")
 
 	d.delivered()

@@ -1,10 +1,13 @@
 package instance
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
+	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 )
 
@@ -16,6 +19,8 @@ func capturedRequest(
 	t *testing.T, inst *Instance, host *track, e *scopeExec,
 ) scopeRequest {
 	t.Helper()
+
+	readEvents(t, inst)
 
 	got := make(chan scopeRequest, 1)
 
@@ -282,4 +287,128 @@ func TestCollectOutputStagesAFilledCell(t *testing.T) {
 	require.Equal(t, []bool{true, false, false}, run.outs.filled,
 		"only a FILLED cell claims its slot — the other two stay open for "+
 			"a leaf's own frame capture, or stay nil like a canceled one")
+}
+
+// TestIterationResultKeepsComposites (FIX-043): a scalar is collected as its
+// payload, a composite value as a clone.
+func TestIterationResultKeepsComposites(t *testing.T) {
+	ctx := t.Context()
+
+	require.Equal(t, 7, iterationResult(ctx, values.NewVariable(7)))
+
+	list := values.NewArray(1, 2)
+	got, ok := iterationResult(ctx, list).(data.Collection)
+	require.True(t, ok)
+	require.NoError(t, list.SetAt(ctx, 0, 99))
+	require.Equal(t, []int{1, 2}, got.Get(ctx))
+}
+
+// TestALateDeliveryIsDropped (FIX-043): a delivery for an iteration that isn't
+// running, or that has been applied, ends no wait, and is not in flight afterwards.
+func TestALateDeliveryIsDropped(t *testing.T) {
+	_, _, node, host := decoratorFixture(t)
+	d := newIterDecorator(host, &stepInfo{node: node}, nil, false)
+
+	done := &nodeExec{}
+	done.finished.Store(true)
+
+	run := parallelRun{execs: map[int]activityExec{0: done}}
+
+	for _, ord := range []int{0, 5} {
+		d.parking(ord)
+		d.deliver(ord, sigDefN(t, "done"))
+
+		held := d.takeDeliveries()
+		require.Len(t, held, 1)
+		require.True(t, d.busy())
+
+		applied, err := d.applyDelivery(t.Context(), miIterator{},
+			&parallelBarrier{d: d, run: run}, d.step, run, held[0])
+		require.NoError(t, err)
+		require.False(t, applied)
+		require.False(t, d.busy())
+	}
+}
+
+// TestIterationLocalsWithoutElement (FIX-043): an iteration without its element
+// is an error, and one of an activity without an input list has no item.
+func TestIterationLocalsWithoutElement(t *testing.T) {
+	_, _, node, _ := decoratorFixture(t)
+
+	_, err := iterationLocals(t.Context(),
+		&miState{collection: values.NewArray(1), inputItem: "item"},
+		3, "/p", "parallel", node)
+	require.Error(t, err)
+
+	_, err = iterationLocals(t.Context(),
+		&miState{collection: values.NewArray(1)}, 0, "/p", "parallel", node)
+	require.Error(t, err, "an item without a name")
+
+	local, err := iterationLocals(t.Context(), &miState{}, 0, "/p", "parallel", node)
+	require.NoError(t, err)
+
+	for _, d := range local {
+		require.NotEqual(t, "item", d.Name())
+	}
+}
+
+// TestParallelRunEndsWithItsContext: a run that waits for a delivery ends when its
+// context does.
+func TestParallelRunEndsWithItsContext(t *testing.T) {
+	_, _, node, host := decoratorFixture(t)
+	d := newIterDecorator(host, &stepInfo{node: node}, nil, false)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := d.applyParallel(ctx, miIterator{},
+		parallelRun{n: 1, launched: 1, parked: map[int]bool{0: true}}, d.step)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// TestIterationWithoutWaitFailsItsRun (FIX-043): an iteration that holds no wait is
+// run at once, and if it can't be reported, the run ends and stops the others.
+func TestIterationWithoutWaitFailsItsRun(t *testing.T) {
+	inst, _, node, host := decoratorFixture(t)
+	close(inst.loopDone) // no loop takes the report of the iteration
+
+	d := newIterDecorator(host, &stepInfo{node: node}, nil, false)
+	stopped := false
+
+	_, err := d.applyParallel(t.Context(), miIterator{}, parallelRun{
+		n: 1, launched: 1, states: make([]string, 1),
+		execs:      map[int]activityExec{0: &nodeExec{}},
+		cancelRest: func() { stopped = true },
+	}, d.step)
+	require.Error(t, err)
+	require.True(t, stopped)
+}
+
+// TestTakeWithoutOutput (FIX-043): an iteration that gave no output leaves its slot
+// open, so the slot isn't taken for a result that is nil.
+func TestTakeWithoutOutput(t *testing.T) {
+	inst, _, _, _ := decoratorFixture(t)
+
+	f, err := inst.sc.openFrameAt("take", "node", inst.sc.root)
+	require.NoError(t, err)
+
+	defer f.Discard()
+
+	outs := newIterationOutputs(1)
+	outs.take(t.Context(), 0, f, "absent")
+	require.Equal(t, []any{nil}, outs.values)
+	require.Equal(t, []bool{false}, outs.filled)
+}
+
+// TestSeededEligibility: the verdict comes from the checkpoint, and is absent
+// without one or for an iteration it doesn't name.
+func TestSeededEligibility(t *testing.T) {
+	_, _, _, host := decoratorFixture(t)
+	require.Nil(t, host.seededEligibility(0))
+
+	want := &checkpoint.TaskEligibility{}
+	host.iterSeed = &checkpoint.IterationRecord{
+		Instances: []checkpoint.IterationEntry{{Ordinal: 0, Eligible: want}}}
+	require.Same(t, want, host.seededEligibility(0))
+	require.Nil(t, host.seededEligibility(1))
 }

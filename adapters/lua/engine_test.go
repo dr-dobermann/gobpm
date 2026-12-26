@@ -12,6 +12,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/service"
 	"github.com/dr-dobermann/gobpm/pkg/script"
 )
 
@@ -59,7 +60,7 @@ func rdr(kv map[string]any) *countingReader {
 
 // run executes body on a fresh engine.
 func run(
-	t *testing.T, body string, r *countingReader,
+	t *testing.T, body string, r service.DataReader,
 ) (script.Outputs, error) {
 	t.Helper()
 

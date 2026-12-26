@@ -230,11 +230,7 @@ func TestFrozenCompositeEntries(t *testing.T) {
 		require.Error(t, col.Update(ctxb(), 9))
 		require.Equal(t, []int{1, 2, 3}, nested.Lists["a"])
 
-		// read-only cursor navigation still works
-		require.NoError(t, col.GoTo(1))
-		require.Equal(t, 1, col.Index())
-		col.Rewind()
-		require.NoError(t, col.Next(data.StepForward))
+		require.Equal(t, []int{1, 2, 3}, col.Get(ctxb()))
 		require.Equal(t, "map[string][]int", lists.Type())
 		require.NotNil(t, col.Clone())
 	})

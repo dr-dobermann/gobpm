@@ -54,6 +54,11 @@ type RcvTaskOption func(*rcvTaskConfig)
 // calling the func directly.
 func (RcvTaskOption) Option() {}
 
+// IsNil reports whether the RcvTaskOption is a nil function.
+func (o RcvTaskOption) IsNil() bool {
+	return o == nil
+}
+
 // WithIterationCorrelation declares how a concurrently-waiting
 // iteration of this ReceiveTask (a parallel leaf Multi-Instance,
 // SRD-086 FR-4) is addressed by an arriving message (ADR-006 v.5

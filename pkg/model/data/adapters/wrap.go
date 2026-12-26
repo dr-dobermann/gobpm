@@ -49,7 +49,7 @@ func Wrap(ptr any) (data.Value, error) {
 	}
 
 	if ta.custom != nil {
-		return ta.custom(rv), nil
+		return ta.view(rv)
 	}
 
 	return &structRecord{ptr: rv.Elem(), ta: ta, mu: &sync.Mutex{}}, nil

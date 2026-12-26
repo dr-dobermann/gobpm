@@ -94,6 +94,11 @@ func (ls *loopState) recordLeafCompletion(ev trackEvent, departed flow.Node) {
 		return
 	}
 
+	// the ledger of a canceled scope is discarded, and this event was late
+	if ev.track.interrupted && ls.scopeCanceled(ev.track.scopePath) {
+		return
+	}
+
 	h := compensationBoundaryHandlerOf(departed)
 	if h == nil {
 		return

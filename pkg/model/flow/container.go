@@ -75,6 +75,13 @@ func (c *ElementsContainer) AddElement(owner Container, e Element) error {
 				errs.C(errorClass, errs.TypeCastingError))
 		}
 
+		if err := n.NodeType().Validate(); err != nil {
+			return errs.New(
+				errs.M("AddElement: node %q has no valid node type", n.ID()),
+				errs.C(errorClass, errs.InvalidObject),
+				errs.E(err))
+		}
+
 		return c.addNode(owner, n)
 
 	case SequenceBaseElement:

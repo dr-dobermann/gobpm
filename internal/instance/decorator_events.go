@@ -242,12 +242,18 @@ func (es *eventSubs) queue(d iterationDelivery) {
 }
 
 // takeDeliveries hands the decorator everything queued since it last looked.
+//
+// Every delivery taken counts as in flight until the decorator reports it with
+// delivered. The batch is applied one by one, and without the count the activity
+// would look idle between two of them, and could be released with the rest of the
+// batch unapplied.
 func (es *eventSubs) takeDeliveries() []iterationDelivery {
 	es.mu.Lock()
 	defer es.mu.Unlock()
 
 	held := es.pending
 	es.pending = nil
+	es.inFlight += len(held)
 
 	return held
 }

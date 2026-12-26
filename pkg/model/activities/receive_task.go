@@ -60,6 +60,10 @@ func NewReceiveTask(
 	msg *bpmncommon.Message,
 	taskOpts ...options.Option,
 ) (*ReceiveTask, error) {
+	if err := options.CheckNil("activities.NewReceiveTask", taskOpts...); err != nil {
+		return nil, err
+	}
+
 	name = strings.TrimSpace(name)
 	if err := errs.CheckStr(
 		name, "empty name isn't allowed for the ReceiveTask",

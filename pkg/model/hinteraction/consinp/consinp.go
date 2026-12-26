@@ -72,6 +72,10 @@ func createData(name string, v data.Value) (data.Data, error) {
 func NewRenderer(
 	opts ...options.Option,
 ) (*CRenderer, error) {
+	if err := options.CheckNil("consinp.NewRenderer", opts...); err != nil {
+		return nil, err
+	}
+
 	cfg := consInpConfig{
 		inputs: []input{},
 		source: bufio.NewReader(os.Stdin),

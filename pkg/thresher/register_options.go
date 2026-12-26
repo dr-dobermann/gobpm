@@ -1,5 +1,7 @@
 package thresher
 
+import "github.com/dr-dobermann/gobpm/pkg/errs"
+
 // registerConfig holds the per-process registration choices applied by
 // RegisterOption values at RegisterProcess (SRD-015). Its zero value is the
 // default: auto-instantiation (each instantiating start trigger registers a
@@ -29,4 +31,26 @@ func WithManualStart() RegisterOption {
 
 		return nil
 	}
+}
+
+// applyRegisterOptions folds the options of one RegisterProcess call.
+func applyRegisterOptions(opts []RegisterOption) (registerConfig, error) {
+	var rc registerConfig
+
+	for i, o := range opts {
+		if o == nil {
+			return registerConfig{}, errs.New(
+				errs.M("RegisterProcess: option #%d is nil", i),
+				errs.C(errorClass, errs.InvalidParameter))
+		}
+
+		if err := o(&rc); err != nil {
+			return registerConfig{}, errs.New(
+				errs.M("invalid register option"),
+				errs.C(errorClass, errs.InvalidParameter),
+				errs.E(err))
+		}
+	}
+
+	return rc, nil
 }

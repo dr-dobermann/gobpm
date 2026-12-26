@@ -35,7 +35,13 @@ type TripleOption func(*Triple) error
 func NewTriple(count int, opts ...TripleOption) (Triple, error) {
 	t := Triple{count: count}
 
-	for _, o := range opts {
+	for i, o := range opts {
+		if o == nil {
+			return Triple{}, errs.New(
+				errs.M("NewTriple: option #%d is nil", i),
+				errs.C(errorClass, errs.InvalidParameter))
+		}
+
 		if err := o(&t); err != nil {
 			return Triple{},
 				errs.New(
@@ -129,6 +135,11 @@ type ComplexOption func(*complexConfig) error
 // by calling the func directly after its type-assertion matches.
 func (ComplexOption) Option() {}
 
+// IsNil reports whether the ComplexOption is a nil function.
+func (o ComplexOption) IsNil() bool {
+	return o == nil
+}
+
 // WithActivationThreshold sets a single guard-less threshold triple ("N of M").
 // Mutually exclusive with WithActivation.
 func WithActivationThreshold(n int) ComplexOption {
@@ -195,6 +206,10 @@ type ComplexGateway struct {
 // (foundation.WithID/WithDoc, options.WithName, gateways.WithDirection) it requires
 // exactly one activation source: WithActivationThreshold xor WithActivation.
 func NewComplexGateway(opts ...options.Option) (*ComplexGateway, error) {
+	if err := options.CheckNil("gateways.NewComplexGateway", opts...); err != nil {
+		return nil, err
+	}
+
 	cc := complexConfig{}
 	baseOpts := make([]options.Option, 0, len(opts))
 	ee := []error{}

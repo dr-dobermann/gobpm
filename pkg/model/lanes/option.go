@@ -27,6 +27,11 @@ type LaneSetOption func(cfg LaneSetAdder) error
 // applies it by calling the func with a config that implements LaneSetAdder.
 func (LaneSetOption) Option() {}
 
+// IsNil reports whether the LaneSetOption is a nil function.
+func (o LaneSetOption) IsNil() bool {
+	return o == nil
+}
+
 // WithLaneSets adds lane sets to a Process or Sub-Process, in the order given.
 //
 // A nil lane set is refused rather than skipped: unlike the variadic-tolerance

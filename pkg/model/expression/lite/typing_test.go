@@ -93,10 +93,8 @@ func TestTypeDiscipline(t *testing.T) {
 			wantError(t, src, "ghost > 1", "reading \"ghost\" failed")
 			wantError(t, src, "order.ghost > 1",
 				"reading \"order.ghost\" failed")
-			// a bare array ref reads the cursor's CURRENT element
-			// (the collection contract) — here a string, cross-kind:
-			wantError(t, src, "items > 1", "different kinds")
-			// maps and records snapshot to Go maps — not operands:
+			// lists, maps and records are read whole — not operands:
+			wantError(t, src, "items > 1", "isn't a lite operand")
 			wantError(t, src, "rates > 1", "isn't a lite operand")
 			wantError(t, src, "order == order", "isn't a lite operand")
 		})

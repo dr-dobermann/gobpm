@@ -40,6 +40,10 @@ func newActivity(
 	name string,
 	actOpts ...options.Option,
 ) (*activity, error) {
+	if err := options.CheckNil("activities.newActivity", actOpts...); err != nil {
+		return nil, err
+	}
+
 	cfg := activityConfig{
 		name:             strings.TrimSpace(name),
 		roles:            map[string]*hi.ResourceRole{},

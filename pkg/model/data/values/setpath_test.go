@@ -189,31 +189,26 @@ func TestMapSetPath(t *testing.T) {
 }
 
 // TestArraySetAt covers the atomic indexed set (SRD-043 T-2): set, append,
-// out-of-range, type-mismatch, and the cursor-free guarantee.
+// out-of-range and type-mismatch.
 func TestArraySetAt(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("set an existing index, cursor unchanged", func(t *testing.T) {
+	t.Run("set an existing index", func(t *testing.T) {
 		a := values.NewArray(1, 2, 3)
-		require.NoError(t, a.GoTo(2))
 		require.NoError(t, a.SetAt(ctx, 0, 10))
 
 		v, err := a.GetAt(ctx, 0)
 		require.NoError(t, err)
 		require.Equal(t, 10, v)
-		require.Equal(t, 2, a.Index()) // SetAt did not move the cursor
 	})
 
-	t.Run("append at index == len; empty seats the cursor", func(t *testing.T) {
+	t.Run("append at index == len", func(t *testing.T) {
 		a := values.NewArray[int]()
-		require.Equal(t, -1, a.Index())
 		require.NoError(t, a.SetAt(ctx, 0, 5)) // append on empty
 		require.Equal(t, 1, a.Count())
-		require.Equal(t, 0, a.Index()) // seated like Add
 
 		require.NoError(t, a.SetAt(ctx, 1, 6)) // append at len
 		require.Equal(t, 2, a.Count())
-		require.Equal(t, 0, a.Index()) // still, not moved
 	})
 
 	t.Run("out of range and type mismatch", func(t *testing.T) {

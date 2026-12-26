@@ -23,6 +23,11 @@ type sflowOption func(cfg *sflowConfig) error
 // calling the func directly after its type-switch matches.
 func (sflowOption) Option() {}
 
+// IsNil reports whether the sflowOption is a nil function.
+func (o sflowOption) IsNil() bool {
+	return o == nil
+}
+
 // --------------- options.Configureator interface -----------------------------
 
 // Validate checks SequenceFlow configuration errors.

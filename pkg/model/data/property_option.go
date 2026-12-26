@@ -70,4 +70,9 @@ func WithProperty(name string, iaeOpt IAEAdderOption) PropertyOption {
 // applies it by calling the func with a config that implements PropertyAdder.
 func (PropertyOption) Option() {}
 
+// IsNil reports whether the PropertyOption is a nil function.
+func (o PropertyOption) IsNil() bool {
+	return o == nil
+}
+
 // -----------------------------------------------------------------------------

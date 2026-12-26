@@ -507,6 +507,11 @@ func TestCallFactNamesTheResolvedCallable(t *testing.T) {
 	_, err = h.WaitCompletion(wctx)
 	require.NoError(t, err)
 
+	// facts reach an observer asynchronously, after the completion too
+	require.Eventually(t,
+		func() bool { return len(fw.callStarts()) > 0 },
+		5*time.Second, 5*time.Millisecond)
+
 	starts := fw.callStarts()
 	require.NotEmpty(t, starts, "a call emits a started fact")
 
@@ -556,6 +561,11 @@ func TestUnqualifiedCallFactCarriesNoNamespace(t *testing.T) {
 
 	_, err = h.WaitCompletion(wctx)
 	require.NoError(t, err)
+
+	// facts reach an observer asynchronously, after the completion too
+	require.Eventually(t,
+		func() bool { return len(fw.callStarts()) > 0 },
+		5*time.Second, 5*time.Millisecond)
 
 	starts := fw.callStarts()
 	require.NotEmpty(t, starts)

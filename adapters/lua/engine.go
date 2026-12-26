@@ -150,7 +150,7 @@ func installDataAPI(
 			return 0
 		}
 
-		lv, err := toLua(ls, d.Value().Get(ctx))
+		lv, err := valueToLua(ctx, ls, name, 0, d.Value())
 		if err != nil {
 			ls.RaiseError("datum %q: %s", name, err.Error())
 
@@ -199,7 +199,7 @@ func chunkOutputs(l *glua.LState, format string) (script.Outputs, error) {
 			errs.D("script_format", format))
 	}
 
-	raw, err := tableToGo(tbl)
+	raw, err := tableToGo("return", 0, tbl)
 	if err != nil {
 		return nil, errs.New(
 			errs.M("couldn't map the script's outputs"),

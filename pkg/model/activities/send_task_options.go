@@ -24,6 +24,11 @@ type SndTaskOption func(*sndTaskConfig)
 // calling the func directly.
 func (SndTaskOption) Option() {}
 
+// IsNil reports whether the SndTaskOption is a nil function.
+func (o SndTaskOption) IsNil() bool {
+	return o == nil
+}
+
 // WithCorrelationKey declares the CorrelationKey the SendTask correlates its
 // outgoing message on (ADR-016 v.1 §2.2): Send derives the key from the message
 // payload and stamps it onto the published Envelope so a keyed consumer can

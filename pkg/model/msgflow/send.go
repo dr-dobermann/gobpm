@@ -55,7 +55,7 @@ func Send(
 
 	var payload any
 	if item != nil {
-		payload = item.Structure().Get(ctx)
+		payload = payloadOf(ctx, item.Structure())
 	}
 
 	return publish(ctx, re, msg, key, payload)
@@ -89,15 +89,23 @@ func SendResolved(
 	var payload any
 
 	if item := msg.Item(); item != nil {
-		payload = item.Structure().Get(ctx)
+		payload = payloadOf(ctx, item.Structure())
 
 		if d, err := re.GetDataByID(item.ID()); err == nil &&
 			d.State().Name() == data.ReadyDataState.Name() {
-			payload = d.Value().Get(ctx)
+			payload = payloadOf(ctx, d.Value())
 		}
 	}
 
 	return publish(ctx, re, msg, key, payload)
+}
+
+// payloadOf takes the whole value for a message. It is taken from a clone: a
+// message leaves the instance, so it shares nothing that a path can reach with the
+// instance's data. A raw Go map or slice in a Variable is one scalar for a path, and
+// it goes as Go assigns it.
+func payloadOf(ctx context.Context, v data.Value) any {
+	return v.Clone().Get(ctx)
 }
 
 // publish derives the correlation key and hands the envelope to the broker

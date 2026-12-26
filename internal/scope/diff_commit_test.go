@@ -1,6 +1,8 @@
 package scope
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
@@ -159,4 +161,66 @@ func TestFrameCommitPropagatesDiff(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []data.Change{
 		{Path: "order.total", Type: data.ValueUpdated}}, changes)
+}
+
+// unreadable is a list whose element can't be read.
+type unreadable struct{ *values.Array[int] }
+
+func (unreadable) GetAt(context.Context, any) (any, error) {
+	return nil, errors.New("disk is gone")
+}
+
+func valueData(t *testing.T, name string, v data.Value) data.Data {
+	t.Helper()
+
+	p, err := data.ReadyValueParameter(name, v)
+	require.NoError(t, err)
+
+	return p
+}
+
+// TestCommitDiffFailureAppliesNothing (FIX-043): one value that can't be
+// compared refuses the whole batch.
+func TestCommitDiffFailureAppliesNothing(t *testing.T) {
+	root := mustPath(t, "/proc")
+	p, err := New(root, nil)
+	require.NoError(t, err)
+
+	_, err = p.Commit(root, testData(t, "a", "old"),
+		valueData(t, "b", values.NewArray(1)))
+	require.NoError(t, err)
+
+	changes, err := p.Commit(root, testData(t, "a", "new"),
+		valueData(t, "b", unreadable{values.NewArray(1)}),
+		testData(t, "c", "new"))
+	require.Nil(t, changes)
+	require.ErrorContains(t, err, "b[0]")
+	require.ErrorContains(t, err, "disk is gone")
+
+	a, err := p.GetData(root, "a")
+	require.NoError(t, err)
+	require.Equal(t, "old", a.Value().Get(context.Background()))
+
+	_, err = p.GetData(root, "c")
+	require.Error(t, err)
+}
+
+// TestCommitRepeatedName (FIX-043): the second value of a name in one batch
+// replaces the first one.
+func TestCommitRepeatedName(t *testing.T) {
+	root := mustPath(t, "/proc")
+	p, err := New(root, nil)
+	require.NoError(t, err)
+
+	changes, err := p.Commit(root,
+		testData(t, "a", "1"), testData(t, "a", "2"), testData(t, "a", "2"))
+	require.NoError(t, err)
+	require.Equal(t, []data.Change{
+		{Path: "a", Type: data.ValueAdded},
+		{Path: "a", Type: data.ValueUpdated},
+	}, changes)
+
+	a, err := p.GetData(root, "a")
+	require.NoError(t, err)
+	require.Equal(t, "2", a.Value().Get(context.Background()))
 }

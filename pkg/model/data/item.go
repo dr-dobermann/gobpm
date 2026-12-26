@@ -75,6 +75,10 @@ func NewItemDefinition(
 	value Value,
 	opts ...options.Option,
 ) (*ItemDefinition, error) {
+	if err := options.CheckNil("data.NewItemDefinition", opts...); err != nil {
+		return nil, err
+	}
+
 	cfg := itemConfig{
 		baseOptions: []options.Option{},
 		kind:        InformationKind,
@@ -243,6 +247,10 @@ func MustItemAwareElement(
 func NewIAE(
 	opts ...options.Option,
 ) (*ItemAwareElement, error) {
+	if err := options.CheckNil("data.NewIAE", opts...); err != nil {
+		return nil, err
+	}
+
 	iaeC := iaeConfig{
 		state: UndefinedSrcState,
 	}
@@ -250,10 +258,6 @@ func NewIAE(
 	ee := []error{}
 
 	for _, o := range opts {
-		if o == nil {
-			return nil, fmt.Errorf("nil option isn't allowed")
-		}
-
 		switch opt := o.(type) {
 		case foundation.BaseOption:
 			iaeC.baseOpts = append(iaeC.baseOpts, o)

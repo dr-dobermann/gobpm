@@ -3,22 +3,54 @@ package flow_test
 import (
 	"testing"
 
+	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/gateways"
+	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/stretchr/testify/require"
 )
 
-func TestBaseNodeGenericPanics(t *testing.T) {
+// TestBaseTypesReportInvalid pins FIX-043 T-13: what only a concrete type can
+// answer, the generic bases report as invalid instead of panicking.
+func TestBaseTypesReportInvalid(t *testing.T) {
 	bn, err := flow.NewBaseNode("bn")
 	require.NoError(t, err)
 
-	// Node and NodeType are abstract on a generic BaseNode — each concrete node
-	// type implements its own; the generic ones panic.
-	require.Panics(t, func() { _ = bn.Node() })
-	require.Panics(t, func() { _ = bn.NodeType() })
+	require.Nil(t, bn.Node())
+	require.Equal(t, flow.InvalidNodeType, bn.NodeType())
+
+	clone, err := bn.Clone()
+	require.Nil(t, clone)
+	require.ErrorContains(t, err, errs.InvalidObject)
+
+	be, err := flow.NewBaseElement("be")
+	require.NoError(t, err)
+
+	require.Equal(t, flow.InvalidElement, be.EType())
+}
+
+// TestContainerRefusesBaseTypes covers FIX-043 §3.2.10 in the container core:
+// neither base type is stored or bound.
+func TestContainerRefusesBaseTypes(t *testing.T) {
+	bn, err := flow.NewBaseNode("bn")
+	require.NoError(t, err)
+
+	be, err := flow.NewBaseElement("be")
+	require.NoError(t, err)
+
+	owner, err := process.New("p")
+	require.NoError(t, err)
+
+	c := flow.NewElementsContainer()
+
+	require.ErrorContains(t, c.AddElement(owner, bn), "node type")
+	require.ErrorContains(t, c.AddElement(owner, be), "invalid flow element type")
+	require.Empty(t, c.Elements())
+	require.Nil(t, bn.Container())
+	require.Nil(t, be.Container())
 }
 
 func TestBaseNodeEType(t *testing.T) {

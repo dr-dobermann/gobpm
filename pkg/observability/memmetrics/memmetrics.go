@@ -56,6 +56,7 @@ func WithBuckets(bounds []float64) Option {
 
 // New returns an in-memory Registry with the default cap, buckets, and
 // slog.Default() logger, overridden by opts.
+// A nil option is skipped: New has no error to return.
 func New(opts ...Option) *Registry {
 	r := &Registry{
 		logger:    slog.Default(),
@@ -67,6 +68,10 @@ func New(opts ...Option) *Registry {
 	}
 
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
+
 		o(r)
 	}
 

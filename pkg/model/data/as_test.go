@@ -38,12 +38,15 @@ func TestAsStruct(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
-func TestAsCollectionElement(t *testing.T) {
+func TestAsCollection(t *testing.T) {
 	ctx := context.Background()
 
-	got, err := data.As[int](ctx, values.NewArray(7, 8, 9))
+	got, err := data.As[[]int](ctx, values.NewArray(7, 8, 9))
 	require.NoError(t, err)
-	require.Equal(t, 7, got)
+	require.Equal(t, []int{7, 8, 9}, got)
+
+	_, err = data.As[int](ctx, values.NewArray(7, 8, 9))
+	require.Error(t, err)
 }
 
 func TestAsMap(t *testing.T) {

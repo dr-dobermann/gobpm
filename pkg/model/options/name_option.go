@@ -19,6 +19,11 @@ type NameOption func(cfg NameConfigurator) error
 // by calling the func with a config that implements NameConfigurator.
 func (NameOption) Option() {}
 
+// IsNil reports whether the NameOption is a nil function.
+func (o NameOption) IsNil() bool {
+	return o == nil
+}
+
 // -----------------------------------------------------------------------------
 
 // WithName sets the name configuration option.

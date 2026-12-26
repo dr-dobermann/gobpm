@@ -16,6 +16,28 @@ type structRecord struct {
 	ta  *typeAdapter
 	mu  *sync.Mutex
 	ptr reflect.Value
+
+	// handle marks the target of a pointer that a clone shares, such as
+	// *sync.Mutex: writing through it would show in every clone.
+	handle bool
+}
+
+// recordView builds the view of a nested struct: el is the struct itself, behind its
+// pointer if fi has one. A Register-ed type is viewed by its factory there too.
+func recordView(
+	el reflect.Value, fi fieldInfo, mu *sync.Mutex,
+) (data.Value, error) {
+	if ta, ok := customFor(fi.goType); ok {
+		return ta.view(el.Addr())
+	}
+
+	ta, err := adapterFor(fi.goType)
+	if err != nil {
+		return nil, err
+	}
+
+	return &structRecord{ptr: el, ta: ta, mu: mu,
+		handle: fi.isPtr && isHandle(fi.goType)}, nil
 }
 
 // Keys returns the participating field names in declaration order
@@ -48,7 +70,7 @@ func (r *structRecord) Field(_ context.Context, name string) (data.Value, error)
 	case kindCustom:
 		ta, _ := customFor(fi.goType)
 
-		return ta.custom(fld.Addr()), nil
+		return ta.view(fld.Addr())
 
 	case kindPassthrough:
 		v, ok := fld.Interface().(data.Value)
@@ -71,12 +93,7 @@ func (r *structRecord) Field(_ context.Context, name string) (data.Value, error)
 			fld = fld.Elem()
 		}
 
-		ta, err := adapterFor(fi.goType)
-		if err != nil {
-			return nil, err
-		}
-
-		return &structRecord{ptr: fld, ta: ta, mu: r.mu}, nil
+		return recordView(fld, fi, r.mu)
 
 	case kindCollection:
 		return newSliceCollection(fld, r.mu), nil
@@ -132,7 +149,18 @@ func (r *structRecord) Get(_ context.Context) any {
 // it whole (through the pointer); a map[string]any merges matching fields via
 // the typed setters (the values.Record contract — so cross-tier whole-value
 // assignment lands, SRD-045 §4.3). Anything else is a classified error.
+//
+// The target of a handle isn't replaced: clones share it (ADR-011 v.11 §2.9.1). The
+// field that holds the pointer can be set.
 func (r *structRecord) Update(ctx context.Context, value any) error {
+	if r.handle {
+		return errs.New(
+			errs.M("Update: a %s behind a pointer is shared by the clones "+
+				"of its struct and can't be replaced; set the field that "+
+				"holds the pointer", r.ta.name),
+			errs.C(errorClass, errs.InvalidParameter))
+	}
+
 	if rv := reflect.ValueOf(value); value != nil &&
 		rv.Type().AssignableTo(r.ta.goType) {
 		r.mu.Lock()
@@ -172,8 +200,12 @@ func (r *structRecord) updateField(
 	}
 
 	if fv != nil {
+		target := r.ptr.Field(fi.index).Type()
+
 		rv := reflect.ValueOf(fv)
-		if rv.Type().AssignableTo(r.ptr.Field(fi.index).Type()) {
+		if rv.Type().AssignableTo(target) && !mayHoldViews(fi, rv) {
+			rv = detachedValue(target, rv)
+
 			r.mu.Lock()
 			defer r.mu.Unlock()
 
@@ -191,6 +223,12 @@ func (r *structRecord) updateField(
 	return view.Update(ctx, fv)
 }
 
+// mayHoldViews reports whether rv is a list or a map: its elements may be views
+// into the struct it is stored in, so the Update of the field's view stores it.
+func mayHoldViews(fi fieldInfo, rv reflect.Value) bool {
+	return (fi.kind == kindCollection || fi.kind == kindMap) && !rv.IsNil()
+}
+
 // Lock locks the root mutex shared by every view into this wrapped struct.
 func (r *structRecord) Lock() { r.mu.Lock() }
 
@@ -200,39 +238,20 @@ func (r *structRecord) Unlock() { r.mu.Unlock() }
 // Type returns the cached Go type name (no per-access reflection).
 func (r *structRecord) Type() string { return r.ta.name }
 
-// Clone returns an independent wrapped copy: the struct copied by value,
-// slice fields re-backed with a fresh array (elements value-copied), and
-// passthrough data.Value fields cloned via their own Clone. Pointer, map,
-// and opaque internals stay shared — the documented shallow rule
-// (SRD-045 §4.4).
+// Clone returns an independent wrapped copy: nothing a path can reach is shared
+// with the live struct (ADR-011 v.11 §2.9.1). What no path can enter — an
+// unexported or excluded field, an opaque leaf — is copied as Go assigns it.
 func (r *structRecord) Clone() data.Value {
+	if r.handle {
+		// the target can't be copied; the clone refuses to write it too
+		return &structRecord{ptr: r.ptr, ta: r.ta, mu: &sync.Mutex{},
+			handle: true}
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	n := reflect.New(r.ta.goType).Elem()
-	n.Set(r.ptr)
-
-	for _, fi := range r.ta.fields {
-		switch fi.kind {
-		case kindCollection:
-			old := n.Field(fi.index)
-			if old.IsNil() {
-				continue
-			}
-
-			fresh := reflect.MakeSlice(old.Type(), old.Len(), old.Len())
-			reflect.Copy(fresh, old)
-			n.Field(fi.index).Set(fresh)
-
-		case kindPassthrough:
-			if v, ok := n.Field(fi.index).Interface().(data.Value); ok &&
-				v != nil {
-				n.Field(fi.index).Set(reflect.ValueOf(v.Clone()))
-			}
-		}
-	}
-
-	return &structRecord{ptr: n, ta: r.ta, mu: &sync.Mutex{}}
+	return &structRecord{ptr: cloneNative(r.ptr), ta: r.ta, mu: &sync.Mutex{}}
 }
 
 // fieldInfo resolves a participating field by its process name, or reports a

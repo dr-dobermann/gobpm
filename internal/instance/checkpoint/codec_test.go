@@ -2,6 +2,7 @@ package checkpoint_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
+	"github.com/dr-dobermann/gobpm/pkg/model/data/adapters"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 )
 
@@ -227,6 +229,28 @@ func TestCodecErrors(t *testing.T) {
 			require.Contains(t, err.Error(), "isn't checkpoint-codable")
 		})
 
+	t.Run("a struct without a readable field",
+		func(t *testing.T) {
+			type open struct {
+				Mu *sync.Mutex `gobpm:"mu"`
+				N  int         `gobpm:"n"`
+			}
+
+			type hidden struct {
+				Mu *sync.Mutex `gobpm:"-"`
+				N  int         `gobpm:"n"`
+			}
+
+			_, err := checkpoint.EncodeValue(ctx, "job",
+				adapters.MustWrap(&open{Mu: &sync.Mutex{}}))
+			require.ErrorContains(t, err, ".mu")
+			require.ErrorContains(t, err, "isn't checkpoint-codable")
+
+			_, err = checkpoint.EncodeValue(ctx, "job",
+				adapters.MustWrap(&hidden{Mu: &sync.Mutex{}}))
+			require.NoError(t, err)
+		})
+
 	t.Run("a nil datum is rejected",
 		func(t *testing.T) {
 			_, err := checkpoint.EncodeData(ctx, "/proc", []data.Data{nil})
@@ -380,4 +404,53 @@ func TestCompositeEncodeRelays(t *testing.T) {
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "rec.hot")
 		})
+}
+
+// TestEncodeStopsAtDepth (FIX-043): a value that contains itself is an error of
+// the codec; a nil pointer in a slot is a nil.
+func TestEncodeStopsAtDepth(t *testing.T) {
+	type ring struct {
+		Next *ring `gobpm:"next"`
+	}
+
+	r := &ring{}
+	r.Next = r
+
+	v, err := adapters.Wrap(r)
+	require.NoError(t, err)
+
+	_, err = checkpoint.EncodeData(context.Background(), "/p", []data.Data{mkDatum(t, "r", v)})
+	require.ErrorContains(t, err, "contains itself")
+	require.Less(t, len(err.Error()), 600)
+
+	var none *values.Record
+	back := roundTrip(t, "l", values.NewArray[any](1, none))
+
+	list, ok := back.Value().(data.Collection)
+	require.True(t, ok)
+
+	el, err := list.GetAt(context.Background(), 1)
+	require.NoError(t, err)
+	require.Nil(t, el)
+}
+
+// TestTimeFieldIsStored (FIX-043): a time in a wrapped struct is stored as a time,
+// not as a record without fields.
+func TestTimeFieldIsStored(t *testing.T) {
+	type visit struct {
+		At time.Time `gobpm:"at"`
+	}
+
+	ctx := context.Background()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	raw, err := checkpoint.EncodeValue(ctx, "t", adapters.MustWrap(&visit{at}))
+	require.NoError(t, err)
+
+	v, err := checkpoint.DecodeValue(ctx, raw)
+	require.NoError(t, err)
+
+	got, err := v.(data.Record).Field(ctx, "at")
+	require.NoError(t, err)
+	require.Equal(t, at, got.Get(ctx))
 }

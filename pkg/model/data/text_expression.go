@@ -52,6 +52,11 @@ type textExprOption func(*textExprConfig) error
 // Option marks textExprOption as an options.Option.
 func (textExprOption) Option() {}
 
+// IsNil reports whether the textExprOption is a nil function.
+func (o textExprOption) IsNil() bool {
+	return o == nil
+}
+
 // WithResultType declares the expression's result-type name (the
 // programmatic analog of evaluatesToTypeRef).
 func WithResultType(rt string) options.Option {
@@ -78,6 +83,10 @@ func NewTextExpression(
 	language, body string,
 	opts ...options.Option,
 ) (*TextExpression, error) {
+	if err := options.CheckNil("data.NewTextExpression", opts...); err != nil {
+		return nil, err
+	}
+
 	language = strings.TrimSpace(language)
 	if language == "" {
 		return nil, errs.New(

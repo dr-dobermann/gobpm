@@ -23,7 +23,7 @@ A value's kind is the capability interface it implements — a value implements
 | Kind | Interface | Package | What it is | Path step |
 |---|---|---|---|---|
 | scalar | *(none — `Value` only)* | `pkg/model/data` | a leaf: string, int, bool, a wrapped struct treated whole | — (leaf) |
-| list | `data.Collection` | `pkg/model/data` | ordered, homogeneous-by-construction elements, with a cursor | `[i]` |
+| list | `data.Collection` | `pkg/model/data` | ordered, homogeneous-by-construction elements | `[i]` |
 | record | `data.Record` | `pkg/model/data` | string-keyed, heterogeneous, insertion-ordered fields (its keys are *schema*) | `.field` |
 | map | `data.Map` | `pkg/model/data` | homogeneous values under NON-EMPTY string keys (its keys are *data*) | `["key"]` |
 
@@ -37,8 +37,8 @@ Every value, scalar or structural, satisfies `data.Value`:
 
 ```go
 type Value interface {
-    Get(ctx context.Context) any        // copy of the value (collection: element at cursor)
-    Update(context.Context, any) error  // set the value (collection: element at cursor)
+    Get(ctx context.Context) any        // copy of the whole value (a list: a slice)
+    Update(context.Context, any) error  // replace the whole value
     Lock()                              // guard an in-place update through a pointer
     Unlock()
     Type() string                       // string type name
@@ -46,10 +46,18 @@ type Value interface {
 }
 ```
 
-`Get`/`Update` on a `Collection` act on the element at the current cursor and
-**panic on an empty collection** — use `GetAt`/`SetAt` for cursor-free index
-access. `Clone` is why an instance never shares mutable data with its snapshot
-or its siblings.
+`Get` and `Update` always act on the **whole** value and never panic. On a list
+of strings `Get` returns a `[]string`, empty for an empty list. `Update` replaces
+every element; it accepts a slice of the element type, or a `[]any` whose elements
+all fit it, and if one doesn't, returns an error and leaves the list as it was. One
+element is read and written with `GetAt`/`SetAt`.
+
+`Clone` shares nothing with the original that a path can reach, which is why an
+instance never shares mutable data with its snapshot or its siblings.
+
+A dynamic `Record`, `Array` or `Map` refuses to store itself, directly or inside
+another value. Walks over a value — `Walk`, `DiffValues`, the checkpoint — end
+with an error below 1000 levels of nesting (`data.MaxDepth`).
 
 ## Typed extraction — `data.As`
 
@@ -75,33 +83,31 @@ func As[T any](ctx context.Context, v Value) (T, error)
 `As` rejects a nil `Value` and, on a type mismatch, returns an error naming
 both the held and the requested type (`"As: value holds string, not int"`) —
 including interface types (`data.As[fmt.Stringer]`). It asserts the payload
-`Get` returns, so on a `Collection` that is the element at the cursor, on a
-`Map` the whole `map[string]T` entry set, on a `Record` the `map[string]any`
+`Get` returns, so on a `Collection` that is a slice of all elements
+(`data.As[[]string](ctx, v)`), on a `Map` the whole `map[string]T` entry set, on a `Record` the `map[string]any`
 of field payloads. When you already hold a *concrete* generic value
 (`Variable[T]`, `Array[T]`, `Map[T]`), prefer its `T`-suffix accessors
 (`GetT`, `GetAtT`, `EntryT`) — no assertion at all.
 
 ## Collection — the list capability
 
-`Collection` extends `Value` with ordered access, an iteration cursor, and
-index writes. The methods most code reaches for:
+`Collection` extends `Value` with ordered access and index writes. The methods most code reaches for:
 
 | Method | Role |
 |---|---|
 | `Count() int` | length. |
-| `GetAt(ctx, index) (any, error)` | read element at index — cursor-free. |
-| `SetAt(ctx, index, value) error` | write at index: `[0,len)` replaces, `len` appends, `>len` errors — cursor-free (ADR-011 v.6 §2.9.3). |
+| `GetAt(ctx, index) (any, error)` | read element at index; an error if there is no such index. A nil element comes back as nil from an `Array`, and as an error of class `errs.EmptyNotAllowed` from a wrapped slice; `data.IsAbsent` tells this class from a failed read. |
+| `SetAt(ctx, index, value) error` | write at index: `[0,len)` replaces, `len` appends, `>len` errors (ADR-011 v.6 §2.9.3). |
 | `Add(ctx, value) error` | append to the end. |
 | `GetAll(ctx) []any` | every element. |
 
-The full cursor and mutation surface:
+The rest of the interface:
 
 | Method | Role |
 |---|---|
-| `Rewind()` / `GoTo(position)` / `Next(dir)` | move the iteration cursor. |
-| `Index() any` / `GetKeys() []any` | current index / all indices. |
+| `GetKeys() []any` | all indices. |
 | `Insert(ctx, value, index)` / `Delete(ctx, index)` | insert at / remove at index. |
-| `Clear()` | drop all elements, reset the cursor. |
+| `Clear()` | drop all elements. |
 
 ## Record — the named-fields capability
 
@@ -153,9 +159,10 @@ engine-assembled data):
 
 A record field is a `values.RecordField{Name, V}`; the shorthand
 `values.F(name, v)` builds one. Every concrete type also exposes **typed**
-accessors alongside the `any` interface methods — `Variable.GetT() T`,
-`Array.GetAtT(i) (T, error)`, `Map.EntryT(key) (T, error)`, and `GetP()/GetT()`
-for pointer/value reads — so host code avoids `any` round-trips.
+accessors alongside the `any` interface methods — `Variable.GetT() T` and
+`GetP() *T`, `Array.GetT() []T` and `GetAtT(i) (T, error)`,
+`Map.EntryT(key) (T, error)` — so host code avoids `any` round-trips. To go
+through a list, use `for i, el := range list.GetT()`.
 
 Here is the `structural-data` example building an order record —
 `{ id, total, items: [ {sku, price}, … ] }`, a record of a scalar, a scalar,

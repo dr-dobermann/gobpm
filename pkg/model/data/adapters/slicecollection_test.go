@@ -1,9 +1,9 @@
 package adapters_test
 
 import (
-	"io"
 	"testing"
 
+	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/stretchr/testify/require"
@@ -22,7 +22,7 @@ func itemsOf(t *testing.T) (*Order, data.Collection) {
 }
 
 // TestSliceCollectionView (SRD-045 T-5): the full Collection contract over a
-// LIVE slice — cursor ops, S2 SetAt bounds, mutations through the pointer,
+// LIVE slice — whole reads and writes, S2 SetAt bounds, mutations through the pointer,
 // struct elements as live sub-records.
 func TestSliceCollectionView(t *testing.T) {
 	t.Run("reads: Count/GetKeys/GetAt/GetAll", func(t *testing.T) {
@@ -60,30 +60,40 @@ func TestSliceCollectionView(t *testing.T) {
 		require.Equal(t, "urgent", el)
 	})
 
-	t.Run("cursor: Index/GoTo/Next/Rewind/Get/Update", func(t *testing.T) {
+	t.Run("Get and Update take the whole list", func(t *testing.T) {
 		o, col := itemsOf(t)
 
-		require.Equal(t, 0, col.Index())
-		require.NoError(t, col.GoTo(-1)) // negative counts from the end
-		require.Equal(t, 1, col.Index())
-
-		require.ErrorIs(t, col.Next(data.StepForward), io.EOF)
-		require.NoError(t, col.Next(data.StepBackward))
-		require.Equal(t, 0, col.Index())
-
-		got, ok := col.Get(ctxb()).(Item)
+		got, ok := col.Get(ctxb()).([]Item)
 		require.True(t, ok)
-		require.Equal(t, "widget", got.SKU)
+		require.Len(t, got, 2)
+		require.Equal(t, "widget", got[0].SKU)
 
-		require.NoError(t,
-			col.Update(ctxb(), Item{SKU: "widget", Price: 55}))
-		require.Equal(t, 55, o.Items[0].Price) // the LIVE slice changed
+		got[0].Price = 999 // a snapshot: the live slice stays
+		require.NotEqual(t, 999, o.Items[0].Price)
 
-		col.Rewind()
-		require.Equal(t, 0, col.Index())
+		in := []Item{{SKU: "nut", Price: 55}}
+		require.NoError(t, col.Update(ctxb(), in))
+		require.Equal(t, in, o.Items) // the LIVE slice changed
 
-		require.ErrorContains(t, col.GoTo("x"), "isn't an int")
-		require.ErrorContains(t, col.GoTo(9), "out of range")
+		in[0].Price = 1
+		require.Equal(t, 55, o.Items[0].Price)
+
+		require.NoError(t, col.Update(ctxb(), []any{Item{SKU: "bolt"}}))
+		require.Equal(t, []Item{{SKU: "bolt"}}, o.Items)
+	})
+
+	t.Run("a refused Update leaves the live slice as it was", func(t *testing.T) {
+		o, col := itemsOf(t)
+		before := append([]Item{}, o.Items...)
+
+		for _, bad := range []any{
+			nil, Item{}, []string{"a"}, []any{Item{}, "x"}, []any{nil},
+		} {
+			var ae *errs.ApplicationError
+			require.ErrorAs(t, col.Update(ctxb(), bad), &ae)
+			require.True(t, ae.HasClass(errs.TypeCastingError))
+			require.Equal(t, before, o.Items)
+		}
 	})
 
 	t.Run("SetAt honors the S2 bounds", func(t *testing.T) {
@@ -127,25 +137,10 @@ func TestSliceCollectionView(t *testing.T) {
 
 		col.Clear()
 		require.Empty(t, o.Items)
-		require.Equal(t, -1, col.Index())
+		require.Equal(t, []Item{}, col.Get(ctxb()))
 
-		// empty-collection contracts
-		require.ErrorContains(t,
-			col.Update(ctxb(), Item{}), "empty")
-		require.Panics(t, func() { col.Get(ctxb()) })
-		col.Rewind() // no-op on empty
-
-		// Add on empty seats the cursor (and SetAt at 0 appends)
 		require.NoError(t, col.SetAt(ctxb(), 0, Item{SKU: "seed", Price: 1}))
-		require.Equal(t, 0, col.Index())
-	})
-
-	t.Run("Delete re-seats a trailing cursor", func(t *testing.T) {
-		_, col := itemsOf(t)
-
-		require.NoError(t, col.GoTo(1))
-		require.NoError(t, col.Delete(ctxb(), 1))
-		require.Equal(t, 0, col.Index())
+		require.Len(t, o.Items, 1)
 	})
 
 	t.Run("a data.Value lands via its Get (the SetPath shape)", func(t *testing.T) {

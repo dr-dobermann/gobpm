@@ -61,70 +61,109 @@ func walkToParent(
 }
 
 // descendOrVivify takes one step into cur, creating the child (typed per next)
-// when it is missing on a permissive dynamic parent.
+// when it is missing on a permissive dynamic parent. A typed parent that refuses
+// the new child surfaces its own error.
+//
+// The new child is read back from cur: a container may keep a clone of what it is
+// given, as a wrapped struct does, and a write into the original would be lost.
 func descendOrVivify(
 	ctx context.Context, cur data.Value, step, next data.Step,
 ) (data.Value, error) {
+	child, found, err := descend(ctx, cur, step)
+	if found || err != nil {
+		return child, err
+	}
+
+	err = setLast(ctx, cur, step, vivify(next))
+	if err != nil {
+		return nil, err
+	}
+
+	child, found, err = descend(ctx, cur, step)
+	if err == nil && !found {
+		return nil, notWritable(stepLabel(step),
+			"keeping what is stored into it", cur)
+	}
+
+	return child, err
+}
+
+// descend takes one step into cur. It is false if cur has no such child, and an
+// error if the child can't be entered.
+func descend(
+	ctx context.Context, cur data.Value, step data.Step,
+) (data.Value, bool, error) {
+	var (
+		raw  any
+		err  error
+		want string
+	)
+
+	switch c := cur.(type) {
+	case data.Record:
+		if step.Field == "" {
+			return nil, false, wrongContainer(step, cur)
+		}
+
+		raw, err = c.Field(ctx, step.Field)
+		want = "a navigable field"
+
+	case data.Map:
+		if step.Key == "" {
+			return nil, false, wrongContainer(step, cur)
+		}
+
+		raw, err = c.Entry(ctx, step.Key)
+		want = "a navigable entry"
+
+	case data.Collection:
+		if step.Field != "" || step.Key != "" {
+			return nil, false, wrongContainer(step, cur)
+		}
+
+		raw, err = c.GetAt(ctx, step.Index)
+		want = "a navigable element"
+
+	default:
+		return nil, false, wrongContainer(step, cur)
+	}
+
+	if err != nil {
+		return nil, false, nil // missing: the caller creates it
+	}
+
+	child, ok := raw.(data.Value)
+	if !ok {
+		return nil, false, notWritable(stepLabel(step), want, cur)
+	}
+
+	return child, true, nil
+}
+
+// wrongContainer is the error of a step into a value of another kind.
+func wrongContainer(step data.Step, got data.Value) error {
+	want := "a list"
+
 	if step.Field != "" {
-		rec, ok := cur.(data.Record)
-		if !ok {
-			return nil, notWritable("."+step.Field, "a record", cur)
-		}
+		want = "a record"
+	} else if step.Key != "" {
+		want = "a map"
+	}
 
-		if child, err := rec.Field(ctx, step.Field); err == nil {
-			return child, nil // an existing field holds a non-nil Value
-		}
+	return notWritable(stepLabel(step), want, got)
+}
 
-		// missing → vivify and attach; a typed parent that rejects a set
-		// surfaces its own error (walkToParent discards the child then).
-		child := vivify(next)
-
-		return child, rec.SetField(ctx, step.Field, child)
+// stepLabel renders a step as the path spells it.
+func stepLabel(step data.Step) string {
+	if step.Field != "" {
+		return "." + step.Field
 	}
 
 	if step.Key != "" {
-		m, ok := cur.(data.Map)
-		if !ok {
-			return nil, notWritable(data.KeyLabel(step.Key), "a map", cur)
-		}
-
-		if raw, err := m.Entry(ctx, step.Key); err == nil {
-			child, ok := raw.(data.Value)
-			if !ok {
-				return nil, notWritable(data.KeyLabel(step.Key),
-					"a navigable entry", cur)
-			}
-
-			return child, nil
-		}
-
-		// missing → vivify and upsert; a typed map that rejects the value
-		// surfaces its own error (walkToParent discards the child then).
-		child := vivify(next)
-
-		return child, m.SetEntry(ctx, step.Key, child)
+		return data.KeyLabel(step.Key)
 	}
 
-	col, ok := cur.(data.Collection)
-	if !ok {
-		return nil, notWritable(indexLabel(step.Index), "a list", cur)
-	}
-
-	if raw, err := col.GetAt(ctx, step.Index); err == nil {
-		child, ok := raw.(data.Value)
-		if !ok {
-			return nil, notWritable(indexLabel(step.Index),
-				"a navigable element", cur)
-		}
-
-		return child, nil
-	}
-
-	// missing → append the vivified child (SetAt appends only at index == len;
-	// an index past len surfaces its own error, discarding the child).
-	child := vivify(next)
-
-	return child, col.SetAt(ctx, step.Index, child)
+	return indexLabel(step.Index)
 }
 
 // setLast applies the final step as a set.
@@ -134,7 +173,7 @@ func setLast(
 	if last.Field != "" {
 		rec, ok := parent.(data.Record)
 		if !ok {
-			return notWritable("."+last.Field, "a record", parent)
+			return wrongContainer(last, parent)
 		}
 
 		return rec.SetField(ctx, last.Field, v)
@@ -143,7 +182,7 @@ func setLast(
 	if last.Key != "" {
 		m, ok := parent.(data.Map)
 		if !ok {
-			return notWritable(data.KeyLabel(last.Key), "a map", parent)
+			return wrongContainer(last, parent)
 		}
 
 		return m.SetEntry(ctx, last.Key, v)
@@ -151,7 +190,7 @@ func setLast(
 
 	col, ok := parent.(data.Collection)
 	if !ok {
-		return notWritable(indexLabel(last.Index), "a list", parent)
+		return wrongContainer(last, parent)
 	}
 
 	return col.SetAt(ctx, last.Index, v)

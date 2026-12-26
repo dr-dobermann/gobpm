@@ -97,6 +97,10 @@ func (do *DataObject) AssociateSource(
 	transformation data.FormalExpression,
 	shape ...options.Option,
 ) error {
+	if err := options.CheckNil("dataobjects.DataObject.AssociateSource", shape...); err != nil {
+		return err
+	}
+
 	if n == nil {
 		return fmt.Errorf("empty Node isn't allowed")
 	}
@@ -149,6 +153,10 @@ func (do *DataObject) AssociateTarget(
 	transformation data.FormalExpression,
 	shape ...options.Option,
 ) error {
+	if err := options.CheckNil("dataobjects.DataObject.AssociateTarget", shape...); err != nil {
+		return err
+	}
+
 	itemID := do.ItemDefinition().ID()
 
 	return do.associateTarget(n, transformation, "#"+itemID,
@@ -168,6 +176,10 @@ func (do *DataObject) AssociateTargetInput(
 	transformation data.FormalExpression,
 	shape ...options.Option,
 ) error {
+	if err := options.CheckNil("dataobjects.DataObject.AssociateTargetInput", shape...); err != nil {
+		return err
+	}
+
 	return do.associateTarget(n, transformation, strconv.Quote(inputID),
 		func(iae *data.ItemAwareElement) bool {
 			return iae.ID() == inputID

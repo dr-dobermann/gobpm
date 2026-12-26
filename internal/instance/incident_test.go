@@ -725,13 +725,15 @@ func TestIncidentOpValidationAndClose(t *testing.T) {
 		ls.scopes["/ot"] = &scopeEntry{active: 2}
 		inst.incidents["ot"] = &incident{id: "ot", trackID: "t-ot",
 			nodeID: "n-ot", scopePath: "/ot", state: incidentOpen}
-		inst.openIncCount.Add(1)
+		inst.refreshIncidentsSnap()
+		require.Equal(t, 1, inst.OpenIncidents())
 
 		ls.closeIncidentsOvertaken(ctx, "t-ot")
 
 		require.Equal(t, incidentOvertaken, inst.incidents["ot"].state)
 		require.Equal(t, 1, ls.scopes["/ot"].active)
 		require.Zero(t, inst.openIncidents())
+		require.Zero(t, inst.OpenIncidents())
 
 		var seen bool
 

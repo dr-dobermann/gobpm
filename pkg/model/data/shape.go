@@ -14,21 +14,33 @@ type FieldInfo struct {
 	Type string
 }
 
+// kindScalar is the kind of a value without parts.
+const kindScalar = "scalar"
+
 // kindOf reports a value's structural kind by capability assertion: a Record
 // has fields, a Collection is a list, a Map is a data-keyed dictionary,
 // anything else is a scalar leaf. The probe order (Record, Collection, Map)
 // is fixed and documented; a Value implements at most one structural
 // capability (ADR-011 v.7 §2.9.1), so the order never decides a kind.
+//
+// A Record without a field whose Get isn't a map is a host struct no path can
+// enter, such as time.Time: a scalar. An empty dynamic record gives a map.
 func kindOf(v Value) string {
-	switch v.(type) {
+	switch n := v.(type) {
 	case Record:
+		if len(n.Keys()) == 0 {
+			if _, ok := n.Get(context.Background()).(map[string]any); !ok {
+				return kindScalar
+			}
+		}
+
 		return "record"
 	case Collection:
 		return "list"
 	case Map:
 		return "map"
 	default:
-		return "scalar"
+		return kindScalar
 	}
 }
 
@@ -37,7 +49,7 @@ func infoFor(name string, v Value) FieldInfo {
 	k := kindOf(v)
 
 	fi := FieldInfo{Name: name, Kind: k}
-	if k == "scalar" {
+	if k == kindScalar {
 		fi.Type = v.Type()
 	}
 
@@ -104,7 +116,8 @@ func SchemaAt(ctx context.Context, v Value, path string) ([]FieldInfo, error) {
 }
 
 // Walk visits every node of v depth-first with its full path (the root is
-// visited with path ""), so a caller can materialize the whole shape.
+// visited with path ""), so a caller can materialize the whole shape. A value
+// nested deeper than MaxDepth is refused with an error.
 func Walk(
 	ctx context.Context,
 	v Value,
@@ -112,16 +125,21 @@ func Walk(
 ) error {
 	visit("", infoFor("", v))
 
-	return walkChildren(ctx, "", v, visit)
+	return walkChildren(ctx, "", 0, v, visit)
 }
 
 // walkChildren recurses into a Record's fields or a Collection's elements.
 func walkChildren(
 	ctx context.Context,
 	path string,
+	depth int,
 	v Value,
 	visit func(path string, fi FieldInfo),
 ) error {
+	if err := CheckDepth(path, depth); err != nil {
+		return err
+	}
+
 	switch n := v.(type) {
 	case Record:
 		for _, k := range n.Keys() {
@@ -133,7 +151,8 @@ func walkChildren(
 			childPath := path + "." + k
 			visit(childPath, infoFor(k, f))
 
-			if err := walkChildren(ctx, childPath, f, visit); err != nil {
+			if err := walkChildren(
+				ctx, childPath, depth+1, f, visit); err != nil {
 				return err
 			}
 		}
@@ -149,7 +168,8 @@ func walkChildren(
 			childPath := path + "[" + strconv.Itoa(i) + "]"
 			visit(childPath, infoFor("["+strconv.Itoa(i)+"]", child))
 
-			if err := walkChildren(ctx, childPath, child, visit); err != nil {
+			if err := walkChildren(
+				ctx, childPath, depth+1, child, visit); err != nil {
 				return err
 			}
 		}
@@ -165,7 +185,8 @@ func walkChildren(
 			childPath := path + KeyLabel(k)
 			visit(childPath, infoFor(KeyLabel(k), child))
 
-			if err := walkChildren(ctx, childPath, child, visit); err != nil {
+			if err := walkChildren(
+				ctx, childPath, depth+1, child, visit); err != nil {
 				return err
 			}
 		}

@@ -27,6 +27,10 @@ func newTask(
 	name string,
 	taskOpts ...options.Option,
 ) (*task, error) {
+	if err := options.CheckNil("activities.newTask", taskOpts...); err != nil {
+		return nil, err
+	}
+
 	var (
 		actOpts = make([]options.Option, 0, len(taskOpts))
 		mInst   = multyInstance(false)
@@ -268,7 +272,7 @@ func (t *task) updateOutputs(
 			continue
 		}
 
-		if err := o.Value().Update(ctx, d.Value().Get(ctx)); err != nil {
+		if err := data.CopyValue(ctx, o.Value(), d.Value()); err != nil {
 			return nil,
 				fmt.Errorf("couldn't update task output #%s: %w", id, err)
 		}

@@ -2,7 +2,6 @@ package values
 
 import (
 	"context"
-	"io"
 	"reflect"
 	"sync"
 
@@ -10,41 +9,22 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 )
 
-// Array is a implementation of the data.Collection and data.Value interfaces.
+// Array is an implementation of the data.Collection and data.Value interfaces.
 type Array[T any] struct {
 	elements []T
-	index    int
 	lock     sync.Mutex
 }
 
 // NewArray creates a new Array of T type, fill it with values and
 // returns its pointer
 func NewArray[T any](values ...T) *Array[T] {
-	a := Array[T]{
-		elements: make([]T, len(values)),
-		index:    -1,
-	}
-
-	if len(values) > 0 {
-		copy(a.elements, values)
-		a.index = 0
-	}
-
-	return &a
+	return &Array[T]{elements: append([]T{}, values...)}
 }
 
-// Get returns value of the Value.
-// For collection Get retrieves element with current index
-// if collection is empty then panic will be fired.
+// Get returns a snapshot of the whole list: a new []T, empty for an empty list.
+// Changing it doesn't change the list. An element that is a data.Value is cloned.
 func (a *Array[T]) Get(_ context.Context) any {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	if a.index < 0 {
-		errs.Panic("collection is empty")
-	}
-
-	return a.elements[a.index]
+	return a.GetT()
 }
 
 // Lock locks Value's internal mutex in case user need to update internal
@@ -58,46 +38,32 @@ func (a *Array[T]) Unlock() {
 	a.lock.Unlock()
 }
 
-// Update sets new value of the Value.
-// For collection Update changes element with current index
-// if collection is empty then panic will be fired.
+// Update replaces all elements of the list. It accepts a []T, or a []any whose
+// every element is assignable to T; nothing is converted. Any other value is
+// refused and the list stays as it was. An element that is a data.Value is
+// cloned.
 func (a *Array[T]) Update(_ context.Context, value any) error {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	if a.index < 0 {
-		return errs.New(
-			errs.M("collection is empty"),
-			errs.C(errorClass, errs.EmptyCollectionError))
-	}
-
-	v, err := checkValue[T](value)
+	elements, err := listOf[T](value)
 	if err != nil {
 		return err
 	}
 
-	a.elements[a.index] = v
-
-	return nil
+	return a.UpdateT(elements)
 }
 
 // Type returns string representation of the Value's type.
 func (a *Array[T]) Type() string {
-	var v T
-
-	return reflect.TypeOf(v).Name()
+	return reflect.TypeFor[T]().Name()
 }
 
-// Clone creates a clone of the Array with copies of the Array's elemnts,
-// preserving the iteration cursor so the clone resumes at the same position.
+// Clone creates an independent copy of the Array: an element that is a data.Value
+// is cloned, any other one is copied as Go assigns it.
 func (a *Array[T]) Clone() data.Value {
-	a.lock.Lock()
-	defer a.lock.Unlock()
+	if a == nil {
+		return (*Array[T])(nil)
+	}
 
-	clone := NewArray[T](a.elements...)
-	clone.index = a.index
-
-	return clone
+	return &Array[T]{elements: a.GetT()}
 }
 
 // ********************* Collection interface **********************************
@@ -108,69 +74,6 @@ func (a *Array[T]) Count() int {
 	defer a.lock.Unlock()
 
 	return len(a.elements)
-}
-
-// Rewind sets current index in collection to 0.
-func (a *Array[T]) Rewind() {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	if a.index < 0 {
-		return
-	}
-
-	a.index = 0
-}
-
-// GoTo sets collection current index to desired position.
-// first element has 0 index.
-func (a *Array[T]) GoTo(index any) error {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	idx, err := checkValue[int](index)
-	if err != nil {
-		return err
-	}
-
-	if idx < 0 {
-		idx = len(a.elements) + idx
-	}
-
-	if err := checkIndex[T](idx, a); err != nil {
-		return err
-	}
-
-	a.index = idx
-
-	return nil
-}
-
-// Next shifts current index of the collection for given distance.
-// if distance is negative then index shifted backwards.
-func (a *Array[T]) Next(dir data.StepDirection) error {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	idx := a.index
-
-	if dir == data.StepForward {
-		idx++
-	} else {
-		idx--
-	}
-
-	if idx == len(a.elements) {
-		return io.EOF
-	}
-
-	if err := checkIndex[T](idx, a); err != nil {
-		return err
-	}
-
-	a.index = idx
-
-	return nil
 }
 
 // GetAll returns all values of the collection.
@@ -199,43 +102,23 @@ func (a *Array[T]) GetKeys() []any {
 	return res
 }
 
-// Index returns current index in the collection.
-// Index is -1 on empty collection.
-func (a *Array[T]) Index() any {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	return a.index
-}
-
-// Clear removes all elements in the collection and
-// sets index to -1.
+// Clear removes all elements in the collection.
 func (a *Array[T]) Clear() {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 
 	a.elements = []T{}
-	a.index = -1
 }
 
 // Add adds new value into the end of the collection.
 // If there is any problem occurred, then error returned.
 func (a *Array[T]) Add(_ context.Context, value any) error {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
 	v, err := checkValue[T](value)
 	if err != nil {
 		return err
 	}
 
-	a.elements = append(a.elements, v)
-
-	if a.index < 0 {
-		a.index = 0
-	}
-
-	return nil
+	return a.AddT(v)
 }
 
 // GetAt tries to retrieve a values at index and returns it on success
@@ -261,9 +144,8 @@ func (a *Array[T]) GetAt(_ context.Context, index any) (any, error) {
 }
 
 // SetAt sets the element at index (data.Collection): an index in [0, len)
-// replaces, index == len appends (seating the cursor if the collection was
-// empty, as Add does), index > len (or negative) is an OutOfRangeError. It does
-// not move the iteration cursor.
+// replaces, index == len appends, index > len (or negative) is an
+// OutOfRangeError.
 func (a *Array[T]) SetAt(_ context.Context, index, value any) error {
 	v, err := checkValue[T](value)
 	if err != nil {
@@ -275,39 +157,12 @@ func (a *Array[T]) SetAt(_ context.Context, index, value any) error {
 		return err
 	}
 
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	return a.setAt(idx, v)
+	return a.SetAtT(idx, v)
 }
 
-// setAt is the locked core shared by SetAt and SetAtT.
-func (a *Array[T]) setAt(idx int, v T) error {
-	switch {
-	case idx >= 0 && idx < len(a.elements):
-		a.elements[idx] = v
-
-	case idx == len(a.elements):
-		a.elements = append(a.elements, v)
-		if a.index < 0 {
-			a.index = 0
-		}
-
-	default:
-		return errs.New(
-			errs.M("set index %d is out of range (len: %d)",
-				idx, len(a.elements)),
-			errs.C(errorClass, errs.OutOfRangeError))
-	}
-
-	return nil
-}
-
-// Insert adds new value at index.
+// Insert places a new value at index in [0, len], the end position and an empty
+// collection included.
 func (a *Array[T]) Insert(_ context.Context, value, index any) error {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
 	v, err := checkValue[T](value)
 	if err != nil {
 		return err
@@ -318,55 +173,17 @@ func (a *Array[T]) Insert(_ context.Context, value, index any) error {
 		return err
 	}
 
-	// Insert accepts the append position too: a value may be placed at any index
-	// in [0, len], including the end and into an empty collection — unlike
-	// checkIndex's random-access bound [0, len), which would reject both.
-	if idx < 0 || idx > len(a.elements) {
-		return errs.New(
-			errs.M("insert index %d is out of range (len: %d)",
-				idx, len(a.elements)),
-			errs.C(errorClass, errs.OutOfRangeError))
-	}
-
-	wasEmpty := len(a.elements) == 0
-
-	a.elements = append(a.elements[:idx],
-		append([]T{v}, a.elements[idx:]...)...)
-
-	// Inserting into an empty collection establishes the cursor so Get works,
-	// mirroring NewArray/Add.
-	if wasEmpty {
-		a.index = 0
-	}
-
-	return nil
+	return a.InsertT(v, idx)
 }
 
 // Delete removes collection element on index position.
 func (a *Array[T]) Delete(_ context.Context, index any) error {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
 	idx, err := checkValue[int](index)
 	if err != nil {
 		return err
 	}
 
-	if err := checkIndex[T](idx, a); err != nil {
-		return err
-	}
-
-	a.elements = append(a.elements[:idx], a.elements[idx+1:]...)
-
-	// Re-seat the cursor on every successful delete — including the one that
-	// empties the collection — so the collection stays usable (FIX-014 1.3).
-	if len(a.elements) == 0 {
-		a.index = -1
-	} else if a.index >= len(a.elements) {
-		a.index = len(a.elements) - 1
-	}
-
-	return nil
+	return a.DeleteT(idx)
 }
 
 // checkIndex tests if collection is empty and is index is in elements range.
@@ -387,8 +204,7 @@ func checkIndex[T any](index int, a *Array[T]) error {
 }
 
 func checkForEmpty[T any](a *Array[T]) error {
-	// check if collection is empty
-	if a.index < 0 {
+	if len(a.elements) == 0 {
 		return errs.New(
 			errs.M("collection is empty"),
 			errs.C(errorClass, errs.EmptyCollectionError))
@@ -397,17 +213,73 @@ func checkForEmpty[T any](a *Array[T]) error {
 	return nil
 }
 
+// listOf resolves the payload of a whole-list Update to a []T: the slice itself,
+// or a []any whose elements all are T. A nil element is a recorded gap and is
+// legal only where T is an interface.
+func listOf[T any](value any) ([]T, error) {
+	if value == nil {
+		return nil, errs.New(
+			errs.M("a nil value isn't allowed for a list of %q",
+				reflect.TypeFor[T]().String()),
+			errs.C(errorClass, errs.TypeCastingError))
+	}
+
+	if list, ok := value.([]T); ok {
+		return list, nil
+	}
+
+	raw, ok := value.([]any)
+	if !ok {
+		return nil, errs.New(
+			errs.M("a value of type %q isn't a list of %q",
+				reflect.TypeOf(value).String(), reflect.TypeFor[T]().String()),
+			errs.C(errorClass, errs.TypeCastingError))
+	}
+
+	list := make([]T, len(raw))
+
+	for i, el := range raw {
+		// The zero T of an interface type is the nil itself.
+		if el == nil && any(list[i]) == nil {
+			continue
+		}
+
+		v, err := checkValue[T](el)
+		if err != nil {
+			return nil, errs.New(
+				errs.M("element %d doesn't fit the list", i),
+				errs.C(errorClass, errs.TypeCastingError),
+				errs.E(err))
+		}
+
+		list[i] = v
+	}
+
+	return list, nil
+}
+
 // checkValue tries to cast value from any to T and returns casted value
 // on success or error on failure.
+// An untyped nil is refused for every T, an interface included: it doesn't show
+// that the caller meant a value. A caller who does mean it has the typed twins.
 func checkValue[T any](value any) (T, error) {
+	var zero T
+
+	if value == nil {
+		return zero, errs.New(
+			errs.M("a nil value isn't allowed for type %q",
+				reflect.TypeFor[T]().String()),
+			errs.C(errorClass, errs.TypeCastingError))
+	}
+
 	v, ok := value.(T)
 	if !ok {
-		var zero T
-		return zero,
-			errs.New(
-				errs.M("value (%v) isn't a value of type %q", value,
-					reflect.TypeOf(v).String()),
-				errs.C(errorClass, errs.TypeCastingError))
+		// The name is asked of the type T: the zero value of an interface T has
+		// no type to ask.
+		return zero, errs.New(
+			errs.M("a value of type %q isn't a value of type %q",
+				reflect.TypeOf(value).String(), reflect.TypeFor[T]().String()),
+			errs.C(errorClass, errs.TypeCastingError))
 	}
 
 	return v, nil

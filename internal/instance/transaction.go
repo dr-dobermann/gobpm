@@ -90,8 +90,7 @@ func (ls *loopState) cancelTransaction(ctx context.Context, t *track) {
 // host then leaves through the Cancel boundary — the boundary's outgoing flow
 // replaces the host's normal continuation. A Transaction without a Cancel
 // boundary simply ends there: the abort tears the host down and no token
-// continues (ADR-028 §2.4). The scope's node/host are read BEFORE cancelScope,
-// which deletes the scope entry.
+// continues (ADR-028 §2.4).
 func (ls *loopState) finalizeTransaction(
 	ctx context.Context, sweep *compSweep,
 ) {
@@ -100,17 +99,7 @@ func (ls *loopState) finalizeTransaction(
 		return
 	}
 
-	node, host := entry.node, entry.host
-
-	ls.cancelScope(sweep.path, observability.PhaseCanceled)
-
-	if bev := cancelBoundaryOn(node); bev != nil {
-		ls.spawnForks(ctx, trackEvent{track: host, succs: succsOf(bev.Outgoing())})
-	}
-
-	host.cancel()
-	ls.flipNotParked(host)
-	ls.disarmBoundaries(host.ID())
+	ls.exitThrough(ctx, sweep.path, entry.host, cancelBoundaryOn(entry.node))
 }
 
 // cancelBoundaryOn returns the Cancel boundary event attached to node, or nil.

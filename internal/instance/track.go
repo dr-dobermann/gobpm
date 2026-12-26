@@ -371,6 +371,9 @@ type track struct {
 	// instead of re-arming (SRD-079 FR-6: a repeated failure must not reset
 	// an SLA clock). Consumed by armBoundaries; later moves arm normally.
 	skipInitialArm bool
+	// interrupted says that the loop has ended this track from outside
+	// (loopState.interrupt). Loop-owned, like cancel.
+	interrupted bool
 	// woken marks a continuation-fork track spawned to WAKE a dehydrated wait
 	// (SRD-071 FR-4): it re-enters the wait node with the trigger already
 	// present in evtCh and fires through it, so it must NOT be re-armed as a
@@ -753,7 +756,17 @@ func (t *track) iterationKey(
 			errs.E(err))
 	}
 
-	return keyName, fmt.Sprint(v.Get(context.Background())), nil
+	// Printed, a missing key would be "<nil>" and an empty list "[]", and all
+	// iterations without a key would correlate with each other.
+	key, ok := msgflow.KeyPart(context.Background(), v)
+	if !ok {
+		return "", "", errs.New(
+			errs.M("iteration correlation of %q gave no scalar key", node.Name()),
+			errs.C(errorClass, errs.OperationFailed),
+			errs.D(observability.AttrNodeID, node.ID()))
+	}
+
+	return keyName, key, nil
 }
 
 // armWaiters subscribes the node's definitions. Per-trigger registration is the
@@ -922,7 +935,17 @@ func (t *track) seededEligibility(ord int) *checkpoint.TaskEligibility {
 // state cannot answer: it reads WaitForEvent because its OTHER instances are
 // parked, and its single `waiting` entry stands for all N, so neither can say
 // that one of them is working.
+//
+// A completion the track still holds for a decorator that has not drained it is
+// work in progress too: the iterations park first, and in that window the
+// activity looked idle, was released, and the completions were lost with the
+// track. It is read BEFORE the decorator's queue, because the drain queues a
+// completion before it forgets it.
 func (t *track) iterationsBusy() bool {
+	if t.holdsCompletions() {
+		return true
+	}
+
 	h := t.exec.Load()
 	if h == nil {
 		return false
@@ -949,16 +972,29 @@ func (t *track) holdCompletion(ord int, def flow.EventDefinition) {
 	t.pendingCompletions[ord] = def
 }
 
-// takePendingCompletions hands the held completions to the decorator that is
-// starting, and forgets them: they belong to its instances from here.
-func (t *track) takePendingCompletions() map[int]flow.EventDefinition {
+// holdsCompletions reports whether the track still holds a completion.
+func (t *track) holdsCompletions() bool {
 	t.iterMu.Lock()
 	defer t.iterMu.Unlock()
 
-	held := t.pendingCompletions
-	t.pendingCompletions = nil
+	return len(t.pendingCompletions) > 0
+}
 
-	return held
+// drainCompletions hands the held completions to the decorator that is
+// starting, and only then forgets them: at every moment a completion is either
+// held here or queued there, so the activity never reads as idle (see
+// iterationsBusy).
+func (t *track) drainCompletions(
+	deliver func(ord int, def flow.EventDefinition),
+) {
+	t.iterMu.Lock()
+	defer t.iterMu.Unlock()
+
+	for ord, def := range t.pendingCompletions {
+		deliver(ord, def)
+	}
+
+	t.pendingCompletions = nil
 }
 
 // offerToPass hands an occurrence to the single pass parked on this track,

@@ -2,7 +2,6 @@ package values
 
 import (
 	"context"
-	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -61,18 +60,29 @@ func MustMap[T any](entries map[string]T) *Map[T] {
 }
 
 // Get returns the whole map as a plain-Go snapshot: a map[string]T copy —
-// safe to read and mutate.
+// safe to read and mutate. An entry that is a data.Value is cloned.
 func (m *Map[T]) Get(_ context.Context) any {
+	return m.snapshot()
+}
+
+// snapshot copies the entries.
+func (m *Map[T]) snapshot() map[string]T {
 	m.lock.Lock()
 	defer m.lock.Unlock()
 
-	return maps.Clone(m.entries)
+	out := make(map[string]T, len(m.entries))
+	for k, v := range m.entries {
+		out[k] = cloneHeld(v)
+	}
+
+	return out
 }
 
 // Update REPLACES the whole entry set with the given map[string]T (ADR-011
 // v.7 §2.9.7 — replace, not merge, so Get/Update round-trip and a replace can
 // express deletion; per-entry surgery is SetEntry/DeleteEntry). Any other
-// payload shape and an empty-string key are classified errors.
+// payload shape and an empty-string key are classified errors. An entry that is
+// a data.Value is cloned.
 func (m *Map[T]) Update(_ context.Context, value any) error {
 	entries, err := checkValue[map[string]T](value)
 	if err != nil {
@@ -86,7 +96,11 @@ func (m *Map[T]) Update(_ context.Context, value any) error {
 			return emptyKeyErr("Update")
 		}
 
-		fresh[k] = v
+		if err := refuseSelf("Map.Update", m, v); err != nil {
+			return err
+		}
+
+		fresh[k] = cloneHeld(v)
 	}
 
 	m.lock.Lock()
@@ -108,13 +122,14 @@ func (m *Map[T]) Type() string {
 	return reflect.TypeFor[T]().Name()
 }
 
-// Clone creates a clone of the Map with a copy of its entries (the Array[T]
-// element-copy contract).
+// Clone creates an independent copy of the Map: an entry that is a data.Value is
+// cloned, any other one is copied as Go assigns it.
 func (m *Map[T]) Clone() data.Value {
-	m.lock.Lock()
-	defer m.lock.Unlock()
+	if m == nil {
+		return (*Map[T])(nil)
+	}
 
-	return &Map[T]{entries: maps.Clone(m.entries)}
+	return &Map[T]{entries: m.snapshot()}
 }
 
 // ************************ data.Map capability ********************************
@@ -164,12 +179,7 @@ func (m *Map[T]) SetEntry(_ context.Context, key string, value any) error {
 		return err
 	}
 
-	m.lock.Lock()
-	defer m.lock.Unlock()
-
-	m.entries[key] = v
-
-	return nil
+	return m.SetEntryT(key, v)
 }
 
 // DeleteEntry removes the entry under key, or returns a classified

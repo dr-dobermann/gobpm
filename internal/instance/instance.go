@@ -73,9 +73,8 @@ type Instance struct {
 	tracks          map[string]*track
 	// incidents is the durable record of unhandled failures (ADR-036 §2.1),
 	// keyed by incident id. Mutated only on the loop goroutine; carried into
-	// the checkpoint by the persistence slice (SRD-079 §3.3). openIncCount
-	// (at the struct tail with the other int-sized fields) mirrors the OPEN
-	// count for lock-free reads off the loop.
+	// the checkpoint by the persistence slice (SRD-079 §3.3). incidentsSnap
+	// is its projection for lock-free reads off the loop.
 	incidents map[string]*incident
 	// pendingIncidentOp is an operator op riding a rebuild (SRD-079 §3.6),
 	// consumed once by the loop before its park decision.
@@ -165,9 +164,6 @@ type Instance struct {
 	// call; the loop's detector honors the pin.
 	dehydrationPins atomic.Int32
 	state           atomic.Uint32
-	// openIncCount mirrors the number of OPEN incidents for lock-free reads
-	// off the loop (OpenIncidents); the loop is its only writer.
-	openIncCount atomic.Int32
 	// The checkpoint cursors (SRD-070 FR-4): the lease TTL, the CAS
 	// record version, the lease fencing incarnation (grows on reclaim,
 	// SRD-071+). Non-pointer tail — see cpOwner above.

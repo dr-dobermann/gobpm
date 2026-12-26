@@ -429,15 +429,22 @@ func TestArmBoundaryRegisterFailureFaults(t *testing.T) {
 	ep := &recordingProducer{regErr: errRegRejected}
 	inst, host, _, _, _ := guardedHostInstance(t, ep, nil)
 
-	// stopAll walks the registry; the New-seeded tracks never went through
-	// ls.spawn (no cancel func) — clear it.
-	inst.tracks = map[string]*track{}
+	// the tracks that New has seeded aren't spawned yet, as in a restored
+	// instance whose first track fails: stopAll walks them all.
+	require.NotEmpty(t, inst.tracks)
 
 	tr := bareTrack(t, inst, host)
 	ls := newLoopState(inst)
 
 	ls.armBoundaries(t.Context(), tr, host)
 
+	for _, seeded := range inst.tracks {
+		ls.spawn(t.Context(), seeded)
+		require.True(t, seeded.inState(TrackCanceled),
+			"a stopping instance starts nothing")
+	}
+
+	require.Zero(t, ls.active)
 	require.True(t, ls.stopping, "an arm failure stops the instance")
 	require.Equal(t, Terminating, inst.State())
 	require.Error(t, inst.LastErr(), "an arm failure is recorded as the instance error")

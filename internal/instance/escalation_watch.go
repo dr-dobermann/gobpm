@@ -169,12 +169,7 @@ func (ls *loopState) catchEscalationBoundary(
 
 	// interrupting: the scope cancels as a unit and the exception flow replaces
 	// the host's continuation (the host is canceled).
-	ls.cancelScope(path, observability.PhaseCanceled)
-	ls.spawnForks(ctx,
-		trackEvent{track: entry.host, succs: succsOf(bev.Outgoing())})
-	entry.host.cancel()
-	ls.flipNotParked(entry.host)
-	ls.disarmBoundaries(entry.host.ID())
+	ls.exitThrough(ctx, path, entry.host, bev)
 }
 
 // escalationBoundaryOn returns the node's Escalation boundary that catches an

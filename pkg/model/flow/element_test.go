@@ -45,15 +45,6 @@ func TestBaseElementBindUnbind(t *testing.T) {
 	require.Error(t, be.Unbind())
 }
 
-func TestBaseElementETypePanics(t *testing.T) {
-	be, err := flow.NewBaseElement("be")
-	require.NoError(t, err)
-
-	// EType has no meaning on a generic BaseElement — each concrete element
-	// implements its own; the generic one panics.
-	require.Panics(t, func() { _ = be.EType() })
-}
-
 func TestNewBaseElementError(t *testing.T) {
 	// a failing base option (empty explicit id) is propagated.
 	_, err := flow.NewBaseElement("be", foundation.WithID("  "))

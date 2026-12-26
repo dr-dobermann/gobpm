@@ -247,6 +247,7 @@ const (
 	// precede that registration (a synchronously fired event has to find the
 	// track recorded as parked), so the loop's first dehydration check can
 	// run before the wait is holdable — and, with evMoved now emitted before
-	// the wait is declared, nothing else would arrive to re-run it.
+	// the wait is declared, nothing else would arrive to re-run it. A composite
+	// host that waits for its body emits it for the same reason (FIX-043).
 	evWaitArmed
 )

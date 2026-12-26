@@ -248,7 +248,7 @@ func (ls *loopState) armBoundaries(
 	node flow.Node,
 ) {
 	host, ok := node.(boundaryHoster)
-	if !ok {
+	if !ok || t.interrupted {
 		return
 	}
 
@@ -265,11 +265,17 @@ func (ls *loopState) armBoundaries(
 
 	for _, bev := range host.BoundaryEvents() {
 		armed, ok := ls.armOne(t, node, bev)
-		if !ok {
-			return // the instance is failing — armOne reported it
-		}
-
 		ws = append(ws, armed...)
+
+		if !ok {
+			// the instance is failing — armOne reported it. What was armed
+			// before the failure is kept for the track's end to withdraw.
+			if len(ws) > 0 {
+				ls.watchers[t.ID()] = ws
+			}
+
+			return
+		}
 	}
 
 	if len(ws) > 0 {
@@ -380,7 +386,12 @@ func (ls *loopState) armOne(
 			ls.inst.fail(werr)
 			ls.stopAll()
 
-			return nil, false
+			// w isn't in ws, so nobody else gives up the hold it took
+			if w.held {
+				ls.inst.waitHolders.ReleaseWaits(ls.inst.ID(), t.ID())
+			}
+
+			return ws, false
 		}
 
 		ws = append(ws, w)
@@ -534,8 +545,7 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 		// the scope closes as a unit.
 		ls.cancelHostScope(ev.track)
 
-		ev.track.cancel()
-		ls.disarmBoundaries(hostID)
+		ls.interrupt(ev.track)
 
 		// an interrupting fire on an incident-holding node overtakes the
 		// incident — the model made the operator's decision (ADR-036 §2.4).
@@ -584,6 +594,27 @@ func (ls *loopState) cancelHostScope(host *track) {
 	}
 
 	ls.cancelScope(child, observability.PhaseCanceled)
+}
+
+// exitThrough ends a composite host because of what happened in its scope at path:
+// the scope is canceled, and the flow of bev replaces the host's continuation; a
+// nil bev has none. The other iterations of a fanned-out host end with it, since
+// nobody is left to collect them. Runs on the loop goroutine.
+func (ls *loopState) exitThrough(
+	ctx context.Context, path scope.DataPath, host *track, bev flow.BoundaryEvent,
+) {
+	ls.cancelScope(path, observability.PhaseCanceled)
+
+	for _, p := range ls.iterationScopesOf(host) {
+		ls.cancelScope(p, observability.PhaseCanceled)
+	}
+
+	if bev != nil {
+		ls.spawnForks(ctx,
+			trackEvent{track: host, succs: succsOf(bev.Outgoing())})
+	}
+
+	ls.interrupt(host)
 }
 
 // matchErrorBoundary handles the Error-catch path on the loop goroutine (SRD-029
@@ -703,14 +734,7 @@ func (ls *loopState) matchErrorScopeChain(ctx context.Context, t *track) bool {
 				Details:  map[string]string{observability.AttrError: be.Code},
 			})
 
-			ls.cancelScope(path, observability.PhaseCanceled)
-
-			// the exception flow replaces the host's continuation.
-			ls.spawnForks(ctx,
-				trackEvent{track: entry.host, succs: succsOf(bev.Outgoing())})
-			entry.host.cancel()
-			ls.flipNotParked(entry.host)
-			ls.disarmBoundaries(entry.host.ID())
+			ls.exitThrough(ctx, path, entry.host, bev)
 
 			return true
 		}

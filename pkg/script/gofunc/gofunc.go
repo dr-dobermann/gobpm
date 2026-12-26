@@ -104,7 +104,13 @@ func WithScript(name string, f ScriptFunc) Option {
 func New(opts ...Option) (*Engine, error) {
 	e := &Engine{scripts: map[string]ScriptFunc{}}
 
-	for _, o := range opts {
+	for i, o := range opts {
+		if o == nil {
+			return nil, errs.New(
+				errs.M("gofunc.New: option #%d is nil", i),
+				errs.C(errorClass, errs.InvalidParameter))
+		}
+
 		if err := o(e); err != nil {
 			return nil, err
 		}

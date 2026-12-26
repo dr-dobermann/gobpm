@@ -357,9 +357,7 @@ func (ls *loopState) interruptScopeSiblings(
 		}
 
 		t.stop()
-		t.cancel()
-		ls.flipNotParked(t)
-		ls.disarmBoundaries(t.ID())
+		ls.interrupt(t)
 	}
 
 	// close the nested scopes STRICTLY under path (the siblings' own

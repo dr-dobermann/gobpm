@@ -66,6 +66,11 @@ type EventBasedOption func(*eventBasedConfig) error
 // applies it by calling the func directly after its type-assertion matches.
 func (EventBasedOption) Option() {}
 
+// IsNil reports whether the EventBasedOption is a nil function.
+func (o EventBasedOption) IsNil() bool {
+	return o == nil
+}
+
 // WithInstantiate marks the gate a process-start instantiator (no incoming flow): an
 // event fired at one of its arms starts a process instance (ADR-005 v.4 §2.12.4, BPMN
 // §10.5.6 / §13.2).
@@ -119,6 +124,10 @@ func WithCorrelationKey(key *bpmncommon.CorrelationKey) EventBasedOption {
 //   - gateways.WithEventGatewayType
 //   - gateways.WithCorrelationKey
 func NewEventBasedGateway(opts ...options.Option) (*EventBasedGateway, error) {
+	if err := options.CheckNil("gateways.NewEventBasedGateway", opts...); err != nil {
+		return nil, err
+	}
+
 	ec := eventBasedConfig{}
 	baseOpts := make([]options.Option, 0, len(opts))
 	ee := []error{}

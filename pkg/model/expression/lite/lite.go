@@ -186,6 +186,10 @@ func Cond(
 	body string,
 	opts ...options.Option,
 ) (*data.TextExpression, error) {
+	if err := options.CheckNil("lite.Cond", opts...); err != nil {
+		return nil, err
+	}
+
 	return data.NewTextExpression(Language, body,
 		append([]options.Option{data.WithResultType("bool")},
 			opts...)...)

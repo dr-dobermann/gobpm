@@ -46,6 +46,11 @@ type (
 // it by calling the func with a config that implements eventConfig.
 func (EventOption) Option() {}
 
+// IsNil reports whether the EventOption is a nil function.
+func (o EventOption) IsNil() bool {
+	return o == nil
+}
+
 // WithCancelTrigger adds a CancelEventDefinition into eventConfig.
 func WithCancelTrigger(ced *CancelEventDefinition) EventOption {
 	return EventOption(func(cfg eventConfig) error {

@@ -41,8 +41,7 @@ func (v *Variable[T]) Unlock() {
 }
 
 // Update sets new value of the Value.
-// For collection Update changes element with current index
-// if collection is empty then panic will be fired.
+// A nil or a value of another type is refused with a TypeCastingError.
 func (v *Variable[T]) Update(_ context.Context, value any) error {
 	val, err := checkValue[T](value)
 	if err != nil {
@@ -58,12 +57,26 @@ func (v *Variable[T]) Update(_ context.Context, value any) error {
 }
 
 // Type returns string representation of the Value's type.
+// It is "nil" when an interface-typed variable holds nil: such a value has no
+// type to name.
 func (v *Variable[T]) Type() string {
-	return reflect.TypeOf(v.value).Name()
+	v.lock.Lock()
+	defer v.lock.Unlock()
+
+	value := any(v.value)
+	if value == nil {
+		return "nil"
+	}
+
+	return reflect.TypeOf(value).Name()
 }
 
 // Clone creates a clone of the Variable with same value.
 func (v *Variable[T]) Clone() data.Value {
+	if v == nil {
+		return (*Variable[T])(nil)
+	}
+
 	v.lock.Lock()
 	defer v.lock.Unlock()
 

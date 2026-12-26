@@ -3,7 +3,7 @@ package msgflow
 import (
 	"context"
 	"fmt"
-	"github.com/dr-dobermann/gobpm/pkg/observability"
+	"reflect"
 	"strings"
 
 	"github.com/dr-dobermann/gobpm/pkg/errs"
@@ -12,6 +12,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/expression"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
 // keySeparator joins the partial keys of a composite CorrelationKey into the
@@ -97,22 +98,42 @@ func DeriveKey(
 				errs.E(err))
 		}
 
-		if val == nil {
+		part, ok := KeyPart(ctx, val)
+		if !ok {
 			return "", false, nil
 		}
 
-		// A present Value may still carry no payload (an unset optional field);
-		// an absent payload can't contribute a key part, so correlation fails
-		// (ok=false) rather than stamping a "<nil>" part (ADR-016 v.1).
-		raw := val.Get(ctx)
-		if raw == nil {
-			return "", false, nil
-		}
-
-		parts = append(parts, fmt.Sprintf("%v", raw))
+		parts = append(parts, part)
 	}
 
 	return strings.Join(parts, keySeparator), true, nil
+}
+
+// noKeyPart are the kinds of a payload that can't tell one key from another: a
+// pointer prints as its address, and an empty map as every other empty one.
+var noKeyPart = map[reflect.Kind]bool{
+	reflect.Pointer: true,
+	reflect.Map:     true,
+	reflect.Slice:   true,
+	reflect.Chan:    true,
+	reflect.Func:    true,
+}
+
+// KeyPart returns the text of v as a part of a correlation key. It is false if v can't
+// be one: a nil value, a list, a record or a map, or a payload that is nil, a
+// pointer, a raw Go slice or map. An absent payload, such as an unset optional field,
+// thus fails the correlation and doesn't stamp a "<nil>" part (ADR-016 v.1).
+func KeyPart(ctx context.Context, v data.Value) (string, bool) {
+	if data.IsNil(v) || data.IsComposite(v) {
+		return "", false
+	}
+
+	raw := v.Get(ctx)
+	if raw == nil || noKeyPart[reflect.TypeOf(raw).Kind()] {
+		return "", false
+	}
+
+	return fmt.Sprint(raw), true
 }
 
 // MissingKeyProperties reports which of key's properties declare no retrieval

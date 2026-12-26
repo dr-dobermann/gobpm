@@ -274,8 +274,8 @@ func (o *messageOperation) produceOutput(
 			errs.C(errorClass, errs.EmptyNotAllowed))
 
 	case out != nil && hasOut:
-		if err := o.outMessage.Item().
-			Structure().Update(ctx, out.Structure().Get(ctx)); err != nil {
+		if err := data.CopyValue(ctx,
+			o.outMessage.Item().Structure(), out.Structure()); err != nil {
 			return nil, err
 		}
 
@@ -312,8 +312,8 @@ func BindInput(
 			errs.C(errorClass, errs.ConditionFailed))
 	}
 
-	if err := msg.Item().
-		Structure().Update(ctx, d.Value().Get(ctx)); err != nil {
+	if err := data.CopyValue(
+		ctx, msg.Item().Structure(), d.Value()); err != nil {
 		return nil, errs.New(
 			errs.M("couldn't update operation's incoming message"),
 			errs.C(errorClass, errs.OperationFailed),

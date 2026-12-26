@@ -358,6 +358,11 @@ func (ls *loopState) adoptRestoredSweeps(ctx context.Context) error {
 			wait: rec.Wait,
 		}
 
+		// a track spawned before may have canceled the scope of the sweep
+		if ls.scopeCanceled(sweep.path) {
+			continue
+		}
+
 		if rec.ThrowerTrack != "" {
 			thrower, ok := ls.inst.tracks[rec.ThrowerTrack]
 			if !ok {
@@ -410,6 +415,14 @@ func (ls *loopState) adoptRestoredSweeps(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// scopeCanceled reports whether path is a sub-process scope that isn't open any
+// more.
+func (ls *loopState) scopeCanceled(path scope.DataPath) bool {
+	_, open := ls.scopes[path]
+
+	return !open && path != ls.inst.sc.root
 }
 
 // reportUnresolvedCompensation logs a throw that resolved to nothing — an
