@@ -122,11 +122,12 @@ value kind:
   (`Register[T]`), resolving each host type once; the engine consumes the
   resulting value through the dynamic interface.
 
-**An absent value.** Where the untyped method answers "there is no value" with
-`nil`, its typed twin returns an error: a zero `T` could not be told from a
-stored zero. So `Get` of a collection whose cursor addresses no element returns
-`nil`, and `GetT` and `GetP` return an error. None of them panics: whether a list
-is empty is decided by the data of a process.
+**The twins of a list.** `Array.GetT` returns `[]T` and `UpdateT` takes `[]T`, by the
+rules of [ADR-011](ADR-011-process-data-flow.md) §2.9.8; a host iterates over the
+result with an ordinary `range`. `Variable.GetP`, which returns a pointer to the
+payload, has no counterpart on a list: the elements move when the list grows, and
+the pointer would lead to discarded data. From a bare `Value`, `data.As[[]T]`
+extracts a list whose element type is exactly `T`.
 
 ```mermaid
 flowchart LR
@@ -277,5 +278,5 @@ None.
 
 | Version | Date | Author | Changes |
 |---|---|---|---|
-| v.2 | 2026-12-26 | Ruslan Gabitov | **§2.2 says what an absent value is**: `nil` from the untyped method, an error from its typed twin, a panic from neither. v.1 did not decide the case, and an empty collection panicked. |
+| v.2 | 2026-12-26 | Ruslan Gabitov | **§2.2: the typed twins of a list work on the whole list**; `Array.GetP` is removed with the cursor. |
 | v.1 | 2026-07-29 | Ruslan Gabitov | **Accepted** (landed via the accompanying SRD; `make ci` green, diff-coverage 100% of changed lines, the extraction helper at 100% file coverage). Initial decision: the `Value` interface family stays dynamic (erasure boundary is inherent to late-bound, heterogeneous BPMN data; Go interfaces cannot carry generic methods); generics are confined to the edges under the named **T-suffix typed-twin convention** (generic constructors, `XxxT` accessors, registration-time adapters); the missing consumer edge is closed by **`data.As[T]`** — nil-guarded, self-identifying typed extraction replacing the discard-prone hand assertion. Non-goals: `Value[T]`, typed plane, codegen accessors, `MustAs`. |

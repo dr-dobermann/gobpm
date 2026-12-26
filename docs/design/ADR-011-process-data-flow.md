@@ -521,8 +521,8 @@ assertion. v.6 mirrors it with **one new capability**:
 
 - **scalar** — a `Value` implementing neither capability (today's `Variable`);
   a path step into it is a clean resolution error;
-- **list** — a `Value` implementing `Collection` (today's `Array`, reused
-  verbatim; the standard's `isCollection` / an XSD `maxOccurs > 1`);
+- **list** — a `Value` implementing `Collection` (`values.Array`, read and written
+  whole, §2.9.8; the standard's `isCollection` / an XSD `maxOccurs > 1`);
 - **record** — a `Value` implementing the new **`Record`** capability: ordered
   field names (`Keys`), field read (`Field`), structural field write
   (`SetField`) — an XSD complex type's element set;
@@ -547,6 +547,16 @@ other. **(v.7)** The map kind ships its own dynamic concrete — a generic
 **`values.Map[T]`** mirroring `Array[T]`: homogeneity is enforced by the type
 parameter, and `Map[any]` is the zero-setup dictionary for engine-assembled
 data (§2.9.7).
+
+**A value does not contain itself.** A dynamic value refuses a write that would put
+it inside itself, at any depth. An adapted Go object may still form a cycle, since
+the host owns it; a diff, a walk over the shape and a checkpoint refuse it with an
+error that names the path.
+
+**A clone shares nothing that a path can reach.** It copies nested values and, in an
+adapted Go object, also what its pointers, slices and maps lead to; a cycle stays a
+cycle inside the clone. So a write to a clone never shows in the original. A part
+that no path can enter is copied as Go assigns it.
 
 **The schema is not a stored artifact — it is the value graph itself.** Shape
 is investigated by *traversing* the same capabilities (small free helpers: a
@@ -634,24 +644,32 @@ Rationale, over a per-`Value` subscription:
 - **One signal, many consumers.** The changed-path set feeds **DataChange
   observability now** — v.6 finally wires the deferred `KindDataChange` facts
   (one `Value_Added` / `Value_Updated` / `Value_Deleted` per changed path, per
-  ADR-013 v.2) — and makes **Conditional Events cheap later**: a
-  `ConditionalEventDefinition.condition` fires when its condition becomes true,
-  which this engine evaluates on change of the variables it references — exactly
-  the changed-path set. v.6 builds the seam and the DataChange consumer; the
-  conditional-event
-  consumer stays element-completion work (§2.8), now with a substrate waiting for
-  it. The data plane never names its consumers.
+  ADR-013 v.2) — and drives **Conditional Events**
+  ([ADR-006](ADR-006-events-and-subscriptions.md) §2.7): a condition is evaluated
+  again when a commit changes the data it reads. The data plane never names its
+  consumers.
 
-**A diff can fail.** The diff reads elements through the `Collection` interface,
-which a host may implement. If an element cannot be read, the commit applies
-nothing and returns an error that names the path of the element. A nil element is
-not a failure: it counts as absent, as a nil field or a nil map entry does.
+**What is compared.** Each datum of the commit is compared with the datum it
+replaces; other data are not walked. A datum that replaces nothing is reported as
+added. While both sides have the same kind, the diff descends into their fields,
+entries and elements, and an entry names the deepest path that changed, in the
+grammar of §2.9.2. A part that was added or removed gives one entry, without
+entries for its inner parts; a part whose kind changed gives one `Value_Updated`.
+Two scalars are equal when their payloads are deeply equal. A change that a host
+makes to its own wrapped object outside a commit is not reported.
 
-**The dormant in-value subscription mechanism is removed.** The existing
+**A diff can fail.** It reads list elements, record fields and map entries through
+interfaces that a host may implement. A missing or nil part counts as absent. Any
+other failed read, and a value that contains itself (§2.9.1), stop the diff: the
+commit applies nothing and returns an error that names the path, and the operation
+that asked for the commit fails. Data committed without their changes would leave a
+Conditional event waiting for a change that has already happened. A checkpoint could
+not store such a value either, so it is refused before it enters the scope.
+
+**The dormant in-value subscription mechanism is removed.** The
 `Updater` / `UpdateCallback` machinery (per-value registrations with an async
-per-value fan-out) has zero consumers, cannot survive the engine's own
-clone/commit cycle, and is superseded by this decision — it is deleted with the
-first slice that reshapes the value types, per the stale-interface rule.
+per-value fan-out) had zero consumers and was deleted with the first slice that
+reshaped the value types, per the stale-interface rule.
 **`ChangeType` (`Value_Added/Updated/Deleted`) is retained and retargeted** as
 the commit-diff's change-kind vocabulary — each diff entry is a
 `(path, ChangeType)` pair — keeping the wire names the ADR-013 v.2 phases
@@ -787,6 +805,43 @@ and lists; the standard is silent on data-keyed dictionaries. The map kind is
 therefore an **engine choice** — a Go-interop and modelling convenience, not a
 conformance item — recorded as such, like the other deliberate engine choices,
 in SAD-001's engine-choices scope at landing.
+
+#### 2.9.8 A list is read and written whole (v.11)
+
+A list answers `Get` and `Update` as a map does (§2.9.7): for the whole value.
+The iteration cursor that `Collection` carried is removed, together with every
+method that moved or reported it. `Count`, `GetAll`, `GetKeys`, `Add`, `Insert`,
+`Delete` and `Clear` stay.
+
+- **`Get`** returns a snapshot: a Go slice of the element type of the list.
+  Changing the slice does not change the list. An element that is itself a `Value`
+  is cloned with everything inside it; any other element is copied as Go assigns
+  it, so a plain Go pointer still leads to the same object. An empty list yields an
+  empty slice, never `nil` and never a panic.
+- **`Update`** replaces all elements. It accepts exactly a slice of the element
+  type, `[]T`, or a `[]any` whose every element is assignable to `T`; nothing is
+  converted, so a `[]string` is refused by a list of `any`. Any other value, an
+  untyped `nil` included, is refused with an error that names both types, and the
+  list stays as it was, never half replaced. An empty slice empties the list.
+- **One element** is read by `GetAt` and written by `SetAt`. `SetAt` at the index
+  equal to the length appends. Any other index outside the list is an error, never
+  a panic.
+
+A native slice behind an adapter is written in the host's own object; inside a
+native map it is a read-only snapshot (§2.9.7).
+
+So `Update` with the result of `Get` copies a list of the same element type
+completely, and the copies of §2.4 need no rule of their own for lists.
+
+**Results of iterations keep their kind.** They are collected into one list of `any`.
+A scalar is collected as it is; a record, a list or a map is collected as its clone,
+and not as a plain Go object. It stays navigable by a path, and a checkpoint can
+store it.
+
+**Why the cursor goes.** It made a list the only kind whose `Get` returned a part
+of the value: a copy lost every element but one without a word, and an empty list
+had no answer. A position belongs to the reader and not to the data: two readers
+of one list moved each other's cursor. The engine itself never used it to iterate.
 
 ## 3. Consequences
 
@@ -1017,7 +1072,7 @@ Advisory, not gating — conventions the landing SRD(s) and later work should fo
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.11 | 2026-12-26 | Ruslan Gabitov | **§2.9.4: a diff can fail**, and the commit then applies nothing; a nil element counts as absent. Until now an element that could not be read ended the program. |
+| v.11 | 2026-12-26 | Ruslan Gabitov | **§2.9.8: a list is read and written whole**, and the iteration cursor is removed. **§2.9.1: a value does not contain itself, and a clone shares nothing that a path can reach.** **§2.9.4: a diff can fail**, and the commit then applies nothing; a nil element counts as absent. Until now an element that could not be read ended the program. |
 | v.10 | 2026-08-28 | Ruslan Gabitov | **Accepted** — landed by SRD-097 across M1 (`data.Assignment`, `WithAssignments`, the shape and cardinality rules), M2 (the expression engine reachable from the execution frame), M3 (the copy path evaluating all three shapes), M4 (the legacy evaluator bounded), M5 (the importer mapping `<transformation>` and `<assignment>` and retiring the three refusals), M6 (the worked example) and M7 (the independent review's findings). §2.4's narrowing of `to` to a data path, the one-shape-at-a-time rule and the source cardinality are all enforced where the association is built. Two engine readings the landing forced, recorded in SRD-097 §10.2: the activity's data context includes the node's **own** output parameters, which win over a same-named scope datum, and an assignment whose target is a Data Store reads the record before writing it back, so the fields it does not name survive. `make ci` green. |
 | v.10 | 2026-08-27 | Ruslan Gabitov | **§2.4 says what the association expressions address.** The three shapes were prescribed in v.1 and their two expression-driven forms were never given a contract: a `transformation` and an assignment's `from` are ordinary expressions evaluated through the `ExpressionEngine` against the association as data source, reading sources by name and by **path**; an assignment's **`to` is a data path**, resolved by the same walk and written through §2.9.3's parent-capability rule, so the owner enforces shape and a violating write errors. The narrowing of §10.4.2's "any element in context" to a path is an explicit **engine choice** — the general form demands an lvalue-shaped evaluator this engine has no seam for, a path already addresses everything the engine holds, and practice agrees (Camunda 7's I/O mapping targets a plain variable name — vendored as `docs/camunda7/input-output-mapping.md` so the claim is checkable). Expressions evaluate against the **activity's data context**, not against the association alone: the sources gate execution, they do not narrow visibility. An association carries a transformation **or** assignments, never both — an engine choice, since the standard fixes no order for the combination and nothing exercises it. Sources follow the shape: many are legal only under a transformation, exactly one with neither (§10.4.2 rule 3), which is why a multi-source association travels with a transformation. §2.8 records that mapping a vendor's own I/O mapping onto these shapes is an ADR-024 §2.14 question, not one this ADR decides. No change to §2.1–§2.3, §2.5–§2.7 or §2.9. |
 | v.9 | 2026-08-27 | Ruslan Gabitov | §2.5's Start/End special case no longer "stays scheduled": it is decided by [ADR-040 v.2](ADR-040-process-io-contract.md) §2.7 — an event's data parameters are association ends, the process's own Start/End events wire to its contract, an event-born launch fills the contract from the payload. Pointer only; no data-flow semantics change. |
