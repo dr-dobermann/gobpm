@@ -537,7 +537,8 @@ The kind set is these four, and it is closed until a decision here reopens it.
 A node's *kind* is **which capability it implements** (one type assertion); a
 `Value` must implement **at most one** structural capability — kind probes test
 in one documented, fixed order, and the model does not define a value that is
-simultaneously a record and a map. A
+simultaneously a record and a map. **(v.11)** An adapted Go struct without a
+readable field, such as `time.Time`, is a scalar: a path has nothing to enter. A
 leaf's type is the existing `Value.Type()`. Nesting composes to **any depth**
 because a field's value may itself be a `Record` or `Collection`. One new
 concrete type ships — an insertion-ordered **`values.Record`** — for
