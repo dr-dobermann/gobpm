@@ -743,6 +743,7 @@ list and a map already have their kinds in it.
 | `f1a6f99d` | this section; the document and the ADRs accepted |
 | `75084d3a` | a test helper that missed an incident raised before it subscribed |
 | `e7e45fd7` | §3.2.14, tracks not started or interrupted (T-35); `OpenIncidents` |
+| `0da2c291` | §3.2.5, §3.2.14: review pass 4 (T-36, T-37) |
 
 ### §8.2 Empirical findings against the draft
 
