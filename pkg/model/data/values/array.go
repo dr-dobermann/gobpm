@@ -59,8 +59,8 @@ func (a *Array[T]) Unlock() {
 }
 
 // Update sets new value of the Value.
-// For collection Update changes element with current index
-// if collection is empty then panic will be fired.
+// For collection Update changes element with current index;
+// on an empty collection it returns an EmptyCollectionError.
 func (a *Array[T]) Update(_ context.Context, value any) error {
 	a.lock.Lock()
 	defer a.lock.Unlock()
@@ -83,9 +83,7 @@ func (a *Array[T]) Update(_ context.Context, value any) error {
 
 // Type returns string representation of the Value's type.
 func (a *Array[T]) Type() string {
-	var v T
-
-	return reflect.TypeOf(v).Name()
+	return reflect.TypeFor[T]().Name()
 }
 
 // Clone creates a clone of the Array with copies of the Array's elemnts,
@@ -399,15 +397,26 @@ func checkForEmpty[T any](a *Array[T]) error {
 
 // checkValue tries to cast value from any to T and returns casted value
 // on success or error on failure.
+// An untyped nil is refused for every T, an interface included: it doesn't show
+// that the caller meant a value. A caller who does mean it has the typed twins.
 func checkValue[T any](value any) (T, error) {
+	var zero T
+
+	if value == nil {
+		return zero, errs.New(
+			errs.M("a nil value isn't allowed for type %q",
+				reflect.TypeFor[T]().String()),
+			errs.C(errorClass, errs.TypeCastingError))
+	}
+
 	v, ok := value.(T)
 	if !ok {
-		var zero T
-		return zero,
-			errs.New(
-				errs.M("value (%v) isn't a value of type %q", value,
-					reflect.TypeOf(v).String()),
-				errs.C(errorClass, errs.TypeCastingError))
+		// The name is asked of the type T: the zero value of an interface T has
+		// no type to ask.
+		return zero, errs.New(
+			errs.M("value (%v) isn't a value of type %q",
+				value, reflect.TypeFor[T]().String()),
+			errs.C(errorClass, errs.TypeCastingError))
 	}
 
 	return v, nil

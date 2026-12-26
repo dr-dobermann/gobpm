@@ -215,8 +215,8 @@ core, as `SetAt` and `SetAtT` do.
 
 `Type` returns `"nil"`, the word `scalarLeaf.Type` uses, when the stored value
 converted to `any` equals `nil`. Only an interface `T` can produce that: a nil
-`*item` keeps its type name, stored directly or inside an `any`. Otherwise it
-returns the dynamic type name, as today. `Update` shares
+`*item` has a type, stored directly or inside an `any`. Otherwise it returns the
+dynamic type name, as today, which is empty for an unnamed type such as `*item`. `Update` shares
 `checkValue` with `Array`, so it refuses an untyped `nil`, and it loses its
 comment about a panic.
 
@@ -451,6 +451,8 @@ that there are no others.
   refuses an option type it does not know, so such a type had no use.
 - **Hosts that implement `data.Collection`** and panic in `Get` compile and still
   panic; the guide on custom values states the new contract.
+- **Hosts that call `Variable.Type` while they hold the variable's `Lock`** now
+  block, as they already do with `Get`. No caller in the repository does so.
 - **A condition over an empty list** now evaluates. `orders == "x"` is false and
   the gateway goes on, where the program used to stop.
 

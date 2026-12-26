@@ -2,9 +2,13 @@ package values_test
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"net"
+	"sync"
 	"testing"
 
+	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/stretchr/testify/require"
@@ -357,4 +361,112 @@ func TestArrayDeleteLastStaysUsable(t *testing.T) {
 	v, err := a.GetAt(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, 7, v)
+}
+
+// refusedWrites gives nil and wrong to every untyped writer of an Array[T], and
+// to the entry writer of a Map[T]. Each must answer with a TypeCastingError that
+// names the wanted type and must leave the value as it was.
+func refusedWrites[T any](t *testing.T, seed T, typeName string, wrong ...any) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	for _, bad := range append([]any{nil}, wrong...) {
+		arr := values.NewArray(seed)
+
+		m, err := values.NewMap(map[string]T{"k": seed})
+		require.NoError(t, err)
+
+		writes := map[string]func() error{
+			"Add":      func() error { return arr.Add(ctx, bad) },
+			"SetAt":    func() error { return arr.SetAt(ctx, 0, bad) },
+			"Insert":   func() error { return arr.Insert(ctx, bad, 0) },
+			"Update":   func() error { return arr.Update(ctx, bad) },
+			"SetEntry": func() error { return m.SetEntry(ctx, "k", bad) },
+		}
+
+		for name, write := range writes {
+			t.Run(fmt.Sprintf("%s/%s(%v)", typeName, name, bad),
+				func(t *testing.T) {
+					err := write()
+
+					var ae *errs.ApplicationError
+					require.ErrorAs(t, err, &ae)
+					require.True(t, ae.HasClass(errs.TypeCastingError))
+					require.ErrorContains(t, err, typeName)
+
+					if bad == nil {
+						require.ErrorContains(t, err, "a nil value isn't allowed")
+					}
+
+					require.Equal(t, []any{seed}, arr.GetAll(ctx))
+
+					entry, err := m.Entry(ctx, "k")
+					require.NoError(t, err)
+					require.Equal(t, any(seed), entry)
+				})
+		}
+	}
+}
+
+// TestCheckValueRefusals covers FIX-043 T-3: an untyped nil and a value of a
+// foreign type are refused with an error. For an interface T both used to
+// dereference the nil reflect.Type of the zero T.
+func TestCheckValueRefusals(t *testing.T) {
+	refusedWrites(t, 1, "int", "text")
+	refusedWrites[any](t, "seed", "interface {}")
+	refusedWrites[fmt.Stringer](t, &net.IPNet{}, "fmt.Stringer", 5)
+
+	t.Run("variable",
+		func(t *testing.T) {
+			ctx := context.Background()
+			v := values.NewVariable[any](7)
+
+			require.ErrorContains(t, v.Update(ctx, nil),
+				"a nil value isn't allowed")
+			require.Equal(t, 7, v.Get(ctx))
+		})
+}
+
+// TestTypeOfInterfaceValues covers FIX-043 T-4: Type of a value whose T is an
+// interface answers without a panic.
+func TestTypeOfInterfaceValues(t *testing.T) {
+	type item struct{}
+
+	require.Empty(t, values.NewArray[any]().Type())
+	require.Empty(t, values.NewArray[any](5).Type())
+	require.Equal(t, "Stringer", values.NewArray[fmt.Stringer]().Type())
+	require.Equal(t, "int", values.NewArray[int]().Type())
+
+	require.Equal(t, "nil", values.NewVariable[any](nil).Type())
+	require.Equal(t, "int", values.NewVariable[any](5).Type())
+
+	// A nil pointer has a type, so it isn't reported as "nil". Its name is
+	// empty, as the name of every pointer type is.
+	var none *item
+
+	require.Empty(t, values.NewVariable[any](none).Type())
+	require.Empty(t, values.NewVariable(none).Type())
+}
+
+// TestVariableTypeIsLocked covers FIX-043 T-21: Type reads the value under the
+// lock. The race detector is what fails this test.
+func TestVariableTypeIsLocked(t *testing.T) {
+	const rounds = 100
+
+	v := values.NewVariable[any](1)
+
+	var wg sync.WaitGroup
+
+	wg.Go(func() {
+		for i := range rounds {
+			_ = v.Update(context.Background(), i)
+		}
+	})
+
+	for range rounds {
+		require.Equal(t, "int", v.Type())
+	}
+
+	wg.Wait()
 }
