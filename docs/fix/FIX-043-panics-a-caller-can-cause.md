@@ -720,6 +720,9 @@ list and a map already have their kinds in it.
 | `94417533` | §3.2.8: review pass 1, `msgflow.KeyPart`, `TestKeyPart` |
 | `2de73c7d` | §3.2.5: review pass 2, `values.SetPath`, `TestSetPathCreatesInStruct` |
 | `45cc7154` | §3.2.5: review pass 3, `recordView`, `TestPointerToRegisteredType` |
+| `f1a6f99d` | this section; the document and the ADRs accepted |
+| `75084d3a` | a test helper that missed an incident raised before it subscribed |
+| `e7e45fd7` | §3.2.14, tracks not started or interrupted (T-35); `OpenIncidents` |
 
 ### §8.2 Empirical findings against the draft
 
