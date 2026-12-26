@@ -551,7 +551,8 @@ data (§2.9.7).
 **A value does not contain itself.** A dynamic value refuses a write that would put
 it inside itself, at any depth. An adapted Go object may still form a cycle, since
 the host owns it; a diff, a walk over the shape and a checkpoint refuse it with an
-error that names the path.
+error that names the path. A host object has no identity that a walk could compare,
+so a walk refuses a value nested deeper than 1000 levels.
 
 **A clone shares nothing that a path can reach.** It copies nested values and, in an
 adapted Go object, also what its pointers, slices and maps lead to; a cycle stays a
