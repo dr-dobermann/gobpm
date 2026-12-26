@@ -97,7 +97,13 @@ func NewStandardLoop(
 		loopCondition: loopCondition,
 	}
 
-	for _, opt := range opts {
+	for i, opt := range opts {
+		if opt == nil {
+			return nil, errs.New(
+				errs.M("NewStandardLoop: option #%d is nil", i),
+				errs.C(errorClass, errs.InvalidParameter))
+		}
+
 		if err := opt(sl); err != nil {
 			return nil, err
 		}

@@ -105,6 +105,10 @@ type Gateway struct {
 //   - options.WithName
 //   - gateways.WithDirection
 func New(opts ...options.Option) (*Gateway, error) {
+	if err := options.CheckNil("gateways.New", opts...); err != nil {
+		return nil, err
+	}
+
 	gc := gatewayConfig{
 		direction: Unspecified,
 		baseOpts:  []options.Option{},

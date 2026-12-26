@@ -72,6 +72,11 @@ func WithImport(imp *foundation.Import) options.Option {
 // calling the func directly after its type-switch matches.
 func (itemOption) Option() {}
 
+// IsNil reports whether the itemOption is a nil function.
+func (o itemOption) IsNil() bool {
+	return o == nil
+}
+
 // ------------------- options.Configurator interface -------------------------
 func (ic *itemConfig) Validate() error {
 	return nil
@@ -160,6 +165,11 @@ func WithIDef(iDef *ItemDefinition) IAEOption {
 // func directly after its type-switch matches.
 func (IAEOption) Option() {}
 
+// IsNil reports whether the IAEOption is a nil function.
+func (o IAEOption) IsNil() bool {
+	return o == nil
+}
+
 // ------------------ options.Configurator interface --------------------------
 
 // Validate checks iaeC consistency.
@@ -223,5 +233,10 @@ func WithIAE(opts ...options.Option) IAEAdderOption {
 // Option marks IAEAdderOption as an options.Option; the constructor applies it
 // by calling the func with a config that implements IAEAdder.
 func (IAEAdderOption) Option() {}
+
+// IsNil reports whether the IAEAdderOption is a nil function.
+func (o IAEAdderOption) IsNil() bool {
+	return o == nil
+}
 
 // ----------------------------------------------------------------------------

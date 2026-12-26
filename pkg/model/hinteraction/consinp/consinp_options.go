@@ -187,4 +187,9 @@ func (ciCfg *consInpConfig) Validate() error {
 // the func directly after its type-switch matches.
 func (ciOption) Option() {}
 
+// IsNil reports whether the ciOption is a nil function.
+func (o ciOption) IsNil() bool {
+	return o == nil
+}
+
 // -----------------------------------------------------------------------------

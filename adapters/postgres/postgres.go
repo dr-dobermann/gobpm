@@ -94,7 +94,13 @@ func New(db *sql.DB, opts ...Option) (*Repo, error) {
 		schema: DefaultSchema,
 	}
 
-	for _, o := range opts {
+	for i, o := range opts {
+		if o == nil {
+			return nil, errs.New(
+				errs.M("postgres.New: option #%d is nil", i),
+				errs.C(errorClass, errs.InvalidParameter))
+		}
+
 		if err := o(r); err != nil {
 			return nil, err
 		}

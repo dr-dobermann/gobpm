@@ -66,6 +66,10 @@ func New(
 	name string,
 	procOpts ...options.Option,
 ) (*Process, error) {
+	if err := options.CheckNil("process.New", procOpts...); err != nil {
+		return nil, err
+	}
+
 	pc := processConfig{
 		name:     strings.Trim(name, " "),
 		props:    map[string]*data.Property{},
@@ -232,9 +236,13 @@ func (p *Process) addNode(n flow.Node) error {
 			errs.C(errorClass, errs.DuplicateObject))
 	}
 
+	if err := n.BindTo(p); err != nil {
+		return err
+	}
+
 	p.nodes[n.ID()] = n
 
-	return n.BindTo(p)
+	return nil
 }
 
 // Nodes returns a slice of Process flow.BaseNodes of one of types.
@@ -309,6 +317,13 @@ func (p *Process) Add(e flow.Element) error {
 				errs.M("element %q reports NodeElement type but is not a flow.Node",
 					e.ID()),
 				errs.C(errorClass, errs.TypeCastingError))
+		}
+
+		if err := n.NodeType().Validate(); err != nil {
+			return errs.New(
+				errs.M("Process.Add: node %q has no valid node type", n.ID()),
+				errs.C(errorClass, errs.InvalidObject),
+				errs.E(err))
 		}
 
 		return p.addNode(n)

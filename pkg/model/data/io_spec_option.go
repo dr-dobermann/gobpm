@@ -24,6 +24,11 @@ type IOSpecOption func(cfg IOSpecAdder) error
 // Option marks IOSpecOption as an options.Option.
 func (IOSpecOption) Option() {}
 
+// IsNil reports whether the IOSpecOption is a nil function.
+func (o IOSpecOption) IsNil() bool {
+	return o == nil
+}
+
 // WithInputs declares a callable's input parameters — its single input set
 // (ADR-040 §2.1). Accumulates across calls; a nil parameter is refused.
 func WithInputs(params ...*Parameter) IOSpecOption {

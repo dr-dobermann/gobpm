@@ -143,3 +143,28 @@ func TestMissingInput(t *testing.T) {
 			require.True(t, ok)
 		})
 }
+
+// TestCompareNilOperands pins FIX-043 T-12: an ordering over a nil operand is
+// the "aren't comparable" error, which IfPresent keeps because the datum exists.
+func TestCompareNilOperands(t *testing.T) {
+	r := rdr(map[string]any{"none": nil, "total": 150})
+
+	for name, c := range map[string]dtable.Condition{
+		"nil datum":   dtable.GT("none", 1),
+		"nil operand": dtable.LT("total", nil),
+		"both nil":    dtable.GE("none", nil),
+		"if present":  dtable.IfPresent(dtable.LE("none", 1)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var (
+				ok  bool
+				err error
+			)
+
+			require.NotPanics(t, func() { ok, err = c(ctx, r) })
+			require.False(t, ok)
+			require.ErrorContains(t, err, "comparable")
+			require.ErrorContains(t, err, "nil")
+		})
+	}
+}

@@ -68,6 +68,10 @@ func New(
 	gfunc GExpFunc,
 	opts ...options.Option,
 ) (*GExpression, error) {
+	if err := options.CheckNil("goexpr.New", opts...); err != nil {
+		return nil, err
+	}
+
 	if res == nil || gfunc == nil {
 		return nil,
 			errs.New(

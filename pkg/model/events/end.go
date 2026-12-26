@@ -51,6 +51,10 @@ func NewEndEvent(
 	name string,
 	endEventOptions ...options.Option,
 ) (*EndEvent, error) {
+	if err := options.CheckNil("events.NewEndEvent", endEventOptions...); err != nil {
+		return nil, err
+	}
+
 	ec := endConfig{
 		name:     name,
 		props:    map[string]*data.Property{},

@@ -117,6 +117,10 @@ func NewUserTask(
 	name string,
 	userTaskOpts ...options.Option,
 ) (*UserTask, error) {
+	if err := options.CheckNil("activities.NewUserTask", userTaskOpts...); err != nil {
+		return nil, err
+	}
+
 	utc := usrTaskConfig{
 		name:      strings.TrimSpace(name),
 		renderers: []hi.Renderer{},
@@ -181,10 +185,10 @@ func (ut *UserTask) TaskPriority() int {
 	return ut.taskPriority
 }
 
-// Outputs returns outputs expected from renderers.
+// Outputs returns outputs expected from renderers. It returns nil for a task
+// without an output resource, as a UserTask built without NewUserTask is.
 func (ut *UserTask) Outputs() []*bpmncommon.ResourceParameter {
 	if ut.outputs == nil {
-		errs.Panic("user task has no output defined")
 		return nil
 	}
 

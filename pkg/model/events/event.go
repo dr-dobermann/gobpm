@@ -167,6 +167,10 @@ func newEvent(
 	defs []flow.EventDefinition,
 	baseOpts ...options.Option,
 ) (*Event, error) {
+	if err := options.CheckNil("events.newEvent", baseOpts...); err != nil {
+		return nil, err
+	}
+
 	nodeOpts := make([]options.Option, 0, len(baseOpts))
 	pc := propCollector{}
 
@@ -315,6 +319,11 @@ type CatchOption func(*catchEvent) error
 // Option marks CatchOption as an options.Option.
 func (CatchOption) Option() {}
 
+// IsNil reports whether the CatchOption is a nil function.
+func (o CatchOption) IsNil() bool {
+	return o == nil
+}
+
 // WithIterationCorrelation declares how a concurrently-waiting
 // execution of this catch (a parallel-MI iteration) is addressed by an
 // arriving message (ADR-006 v.5 §2.9.3): keyName names a declared
@@ -389,6 +398,10 @@ func newCatchEvent(
 	parallel bool,
 	baseOpts ...options.Option,
 ) (*catchEvent, error) {
+	if err := options.CheckNil("events.newCatchEvent", baseOpts...); err != nil {
+		return nil, err
+	}
+
 	// catch-level options apply to the built catchEvent; everything
 	// else rides down to newEvent (the propCollector discipline).
 	catchOpts := make([]CatchOption, 0, len(baseOpts))
@@ -578,6 +591,10 @@ func newThrowEvent(
 	defs []flow.EventDefinition,
 	baseOpts ...options.Option,
 ) (*throwEvent, error) {
+	if err := options.CheckNil("events.newThrowEvent", baseOpts...); err != nil {
+		return nil, err
+	}
+
 	throwOpts := make([]ThrowOption, 0, len(baseOpts))
 	eventOpts := make([]options.Option, 0, len(baseOpts))
 

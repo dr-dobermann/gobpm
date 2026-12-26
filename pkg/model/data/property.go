@@ -80,9 +80,9 @@ func MustProperty(
 	name string,
 	item *ItemDefinition,
 	state *SrcState,
-	_ ...options.Option,
+	opts ...options.Option,
 ) *Property {
-	p, err := NewProperty(name, item, state)
+	p, err := NewProperty(name, item, state, opts...)
 	if err != nil {
 		errs.Panic(err)
 	}

@@ -13,6 +13,11 @@ type GExpOption func(ge *GExpression) error
 // Option marks GExpOption as an options.Option.
 func (GExpOption) Option() {}
 
+// IsNil reports whether the GExpOption is a nil function.
+func (o GExpOption) IsNil() bool {
+	return o == nil
+}
+
 // WithDependencies declares the data paths the expression's evaluation
 // function reads (data.DependencyLister, ADR-006 v.3 §2.7): a conditional
 // subscription over the expression then re-evaluates only on commits whose

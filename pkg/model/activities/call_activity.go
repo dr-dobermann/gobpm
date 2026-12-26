@@ -54,6 +54,11 @@ type CallActivityOption func(*callActivityConfig) error
 // applies it by calling the func directly.
 func (CallActivityOption) Option() {}
 
+// IsNil reports whether the CallActivityOption is a nil function.
+func (o CallActivityOption) IsNil() bool {
+	return o == nil
+}
+
 // WithCalledNamespace qualifies the called key with the namespace of the
 // definitions document that declared the callable — what a modeler writes
 // as a prefix on `calledElement` when the callable lives in another document.
@@ -104,6 +109,10 @@ func NewCallActivity(
 	name, calledKey string,
 	opts ...options.Option,
 ) (*CallActivity, error) {
+	if err := options.CheckNil("activities.NewCallActivity", opts...); err != nil {
+		return nil, err
+	}
+
 	calledKey = strings.TrimSpace(calledKey)
 	if calledKey == "" {
 		return nil, errs.New(

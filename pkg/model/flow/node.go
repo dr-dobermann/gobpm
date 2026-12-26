@@ -182,26 +182,24 @@ func (fn *BaseNode) AddFlow(sf *SequenceFlow, dir data.Direction) error {
 	return nil
 }
 
-// Node returns underlaying node structure.
+// Node returns nil: a generic BaseNode is no node on its own, each concrete
+// node type returns itself. The containers refuse a BaseNode, see NodeType.
 func (fn *BaseNode) Node() Node {
-	errs.Panic("don't use Node from generic BaseNode")
-
 	return nil
 }
 
-// NodeType returns the Node's type.
+// NodeType returns InvalidNodeType: each concrete node type implements its own.
+// Process.Add and ElementsContainer.AddElement refuse a node of that type.
 func (fn *BaseNode) NodeType() NodeType {
-	errs.Panic("don't use NodeType from generic BaseNode")
-
 	return InvalidNodeType
 }
 
-// Clone panics for the generic BaseNode: each concrete node type implements its
-// own Clone. The shell-clone helper CloneShell is used by those implementations.
+// Clone returns an error for the generic BaseNode: each concrete node type
+// implements its own Clone, on top of the shell-clone helper CloneShell.
 func (fn *BaseNode) Clone() (Node, error) {
-	errs.Panic("don't use Clone from generic BaseNode")
-
-	return nil, nil
+	return nil, errs.New(
+		errs.M("BaseNode.Clone: a generic BaseNode %q can't be cloned", fn.ID()),
+		errs.C(errorClass, errs.InvalidObject))
 }
 
 // ----------------- Element interface -----------------------------------------

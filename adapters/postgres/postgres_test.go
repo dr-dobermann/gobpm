@@ -63,3 +63,14 @@ func TestClusterDeclaration(t *testing.T) {
 	require.True(t, ok)
 	require.NotEmpty(t, reason)
 }
+
+// TestNilOptionNeverPanics is the adapter's case of FIX-043 T-16: New refuses a
+// nil option.
+func TestNilOptionNeverPanics(t *testing.T) {
+	var err error
+
+	require.NotPanics(t, func() {
+		_, err = postgres.New(&sql.DB{}, postgres.WithSchema("gobpm"), nil)
+	})
+	require.ErrorContains(t, err, "postgres.New: option #1 is nil")
+}

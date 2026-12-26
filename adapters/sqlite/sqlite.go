@@ -205,7 +205,13 @@ func New(db *sql.DB, opts ...Option) (*Repo, error) {
 func newRepo(db *sql.DB, owns bool, opts ...Option) (*Repo, error) {
 	r := &Repo{db: db, logger: slog.Default(), ownsDB: owns, q: buildQueries()}
 
-	for _, o := range opts {
+	for i, o := range opts {
+		if o == nil {
+			return nil, errs.New(
+				errs.M("sqlite: option #%d is nil", i),
+				errs.C(errorClass, errs.InvalidParameter))
+		}
+
 		if err := o(r); err != nil {
 			return nil, err
 		}

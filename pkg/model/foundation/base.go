@@ -96,6 +96,10 @@ type BaseElement struct {
 // NewBaseElement creates a new BaseElement with given id
 // if id is empty, then new UUID is generated.
 func NewBaseElement(opts ...options.Option) (*BaseElement, error) {
+	if err := options.CheckNil("foundation.NewBaseElement", opts...); err != nil {
+		return nil, err
+	}
+
 	bc := baseConfig{
 		id:   GenerateID(),
 		docs: []*Documentation{},

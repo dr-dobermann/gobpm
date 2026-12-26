@@ -88,8 +88,17 @@ func compare(got, want any) (int, error) {
 	return 0, errs.New(
 		errs.M("condition operands aren't comparable"),
 		errs.C(errorClass, errs.TypeCastingError),
-		errs.D("datum_type", reflect.TypeOf(got).String()),
-		errs.D("operand_type", reflect.TypeOf(want).String()))
+		errs.D("datum_type", typeName(got)),
+		errs.D("operand_type", typeName(want)))
+}
+
+// typeName names the type of an operand: "nil" for a nil one, which has none.
+func typeName(v any) string {
+	if v == nil {
+		return "nil"
+	}
+
+	return reflect.TypeOf(v).String()
 }
 
 // order compares two ordered values of the same type.

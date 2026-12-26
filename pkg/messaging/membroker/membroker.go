@@ -137,6 +137,7 @@ func WithLogger(l observability.Logger) Option { return func(b *Broker) { b.logg
 
 // New returns an in-memory Broker with the default inbox cap and slog.Default()
 // logger, overridden by opts.
+// A nil option is skipped: New has no error to return.
 func New(opts ...Option) *Broker {
 	b := &Broker{
 		logger:   slog.Default(),
@@ -144,6 +145,10 @@ func New(opts ...Option) *Broker {
 	}
 
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
+
 		o(b)
 	}
 

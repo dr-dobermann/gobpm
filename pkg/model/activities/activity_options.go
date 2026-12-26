@@ -236,6 +236,11 @@ func WithoutParams() ActivityOption {
 // calling the func directly after its type-switch matches.
 func (ActivityOption) Option() {}
 
+// IsNil reports whether the ActivityOption is a nil function.
+func (o ActivityOption) IsNil() bool {
+	return o == nil
+}
+
 // ------------------ options.Configurator interface ---------------------------
 
 // Validate validates activityConfig fields.

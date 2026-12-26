@@ -59,6 +59,11 @@ func WithDirection(dir GDirection) GatewayOption {
 // the func directly after its type-switch matches.
 func (GatewayOption) Option() {}
 
+// IsNil reports whether the GatewayOption is a nil function.
+func (o GatewayOption) IsNil() bool {
+	return o == nil
+}
+
 // -------------------- options.Configurator interface ------------------------
 
 // Validate checks gateway configuration integrity.

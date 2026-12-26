@@ -39,6 +39,7 @@ func WithCapacity(n int) Option {
 }
 
 // New returns an in-memory Store, unbounded unless WithCapacity is given.
+// A nil option is skipped: New has no error to return.
 func New(opts ...Option) *Store {
 	s := &Store{
 		items:    map[string]data.Data{},
@@ -46,6 +47,10 @@ func New(opts ...Option) *Store {
 	}
 
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
+
 		o(s)
 	}
 

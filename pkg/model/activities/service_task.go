@@ -84,6 +84,10 @@ func NewServiceTask(
 	operation service.Operation,
 	taskOpts ...options.Option,
 ) (*ServiceTask, error) {
+	if err := options.CheckNil("activities.NewServiceTask", taskOpts...); err != nil {
+		return nil, err
+	}
+
 	name = strings.TrimSpace(name)
 	if err := errs.CheckStr(
 		name, "empty name isn't allowed for the ServiceTask",

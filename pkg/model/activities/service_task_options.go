@@ -33,6 +33,11 @@ type SrvTaskOption func(*srvTaskConfig) error
 // calling the func directly.
 func (SrvTaskOption) Option() {}
 
+// IsNil reports whether the SrvTaskOption is a nil function.
+func (o SrvTaskOption) IsNil() bool {
+	return o == nil
+}
+
 // WithImplementation sets the BPMN `implementation` hint of a ServiceTask —
 // the technology that realizes it, e.g. "##WebService" or a URI naming a
 // concrete binding.

@@ -34,6 +34,11 @@ func (ec *endConfig) eventType() eventConfigType {
 // calling the func directly after its type-switch matches.
 func (endOption) Option() {}
 
+// IsNil reports whether the endOption is a nil function.
+func (o endOption) IsNil() bool {
+	return o == nil
+}
+
 // ------------------------ options.Configurator interface ---------------------
 
 // Validate checks if endConfig is consistent and implements

@@ -27,6 +27,10 @@ func newTask(
 	name string,
 	taskOpts ...options.Option,
 ) (*task, error) {
+	if err := options.CheckNil("activities.newTask", taskOpts...); err != nil {
+		return nil, err
+	}
+
 	var (
 		actOpts = make([]options.Option, 0, len(taskOpts))
 		mInst   = multyInstance(false)

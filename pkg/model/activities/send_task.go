@@ -31,6 +31,10 @@ func NewSendTask(
 	msg *bpmncommon.Message,
 	taskOpts ...options.Option,
 ) (*SendTask, error) {
+	if err := options.CheckNil("activities.NewSendTask", taskOpts...); err != nil {
+		return nil, err
+	}
+
 	name = strings.TrimSpace(name)
 	if err := errs.CheckStr(
 		name, "empty name isn't allowed for the SendTask",

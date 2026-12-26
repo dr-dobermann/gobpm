@@ -88,6 +88,10 @@ func newSequenceFlow(
 	trg SequenceTarget,
 	opts ...options.Option,
 ) (*SequenceFlow, error) {
+	if err := options.CheckNil("flow.newSequenceFlow", opts...); err != nil {
+		return nil, err
+	}
+
 	fc := sflowConfig{
 		src:               src,
 		trg:               trg,

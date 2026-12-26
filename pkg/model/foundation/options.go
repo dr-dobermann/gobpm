@@ -32,6 +32,11 @@ func (bc *baseConfig) Validate() error {
 // calling the func directly after its type-switch matches.
 func (BaseOption) Option() {}
 
+// IsNil reports whether the BaseOption is a nil function.
+func (o BaseOption) IsNil() bool {
+	return o == nil
+}
+
 // WithID updates id field in BaseConfig.
 func WithID(id string) options.Option {
 	f := func(bc *baseConfig) error {

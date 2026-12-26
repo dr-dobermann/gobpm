@@ -224,7 +224,9 @@ const (
 )
 
 // String implements Stringer interface for EventWaiterState.
-// If there is an invalid value of the state it panics.
+// If there is an invalid value of the state it panics. No caller can cause
+// that: the states are set by the engine's own waiters from the constants
+// above, so a value out of range is a defect of the engine.
 func (ws EventWaiterState) String() string {
 	if ws < WSCreated || ws > WSFailed {
 		errs.Panic("undefined EventWaiterState: " + strconv.Itoa(int(ws)))

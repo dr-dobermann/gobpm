@@ -202,6 +202,11 @@ func WithSource(iae *ItemAwareElement) options.Option {
 // calling the func directly after its type-switch matches.
 func (asscOption) Option() {}
 
+// IsNil reports whether the asscOption is a nil function.
+func (o asscOption) IsNil() bool {
+	return o == nil
+}
+
 // --------------------- options.Configurator interface -----------------------
 
 func (aCfg *asscConfig) Validate() error {

@@ -103,7 +103,13 @@ func New(
 			errs.EmptyNotAllowed),
 	}
 
-	for _, opt := range opts {
+	for i, opt := range opts {
+		if opt == nil {
+			return nil, errs.New(
+				errs.M("gooper.New: option #%d is nil", i),
+				errs.C(errorClass, errs.InvalidParameter))
+		}
+
 		opt(g)
 	}
 

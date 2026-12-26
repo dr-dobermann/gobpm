@@ -55,6 +55,10 @@ func NewStartEvent(
 	name string,
 	startEventOptions ...options.Option,
 ) (*StartEvent, error) {
+	if err := options.CheckNil("events.NewStartEvent", startEventOptions...); err != nil {
+		return nil, err
+	}
+
 	sc := startConfig{
 		name:  name,
 		props: map[string]*data.Property{},

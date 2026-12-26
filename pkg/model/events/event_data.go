@@ -173,6 +173,11 @@ type ThrowOption func(*throwEvent) error
 // Option marks ThrowOption as an options.Option.
 func (ThrowOption) Option() {}
 
+// IsNil reports whether the ThrowOption is a nil function.
+func (o ThrowOption) IsNil() bool {
+	return o == nil
+}
+
 // WithDataInputs declares a throw event's data inputs — the parameters its
 // input associations fill when it fires and the thrown element is copied
 // from (ADR-011 §2.5). They pair with the event's item-bearing definitions

@@ -54,6 +54,11 @@ func (sc *startConfig) eventType() eventConfigType {
 // calling the func directly after its type-switch matches.
 func (startOption) Option() {}
 
+// IsNil reports whether the startOption is a nil function.
+func (o startOption) IsNil() bool {
+	return o == nil
+}
+
 // ------------------ data.PropertyConfigurator interface ----------------------
 
 // AddProperty adds non-empty property in startConfig.

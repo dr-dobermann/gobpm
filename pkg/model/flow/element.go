@@ -154,11 +154,9 @@ func (fe *BaseElement) Container() Container {
 	return fe.container
 }
 
-// EType returns invalid element type for generic BaseElement.
-// Every Element should implement itsown EType.
+// EType returns InvalidElement for a generic BaseElement, which the containers
+// refuse. Every Element implements its own EType.
 func (fe *BaseElement) EType() ElementType {
-	errs.Panic("couldn't use Type for generic BaseElement")
-
 	return InvalidElement
 }
 

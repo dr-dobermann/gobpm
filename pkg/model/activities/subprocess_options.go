@@ -40,6 +40,11 @@ type SubProcessOption func(*subProcessConfig) error
 // by calling the func directly.
 func (SubProcessOption) Option() {}
 
+// IsNil reports whether the SubProcessOption is a nil function.
+func (o SubProcessOption) IsNil() bool {
+	return o == nil
+}
+
 // WithTriggeredByEvent marks the SubProcess as an Event Sub-Process (BPMN
 // §13.5.4, ADR-023 v.2 §2.10): a handler armed while its enclosing scope is
 // open, entered only when its single triggered Start Event fires — not by a
