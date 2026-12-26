@@ -26,6 +26,8 @@ func openedScopeExec(
 	e := newScopeExec(host, &stepInfo{node: node}, ord)
 	opened := make(chan struct{})
 
+	readEvents(t, inst)
+
 	go func() {
 		req := <-inst.scopeReq
 		req.reply <- scopeReply{scopePath: host.scopePath}

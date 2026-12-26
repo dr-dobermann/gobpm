@@ -2009,3 +2009,34 @@ func TestAdoptedPlainCompositeAwaitsItsReattach(t *testing.T) {
 			"channel until its executor re-attaches, so completing early "+
 			"would close nothing and let the re-attach open a second scope")
 }
+
+// TestCanceledHostOpensNoScope (FIX-043): the body of a restored Transaction aborts
+// it before the host has re-attached. The scope is gone and the host canceled, so
+// its late request must not open the scope anew and run the body a second time.
+func TestCanceledHostOpensNoScope(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	inst, ls := openInstance(t)
+
+	sp, err := activities.NewSubProcess("aborted")
+	require.NoError(t, err)
+
+	host := &track{
+		BaseElement: *foundation.MustBaseElement(),
+		instance:    inst,
+		scopePath:   inst.sc.root,
+		steps:       []*stepInfo{{node: sp}},
+	}
+
+	gone := make(chan struct{})
+	close(gone)
+
+	reply := make(chan scopeReply, 1)
+	ls.handleScopeOpen(t.Context(), scopeRequest{
+		host: host, node: sp, reply: reply, canceled: gone,
+	})
+
+	require.ErrorContains(t, (<-reply).err, "canceled")
+	require.Empty(t, ls.scopes)
+	require.NotContains(t, ls.waiting, host.ID())
+}

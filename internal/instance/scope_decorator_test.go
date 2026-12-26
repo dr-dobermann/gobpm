@@ -35,6 +35,22 @@ func decoratorFixture(t *testing.T) (*Instance, *loopState, flow.Node, *track) {
 	return inst, ls, node, host
 }
 
+// readEvents stands in for the loop, which reads every event of its tracks: a
+// host that waits for its body announces it, and would block without a reader.
+func readEvents(t *testing.T, inst *Instance) {
+	t.Helper()
+
+	go func() {
+		for {
+			select {
+			case <-inst.events:
+			case <-t.Context().Done():
+				return
+			}
+		}
+	}()
+}
+
 // TestScopeRoundtripDelivers: scopeRoundtrip sends the request into the loop and
 // returns the reply's path (the happy path — a stand-in loop reads scopeReq and
 // answers).

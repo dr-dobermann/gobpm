@@ -17,6 +17,8 @@ func capturedRequest(
 ) scopeRequest {
 	t.Helper()
 
+	readEvents(t, inst)
+
 	got := make(chan scopeRequest, 1)
 
 	go func() {
