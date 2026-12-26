@@ -1,7 +1,7 @@
 # FIX-043 «Data or a nil from the caller stops the host application or is lost»
 
 **Type:** FIX (one-shot bug-fix; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-26.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/caller-panics`.
@@ -665,7 +665,51 @@ list and a map already have their kinds in it.
 
 ## §8 Implementation summary
 
-> ⚠️ TODO: filled after landing.
+### §8.1 Stages by commit (branch `fix/caller-panics`)
+
+| Commit | Scope |
+|---|---|
+| `8bed8bd3` | the document and the ADRs, before the code |
+| `fb36711d` | the document and the ADRs, before the code |
+| `5bbde879` | the document and the ADRs, before the code |
+| `f2f5b71f` | §3.2.2, §3.2.4: a nil value stored into a list, a map or a variable |
+| `28c4f441` | the document and the ADRs, before the code |
+| `6f4fc1a4` | the document and the ADRs, before the code |
+| `3d4bf89e` | this document after the last document review; ADR-011 v.11 §2.9.1 |
+| `4bf4e430` | §3.2.14, the two windows of §2.7 |
+| `2d2e906d` | §3.2.1–§3.2.9: whole lists, deep clones, the diff, results of iterations |
+| `94f03ebd` | §3.2.10–§3.2.13, §5: nil options, base types, the two tests of `internal/lintcfg` |
+| `970efdd1` | §3.2.14, composite hosts: `TestCanceledHostOpensNoScope` |
+| `3a92b577` | guides, `CHANGELOG.md`, `CLAUDE.md` |
+| `3f1e6b2b` | tests for touched functions below 80 % |
+| `2ecd9c84` | §3.2.3, §3.2.5, §3.2.8: review pass 1, the data layer: `TestViewStoredInItsStruct`, `TestPointerToOpaqueStruct` |
+| `94417533` | §3.2.8: review pass 1, `msgflow.KeyPart`, `TestKeyPart` |
+| `2de73c7d` | §3.2.5: review pass 2, `values.SetPath`, `TestSetPathCreatesInStruct` |
+| `45cc7154` | §3.2.5: review pass 3, `recordView`, `TestPointerToRegisteredType` |
+
+### §8.2 Empirical findings against the draft
+
+- **The cursor was the cause, not the empty list.** The issue names a panic of `Get`.
+  The same method made an association copy one element of a list, so the contract
+  changed (ADR-011 v.11 §2.9.8) and not only the empty case.
+- **Three defects of the engine came from tests that failed now and then** (§1.11,
+  §1.12). They fail on `master` too. None was a fault of a test.
+- **A repair brought in a new defect.** A wrapped struct began to keep a clone of what
+  it is given, and `SetPath` went on writing into the original. The second review pass
+  found it; no test of the first draft would have.
+- **The independent review took three passes**, the limit: the first by `codex` (the
+  data layer) and `qwen3.8-max` (the engine, the interface and the tests, after the
+  quota of `codex` was exhausted), the others by `qwen3.8-max`. Of 17 notes 16 were agreed
+  and one rejected: a raw Go map in a `Variable` is one scalar, so ADR-011 v.11 §2.9.1
+  does not ask for its copy. Of the agreed ones, two concurrent writes that build a ring,
+  and a `Get` beside a `Record.Update`, are documented and not changed (§3.2.3). The
+  fixes of the third pass were not reviewed again.
+
+### §8.3 Backlog
+
+None. An observation outside this fix: an instance whose parallel Multi-Instance
+Sub-Process holds human tasks is not released from memory, on `master` as well. No
+data is lost.
 
 ## §9 Open questions
 
