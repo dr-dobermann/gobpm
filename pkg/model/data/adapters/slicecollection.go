@@ -54,13 +54,7 @@ func (s *sliceCollection) elemView(i int) (any, error) {
 			el = el.Elem()
 		}
 
-		ta, err := adapterFor(s.elem.goType)
-		if err != nil {
-			return nil, err
-		}
-
-		return &structRecord{ptr: el, ta: ta, mu: s.mu,
-			handle: s.elem.isPtr && isHandle(s.elem.goType)}, nil
+		return recordView(el, s.elem, s.mu)
 
 	default: // kindPassthrough and kindLeaf both surface the raw value
 		return el.Interface(), nil

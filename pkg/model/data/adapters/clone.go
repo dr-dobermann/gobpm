@@ -90,7 +90,7 @@ func (c cloner) detach(dst reflect.Value) {
 			return reflect.New(dst.Type().Elem())
 		}, func(fresh reflect.Value) {
 			fresh.Elem().Set(dst.Elem())
-			c.detachFields(fresh.Elem())
+			c.detach(fresh.Elem())
 		})
 
 	case kindCollection:
@@ -131,9 +131,14 @@ var plainTypes = map[reflect.Type]bool{
 }
 
 // isHandle reports whether a pointer to a struct of type t is a handle, such as
-// *sql.DB or *sync.Mutex: no path goes inside it, and its copy would be broken.
+// *sql.DB or *sync.Mutex: no path goes inside it, and its copy would be broken. A
+// Register-ed type is none: its factory says how to read and to clone it.
 func isHandle(t reflect.Type) bool {
-	return !plainTypes[t] && len(navigable(t)) == 0
+	if _, ok := customFor(t); ok || plainTypes[t] {
+		return false
+	}
+
+	return len(navigable(t)) == 0
 }
 
 // detachElem detaches an element of a slice or a map. One of type any may hold a

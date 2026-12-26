@@ -431,3 +431,39 @@ func TestSetPathCreatesInStruct(t *testing.T) {
 
 	require.Len(t, b.Vals, 2)
 }
+
+// TestPointerToRegisteredType (FIX-043): behind a pointer a registered type is read
+// through its factory and cloned, as it is without one; it is no handle.
+func TestPointerToRegisteredType(t *testing.T) {
+	require.NoError(t, adapters.Register(func(b *boxed) data.Value {
+		return boxedView{values.NewVariable(*b)}
+	}))
+
+	type job struct {
+		M    map[string]*boxed `gobpm:"m"`
+		One  *boxed            `gobpm:"one"`
+		List []*boxed          `gobpm:"list"`
+	}
+
+	n := func() *boxed { v := 1; return &boxed{&v} }
+	src := &job{One: n(), List: []*boxed{n()}, M: map[string]*boxed{"k": n()}}
+	live, ok := adapters.MustWrap(src).(data.Record)
+	require.True(t, ok)
+
+	require.IsType(t, boxedView{}, fieldOf(t, live, "one"))
+
+	el, err := fieldOf(t, live, "list").(data.Collection).GetAt(ctxb(), 0)
+	require.NoError(t, err)
+	require.IsType(t, boxedView{}, el)
+
+	got, ok := live.Clone().Get(ctxb()).(job)
+	require.True(t, ok)
+
+	for _, b := range []*boxed{src.One, src.List[0], src.M["k"]} {
+		*b.P = 99
+	}
+
+	for _, b := range []*boxed{got.One, got.List[0], got.M["k"]} {
+		require.Equal(t, 1, *b.P)
+	}
+}

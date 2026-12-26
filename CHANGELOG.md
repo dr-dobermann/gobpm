@@ -122,6 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason a wrapped struct that points back to itself can't be stored into a
   dynamic list, record or map. A table that a Lua script returns may not contain
   itself either.
+- **A pointer to a type with a registered adapter is read through the adapter.** A
+  field `*T` looked like a record without fields.
 - **A view into a wrapped struct can be stored in the same struct.** The write
   waited for ever for a lock it already held.
 - **A list copied by a Data Association, an operation or a message arrives

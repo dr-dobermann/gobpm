@@ -376,7 +376,8 @@ this keeps the promise of §3.2.1, but a host that takes the inner value out wit
 - A `Value` that is written into a wrapped struct is cloned first, before the lock of
   the struct is taken: it may be a view into this struct, with the same lock.
   `values.SetPath` therefore reads a parent it has created back from its container.
-- A type with a `Register`ed factory is cloned by the `Clone` of its view, if that
+- A type with a `Register`ed factory is viewed by it behind a pointer too, where the
+  view was an empty record. It is cloned by the `Clone` of its view, if that
   clone, or else its `Get`, is assignable to the Go type; otherwise as Go assigns it. **Known limit:**
   such a type then shares its pointers. The guide on custom values asks for a `Get`
   that returns the Go value.
@@ -560,7 +561,7 @@ Each test fails on the code before the change, except T-9, which pins what
 | T-22 | `TestRefusesToContainItself` | every storing method and twin: directly, two levels down, through a wrapped struct; the same value twice side by side is accepted | §3.2.3 |
 | T-31 | `TestStructWithoutFieldsIsScalar`, `TestTimeFieldIsStored` | a changed `time.Time` field is one `Change`; its kind is scalar; it survives a checkpoint; an empty dynamic record stays a record | §3.2.1 |
 | T-32 | `TestNilHostValue`, `TestNilPointerValues`, `TestPartPredicates` | a nil pointer held as a `Value` is copied and no method is called on it | §3.2.1, §3.2.2 |
-| T-34 | `TestViewStoredInItsStruct`, `TestSetPathCreatesInStruct`, `TestPointerToOpaqueStruct` | a view stored in the struct it looks into blocks no write and no clone; a path that creates its parents writes into the struct; a clone has its own `*time.Time`; a write through a `*sync.Mutex` is refused | §3.2.5 |
+| T-34 | `TestViewStoredInItsStruct`, `TestSetPathCreatesInStruct`, `TestPointerToOpaqueStruct`, `TestPointerToRegisteredType` | a view stored in the struct it looks into blocks no write and no clone; a path that creates its parents writes into the struct; a clone has its own `*time.Time`; a write through a `*sync.Mutex` is refused; a pointer to a registered type is read by its factory and cloned | §3.2.5 |
 | T-23 | `TestWalksStopAtDepth`, `TestEncodeStopsAtDepth`, `TestStoreChecksParts` | a ring in the diff, in `Walk`, in the codec and in the check of §3.2.3; exactly `MaxDepth` passes, one more is refused | §3.2.6 |
 | T-24 | `TestCopyValue` | every kind; a wrapped struct with a pointer is detached; nil arguments | §3.2.1 |
 | T-25 | `TestSendDetachesPayload` | a list arrives whole; a later change of the datum does not show in the message | §3.2.8 |

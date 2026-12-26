@@ -385,7 +385,7 @@ func TestIterationWithoutWaitFailsItsRun(t *testing.T) {
 }
 
 // TestTakeWithoutOutput (FIX-043): an iteration that gave no output leaves its slot
-// open, and one that gave a list keeps the list.
+// open, so the slot isn't taken for a result that is nil.
 func TestTakeWithoutOutput(t *testing.T) {
 	inst, _, _, _ := decoratorFixture(t)
 

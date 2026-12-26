@@ -99,12 +99,7 @@ func (mv *mapValue) compositeView(el reflect.Value) (data.Value, error) {
 			rec = box.Elem()
 		}
 
-		ta, err := adapterFor(mv.elem.goType)
-		if err != nil {
-			return nil, err
-		}
-
-		return &structRecord{ptr: rec, ta: ta, mu: &sync.Mutex{}}, nil
+		return recordView(rec, mv.elem, &sync.Mutex{})
 	}
 }
 

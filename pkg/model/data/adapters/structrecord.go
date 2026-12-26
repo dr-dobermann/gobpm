@@ -22,6 +22,24 @@ type structRecord struct {
 	handle bool
 }
 
+// recordView builds the view of a nested struct: el is the struct itself, behind its
+// pointer if fi has one. A Register-ed type is viewed by its factory there too.
+func recordView(
+	el reflect.Value, fi fieldInfo, mu *sync.Mutex,
+) (data.Value, error) {
+	if ta, ok := customFor(fi.goType); ok {
+		return ta.custom(el.Addr()), nil
+	}
+
+	ta, err := adapterFor(fi.goType)
+	if err != nil {
+		return nil, err
+	}
+
+	return &structRecord{ptr: el, ta: ta, mu: mu,
+		handle: fi.isPtr && isHandle(fi.goType)}, nil
+}
+
 // Keys returns the participating field names in declaration order
 // (tag-renamed; gobpm:"-" and unexported fields absent).
 func (r *structRecord) Keys() []string {
@@ -75,13 +93,7 @@ func (r *structRecord) Field(_ context.Context, name string) (data.Value, error)
 			fld = fld.Elem()
 		}
 
-		ta, err := adapterFor(fi.goType)
-		if err != nil {
-			return nil, err
-		}
-
-		return &structRecord{ptr: fld, ta: ta, mu: r.mu,
-			handle: fi.isPtr && isHandle(fi.goType)}, nil
+		return recordView(fld, fi, r.mu)
 
 	case kindCollection:
 		return newSliceCollection(fld, r.mu), nil
