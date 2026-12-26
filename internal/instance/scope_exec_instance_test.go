@@ -1,10 +1,12 @@
 package instance
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 )
 
@@ -284,4 +286,81 @@ func TestCollectOutputStagesAFilledCell(t *testing.T) {
 	require.Equal(t, []bool{true, false, false}, run.outs.filled,
 		"only a FILLED cell claims its slot — the other two stay open for "+
 			"a leaf's own frame capture, or stay nil like a canceled one")
+}
+
+// TestIterationResultKeepsComposites (FIX-043): a scalar is collected as its
+// payload, a composite value as a clone.
+func TestIterationResultKeepsComposites(t *testing.T) {
+	ctx := t.Context()
+
+	require.Equal(t, 7, iterationResult(ctx, values.NewVariable(7)))
+
+	list := values.NewArray(1, 2)
+	got, ok := iterationResult(ctx, list).(data.Collection)
+	require.True(t, ok)
+	require.NoError(t, list.SetAt(ctx, 0, 99))
+	require.Equal(t, []int{1, 2}, got.Get(ctx))
+}
+
+// TestALateDeliveryIsDropped (FIX-043): a delivery for an iteration that isn't
+// running, or that has been applied, ends no wait, and is not in flight afterwards.
+func TestALateDeliveryIsDropped(t *testing.T) {
+	_, _, node, host := decoratorFixture(t)
+	d := newIterDecorator(host, &stepInfo{node: node}, nil, false)
+
+	done := &nodeExec{}
+	done.finished.Store(true)
+
+	run := parallelRun{execs: map[int]activityExec{0: done}}
+
+	for _, ord := range []int{0, 5} {
+		d.parking(ord)
+		d.deliver(ord, sigDefN(t, "done"))
+
+		held := d.takeDeliveries()
+		require.Len(t, held, 1)
+		require.True(t, d.busy())
+
+		applied, err := d.applyDelivery(t.Context(), miIterator{},
+			&parallelBarrier{d: d, run: run}, d.step, run, held[0])
+		require.NoError(t, err)
+		require.False(t, applied)
+		require.False(t, d.busy())
+	}
+}
+
+// TestIterationLocalsWithoutElement (FIX-043): an iteration without its element
+// is an error, and one of an activity without an input list has no item.
+func TestIterationLocalsWithoutElement(t *testing.T) {
+	_, _, node, _ := decoratorFixture(t)
+
+	_, err := iterationLocals(t.Context(),
+		&miState{collection: values.NewArray(1), inputItem: "item"},
+		3, "/p", "parallel", node)
+	require.Error(t, err)
+
+	_, err = iterationLocals(t.Context(),
+		&miState{collection: values.NewArray(1)}, 0, "/p", "parallel", node)
+	require.Error(t, err, "an item without a name")
+
+	local, err := iterationLocals(t.Context(), &miState{}, 0, "/p", "parallel", node)
+	require.NoError(t, err)
+
+	for _, d := range local {
+		require.NotEqual(t, "item", d.Name())
+	}
+}
+
+// TestParallelRunEndsWithItsContext: a run that waits for a delivery ends when its
+// context does.
+func TestParallelRunEndsWithItsContext(t *testing.T) {
+	_, _, node, host := decoratorFixture(t)
+	d := newIterDecorator(host, &stepInfo{node: node}, nil, false)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := d.applyParallel(ctx, miIterator{},
+		parallelRun{n: 1, launched: 1, parked: map[int]bool{0: true}}, d.step)
+	require.ErrorIs(t, err, context.Canceled)
 }

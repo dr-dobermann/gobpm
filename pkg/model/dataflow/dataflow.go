@@ -360,10 +360,8 @@ func fillFromStore(
 }
 
 // fill copies datum's value into the frame instance dst and flips it Ready
-// — the state flip targets the frame instance only. Neither step fails in
-// practice (the frame instance's structure is permissive, Ready is a
-// registered state); the callers' error returns are said in the form the
-// coverage gate reads.
+// — the state flip targets the frame instance only. The copy fails if the
+// value doesn't fit the declared type of dst: nothing is converted.
 func fill(ctx context.Context, dst *data.Parameter, datum data.Data) error {
 	if err := data.CopyValue(
 		ctx, dst.Subject().Structure(), datum.Value()); err != nil {
@@ -403,8 +401,7 @@ func pushToScope(
 			errs.E(err))
 	}
 
-	// A committed datum's value is permissive on update; the branch is said
-	// in the form the coverage gate reads.
+	// a value that doesn't fit the type of the target is an error
 	if err := data.CopyValue(ctx, datum.Value(), src.Value()); err != nil {
 		return opErr("couldn't update DataObject "+oa.TargetName()+" value for "+owner, err)
 	}

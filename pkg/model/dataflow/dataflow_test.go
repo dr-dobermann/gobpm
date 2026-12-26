@@ -321,3 +321,40 @@ func TestPushOutput(t *testing.T) {
 			out, owner), "no Data Store registry")
 	})
 }
+
+// TestCopyRefusesAnotherType (FIX-043): a value that doesn't fit its target is an
+// error that names the target and the owner, and the target stays unready.
+func TestCopyRefusesAnotherType(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	ctx := context.Background()
+
+	ints := func(name string, st *data.SrcState) *data.Parameter {
+		p, err := data.NewParameter(name, data.MustItemAwareElement(
+			data.MustItemDefinition(values.NewArray[int](),
+				foundation.WithID(name)), st))
+		require.NoError(t, err)
+
+		return p
+	}
+
+	t.Run("input", func(t *testing.T) {
+		f := frame(t, nil, datum(t, "src", "hello", data.ReadyDataState))
+		in := instantiated(t, f, ints("in", data.UnavailableDataState), true)
+
+		err := dataflow.FillInput(ctx, f, inputAssoc(t, "src", "in"), in, nil, owner)
+		require.ErrorContains(t, err, "couldn't update input in")
+		require.ErrorContains(t, err, owner)
+		require.Equal(t, data.UnavailableDataState.Name(), in.State().Name())
+	})
+
+	t.Run("output", func(t *testing.T) {
+		f := frame(t, nil, ints("object", data.UnavailableDataState))
+		out := instantiated(t, f,
+			param(t, "out", "out", "hello", data.ReadyDataState), false)
+
+		err := dataflow.PushOutput(ctx, f, outputAssoc(t, "out", "object"), out, owner)
+		require.ErrorContains(t, err, "couldn't update DataObject object")
+		require.ErrorContains(t, err, owner)
+	})
+}
