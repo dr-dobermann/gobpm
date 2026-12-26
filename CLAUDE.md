@@ -457,11 +457,25 @@ Two carve-outs, because the rot argument does not apply to them:
 - **A commit SHA plus a path** in an implementation summary — that names an
   immutable object, so `git show <sha>:path` always resolves.
 
+## Design docs — an open case is settled in the document
+
+When a document has two readings or is silent on a case, the document is
+amended and approved first, and the code follows it. A choice that exists only
+in code is not offered for approval.
+
+An SRD or a FIX decides only within the implementation: error texts, the order
+of checks, the shape of an internal API. Meaning that a user of the library
+sees, or that several packages share, belongs to the ADR or the SAD.
+
 ## Design docs — Russian twins
 
 **Russian twins (`.ru.md`) are a SAD/ADR privilege, and they live in
 `docs/design/ru/`.** A twin is a full translation of a continuously-current
-contract, kept in sync on every version bump. SRD and FIX documents **never**
+contract. English is the base language: a text is written, reviewed and
+approved in English, and only the approved text is translated, because a twin
+made before the review doubles every repair. The twin is ready before the
+merge and before code that refers to the changed point; until then it stays at
+its previous version. SRD and FIX documents **never**
 get a twin: they are one-shot landing records, and a translation nobody
 re-reads rots the moment it lands (the 38 stale SRD/FIX twins deleted by
 SRD-081 are the precedent). When adding or refreshing an ADR twin, put it in
