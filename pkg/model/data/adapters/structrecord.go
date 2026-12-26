@@ -230,6 +230,12 @@ func (r *structRecord) Type() string { return r.ta.name }
 // with the live struct (ADR-011 v.11 §2.9.1). What no path can enter — an
 // unexported or excluded field, an opaque leaf — is copied as Go assigns it.
 func (r *structRecord) Clone() data.Value {
+	if r.handle {
+		// the target can't be copied; the clone refuses to write it too
+		return &structRecord{ptr: r.ptr, ta: r.ta, mu: &sync.Mutex{},
+			handle: true}
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 

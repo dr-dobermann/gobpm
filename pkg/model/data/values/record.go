@@ -106,6 +106,9 @@ func (r *Record) Get(ctx context.Context) any {
 // Update replaces matching fields from a map[string]any: each entry whose key is
 // an existing field updates that field's Value; unknown keys and a non-map value
 // are rejected, so whole-value Update stays shape-preserving.
+//
+// All names are checked before the first field is written. The fields are written one
+// by one, so a concurrent Get may see some of them new and others old.
 func (r *Record) Update(ctx context.Context, value any) error {
 	m, ok := value.(map[string]any)
 	if !ok {
@@ -129,8 +132,8 @@ func (r *Record) Update(ctx context.Context, value any) error {
 		fields[name] = f
 	}
 
-	// r isn't locked: a field guards itself, and a list that holds r is refused by
-	// the Update of the field, which reads r for that
+	// r isn't locked: a list that holds r is refused by the Update of the field,
+	// which reads r for that
 	for name, f := range fields {
 		if err := f.Update(ctx, m[name]); err != nil {
 			return err

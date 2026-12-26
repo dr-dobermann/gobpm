@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A pointer, a raw Go map or a raw slice is no correlation key.** Printed, a
   pointer is its address, and a nil one matched every other nil one. The new
   `msgflow.KeyPart` tells what can be a part of a key.
+- **`Record.Update` checks all names before it writes a field**, where an unknown
+  name left the fields before it changed. It no longer holds the lock of the record
+  while it writes: a concurrent `Get` may see some fields new and others old.
 - **`Variable.Type` takes the lock of the variable**, as `Get` does. Don't call it
   while you hold that lock.
 

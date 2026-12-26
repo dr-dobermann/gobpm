@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 )
@@ -363,4 +364,51 @@ func TestParallelRunEndsWithItsContext(t *testing.T) {
 	_, err := d.applyParallel(ctx, miIterator{},
 		parallelRun{n: 1, launched: 1, parked: map[int]bool{0: true}}, d.step)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// TestIterationWithoutWaitFailsItsRun (FIX-043): an iteration that holds no wait is
+// run at once, and if it can't be reported, the run ends and stops the others.
+func TestIterationWithoutWaitFailsItsRun(t *testing.T) {
+	inst, _, node, host := decoratorFixture(t)
+	close(inst.loopDone) // no loop takes the report of the iteration
+
+	d := newIterDecorator(host, &stepInfo{node: node}, nil, false)
+	stopped := false
+
+	_, err := d.applyParallel(t.Context(), miIterator{}, parallelRun{
+		n: 1, launched: 1, states: make([]string, 1),
+		execs:      map[int]activityExec{0: &nodeExec{}},
+		cancelRest: func() { stopped = true },
+	}, d.step)
+	require.Error(t, err)
+	require.True(t, stopped)
+}
+
+// TestTakeWithoutOutput (FIX-043): an iteration that gave no output leaves its slot
+// open, and one that gave a list keeps the list.
+func TestTakeWithoutOutput(t *testing.T) {
+	inst, _, _, _ := decoratorFixture(t)
+
+	f, err := inst.sc.openFrameAt("take", "node", inst.sc.root)
+	require.NoError(t, err)
+
+	defer f.Discard()
+
+	outs := newIterationOutputs(1)
+	outs.take(t.Context(), 0, f, "absent")
+	require.Equal(t, []any{nil}, outs.values)
+	require.Equal(t, []bool{false}, outs.filled)
+}
+
+// TestSeededEligibility: the verdict comes from the checkpoint, and is absent
+// without one or for an iteration it doesn't name.
+func TestSeededEligibility(t *testing.T) {
+	_, _, _, host := decoratorFixture(t)
+	require.Nil(t, host.seededEligibility(0))
+
+	want := &checkpoint.TaskEligibility{}
+	host.iterSeed = &checkpoint.IterationRecord{
+		Instances: []checkpoint.IterationEntry{{Ordinal: 0, Eligible: want}}}
+	require.Same(t, want, host.seededEligibility(0))
+	require.Nil(t, host.seededEligibility(1))
 }

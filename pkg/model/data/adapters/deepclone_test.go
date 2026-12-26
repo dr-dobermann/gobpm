@@ -395,7 +395,39 @@ func TestPointerToOpaqueStruct(t *testing.T) {
 	require.NoError(t, err)
 
 	empty := reflect.ValueOf(&sync.Mutex{}).Elem().Interface()
-	for _, v := range []data.Value{fieldOf(t, clone, "mu"), el.(data.Value)} {
+	for _, v := range []data.Value{fieldOf(t, clone, "mu"),
+		fieldOf(t, clone, "mu").Clone(), el.(data.Value)} {
 		require.ErrorContains(t, v.Update(ctxb(), empty), "shared by the clones")
 	}
+}
+
+// TestSetPathCreatesInStruct (FIX-043): a wrapped struct keeps a clone of what it is
+// given, so a path that creates its parents writes into what the struct holds.
+func TestSetPathCreatesInStruct(t *testing.T) {
+	type bag struct {
+		M    map[string]data.Value `gobpm:"m"`
+		Any  map[string]any        `gobpm:"any"`
+		Vals []data.Value          `gobpm:"vals"`
+	}
+
+	require.NoError(t, data.CreateDefaultStates())
+
+	b := &bag{}
+	live := adapters.MustWrap(b)
+
+	for _, path := range []string{
+		`m["k"].price`, `m["k"].tags[0]`, `any["k"].in["x"].n`,
+		"vals[0].price", "vals[1][0].n",
+	} {
+		require.NoError(t, values.SetPath(ctxb(), live, path, values.NewVariable(7)))
+
+		got, err := data.ResolvePath(ctxb(), "b."+path,
+			func(string) (data.Data, error) {
+				return data.ReadyValueParameter("b", live)
+			})
+		require.NoError(t, err, path)
+		require.Equal(t, 7, got.Value().Get(ctxb()), path)
+	}
+
+	require.Len(t, b.Vals, 2)
 }
