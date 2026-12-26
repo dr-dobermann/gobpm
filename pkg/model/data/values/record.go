@@ -114,25 +114,25 @@ func (r *Record) Update(ctx context.Context, value any) error {
 			errs.C(errorClass, errs.TypeCastingError))
 	}
 
-	// before the lock: the check reads r itself if a value holds it
-	for _, v := range m {
+	fields := make(map[string]data.Value, len(m))
+
+	for name, v := range m {
 		if err := refuseSelf("Record.Update", r, v); err != nil {
 			return err
 		}
-	}
 
-	r.lock.Lock()
-	defer r.lock.Unlock()
-
-	for name, v := range m {
-		f, ok := r.fields[name]
-		if !ok {
-			return errs.New(
-				errs.M("record has no field %q to update", name),
-				errs.C(errorClass, errs.ObjectNotFound))
+		f, err := r.Field(ctx, name)
+		if err != nil {
+			return err
 		}
 
-		if err := f.Update(ctx, v); err != nil {
+		fields[name] = f
+	}
+
+	// r isn't locked: a field guards itself, and a list that holds r is refused by
+	// the Update of the field, which reads r for that
+	for name, f := range fields {
+		if err := f.Update(ctx, m[name]); err != nil {
 			return err
 		}
 	}

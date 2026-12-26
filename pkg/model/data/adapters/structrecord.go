@@ -16,6 +16,10 @@ type structRecord struct {
 	ta  *typeAdapter
 	mu  *sync.Mutex
 	ptr reflect.Value
+
+	// handle marks the target of a pointer that a clone shares, such as
+	// *sync.Mutex: writing through it would show in every clone.
+	handle bool
 }
 
 // Keys returns the participating field names in declaration order
@@ -76,7 +80,8 @@ func (r *structRecord) Field(_ context.Context, name string) (data.Value, error)
 			return nil, err
 		}
 
-		return &structRecord{ptr: fld, ta: ta, mu: r.mu}, nil
+		return &structRecord{ptr: fld, ta: ta, mu: r.mu,
+			handle: fi.isPtr && isHandle(fi.goType)}, nil
 
 	case kindCollection:
 		return newSliceCollection(fld, r.mu), nil
@@ -132,7 +137,18 @@ func (r *structRecord) Get(_ context.Context) any {
 // it whole (through the pointer); a map[string]any merges matching fields via
 // the typed setters (the values.Record contract — so cross-tier whole-value
 // assignment lands, SRD-045 §4.3). Anything else is a classified error.
+//
+// The target of a handle isn't replaced: clones share it (ADR-011 v.11 §2.9.1). The
+// field that holds the pointer can be set.
 func (r *structRecord) Update(ctx context.Context, value any) error {
+	if r.handle {
+		return errs.New(
+			errs.M("Update: a %s behind a pointer is shared by the clones "+
+				"of its struct and can't be replaced; set the field that "+
+				"holds the pointer", r.ta.name),
+			errs.C(errorClass, errs.InvalidParameter))
+	}
+
 	if rv := reflect.ValueOf(value); value != nil &&
 		rv.Type().AssignableTo(r.ta.goType) {
 		r.mu.Lock()
@@ -172,8 +188,12 @@ func (r *structRecord) updateField(
 	}
 
 	if fv != nil {
+		target := r.ptr.Field(fi.index).Type()
+
 		rv := reflect.ValueOf(fv)
-		if rv.Type().AssignableTo(r.ptr.Field(fi.index).Type()) {
+		if rv.Type().AssignableTo(target) && !mayHoldViews(fi, rv) {
+			rv = detachedValue(target, rv)
+
 			r.mu.Lock()
 			defer r.mu.Unlock()
 
@@ -189,6 +209,12 @@ func (r *structRecord) updateField(
 	}
 
 	return view.Update(ctx, fv)
+}
+
+// mayHoldViews reports whether rv is a list or a map: its elements may be views
+// into the struct it is stored in, so the Update of the field's view stores it.
+func mayHoldViews(fi fieldInfo, rv reflect.Value) bool {
+	return (fi.kind == kindCollection || fi.kind == kindMap) && !rv.IsNil()
 }
 
 // Lock locks the root mutex shared by every view into this wrapped struct.

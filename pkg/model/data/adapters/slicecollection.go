@@ -59,7 +59,8 @@ func (s *sliceCollection) elemView(i int) (any, error) {
 			return nil, err
 		}
 
-		return &structRecord{ptr: el, ta: ta, mu: s.mu}, nil
+		return &structRecord{ptr: el, ta: ta, mu: s.mu,
+			handle: s.elem.isPtr && isHandle(s.elem.goType)}, nil
 
 	default: // kindPassthrough and kindLeaf both surface the raw value
 		return el.Interface(), nil
@@ -103,10 +104,13 @@ func (s *sliceCollection) Update(_ context.Context, value any) error {
 		return err
 	}
 
+	// before the lock: an element may be a view into the same struct
+	fresh := s.snapshot(list)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.slice.Set(s.snapshot(list))
+	s.slice.Set(fresh)
 
 	return nil
 }
@@ -231,13 +235,13 @@ func (s *sliceCollection) Clear() {
 
 // Add appends value to the live slice (type-checked).
 func (s *sliceCollection) Add(ctx context.Context, value any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	rv, err := coerce(ctx, "Add", s.slice.Type().Elem(), value)
 	if err != nil {
 		return err
 	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	s.slice.Set(reflect.Append(s.slice, rv))
 
@@ -267,20 +271,19 @@ func (s *sliceCollection) GetAt(_ context.Context, index any) (any, error) {
 // SetAt sets the element at index with the S2 bounds: [0, len) replaces,
 // index == len appends, past-len errors.
 func (s *sliceCollection) SetAt(ctx context.Context, index, value any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	idx, ok := index.(int)
 	if !ok {
 		return errs.New(
 			errs.M("SetAt: index (%v) isn't an int", index),
 			errs.C(errorClass, errs.TypeCastingError))
 	}
-
 	rv, err := coerce(ctx, "SetAt", s.slice.Type().Elem(), value)
 	if err != nil {
 		return err
 	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	switch {
 	case idx >= 0 && idx < s.slice.Len():
@@ -303,26 +306,25 @@ func (s *sliceCollection) SetAt(ctx context.Context, index, value any) error {
 func (s *sliceCollection) Insert(
 	ctx context.Context, value, index any,
 ) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	idx, ok := index.(int)
 	if !ok {
 		return errs.New(
 			errs.M("Insert: index (%v) isn't an int", index),
 			errs.C(errorClass, errs.TypeCastingError))
 	}
+	rv, err := coerce(ctx, "Insert", s.slice.Type().Elem(), value)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	if idx < 0 || idx > s.slice.Len() {
 		return errs.New(
 			errs.M("Insert: index %d is out of range (len: %d)",
 				idx, s.slice.Len()),
 			errs.C(errorClass, errs.OutOfRangeError))
-	}
-
-	rv, err := coerce(ctx, "Insert", s.slice.Type().Elem(), value)
-	if err != nil {
-		return err
 	}
 
 	grown := reflect.Append(s.slice, rv) // grow by one, then shift the tail

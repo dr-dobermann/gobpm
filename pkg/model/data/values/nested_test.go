@@ -51,6 +51,16 @@ func TestRefusesToContainItself(t *testing.T) {
 		require.Empty(t, rec.Keys())
 	})
 
+	t.Run("Record.Update through a field", func(t *testing.T) {
+		r := values.MustRecord(
+			values.F("list", values.NewArray[data.Value]()),
+			values.F("map", values.EmptyMap[data.Value]()))
+
+		requireSelf(t, r.Update(ctx, map[string]any{"list": []data.Value{r}}))
+		requireSelf(t, r.Update(ctx,
+			map[string]any{"map": map[string]data.Value{"me": in(r)}}))
+	})
+
 	t.Run("Map", func(t *testing.T) {
 		requireSelf(t, m.SetEntry(ctx, "me", m))
 		requireSelf(t, m.SetEntry(ctx, "me",

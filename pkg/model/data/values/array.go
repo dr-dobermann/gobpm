@@ -277,8 +277,8 @@ func checkValue[T any](value any) (T, error) {
 		// The name is asked of the type T: the zero value of an interface T has
 		// no type to ask.
 		return zero, errs.New(
-			errs.M("value (%v) isn't a value of type %q",
-				value, reflect.TypeFor[T]().String()),
+			errs.M("a value of type %q isn't a value of type %q",
+				reflect.TypeOf(value).String(), reflect.TypeFor[T]().String()),
 			errs.C(errorClass, errs.TypeCastingError))
 	}
 

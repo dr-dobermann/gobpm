@@ -99,6 +99,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The cursor of `data.Collection`**: `Rewind`, `GoTo`, `Next`, `Index`, and with
   them `Array.GoToT`, `IndexT`, `GetP`, `GetAllT` and `data.StepDirection`. Use
   `for i, el := range list.GetT()`, `GetAt` and `SetAt`.
+- **Writing through a pointer to a struct without exposed fields**, such as
+  `*sync.Mutex`, in a wrapped struct: the clones share its target. Set the field
+  that holds the pointer. `*time.Time` is copied and can be written.
 
 ### Fixed
 
@@ -111,7 +114,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table over nil. A value that contains itself is refused, and a value nested
   deeper than 1000 levels is an error, where the walk never ended. For the same
   reason a wrapped struct that points back to itself can't be stored into a
-  dynamic list, record or map.
+  dynamic list, record or map. A table that a Lua script returns may not contain
+  itself either.
+- **A view into a wrapped struct can be stored in the same struct.** The write
+  waited for ever for a lock it already held.
 - **A list copied by a Data Association, an operation or a message arrives
   whole.** Only one element was copied, without an error.
 - **A clone shares nothing with its original.** Values nested in a list, a record

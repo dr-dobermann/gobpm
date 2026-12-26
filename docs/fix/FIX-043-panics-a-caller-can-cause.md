@@ -319,9 +319,16 @@ calls of `Must…`; nothing looks for `errs.Panic` itself.
 receiver or holds it at any depth, with an `InvalidParameter` error. The check walks
 the stored value only if it is composite, before the receiver is locked, and stops
 at `MaxDepth`. A constructor needs no check: nothing holds the new value yet.
+`Record.Update` writes its fields without holding its own lock: a list that receives
+the record inside a raw slice reads the record for its own check.
 
 **Known limits.** Two concurrent writes that put `a` into `b` and `b` into `a` can
-both pass. A host that assigns a dynamic record to a field of its own struct, which
+both pass. One lock for all values would close this, but unrelated instances would
+wait for each other, and a host that holds the `Lock` of a value could block them. A
+raw Go map that contains itself is one scalar in a `Variable`, and Go's own `fmt`
+does not end on it; Lua refuses it by its depth (§3.2.8), the error texts of the data
+layer name types and not values, but a correlation key or `ItemDefinition.String`
+prints it. A host that assigns a dynamic record to a field of its own struct, which
 that record holds, closes a ring past the check; `Clone` of it then does not return.
 A wrapped struct that points back to itself, such as a child with a pointer to its
 parent, can't be checked to its end and is refused.
@@ -362,7 +369,11 @@ this keeps the promise of §3.2.1, but a host that takes the inner value out wit
   An element of `[]any` or `map[string]any` that is a `Value` is cloned, because a
   path enters it. An opaque leaf is copied as Go assigns it, an unexported field with its struct.
   A pointer to a struct without navigable fields, such as `*sync.Mutex` or
-  `*sql.DB`, is a handle: no path enters it, and the clone keeps the pointer.
+  `*sql.DB`, is a handle: no path enters it, and the clone keeps the pointer. Since the
+  clones share its target, `Update` of its view is refused; the field with the pointer
+  can be set. `*time.Time` is data and is copied.
+- A `Value` that is written into a wrapped struct is cloned first, before the lock of
+  the struct is taken: it may be a view into this struct, with the same lock.
 - A type with a `Register`ed factory is cloned by the `Clone` of its view, if that
   clone, or else its `Get`, is assignable to the Go type; otherwise as Go assigns it. **Known limit:**
   such a type then shares its pointers. The guide on custom values asks for a `Get`
@@ -421,7 +432,7 @@ Each caller was read for what it does with a whole list and with an empty one:
 | `hinteraction.Identifiers` | all names of the list, where it took one | none |
 | boolean, integer, string and time results | the type assertion fails and the caller's own error follows | none |
 | `ItemDefinition.String` | prints the list | none |
-| `adapters/lua` | `toLua` knows only `[]any` and `map[string]any` | maps a `Value` by its capabilities, without `reflect`; a leaf it does not know stays a loud error |
+| `adapters/lua` | `toLua` knows only `[]any` and `map[string]any` | maps a `Value` by its capabilities, without `reflect`; a leaf it does not know stays a loud error. Both directions stop at `MaxDepth`: a raw map or a Lua table that contains itself ended the process |
 | the ad-hoc expression router, `dtable` rows | a plain Go list | none |
 | `expressiontest` conformance | `!=` panics for two slices | compares with `reflect.DeepEqual` |
 
@@ -547,6 +558,7 @@ Each test fails on the code before the change, except T-9, which pins what
 | T-22 | `TestRefusesToContainItself` | every storing method and twin: directly, two levels down, through a wrapped struct; the same value twice side by side is accepted | §3.2.3 |
 | T-31 | `TestStructWithoutFieldsIsScalar`, `TestTimeFieldIsStored` | a changed `time.Time` field is one `Change`; its kind is scalar; it survives a checkpoint; an empty dynamic record stays a record | §3.2.1 |
 | T-32 | `TestNilHostValue`, `TestNilPointerValues`, `TestPartPredicates` | a nil pointer held as a `Value` is copied and no method is called on it | §3.2.1, §3.2.2 |
+| T-34 | `TestViewStoredInItsStruct`, `TestPointerToOpaqueStruct` | a view stored in the struct it looks into blocks no write and no clone; a clone has its own `*time.Time`; a write through a `*sync.Mutex` is refused | §3.2.5 |
 | T-23 | `TestWalksStopAtDepth`, `TestEncodeStopsAtDepth`, `TestStoreChecksParts` | a ring in the diff, in `Walk`, in the codec and in the check of §3.2.3; exactly `MaxDepth` passes, one more is refused | §3.2.6 |
 | T-24 | `TestCopyValue` | every kind; a wrapped struct with a pointer is detached; nil arguments | §3.2.1 |
 | T-25 | `TestSendDetachesPayload` | a list arrives whole; a later change of the datum does not show in the message | §3.2.8 |

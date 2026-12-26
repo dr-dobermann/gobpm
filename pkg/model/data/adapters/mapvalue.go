@@ -152,10 +152,13 @@ func (mv *mapValue) Update(ctx context.Context, value any) error {
 		return err
 	}
 
+	// before the lock: an entry may be a view into the same struct
+	fresh := mv.snapshot(rv)
+
 	mv.mu.Lock()
 	defer mv.mu.Unlock()
 
-	mv.m.Set(mv.snapshot(rv))
+	mv.m.Set(fresh)
 
 	return nil
 }

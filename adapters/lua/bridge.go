@@ -11,8 +11,13 @@ import (
 // toLua bridges a Go value (what data.Value.Get yields) into a Lua value.
 // bool, integers, floats and strings map directly; string-keyed maps and
 // slices recurse into tables. Anything else is a loud error — never a
-// silent nil (ADR-031 §2.4).
-func toLua(l *glua.LState, v any) (glua.LValue, error) {
+// silent nil (ADR-031 §2.4). path and depth say where v is, so a map that contains
+// itself ends in an error.
+func toLua(l *glua.LState, path string, depth int, v any) (glua.LValue, error) {
+	if err := data.CheckDepth(path, depth); err != nil {
+		return nil, err
+	}
+
 	switch tv := v.(type) {
 	case nil:
 		return glua.LNil, nil
@@ -36,7 +41,7 @@ func toLua(l *glua.LState, v any) (glua.LValue, error) {
 		t := l.NewTable()
 
 		for k, mv := range tv {
-			lv, err := toLua(l, mv)
+			lv, err := toLua(l, path+data.KeyLabel(k), depth+1, mv)
 			if err != nil {
 				return nil, err
 			}
@@ -49,8 +54,8 @@ func toLua(l *glua.LState, v any) (glua.LValue, error) {
 	case []any:
 		t := l.NewTable()
 
-		for _, sv := range tv {
-			lv, err := toLua(l, sv)
+		for i, sv := range tv {
+			lv, err := toLua(l, fmt.Sprintf("%s[%d]", path, i), depth+1, sv)
 			if err != nil {
 				return nil, err
 			}
@@ -80,7 +85,7 @@ func valueToLua(
 	}
 
 	if !data.IsComposite(v) {
-		return toLua(l, v.Get(ctx))
+		return toLua(l, path, depth, v.Get(ctx))
 	}
 
 	t := &tableFiller{ctx: ctx, l: l, path: path, depth: depth, t: l.NewTable()}
@@ -154,7 +159,7 @@ func partToLua(
 		return valueToLua(ctx, l, path, depth, v)
 	}
 
-	lv, err := toLua(l, p)
+	lv, err := toLua(l, path, depth, p)
 	if err != nil {
 		return nil, fmt.Errorf("%q: %w", path, err)
 	}
@@ -166,8 +171,13 @@ func partToLua(
 // Numbers land as float64 — Lua's single number type (documented on the
 // engine). A sequence table becomes []any, any other table map[string]any
 // with string keys required; functions, userdata and channels are loud
-// errors.
-func toGo(v glua.LValue) (any, error) {
+// errors. path and depth say where v is, so a table that contains itself ends in an
+// error.
+func toGo(path string, depth int, v glua.LValue) (any, error) {
+	if err := data.CheckDepth(path, depth); err != nil {
+		return nil, err
+	}
+
 	switch tv := v.(type) {
 	case *glua.LNilType:
 		return nil, nil
@@ -182,7 +192,7 @@ func toGo(v glua.LValue) (any, error) {
 		return string(tv), nil
 
 	case *glua.LTable:
-		return tableToGo(tv)
+		return tableToGo(path, depth, tv)
 	}
 
 	return nil, fmt.Errorf("lua: unmappable Lua value of type %s",
@@ -191,7 +201,7 @@ func toGo(v glua.LValue) (any, error) {
 
 // tableToGo converts a table: a pure sequence (1..N) becomes []any, else a
 // string-keyed map.
-func tableToGo(t *glua.LTable) (any, error) {
+func tableToGo(path string, depth int, t *glua.LTable) (any, error) {
 	seqLen := t.Len()
 
 	// a pure sequence: exactly seqLen entries, keys 1..N.
@@ -202,7 +212,8 @@ func tableToGo(t *glua.LTable) (any, error) {
 		out := make([]any, 0, seqLen)
 
 		for i := 1; i <= seqLen; i++ {
-			gv, err := toGo(t.RawGetInt(i))
+			gv, err := toGo(
+				fmt.Sprintf("%s[%d]", path, i), depth+1, t.RawGetInt(i))
 			if err != nil {
 				return nil, err
 			}
@@ -231,7 +242,7 @@ func tableToGo(t *glua.LTable) (any, error) {
 			return
 		}
 
-		gv, err := toGo(v)
+		gv, err := toGo(path+data.KeyLabel(string(ks)), depth+1, v)
 		if err != nil {
 			convErr = err
 

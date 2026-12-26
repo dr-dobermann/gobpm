@@ -64,7 +64,11 @@ func cloneList[T any](list []T) []T {
 // refuseSelf refuses to store el into self if el is self or holds it at any
 // depth: every walk over such a value, a Clone included, would never end.
 //
-// It must be called before self is locked, since it reads the values el holds.
+// It must be called before self is locked, since it reads the values el holds. The
+// check and the write that follows are two steps: two goroutines that store two
+// values into each other at one moment aren't noticed. One lock for all values would
+// close this, but unrelated instances would wait for each other, and a host that
+// holds the Lock of a value could block them for ever.
 func refuseSelf(op string, self data.Value, el any) error {
 	found, err := holds(context.Background(), el, self, "", 0)
 	if err != nil {

@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"reflect"
+	"time"
 
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 )
@@ -81,9 +82,7 @@ func (c cloner) detach(dst reflect.Value) {
 			return
 		}
 
-		// A pointer to a struct without a navigable field (*sql.DB, *sync.Mutex)
-		// is a handle: no path goes inside it, and its copy would be broken.
-		if len(navigable(dst.Type().Elem())) == 0 {
+		if isHandle(dst.Type().Elem()) {
 			return
 		}
 
@@ -123,6 +122,18 @@ func (c cloner) detach(dst reflect.Value) {
 	case kindLeaf:
 		// opaque: no path goes inside, so it stays as Go assigns it
 	}
+}
+
+// plainTypes are the struct types without a navigable field that Go allows to copy:
+// behind a pointer they are data, not a handle.
+var plainTypes = map[reflect.Type]bool{
+	reflect.TypeFor[time.Time](): true,
+}
+
+// isHandle reports whether a pointer to a struct of type t is a handle, such as
+// *sql.DB or *sync.Mutex: no path goes inside it, and its copy would be broken.
+func isHandle(t reflect.Type) bool {
+	return !plainTypes[t] && len(navigable(t)) == 0
 }
 
 // detachElem detaches an element of a slice or a map. One of type any may hold a

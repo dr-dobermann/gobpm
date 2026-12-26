@@ -25,10 +25,15 @@ func TestLuaReadsLists(t *testing.T) {
 	ring := &node{}
 	ring.Next = ring
 
+	raw := map[string]any{}
+	raw["list"] = []any{raw}
+
 	r := &valueReader{countingReader: rdr(nil), vv: map[string]data.Value{
-		"tags": values.NewArray("a", "b"),
-		"none": values.NewArray[string](),
-		"gaps": values.NewArray[any](nil, "x"),
+		"raw":   values.NewVariable(raw),
+		"rawel": values.NewArray[any](raw),
+		"tags":  values.NewArray("a", "b"),
+		"none":  values.NewArray[string](),
+		"gaps":  values.NewArray[any](nil, "x"),
 		"items": values.NewArray[data.Value](
 			values.MustRecord(values.F("price", values.NewVariable(5)))),
 		"rates": values.MustMap(map[string]float64{"EUR": 2}),
@@ -58,7 +63,16 @@ func TestLuaReadsLists(t *testing.T) {
 		})
 	}
 
+	for _, script := range []string{
+		"local t = {}; t.me = t; return {x = t}",
+		"local t = {}; t[1] = t; return {x = t}",
+	} {
+		_, err := run(t, script, r)
+		require.ErrorContains(t, err, "contains itself")
+	}
+
 	for name, want := range map[string]string{
+		"raw": "contains itself", "rawel": "contains itself",
 		"ring": "contains itself", "chans": "chans[0]", "odd": "odd",
 	} {
 		t.Run(name, func(t *testing.T) {

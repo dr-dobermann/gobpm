@@ -1,6 +1,7 @@
 package adapters_test
 
 import (
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -283,4 +284,118 @@ func TestStructWithoutFieldsIsScalar(t *testing.T) {
 
 	require.False(t, data.IsComposite(adapters.MustWrap(&at)))
 	require.True(t, data.IsComposite(values.EmptyRecord()))
+}
+
+// TestViewStoredInItsStruct (FIX-043): a view may be stored in the struct it looks
+// into. It shares the lock of the struct, so each write takes a clone of it before
+// the lock; nothing blocks, and the stored value doesn't follow the original.
+func TestViewStoredInItsStruct(t *testing.T) {
+	type bag struct {
+		M    map[string]data.Value `gobpm:"m"`
+		One  data.Value            `gobpm:"one"`
+		Vals []data.Value          `gobpm:"vals"`
+		Ints []int                 `gobpm:"ints"`
+		N    int                   `gobpm:"n"`
+	}
+
+	for name, write := range map[string]func(b data.Record, n data.Value) error{
+		"slice Update": func(b data.Record, n data.Value) error {
+			return fieldOf(t, b, "vals").Update(ctxb(), []data.Value{n})
+		},
+		"slice Add": func(b data.Record, n data.Value) error {
+			return fieldOf(t, b, "vals").(data.Collection).Add(ctxb(), n)
+		},
+		"slice SetAt": func(b data.Record, n data.Value) error {
+			return fieldOf(t, b, "vals").(data.Collection).SetAt(ctxb(), 0, n)
+		},
+		"slice Insert": func(b data.Record, n data.Value) error {
+			return fieldOf(t, b, "vals").(data.Collection).Insert(ctxb(), n, 0)
+		},
+		"scalar SetAt": func(b data.Record, n data.Value) error {
+			return fieldOf(t, b, "ints").(data.Collection).SetAt(ctxb(), 0, n)
+		},
+		"map Update": func(b data.Record, n data.Value) error {
+			return fieldOf(t, b, "m").Update(ctxb(), map[string]data.Value{"k": n})
+		},
+		"map SetEntry": func(b data.Record, n data.Value) error {
+			return fieldOf(t, b, "m").(data.Map).SetEntry(ctxb(), "k", n)
+		},
+		"SetField": func(b data.Record, n data.Value) error {
+			return b.SetField(ctxb(), "one", n)
+		},
+		"the struct itself": func(b data.Record, _ data.Value) error {
+			return b.SetField(ctxb(), "one", b)
+		},
+		"record Update": func(b data.Record, n data.Value) error {
+			return b.Update(ctxb(), map[string]any{
+				"one": n, "vals": []data.Value{n},
+				"m": map[string]data.Value{"k": n},
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			live := adapters.MustWrap(&bag{N: 1})
+			b, ok := live.(data.Record)
+			require.True(t, ok)
+
+			ended := make(chan error, 1)
+
+			go func() {
+				err := write(b, fieldOf(t, b, "n"))
+				live.Clone()
+				ended <- err
+			}()
+
+			select {
+			case err := <-ended:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("the write blocks on the lock of its own struct")
+			}
+		})
+	}
+}
+
+func fieldOf(t *testing.T, r data.Record, name string) data.Value {
+	t.Helper()
+
+	v, err := r.Field(ctxb(), name)
+	require.NoError(t, err)
+
+	return v
+}
+
+// TestPointerToOpaqueStruct (FIX-043): a *time.Time is data, so a clone gets its
+// own; a *sync.Mutex is shared by the clones, so a write through it is refused.
+func TestPointerToOpaqueStruct(t *testing.T) {
+	type job struct {
+		At  *time.Time    `gobpm:"at"`
+		Mu  *sync.Mutex   `gobpm:"mu"`
+		Mus []*sync.Mutex `gobpm:"mus"`
+	}
+
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	was := at
+	mu := &sync.Mutex{}
+
+	live, ok := adapters.MustWrap(
+		&job{At: &at, Mu: mu, Mus: []*sync.Mutex{mu}}).(data.Record)
+	require.True(t, ok)
+	clone, ok := live.Clone().(data.Record)
+	require.True(t, ok)
+
+	require.NoError(t, fieldOf(t, clone, "at").Update(ctxb(), at.Add(time.Hour)))
+	require.Equal(t, was, at)
+
+	got, err := data.DiffValues("j", live, clone)
+	require.NoError(t, err)
+	require.Equal(t, []data.Change{{Path: "j.at", Type: data.ValueUpdated}}, got)
+
+	el, err := fieldOf(t, clone, "mus").(data.Collection).GetAt(ctxb(), 0)
+	require.NoError(t, err)
+
+	empty := reflect.ValueOf(&sync.Mutex{}).Elem().Interface()
+	for _, v := range []data.Value{fieldOf(t, clone, "mu"), el.(data.Value)} {
+		require.ErrorContains(t, v.Update(ctxb(), empty), "shared by the clones")
+	}
 }

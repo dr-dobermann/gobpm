@@ -199,7 +199,7 @@ func chunkOutputs(l *glua.LState, format string) (script.Outputs, error) {
 			errs.D("script_format", format))
 	}
 
-	raw, err := tableToGo(tbl)
+	raw, err := tableToGo("return", 0, tbl)
 	if err != nil {
 		return nil, errs.New(
 			errs.M("couldn't map the script's outputs"),
