@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.1 |
-| Date | 2026-07-29 |
+| Status | Draft |
+| Version | v.2 |
+| Date | 2026-12-26 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-011 v.7 Process Data Flow](ADR-011-process-data-flow.md) |
 
@@ -121,6 +121,12 @@ value kind:
 - **Interop edge** — the adapter registry is generic at registration
   (`Register[T]`), resolving each host type once; the engine consumes the
   resulting value through the dynamic interface.
+
+**An absent value.** Where the untyped method answers "there is no value" with
+`nil`, its typed twin returns an error: a zero `T` could not be told from a
+stored zero. So `Get` of a collection whose cursor addresses no element returns
+`nil`, and `GetT` and `GetP` return an error. None of them panics: whether a list
+is empty is decided by the data of a process.
 
 ```mermaid
 flowchart LR
@@ -271,4 +277,5 @@ None.
 
 | Version | Date | Author | Changes |
 |---|---|---|---|
+| v.2 | 2026-12-26 | Ruslan Gabitov | **§2.2 says what an absent value is**: `nil` from the untyped method, an error from its typed twin, a panic from neither. v.1 did not decide the case, and an empty collection panicked. |
 | v.1 | 2026-07-29 | Ruslan Gabitov | **Accepted** (landed via the accompanying SRD; `make ci` green, diff-coverage 100% of changed lines, the extraction helper at 100% file coverage). Initial decision: the `Value` interface family stays dynamic (erasure boundary is inherent to late-bound, heterogeneous BPMN data; Go interfaces cannot carry generic methods); generics are confined to the edges under the named **T-suffix typed-twin convention** (generic constructors, `XxxT` accessors, registration-time adapters); the missing consumer edge is closed by **`data.As[T]`** — nil-guarded, self-identifying typed extraction replacing the discard-prone hand assertion. Non-goals: `Value[T]`, typed plane, codegen accessors, `MustAs`. |

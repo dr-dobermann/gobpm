@@ -8,7 +8,8 @@
 **Paired doc:** supersedes FIX-028 (Accepted) §3 for `diffCollections` only.
 **Upstream:** ADR-034 v.1 §2.2 (the typed twins), raised to v.2 here; ADR-011
 v.10 §2.9.4 and §5 (commit-diff; "surface data-flow failures as incidents, not
-panics"), raised to v.11 here; ADR-010 v.2 §2.2 (every plane operation is atomic).
+panics"), raised to v.11 here; ADR-002 v.2 §4.4 (functional options), raised to
+v.3 here; ADR-010 v.2 §2.2 (every plane operation is atomic).
 **Issue:** #400.
 
 **Grounded in (internal artifacts):**
@@ -219,6 +220,9 @@ returns the dynamic type name, as today. `Update` shares
 `checkValue` with `Array`, so it refuses an untyped `nil`, and it loses its
 comment about a panic.
 
+`Type` read the value without the lock that `Get` and `Update` take, a data race
+with a concurrent `Update`. It now takes the lock.
+
 The typed methods do not change and do not check: `NewVariable[any](nil)`,
 `UpdateT(nil)` and a write through the pointer of `GetP` store a nil, as `AddT`
 and `SetAtT` do in an `Array[any]`, because there nil is a legal `T`. `GetP`
@@ -358,6 +362,8 @@ why its state is unreachable, the others have theirs.
 
 #### §3.2.14 Documents
 
+- ADR-002 v.3 §4.4: a nil option is an error in every constructor that takes
+  options; one without an error result skips it.
 - ADR-034 v.2 §2.2: a typed twin reports an absent value as an error where the
   untyped method returns `nil`.
 - ADR-011 v.11 §2.9.4: a diff may fail, and the commit then applies nothing; a
@@ -382,6 +388,7 @@ Each test fails on the code before the change, except T-9, which pins what
 | T-2 | `TestArrayInsertTMatchesInsert` | the same outcome for index −1, 0, middle, `len`, `len+1`, on an empty and a filled array, cursor included | §3.2.3 |
 | T-3 | `TestCheckValueRefusals` | nil and a wrong type, for `T` = `int`, `any`, `fmt.Stringer`, through `Add`, `SetAt`, `Insert`, `Update` and `Map.SetEntry`; the message names `T` | §3.2.2 |
 | T-4 | `TestTypeOfInterfaceValues` | `Array[any].Type`, `Variable[any]` holding nil, 5 and a nil pointer | §3.2.2, §3.2.4 |
+| T-21 | `TestVariableTypeIsLocked` | `Type` beside a concurrent `Update` is clean under `-race` | §3.2.4 |
 | T-5 | `TestSliceCollectionStaleCursor` | every row of the table of §3.2.5, `Rewind` after it, and the frozen view; replaces the panic assertion in `slicecollection_test.go` | §3.2.5 |
 | T-6 | `TestDiffNilElement` | nil→item, item→nil, nil→nil, an appended nil | §3.2.6 |
 | T-7 | `TestDiffCollectionsReturnsBrokenGetAt` | replaces the FIX-028 test: old side, new side and a nested list; the error names the path, no changes are returned | §3.2.6 |
