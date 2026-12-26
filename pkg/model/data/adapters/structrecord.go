@@ -28,7 +28,7 @@ func recordView(
 	el reflect.Value, fi fieldInfo, mu *sync.Mutex,
 ) (data.Value, error) {
 	if ta, ok := customFor(fi.goType); ok {
-		return ta.custom(el.Addr()), nil
+		return ta.view(el.Addr())
 	}
 
 	ta, err := adapterFor(fi.goType)
@@ -70,7 +70,7 @@ func (r *structRecord) Field(_ context.Context, name string) (data.Value, error)
 	case kindCustom:
 		ta, _ := customFor(fi.goType)
 
-		return ta.custom(fld.Addr()), nil
+		return ta.view(fld.Addr())
 
 	case kindPassthrough:
 		v, ok := fld.Interface().(data.Value)

@@ -146,6 +146,12 @@ func TestRestartRecoveryBoundaryDeadline(t *testing.T) {
 	require.True(t, deadline.Equal(doc.Boundaries[0].Timer.Deadline),
 		"the recorded deadline is the one the boundary was armed with")
 
+	// Released from memory, the instance needs the store to run on: engine-1's
+	// timer alone can't start its escalation.
+	require.Eventually(t, func() bool {
+		return h.State() == thresher.StateDehydrated
+	}, 2*time.Second, 5*time.Millisecond, "the idle instance must be released")
+
 	// Engine-1 crashes: nothing it does reaches the store any more. Letting only
 	// its lease lapse isn't enough, because its timer for the same deadline stays
 	// armed, and it would compete with engine-2 for the instance.

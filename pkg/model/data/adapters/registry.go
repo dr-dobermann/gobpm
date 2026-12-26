@@ -18,7 +18,11 @@ var adapterCache sync.Map
 // Marshaler-analog extension seam (SRD-045 §4.10): it lifts types the host
 // cannot modify (third-party structs, time.Time, map types) into
 // navigability. The factory receives the live *T and returns the data.Value
-// view the engine navigates. Registration is init-time by convention; a
+// view the engine navigates. A factory that returns nil makes the value unreadable:
+// reading it is an error.
+//
+// The factory and the Clone of its view run under the lock of the wrapped root, so
+// neither may read that root through its own view. Registration is init-time by convention; a
 // later Register replaces the cache entry for future wraps only.
 func Register[T any](build func(v *T) data.Value) error {
 	if build == nil {
@@ -98,4 +102,17 @@ func customFor(t reflect.Type) (*typeAdapter, bool) {
 	}
 
 	return ta, ta.custom != nil
+}
+
+// view builds the view of *ptr by the Register-ed factory of ta. A nil view is an
+// error here, once for all the places that would call its methods.
+func (ta *typeAdapter) view(ptr reflect.Value) (data.Value, error) {
+	v := ta.custom(ptr)
+	if data.IsNil(v) {
+		return nil, errs.New(
+			errs.M("the registered factory of %s gave no view", ta.name),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	return v, nil
 }

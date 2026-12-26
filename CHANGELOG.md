@@ -123,7 +123,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dynamic list, record or map. A table that a Lua script returns may not contain
   itself either.
 - **A pointer to a type with a registered adapter is read through the adapter.** A
-  field `*T` looked like a record without fields.
+  field `*T` looked like a record without fields. A factory that returns nil is an
+  error; as a map entry its value ended the program.
 - **A view into a wrapped struct can be stored in the same struct.** The write
   waited for ever for a lock it already held.
 - **A list copied by a Data Association, an operation or a message arrives
@@ -149,8 +150,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Interrupted work doesn't come back after a crash.** A checkpoint written right
   after a boundary event had interrupted an activity still carried that activity, so
   a restart ran it again beside the flow that had replaced it.
+- **An interrupted activity lets go of its work at once.** Its task, job, called
+  instance, message and boundary events were withdrawn only when its goroutine ended.
+  Until then a message could be spent on it, and a crash could leave the called
+  instance running alone.
+- **An event caught on a parallel Multi-Instance Sub-Process ends all its
+  iterations.** After an error, an escalation or a cancel in one of them the others
+  ran on, and a checkpoint of that moment couldn't be restored.
+- **A canceled scope stops its compensation.** The remaining handlers still ran.
 - **`InstanceHandle.OpenIncidents` agrees with `Incidents`.** The count could already
-  be one while the list was still empty.
+  be one while the list was still empty. An observer now finds an incident in the state
+  that the reported fact is about.
 - **A script in Lua reads lists, records and maps**, where it read only `[]any`
   and `map[string]any`.
 - **`data.MustProperty` applies its options.** It dropped them without an error.

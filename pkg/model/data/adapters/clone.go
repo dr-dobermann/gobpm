@@ -73,11 +73,19 @@ func (c cloner) detach(dst reflect.Value) {
 		cloneHeld(dst)
 
 	case kindCustom:
-		c.detachCustom(dst)
+		if fresh, ok := registeredClone(dst.Addr()); ok {
+			dst.Set(fresh)
+		}
 
 	case kindRecord:
 		if !fi.isPtr {
 			c.detachFields(dst)
+
+			return
+		}
+
+		if _, ok := customFor(dst.Type().Elem()); ok {
+			c.detachRegistered(dst)
 
 			return
 		}
@@ -194,22 +202,40 @@ func navigable(t reflect.Type) []fieldInfo {
 	return ta.fields
 }
 
-// detachCustom clones a value whose type has a Register-ed factory through the
-// view the factory builds. If neither the clone of the view nor its Get fits the
-// Go type, the value stays as Go assigns it.
-func (c cloner) detachCustom(dst reflect.Value) {
-	ta, ok := customFor(dst.Type())
+// detachRegistered replaces dst, a pointer to a value of a Register-ed type, by one
+// to its clone. If the factory can't clone the value, the pointer stays: a copy as
+// Go makes it could be broken, like that of a mutex, or half shared.
+func (c cloner) detachRegistered(dst reflect.Value) {
+	c.once(dst, 0, func() reflect.Value {
+		val, ok := registeredClone(dst)
+		if !ok {
+			return reflect.ValueOf(dst.Interface())
+		}
+
+		fresh := reflect.New(dst.Type().Elem())
+		fresh.Elem().Set(val)
+
+		return fresh
+	}, func(reflect.Value) {})
+}
+
+// registeredClone clones *ptr, whose type has a Register-ed factory, through the
+// view the factory builds. It reports false if there is no view, or if neither the
+// clone of the view nor its Get fits the Go type.
+func registeredClone(ptr reflect.Value) (reflect.Value, bool) {
+	t := ptr.Type().Elem()
+
+	ta, ok := customFor(t)
 	if !ok {
-		return
+		return reflect.Value{}, false
 	}
 
-	view := ta.custom(dst.Addr())
-	if data.IsNil(view) {
-		return
+	view, err := ta.view(ptr)
+	if err != nil {
+		return reflect.Value{}, false
 	}
 
-	if fresh, err := coerce(
-		context.Background(), "Clone", dst.Type(), view.Clone()); err == nil {
-		dst.Set(fresh)
-	}
+	fresh, err := coerce(context.Background(), "Clone", t, view.Clone())
+
+	return fresh, err == nil
 }

@@ -70,7 +70,9 @@ func (mv *mapValue) entryView(el reflect.Value) (any, error) {
 }
 
 // compositeView builds a live sub-view over an addressable COPY of a
-// non-addressable map value (the copy is what freeze then makes read-only).
+// non-addressable map value (the copy is what freeze then makes read-only). The
+// copy of a pointer leads to the same struct, so the view of such an entry can't
+// be written but shows what the host changes there later.
 func (mv *mapValue) compositeView(el reflect.Value) (data.Value, error) {
 	box := reflect.New(el.Type()).Elem()
 	box.Set(el)
@@ -79,7 +81,7 @@ func (mv *mapValue) compositeView(el reflect.Value) (data.Value, error) {
 	case kindCustom:
 		ta, _ := customFor(mv.elem.goType)
 
-		return ta.custom(box.Addr()), nil
+		return ta.view(box.Addr())
 
 	case kindCollection:
 		return newSliceCollection(box, &sync.Mutex{}), nil

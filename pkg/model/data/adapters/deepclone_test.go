@@ -467,3 +467,95 @@ func TestPointerToRegisteredType(t *testing.T) {
 		require.Equal(t, 1, *b.P)
 	}
 }
+
+type blind struct{ N int }
+
+// TestFactoryWithoutView (FIX-043 T-37): a registered factory that returns nil is an
+// error wherever its value is read, and nothing calls a method of the missing view.
+func TestFactoryWithoutView(t *testing.T) {
+	require.NoError(t, adapters.Register(func(*blind) data.Value { return nil }))
+
+	type holder struct {
+		Map   map[string]blind  `gobpm:"map"`
+		PMap  map[string]*blind `gobpm:"pmap"`
+		Ptr   *blind            `gobpm:"ptr"`
+		List  []blind           `gobpm:"list"`
+		PList []*blind          `gobpm:"plist"`
+		One   blind             `gobpm:"one"`
+	}
+
+	src := &holder{
+		Map: map[string]blind{"k": {1}}, PMap: map[string]*blind{"k": {1}},
+		Ptr: &blind{1}, List: []blind{{1}}, PList: []*blind{{1}},
+	}
+
+	live, ok := adapters.MustWrap(src).(data.Record)
+	require.True(t, ok)
+
+	for _, name := range []string{"one", "ptr"} {
+		_, err := live.Field(ctxb(), name)
+		require.ErrorContains(t, err, "blind", name)
+	}
+
+	for _, name := range []string{"list", "plist"} {
+		_, err := fieldOf(t, live, name).(data.Collection).GetAt(ctxb(), 0)
+		require.ErrorContains(t, err, "blind", name)
+	}
+
+	for _, name := range []string{"map", "pmap"} {
+		_, err := fieldOf(t, live, name).(data.Map).Entry(ctxb(), "k")
+		require.ErrorContains(t, err, "blind", name)
+	}
+
+	_, err := adapters.Wrap(&blind{1})
+	require.ErrorContains(t, err, "blind")
+
+	got, ok := live.Clone().Get(ctxb()).(holder)
+	require.True(t, ok)
+	require.Same(t, src.Ptr, got.Ptr)
+}
+
+// TestPointerToTypeThatCannotBeCloned (FIX-043 T-37): behind a pointer, a value its
+// factory can't clone stays shared as a whole; it isn't copied halfway.
+func TestPointerToTypeThatCannotBeCloned(t *testing.T) {
+	require.NoError(t, adapters.Register(func(*lost) data.Value {
+		return values.NewVariable("lost")
+	}))
+
+	type job struct {
+		M    map[string]*lost `gobpm:"m"`
+		One  *lost            `gobpm:"one"`
+		List []*lost          `gobpm:"list"`
+	}
+
+	src := &job{One: &lost{}, List: []*lost{{}}, M: map[string]*lost{"k": {}}}
+
+	got, ok := adapters.MustWrap(src).Clone().Get(ctxb()).(job)
+	require.True(t, ok)
+
+	require.Same(t, src.One, got.One)
+	require.Same(t, src.List[0], got.List[0])
+	require.Same(t, src.M["k"], got.M["k"])
+}
+
+// TestMapEntryBehindPointer (FIX-043 T-37): the view of a map entry that is a
+// pointer can't be written, but follows the host's struct.
+func TestMapEntryBehindPointer(t *testing.T) {
+	type job struct {
+		M map[string]*part `gobpm:"m"`
+	}
+
+	src := &job{M: map[string]*part{"k": {"old"}}}
+	live, ok := adapters.MustWrap(src).(data.Record)
+	require.True(t, ok)
+
+	got, err := fieldOf(t, live, "m").(data.Map).Entry(ctxb(), "k")
+	require.NoError(t, err)
+
+	entry, ok := got.(data.Value)
+	require.True(t, ok)
+	require.Error(t, entry.Update(ctxb(), part{"new"}))
+
+	*src.M["k"] = part{"changed"}
+	require.Equal(t, part{"changed"}, entry.Get(ctxb()))
+}

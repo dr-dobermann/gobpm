@@ -180,7 +180,11 @@ the commit-diff reports a `DataChange` fact per changed path:
 - **A type you can't tag.** For a third-party type you can't add `gobpm` tags to
   — or `time.Time`, a map type — register an adapter with `adapters.Register[T]`,
   the `Marshaler`-analog seam. Registration is init-time by convention; a later
-  `Register` replaces the cache entry for future wraps only.
+  `Register` replaces the cache entry for future wraps only. A factory that returns nil
+  makes the value unreadable, which is an error. A pointer to such a type is cloned
+  through the view; if the `Clone` of the view doesn't give the Go type back, the clones
+  share the target. The factory and that `Clone` run under the lock of the wrapped
+  struct, so they must not read the struct through its own view.
 - **A type that is already a value.** A type that implements `data.Value` itself
   participates as-is — the passthrough kind, no wrapping needed.
 

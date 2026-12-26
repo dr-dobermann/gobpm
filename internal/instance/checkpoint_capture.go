@@ -297,7 +297,7 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 
 	for trackID, ws := range ls.watchers {
 		t, live := ls.inst.tracks[trackID]
-		if !live || t.interrupted || !liveTrackStates[t.currentState()] {
+		if !live || !liveTrackStates[t.currentState()] {
 			continue
 		}
 
@@ -383,11 +383,6 @@ func (ls *loopState) callRecords() []checkpoint.CallRecord {
 	out := make([]checkpoint.CallRecord, 0, len(ls.calls))
 
 	for id, entry := range ls.calls {
-		// the caller isn't in the document, so its call can't be resumed.
-		if entry.track.interrupted {
-			continue
-		}
-
 		out = append(out, checkpoint.CallRecord{
 			ChildID: id,
 			NodeID:  entry.node.ID(),

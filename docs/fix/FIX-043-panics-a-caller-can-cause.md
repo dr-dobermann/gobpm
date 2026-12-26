@@ -242,6 +242,14 @@ checkpoint written in between carries the interrupted track, without the boundar
 was already withdrawn. After a crash at that moment the task is back beside the flow
 that replaced it.
 
+What the track waits for is withdrawn even later, when its end is reported. In between
+a message or a completed task is spent on a dead activity, and events the track has
+sent before are applied: a fork starts a track in a closed scope, a failure opens an
+incident, the end of a compensation handler starts the next one. A track that never
+starts reports no end, so what it was restored with is never withdrawn. An error,
+an escalation or a cancel caught on a fanned-out host closed one iteration and left the
+others without a host.
+
 ### §2.9 Tests held the defects in place
 
 `TestBaseNodeGenericPanics`, `TestBaseElementETypePanics`, `clone_test.go`,
@@ -403,6 +411,8 @@ this keeps the promise of §3.2.1, but a host that takes the inner value out wit
   clone, or else its `Get`, is assignable to the Go type; otherwise as Go assigns it. **Known limit:**
   such a type then shares its pointers. The guide on custom values asks for a `Get`
   that returns the Go value.
+  Behind a pointer such a value isn't copied at all: the clone keeps the pointer.
+  A factory that returns nil is an `EmptyNotAllowed` error wherever its value is read.
 - `frozenCollection` loses the four delegating methods.
 
 **What a host notices:** the objects behind the pointers of a committed struct are
@@ -553,11 +563,19 @@ and calls its `cancel` if it has one; `stopAll` checks for a missing `cancel` to
 `spawn` doesn't start a track of a stopping instance or one that is marked. The capture
 leaves out a marked track, its boundaries and its call, and a sweep doesn't name it.
 If the second boundary of an activity can't be armed, the first is withdrawn when the
-track ends; it used to stay registered.
+track ends; it used to stay registered. The refused one gives up its hold in the engine.
+
+`interrupt` also withdraws at once the wait, the task, the job, the call and the
+boundaries of the track. `settled` looks at every event before `apply`: from an
+interrupted track, events that would continue its work (`continuations`) are dropped,
+and its failure counts as its end. A canceled scope drops its sweep and takes no late
+ledger entry, and a restored sweep of such a scope isn't resumed. `exitThrough` is the
+one way in which a host ends because of its scope: all its iterations end with it.
 
 `Instance.OpenIncidents` counts the published list of incidents. It had a counter of its
 own, which was raised before the list was published, so a host could read one open
-incident and an empty list.
+incident and an empty list. Every change of an incident is published before its fact is
+reported.
 
 #### §3.2.15 Documents
 
@@ -619,6 +637,8 @@ Each test fails on the code before the change, except T-9, which pins what
 | T-30 | `TestHumanFanOutIsThreeAddressableTasks` | exists; passes 60 times in a row. `TestACompletionForAFanOutThatIsNotRunningIsHeld` and `TestATakenBatchKeepsTheActivityBusy` in `internal/instance` pin the two windows of §2.7 |
 | T-33 | `TestForeignBindingSurvivesRestore`, `TestAReleasedHostEndsDehydratedNotFailed` | exist; each passes 3000 times in a row. `TestCanceledHostOpensNoScope` in `internal/instance` pins the first window |
 | T-35 | `TestInterruptedTrackIsNotCaptured`, `TestScopeCanceledBeforeItsTracksStart`, `TestPartlyArmedBoundariesAreWithdrawn`, `TestArmBoundaryRegisterFailureFaults` | in `internal/instance`: the cases of §2.8. `TestRestartRecoveryBoundaryDeadline` cuts the crashed engine off from the store |
+| T-36 | `TestInterruptedTrackGoesNowhere`, `TestHostExitEndsAllIterations`, `TestCanceledScopeStopsItsCompensation`, `TestLateMoveLeavesNoLedger`, `TestFailedArmKeepsNoHold`, `TestIncidentIsPublishedBeforeItsFact` | in `internal/instance`: the second half of §2.8 and the order of §3.2.14 |
+| T-37 | `TestFactoryWithoutView`, `TestPointerToTypeThatCannotBeCloned`, `TestMapEntryBehindPointer` | in the adapters: a factory that returns nil is an error in all positions; a pointer whose target its factory can't clone stays shared; the view of a map entry behind a pointer is read-only and live |
 
 ### §4.3 Gate
 
@@ -733,18 +753,21 @@ list and a map already have their kinds in it.
   §1.13), on `master` too. In one case the test was at fault as well: its "crashed"
   engine kept running and competed for the instance (§1.13).
 - **The panic of §1.13 came up after the document was accepted**, in a series of runs
-  under load; a single green `make ci` had not shown it. No independent review has read
-  this repair.
+  under load; a single green `make ci` had not shown it. The fourth review pass read this
+  repair and found it incomplete (T-36).
 - **A repair brought in a new defect.** A wrapped struct began to keep a clone of what
   it is given, and `SetPath` went on writing into the original. The second review pass
   found it; no test of the first draft would have.
-- **The independent review took three passes**, the limit: the first by `codex` (the
+- **The independent review took three passes**, the usual limit, **and a fourth**: the first by `codex` (the
   data layer) and `qwen3.8-max` (the engine, the interface and the tests, after the
   quota of `codex` was exhausted), the others by `qwen3.8-max`. Of 17 notes 16 were agreed
   and one rejected: a raw Go map in a `Variable` is one scalar, so ADR-011 v.11 §2.9.1
   does not ask for its copy. Of the agreed ones, two concurrent writes that build a ring,
   and a `Get` beside a `Record.Update`, are documented and not changed (§3.2.3). The
-  fixes of the third pass were not reviewed again.
+  owner allowed a fourth pass over the later repairs, in six small parts. Of its 19
+  notes 17 were agreed and two rejected: a stopping instance is stored as terminated, so
+  its tracks need no mark; a join that waits for a track which never starts is canceled
+  with the same scope. The fixes of the fourth pass were not reviewed again.
 
 ### §8.3 Backlog
 

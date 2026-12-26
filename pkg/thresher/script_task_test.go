@@ -187,8 +187,11 @@ func waitCompletionOrIncident(
 			return e
 
 		case <-time.After(5 * time.Millisecond):
-			if open := h.Incidents(); len(open) != 0 {
-				return errors.New(open[0].Cause)
+			// a retry may have closed an earlier one
+			for _, inc := range h.Incidents() {
+				if inc.State == "open" || inc.State == "retry-scheduled" {
+					return errors.New(inc.Cause)
+				}
 			}
 		}
 	}

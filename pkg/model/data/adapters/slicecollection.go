@@ -41,7 +41,7 @@ func (s *sliceCollection) elemView(i int) (any, error) {
 	case kindCustom:
 		ta, _ := customFor(s.elem.goType)
 
-		return ta.custom(el.Addr()), nil
+		return ta.view(el.Addr())
 
 	case kindRecord:
 		if s.elem.isPtr {

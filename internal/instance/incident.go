@@ -168,7 +168,7 @@ func (inst *Instance) OpenIncidents() int {
 	views := inst.IncidentViews()
 
 	for i := range views {
-		if incidentStateFromName[views[i].State].open() {
+		if st, ok := incidentStateFromName[views[i].State]; ok && st.open() {
 			n++
 		}
 	}
@@ -736,6 +736,9 @@ func (ls *loopState) resolveIncidentRetryPolicy(
 // (SRD-079 §3.4): a positive verdict flips it to retry-scheduled with its
 // deadline and announces it; otherwise the incident stays open for the
 // operator. Loop goroutine only.
+//
+// Here and at every other incident the order is: change, publish, report. A
+// host that reacts to the fact reads the list the fact is about.
 func (ls *loopState) scheduleIncidentRetry(inc *incident, cause error) {
 	node, ok := ls.incidentNode(inc)
 	if !ok {
@@ -755,6 +758,7 @@ func (ls *loopState) scheduleIncidentRetry(inc *incident, cause error) {
 	inc.state = incidentRetryScheduled
 	inc.retryAt = ls.inst.now().Add(backoff)
 
+	ls.inst.refreshIncidentsSnap()
 	ls.inst.report(observability.Fact{
 		Kind:     observability.KindFault,
 		Phase:    observability.PhaseIncident,
@@ -870,6 +874,7 @@ func (ls *loopState) retryIncident(ctx context.Context, inc *incident) {
 	inc.state = incidentOpen
 	inc.retryAt = time.Time{}
 
+	ls.inst.refreshIncidentsSnap()
 	ls.inst.report(observability.Fact{
 		Kind:     observability.KindFault,
 		Phase:    observability.PhaseIncident,

@@ -968,6 +968,14 @@ func (ls *loopState) cancelScope(path scope.DataPath, phase observability.Phase)
 	// completed activities are no longer compensable (SRD-059 FR-3).
 	ls.discardLedgers(path)
 
+	// a compensation running there is abandoned too: the end of its handler must
+	// not start the next one in a closed scope.
+	for id, run := range ls.sweeps {
+		if underScope(run.sweep.path, path) {
+			delete(ls.sweeps, id)
+		}
+	}
+
 	// stop the subtree's tracks and clear their loop state.
 	for _, t := range ls.inst.tracks {
 		if !underScope(t.scopePath, path) {
@@ -976,8 +984,6 @@ func (ls *loopState) cancelScope(path scope.DataPath, phase observability.Phase)
 
 		t.stop()
 		ls.interrupt(t)
-		ls.flipNotParked(t)
-		ls.disarmBoundaries(t.ID())
 	}
 
 	// close deepest-first: collect the subtree entries, longest path first.
