@@ -1,80 +1,37 @@
 package values
 
 import (
+	"slices"
+
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 )
 
 // In this file is a collection of typed methods of Array[T]
 
-// GetT is a typed version of Get.
-func (a *Array[T]) GetT() T {
+// GetT is a typed version of Get: a snapshot of the whole list.
+func (a *Array[T]) GetT() []T {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 
-	if a.index < 0 {
-		errs.Panic("collection is empty")
-	}
-
-	return a.elements[a.index]
+	return cloneList(a.elements)
 }
 
-// GetP returns the pointer of the Value's value.
-// It could be used for direct update of the value.
-// To guarantee of the thread safety use Lock/Unlock of the
-// Value.
-func (a *Array[T]) GetP() *T {
+// UpdateT is a typed version of Update: it replaces all elements of the list.
+func (a *Array[T]) UpdateT(list []T) error {
+	for _, el := range list {
+		if err := refuseSelf("Array.Update", a, el); err != nil {
+			return err
+		}
+	}
+
+	fresh := cloneList(list)
+
 	a.lock.Lock()
 	defer a.lock.Unlock()
 
-	if a.index < 0 {
-		errs.Panic("collection is empty")
-	}
-
-	return &a.elements[a.index]
-}
-
-// UpdateT is a typed version of Update.
-func (a *Array[T]) UpdateT(value T) error {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	if a.index < 0 {
-		return errs.New(
-			errs.M("collection is empty"),
-			errs.C(errorClass, errs.EmptyCollectionError))
-	}
-
-	a.elements[a.index] = value
+	a.elements = fresh
 
 	return nil
-}
-
-// GoToT is a typed version of GoTo.
-// if index is negative, then collection index goes backward on
-// index steps.
-func (a *Array[T]) GoToT(index int) error {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	if index < 0 {
-		index = len(a.elements) + index
-	}
-
-	if err := checkIndex[T](index, a); err != nil {
-		return err
-	}
-
-	a.index = index
-
-	return nil
-}
-
-// GetAllT is a typed version of GetAll.
-func (a *Array[T]) GetAllT() []T {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	return append([]T{}, a.elements...)
 }
 
 // GetKeysT is a typed version of GetKeys.
@@ -90,24 +47,16 @@ func (a *Array[T]) GetKeysT() []int {
 	return res
 }
 
-// IndexT is a typed version of Index.
-func (a *Array[T]) IndexT() int {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	return a.index
-}
-
 // AddT is a typed version of Add.
 func (a *Array[T]) AddT(value T) error {
+	if err := refuseSelf("Array.Add", a, value); err != nil {
+		return err
+	}
+
 	a.lock.Lock()
 	defer a.lock.Unlock()
 
 	a.elements = append(a.elements, value)
-
-	if a.index < 0 {
-		a.index = 0
-	}
 
 	return nil
 }
@@ -117,7 +66,7 @@ func (a *Array[T]) GetAtT(index int) (T, error) {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 
-	if err := checkIndex[T](index, a); err != nil {
+	if err := checkIndex(index, a); err != nil {
 		var emptyValue T
 
 		return emptyValue, err
@@ -128,23 +77,42 @@ func (a *Array[T]) GetAtT(index int) (T, error) {
 
 // SetAtT is a typed version of SetAt.
 func (a *Array[T]) SetAtT(index int, value T) error {
+	if err := refuseSelf("Array.SetAt", a, value); err != nil {
+		return err
+	}
+
 	a.lock.Lock()
 	defer a.lock.Unlock()
 
-	return a.setAt(index, value)
+	if err := checkPosition("set", index, len(a.elements)); err != nil {
+		return err
+	}
+
+	if index == len(a.elements) {
+		a.elements = append(a.elements, value)
+
+		return nil
+	}
+
+	a.elements[index] = value
+
+	return nil
 }
 
 // InsertT is a typed version of Insert.
 func (a *Array[T]) InsertT(value T, index int) error {
-	a.lock.Lock()
-	defer a.lock.Unlock()
-
-	if err := checkIndex[T](index, a); err != nil {
+	if err := refuseSelf("Array.Insert", a, value); err != nil {
 		return err
 	}
 
-	a.elements = append(a.elements[:index],
-		append([]T{value}, a.elements[index:]...)...)
+	a.lock.Lock()
+	defer a.lock.Unlock()
+
+	if err := checkPosition("insert", index, len(a.elements)); err != nil {
+		return err
+	}
+
+	a.elements = slices.Insert(a.elements, index, value)
 
 	return nil
 }
@@ -154,20 +122,22 @@ func (a *Array[T]) DeleteT(index int) error {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 
-	if err := checkIndex[T](index, a); err != nil {
+	if err := checkIndex(index, a); err != nil {
 		return err
 	}
 
-	a.elements = append(a.elements[:index], a.elements[index+1:]...)
+	a.elements = slices.Delete(a.elements, index, index+1)
 
-	if len(a.elements) == 0 {
-		a.index = -1
+	return nil
+}
 
-		return nil
-	}
-
-	if a.index >= len(a.elements) {
-		a.index = len(a.elements) - 1
+// checkPosition checks a position a value may be placed at: any index of the
+// list and its end — unlike checkIndex, which admits only existing elements.
+func checkPosition(op string, index, length int) error {
+	if index < 0 || index > length {
+		return errs.New(
+			errs.M("%s index %d is out of range (len: %d)", op, index, length),
+			errs.C(errorClass, errs.OutOfRangeError))
 	}
 
 	return nil

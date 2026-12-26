@@ -192,7 +192,18 @@ func (sc *instanceScope) bindEventPayloadAt(
 func (sc *instanceScope) bindDataItemAt(
 	path scope.DataPath, name string, value any,
 ) error {
-	return sc.bindValueAt(path, name, values.NewVariable(value))
+	return sc.bindValueAt(path, name, datumValue(value))
+}
+
+// datumValue is the data.Value a datum is bound with: a clone of a value that is
+// one already — inside a Variable no path could enter it — and a Variable around
+// anything else.
+func datumValue(value any) data.Value {
+	if v, ok := value.(data.Value); ok && !data.IsNil(v) {
+		return v.Clone()
+	}
+
+	return values.NewVariable(value)
 }
 
 // bindValueAt commits a data.Value verbatim as a named Ready datum at path — the

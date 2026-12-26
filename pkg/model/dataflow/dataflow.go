@@ -365,8 +365,8 @@ func fillFromStore(
 // registered state); the callers' error returns are said in the form the
 // coverage gate reads.
 func fill(ctx context.Context, dst *data.Parameter, datum data.Data) error {
-	if err := dst.Subject().Structure().
-		Update(ctx, datum.Value().Get(ctx)); err != nil {
+	if err := data.CopyValue(
+		ctx, dst.Subject().Structure(), datum.Value()); err != nil {
 		return err
 	}
 
@@ -405,7 +405,7 @@ func pushToScope(
 
 	// A committed datum's value is permissive on update; the branch is said
 	// in the form the coverage gate reads.
-	if err := datum.Value().Update(ctx, src.Value().Get(ctx)); err != nil {
+	if err := data.CopyValue(ctx, datum.Value(), src.Value()); err != nil {
 		return opErr("couldn't update DataObject "+oa.TargetName()+" value for "+owner, err)
 	}
 

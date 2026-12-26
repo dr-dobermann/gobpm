@@ -6,14 +6,14 @@ import (
 
 // Value interface provides methods for data manipulation and locking.
 type Value interface {
-	// Get returns copy of the Value's value.
-	// For collection Get retrieves element with current index
-	// if collection is empty then panic will be fired.
+	// Get returns a copy of the whole value: the payload of a scalar, a slice
+	// for a list, a map for a map or a dynamic record (ADR-011 v.11 §2.9.8). It
+	// never panics: an empty list gives an empty slice.
 	Get(ctx context.Context) any
 
-	// Update sets new value of the Value.
-	// For collection Update changes element with current index
-	// if collection is empty then panic will be fired.
+	// Update sets the whole value. For a list it replaces all elements, and
+	// accepts a slice of the element type or a []any whose elements all fit it.
+	// A value that doesn't fit is refused, and a list then stays as it was.
 	Update(context.Context, any) error
 
 	// Lock locks Value's internal mutex in case user need to update internal
@@ -26,19 +26,10 @@ type Value interface {
 	// Type returns string representation of the Value's type.
 	Type() string
 
-	// Clone creates a clone of the Value
+	// Clone creates a clone of the Value that shares nothing with the original
+	// that a path can reach (ADR-011 v.11 §2.9.1).
 	Clone() Value
 }
-
-// StepDirection defines the direction of stepping through collection elements.
-type StepDirection bool
-
-const (
-	// StepForward indicates forward stepping through collection elements.
-	StepForward StepDirection = true
-	// StepBackward indicates backward stepping through collection elements.
-	StepBackward StepDirection = false
-)
 
 // Collection interface extends Value to provide collection-specific operations.
 type Collection interface {
@@ -47,27 +38,13 @@ type Collection interface {
 	// Count returns legth of the collection.
 	Count() int
 
-	// Rewind sets current index in collection to start position
-	Rewind()
-
-	// GoTo sets collection current index to desired position.
-	// first element has 0 index.
-	GoTo(position any) error
-
-	// Next shifts current index of the collection for given distance.
-	Next(dir StepDirection) error
-
 	// GetAll returns all values of the collection.
 	GetAll(context.Context) []any
 
 	// GetKeys returns a list of keys
 	GetKeys() []any
 
-	// Index returns current index in the collection.
-	Index() any
-
-	// Clear removes all elements in the collection and
-	// sets index to 0.
+	// Clear removes all elements in the collection.
 	Clear()
 
 	// Add adds new value into the end of the collection.
@@ -75,16 +52,18 @@ type Collection interface {
 	Add(ctx context.Context, value any) error
 
 	// GetAt tries to retrieve a values at index and returns it on success
-	// or returns error on failure.
+	// or returns error on failure. An errs.EmptyNotAllowed error means that the
+	// index is valid and the element is nil: such an element counts as absent,
+	// and so does one that an errs.OutOfRangeError or an errs.EmptyCollectionError
+	// reports. Any other error means that the read failed, and stops a commit.
 	GetAt(ctx context.Context, index any) (any, error)
 
-	// SetAt sets the element at index — the atomic, cursor-free counterpart of
-	// GetAt (ADR-011 v.6 §2.9.3, the collection's index write). An index in
-	// [0, len) replaces; index == len appends; index > len is an error. It does
-	// not move the iteration cursor (unlike GoTo+Update).
+	// SetAt sets the element at index, the counterpart of GetAt (ADR-011 v.6
+	// §2.9.3, the collection's index write). An index in [0, len) replaces;
+	// index == len appends; index > len is an error.
 	SetAt(ctx context.Context, index, value any) error
 
-	// Insert adds new value at index.
+	// Insert adds new value at index in [0, len].
 	Insert(ctx context.Context, value any, index any) error
 
 	// Delete removes collection element at index position.

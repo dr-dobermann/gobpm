@@ -24,196 +24,246 @@ type Change struct {
 // at its root, no per-leaf explosion; only within-shape differences descend.
 // Returns nil when nothing changed.
 //
+// A part that can't be read, and a value nested deeper than MaxDepth, stop the
+// comparison: no changes are returned, and the error names the path.
+//
 // The walk runs over committed values under the scope's commit lock — it uses
 // no cancellable I/O, so the value-accessor contexts are background ones.
-func DiffValues(root string, oldV, newV Value) []Change {
-	var changes []Change
+func DiffValues(root string, oldV, newV Value) ([]Change, error) {
+	d := differ{ctx: context.Background()}
 
-	diffInto(&changes, root, valueOrNil(oldV), valueOrNil(newV))
-
-	return changes
-}
-
-// valueOrNil normalizes a typed-nil Value interface to a plain nil any, so the
-// presence checks in diffInto stay simple.
-func valueOrNil(v Value) any {
-	if v == nil {
-		return nil
+	if err := d.diff(root, 0, oldV, newV); err != nil {
+		return nil, err
 	}
 
-	return v
+	return d.changes, nil
 }
 
-// diffInto appends the changes between old and new at path. Elements arrive as
+// differ collects the changes of one comparison.
+type differ struct {
+	ctx     context.Context
+	changes []Change
+}
+
+// add records one change.
+func (d *differ) add(path string, t ChangeType) {
+	d.changes = append(d.changes, Change{Path: path, Type: t})
+}
+
+// isAbsent reports whether one side of a comparison has no value: nil, or a nil
+// pointer stored as a Value.
+func isAbsent(v any) bool {
+	if v == nil {
+		return true
+	}
+
+	val, ok := v.(Value)
+
+	return ok && IsNil(val)
+}
+
+// diff appends the changes between old and new at path. Elements arrive as
 // any because a Collection may hold raw scalars (not data.Value) — mirroring
 // WalkSteps' scalarLeaf handling: a raw element is compared by value, a Value
 // element is compared per its kind.
-func diffInto(changes *[]Change, path string, oldV, newV any) {
-	switch {
-	case oldV == nil && newV == nil:
-		return
+func (d *differ) diff(path string, depth int, oldV, newV any) error {
+	switch noOld, noNew := isAbsent(oldV), isAbsent(newV); {
+	case noOld && noNew:
+		return nil
 
-	case oldV == nil:
-		*changes = append(*changes, Change{Path: path, Type: ValueAdded})
+	case noOld:
+		d.add(path, ValueAdded)
 
-		return
+		return nil
 
-	case newV == nil:
-		*changes = append(*changes, Change{Path: path, Type: ValueDeleted})
+	case noNew:
+		d.add(path, ValueDeleted)
 
-		return
+		return nil
+	}
+
+	if err := CheckDepth(path, depth); err != nil {
+		return err
+	}
+
+	return d.present(path, depth, oldV, newV)
+}
+
+// present compares two values that both exist.
+func (d *differ) present(path string, depth int, oldV, newV any) error {
+	if !hasParts(oldV) && !hasParts(newV) {
+		if !scalarEqual(oldV, newV) {
+			d.add(path, ValueUpdated)
+		}
+
+		return nil
 	}
 
 	oldRec, oldIsRec := oldV.(Record)
 	newRec, newIsRec := newV.(Record)
 
 	if oldIsRec && newIsRec {
-		diffRecords(changes, path, oldRec, newRec)
-
-		return
+		return d.records(path, depth, oldRec, newRec)
 	}
 
 	oldCol, oldIsCol := oldV.(Collection)
 	newCol, newIsCol := newV.(Collection)
 
 	if oldIsCol && newIsCol {
-		diffCollections(changes, path, oldCol, newCol)
-
-		return
+		return d.collections(path, depth, oldCol, newCol)
 	}
 
 	oldMap, oldIsMap := oldV.(Map)
 	newMap, newIsMap := newV.(Map)
 
 	if oldIsMap && newIsMap {
-		diffMaps(changes, path, oldMap, newMap)
-
-		return
+		return d.maps(path, depth, oldMap, newMap)
 	}
 
 	// A kind change (scalar↔record↔list↔map) is one Updated at this node — the
 	// shapes aren't comparable, so there is no descent.
-	if oldIsRec != newIsRec || oldIsCol != newIsCol || oldIsMap != newIsMap {
-		*changes = append(*changes, Change{Path: path, Type: ValueUpdated})
+	d.add(path, ValueUpdated)
 
-		return
-	}
-
-	if !scalarEqual(oldV, newV) {
-		*changes = append(*changes, Change{Path: path, Type: ValueUpdated})
-	}
+	return nil
 }
 
-// diffRecords descends into two records over the union of their keys, in the
+// hasParts reports whether v is a composite Value.
+func hasParts(v any) bool {
+	val, ok := v.(Value)
+
+	return ok && IsComposite(val)
+}
+
+// records descends into two records over the union of their keys, in the
 // new record's order first (stable output), then old-only keys (deletions).
-func diffRecords(changes *[]Change, path string, oldV, newV Record) {
-	ctx := context.Background()
-
-	oldKeys := map[string]bool{}
-	for _, k := range oldV.Keys() {
-		oldKeys[k] = true
-	}
-
-	for _, k := range newV.Keys() {
-		ov := fieldOrNil(ctx, oldV, k)
-		nv := fieldOrNil(ctx, newV, k)
-
-		diffInto(changes, path+"."+k, ov, nv)
-		delete(oldKeys, k)
-	}
-
-	// old-only keys, in the old record's order: deletions.
-	for _, k := range oldV.Keys() {
-		if !oldKeys[k] {
-			continue
-		}
-
-		diffInto(changes, path+"."+k, fieldOrNil(ctx, oldV, k), nil)
-	}
+func (d *differ) records(path string, depth int, oldV, newV Record) error {
+	return d.keyed(path, depth, oldV.Keys(), newV.Keys(),
+		func(k string) string { return "." + k },
+		func(k string) (any, error) { return oldV.Field(d.ctx, k) },
+		func(k string) (any, error) { return newV.Field(d.ctx, k) })
 }
 
-// fieldOrNil reads a record field, normalizing a missing field to nil.
-func fieldOrNil(ctx context.Context, r Record, key string) any {
-	v, err := r.Field(ctx, key)
-	if err != nil {
-		return nil
-	}
-
-	return v
-}
-
-// diffMaps descends into two maps over the union of their keys — new-side keys
+// maps descends into two maps over the union of their keys — new-side keys
 // first, then old-only keys (deletions) — each in sorted key order, so the
 // output is deterministic over Go's randomized map iteration (Keys() sorts).
 // A map entry may be a raw Go value (not a data.Value), so entries flow into
-// diffInto as any, mirroring diffCollections.
-func diffMaps(changes *[]Change, path string, oldV, newV Map) {
-	ctx := context.Background()
+// diff as any, mirroring collections.
+func (d *differ) maps(path string, depth int, oldV, newV Map) error {
+	return d.keyed(path, depth, oldV.Keys(), newV.Keys(),
+		KeyLabel,
+		func(k string) (any, error) { return oldV.Entry(d.ctx, k) },
+		func(k string) (any, error) { return newV.Entry(d.ctx, k) })
+}
 
-	oldKeys := map[string]bool{}
-	for _, k := range oldV.Keys() {
-		oldKeys[k] = true
+// keyed compares two keyed values part by part. A side is asked only for a key
+// it has.
+func (d *differ) keyed(
+	path string, depth int,
+	oldKeys, newKeys []string,
+	label func(string) string,
+	readOld, readNew func(string) (any, error),
+) error {
+	has := make(map[string]bool, len(oldKeys))
+	for _, k := range oldKeys {
+		has[k] = true
 	}
 
-	for _, k := range newV.Keys() { // sorted
-		ov := entryOrNil(ctx, oldV, k)
-		nv := entryOrNil(ctx, newV, k)
+	for _, k := range newKeys {
+		var old partReader
+		if has[k] {
+			old = func() (any, error) { return readOld(k) }
+		}
 
-		diffInto(changes, path+KeyLabel(k), ov, nv)
-		delete(oldKeys, k)
+		if err := d.part(path+label(k), depth+1, old,
+			func() (any, error) { return readNew(k) }); err != nil {
+			return err
+		}
+
+		delete(has, k)
 	}
 
-	// old-only keys, in the old map's sorted order: deletions.
-	for _, k := range oldV.Keys() {
-		if !oldKeys[k] {
+	// old-only keys, in the old value's order: deletions.
+	for _, k := range oldKeys {
+		if !has[k] {
 			continue
 		}
 
-		diffInto(changes, path+KeyLabel(k), entryOrNil(ctx, oldV, k), nil)
-	}
-}
-
-// entryOrNil reads a map entry, normalizing a missing entry to nil.
-func entryOrNil(ctx context.Context, m Map, key string) any {
-	v, err := m.Entry(ctx, key)
-	if err != nil {
-		return nil
+		if err := d.part(path+label(k), depth+1,
+			func() (any, error) { return readOld(k) }, nil); err != nil {
+			return err
+		}
 	}
 
-	return v
+	return nil
 }
 
-// diffCollections descends into two collections positionally over
-// [0, max(len)); an index past one side's length is a nil there (an append is
+// collections descends into two collections positionally over
+// [0, max(len)); an index past one side's length is absent there (an append is
 // Added, a truncation Deleted).
-func diffCollections(changes *[]Change, path string, oldV, newV Collection) {
-	ctx := context.Background()
-
+func (d *differ) collections(
+	path string, depth int, oldV, newV Collection,
+) error {
 	oldN, newN := oldV.Count(), newV.Count()
 
 	for i := range max(oldN, newN) {
-		var ov, nv any
-
-		var err error
+		var old, fresh partReader
 
 		if i < oldN {
-			if ov, err = oldV.GetAt(ctx, i); err != nil {
-				// i is an int in [0, Count()) — GetAt cannot fail here unless
-				// the Collection contract is violated; surface the corruption
-				// loudly (FIX-028) instead of diffing the slot as nil.
-				errs.Panic(err)
-			}
+			old = func() (any, error) { return oldV.GetAt(d.ctx, i) }
 		}
 
 		if i < newN {
-			if nv, err = newV.GetAt(ctx, i); err != nil {
-				// The same [0, Count()) invariant as the old side (FIX-028).
-				errs.Panic(err)
-			}
+			fresh = func() (any, error) { return newV.GetAt(d.ctx, i) }
 		}
 
-		diffInto(changes, path+"["+strconv.Itoa(i)+"]", ov, nv)
+		if err := d.part(
+			path+"["+strconv.Itoa(i)+"]", depth+1, old, fresh); err != nil {
+			return err
+		}
 	}
+
+	return nil
+}
+
+// partReader reads one part of a value; a nil one means that this side of the
+// comparison doesn't have the part.
+type partReader func() (any, error)
+
+// part reads one part on both sides and compares them.
+func (d *differ) part(path string, depth int, old, fresh partReader) error {
+	ov, err := readPart(path, old)
+	if err != nil {
+		return err
+	}
+
+	nv, err := readPart(path, fresh)
+	if err != nil {
+		return err
+	}
+
+	return d.diff(path, depth, ov, nv)
+}
+
+// readPart reads a part; an absent one is nil. A failed read is never taken for
+// an absent part (FIX-028): it is an error that names the path.
+func readPart(path string, read partReader) (any, error) {
+	if read == nil {
+		return nil, nil
+	}
+
+	v, err := read()
+	if err == nil {
+		return v, nil
+	}
+
+	if IsAbsent(err) {
+		return nil, nil
+	}
+
+	return nil, errs.New(
+		errs.M("DiffValues: couldn't read %q", path),
+		errs.C(errorClass, errs.OperationFailed),
+		errs.E(err))
 }
 
 // scalarEqual compares two leaf values: a data.Value leaf by its Get snapshot,

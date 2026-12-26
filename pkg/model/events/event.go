@@ -496,8 +496,8 @@ func (ce *catchEvent) UploadData(ctx context.Context, f exec.Frame) error {
 		// value, so it commits to scope and flows through the associations. A
 		// catch with no captured payload keeps the static-output path.
 		if received != nil && id == received.ID() {
-			if err := o.ItemDefinition().Structure().
-				Update(ctx, received.Structure().Get(ctx)); err != nil {
+			if err := data.CopyValue(ctx,
+				o.ItemDefinition().Structure(), received.Structure()); err != nil {
 				return errs.New(
 					errs.M("couldn't bind received payload for event %q",
 						ce.Name()),

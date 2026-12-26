@@ -110,20 +110,37 @@ func (mv *mapValue) compositeView(el reflect.Value) (data.Value, error) {
 
 // ******************** data.Value ********************
 
-// Get returns a shallow snapshot copy of the live map (the values.Map.Get
-// contract — safe to read; entry mutation goes through SetEntry).
+// Get returns a snapshot copy of the live map (the values.Map.Get contract). An
+// entry that is a data.Value is cloned, any other one is copied as Go assigns it.
 func (mv *mapValue) Get(_ context.Context) any {
 	mv.mu.Lock()
 	defer mv.mu.Unlock()
 
-	out := reflect.MakeMapWithSize(mv.m.Type(), mv.m.Len())
+	return mv.snapshot(mv.m).Interface()
+}
 
-	iter := mv.m.MapRange()
+// snapshot copies src, a map of the type of the live one.
+func (mv *mapValue) snapshot(src reflect.Value) reflect.Value {
+	elem := src.Type().Elem()
+	out := reflect.MakeMapWithSize(src.Type(), src.Len())
+
+	iter := src.MapRange()
 	for iter.Next() {
-		out.SetMapIndex(iter.Key(), iter.Value())
+		el := iter.Value()
+
+		if holdsValues(mv.elem, elem) {
+			// a map value isn't addressable: clone a boxed copy of it
+			box := reflect.New(elem).Elem()
+			box.Set(el)
+			cloneHeld(box)
+
+			el = box
+		}
+
+		out.SetMapIndex(iter.Key(), el)
 	}
 
-	return out.Interface()
+	return out
 }
 
 // Update replaces the whole map with a value assignable to the map's Go type
@@ -138,7 +155,7 @@ func (mv *mapValue) Update(ctx context.Context, value any) error {
 	mv.mu.Lock()
 	defer mv.mu.Unlock()
 
-	mv.m.Set(rv)
+	mv.m.Set(mv.snapshot(rv))
 
 	return nil
 }
@@ -152,23 +169,18 @@ func (mv *mapValue) Unlock() { mv.mu.Unlock() }
 // Type returns the cached map type name.
 func (mv *mapValue) Type() string { return mv.typ }
 
-// Clone returns a DETACHED copy: a fresh map with the entries shallow-copied
-// and its own mutex — mutating the clone never touches the live map.
+// Clone returns a DETACHED copy over its own storage and mutex: nothing a path
+// can reach is shared with the live map (ADR-011 v.11 §2.9.1).
 func (mv *mapValue) Clone() data.Value {
 	mv.mu.Lock()
 	defer mv.mu.Unlock()
 
-	fresh := reflect.New(mv.m.Type()).Elem()
-	cp := reflect.MakeMapWithSize(mv.m.Type(), mv.m.Len())
-
-	iter := mv.m.MapRange()
-	for iter.Next() {
-		cp.SetMapIndex(iter.Key(), iter.Value())
+	return &mapValue{
+		m:    cloneNative(mv.m),
+		elem: mv.elem,
+		mu:   &sync.Mutex{},
+		typ:  mv.typ,
 	}
-
-	fresh.Set(cp)
-
-	return &mapValue{m: fresh, elem: mv.elem, mu: &sync.Mutex{}, typ: mv.typ}
 }
 
 // ******************** data.Map ********************

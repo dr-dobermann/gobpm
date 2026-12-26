@@ -1578,7 +1578,7 @@ func iterationLocals(
 	}
 
 	item, err := data.ReadyValueParameter(
-		st.inputItem, values.NewVariable(elem))
+		st.inputItem, datumValue(elem))
 	if err != nil {
 		return nil, err
 	}
@@ -1616,7 +1616,7 @@ func (o *iterationOutputs) take(
 		return
 	}
 
-	o.set(ord, d.Value().Get(ctx))
+	o.set(ord, iterationResult(ctx, d.Value()))
 }
 
 // set records iteration ord's output directly. It is how a COMPOSITE
@@ -1854,5 +1854,5 @@ func (d *iterDecorator) captureOutput(ctx context.Context, i int) error {
 		return err
 	}
 
-	return st.staging.SetAt(ctx, i, out.Value().Get(ctx))
+	return st.staging.SetAt(ctx, i, iterationResult(ctx, out.Value()))
 }

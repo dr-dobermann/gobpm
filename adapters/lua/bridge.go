@@ -1,8 +1,10 @@
 package lua
 
 import (
+	"context"
 	"fmt"
 
+	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	glua "github.com/yuin/gopher-lua"
 )
 
@@ -60,6 +62,104 @@ func toLua(l *glua.LState, v any) (glua.LValue, error) {
 	}
 
 	return nil, fmt.Errorf("lua: unmappable Go value of type %T", v)
+}
+
+// valueToLua bridges a process value. A record and a map become tables with
+// string keys, a list a sequence; they are read part by part, so a typed list or
+// a wrapped struct needs no conversion of its own. An absent part is nil. A
+// scalar goes through toLua, which is loud about a type it doesn't know.
+func valueToLua(
+	ctx context.Context, l *glua.LState, path string, depth int, v data.Value,
+) (glua.LValue, error) {
+	if data.IsNil(v) {
+		return glua.LNil, nil
+	}
+
+	if err := data.CheckDepth(path, depth); err != nil {
+		return nil, err
+	}
+
+	if !data.IsComposite(v) {
+		return toLua(l, v.Get(ctx))
+	}
+
+	t := &tableFiller{ctx: ctx, l: l, path: path, depth: depth, t: l.NewTable()}
+
+	switch n := v.(type) {
+	case data.Record:
+		for _, k := range n.Keys() {
+			f, err := n.Field(ctx, k)
+			t.put("."+k, glua.LString(k), f, err)
+		}
+
+	case data.Collection:
+		for i := range n.Count() {
+			el, err := n.GetAt(ctx, i)
+			t.put(fmt.Sprintf("[%d]", i), glua.LNumber(i+1), el, err)
+		}
+
+	case data.Map:
+		for _, k := range n.Keys() {
+			el, err := n.Entry(ctx, k)
+			t.put(data.KeyLabel(k), glua.LString(k), el, err)
+		}
+	}
+
+	if t.err != nil {
+		return nil, t.err
+	}
+
+	return t.t, nil
+}
+
+// tableFiller fills a table with the parts of the value at path. It keeps the
+// first error and stores nothing after it.
+type tableFiller struct {
+	ctx   context.Context
+	err   error
+	l     *glua.LState
+	t     *glua.LTable
+	path  string
+	depth int
+}
+
+// put converts one part, read with the given error, and stores it under key. An
+// absent part is nil, which a table doesn't hold.
+func (f *tableFiller) put(step string, key glua.LValue, part any, readErr error) {
+	if f.err != nil || data.IsAbsent(readErr) {
+		return
+	}
+
+	if readErr != nil {
+		f.err = readErr
+
+		return
+	}
+
+	lv, err := partToLua(f.ctx, f.l, f.path+step, f.depth+1, part)
+	if err != nil {
+		f.err = err
+
+		return
+	}
+
+	f.l.RawSet(f.t, key, lv)
+}
+
+// partToLua converts a part of a value: a value itself or a raw Go scalar.
+func partToLua(
+	ctx context.Context, l *glua.LState, path string, depth int, p any,
+) (glua.LValue, error) {
+	if v, ok := p.(data.Value); ok {
+		return valueToLua(ctx, l, path, depth, v)
+	}
+
+	lv, err := toLua(l, p)
+	if err != nil {
+		return nil, fmt.Errorf("%q: %w", path, err)
+	}
+
+	return lv, nil
 }
 
 // toGo bridges a Lua value into a Go value for the script's outputs.

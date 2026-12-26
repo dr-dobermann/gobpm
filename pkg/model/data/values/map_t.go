@@ -30,6 +30,10 @@ func (m *Map[T]) SetEntryT(key string, value T) error {
 		return emptyKeyErr("SetEntryT")
 	}
 
+	if err := refuseSelf("Map.SetEntry", m, value); err != nil {
+		return err
+	}
+
 	m.lock.Lock()
 	defer m.lock.Unlock()
 

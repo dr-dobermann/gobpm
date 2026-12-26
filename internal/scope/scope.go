@@ -2,6 +2,7 @@
 package scope
 
 import (
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -446,7 +447,9 @@ func (p *Scope) dataByIDLocked(from DataPath, id string) (data.Data, error) {
 // per committed name, the prior committed value graph is diffed against the
 // incoming one into (path, ChangeType) entries — a first commit of a name is
 // one Value_Added at its root. An unchanged re-commit contributes nothing; the
-// scope produces the set, its consumers decide what it means.
+// scope produces the set, its consumers decide what it means. A value that can't
+// be compared — a part of it can't be read, or it contains itself — refuses the
+// whole batch.
 func (p *Scope) Commit(at DataPath, dd ...data.Data) ([]data.Change, error) {
 	if err := p.checkContained("Commit", at); err != nil {
 		return nil, err
@@ -475,19 +478,38 @@ func (p *Scope) Commit(at DataPath, dd ...data.Data) ([]data.Change, error) {
 			errs.C(errorClass, errs.ObjectNotFound))
 	}
 
+	// The whole batch is compared before anything is stored: a value that can't
+	// be read must leave the scope as it was. A name may occur twice in a batch;
+	// its second value then replaces the first one, not the stored one.
 	var changes []data.Change
 
+	batch := make(map[string]data.Data, len(dd))
+
 	for i, d := range dd {
+		pd, ok := batch[names[i]]
+		if !ok {
+			pd, ok = vv[names[i]]
+		}
+
 		var prior data.Value
-		if pd, ok := vv[names[i]]; ok {
+		if ok {
 			prior = pd.Value()
 		}
 
-		vv[names[i]] = d
+		diff, err := data.DiffValues(names[i], prior, d.Value())
+		if err != nil {
+			return nil, errs.New(
+				errs.M("Commit: couldn't compare %q with its stored value",
+					names[i]),
+				errs.C(errorClass, errs.OperationFailed),
+				errs.E(err))
+		}
 
-		changes = append(changes,
-			data.DiffValues(names[i], prior, d.Value())...)
+		changes = append(changes, diff...)
+		batch[names[i]] = d
 	}
+
+	maps.Copy(vv, batch)
 
 	return changes, nil
 }

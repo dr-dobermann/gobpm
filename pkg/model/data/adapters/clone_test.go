@@ -9,15 +9,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// holder exercises the pointer-sharing clone rule.
+// holder has a pointer field a path can enter.
 type holder struct {
 	Ref *Shipping `gobpm:"ref"`
 	N   int       `gobpm:"n"`
 }
 
 // TestClone (SRD-045 T-6): value-copy independence — struct fields and slice
-// elements detach; pointer fields remain shared (the documented shallow
-// rule); passthrough values clone via their own Clone.
+// elements detach, and so does what a pointer field points at (FIX-043);
+// passthrough values clone via their own Clone.
 func TestClone(t *testing.T) {
 	t.Run("scalar and slice independence", func(t *testing.T) {
 		o, r := wrapOrder(t)
@@ -57,7 +57,7 @@ func TestClone(t *testing.T) {
 		require.Equal(t, "expedite", note.Get(ctxb())) // original untouched
 	})
 
-	t.Run("pointer fields remain shared (documented shallow)", func(t *testing.T) {
+	t.Run("a pointer field detaches", func(t *testing.T) {
 		h := &holder{Ref: &Shipping{Zone: "Z-1"}, N: 1}
 
 		v, err := adapters.Wrap(h)
@@ -65,13 +65,13 @@ func TestClone(t *testing.T) {
 
 		c := v.Clone().(data.Record)
 
-		// mutate THROUGH the clone's pointer field — visible on both
+		// mutate THROUGH the clone's pointer field
 		ref, err := c.Field(ctxb(), "ref")
 		require.NoError(t, err)
 		require.NoError(t, ref.(data.Record).SetField(ctxb(), "zone",
 			values.NewVariable("Z-2")))
 
-		require.Equal(t, "Z-2", h.Ref.Zone) // shared pointee
+		require.Equal(t, "Z-1", h.Ref.Zone)
 	})
 
 	t.Run("leaf and collection views clone detached", func(t *testing.T) {

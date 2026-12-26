@@ -268,7 +268,7 @@ func (t *task) updateOutputs(
 			continue
 		}
 
-		if err := o.Value().Update(ctx, d.Value().Get(ctx)); err != nil {
+		if err := data.CopyValue(ctx, o.Value(), d.Value()); err != nil {
 			return nil,
 				fmt.Errorf("couldn't update task output #%s: %w", id, err)
 		}

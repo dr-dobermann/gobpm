@@ -45,7 +45,7 @@ func NewRecord(fields ...RecordField) (*Record, error) {
 			return nil, err
 		}
 
-		if f.V == nil {
+		if _, ok := heldValue(f.V); !ok {
 			return nil, errs.New(
 				errs.M("record field %q has a nil value", f.Name),
 				errs.C(errorClass, errs.EmptyNotAllowed))
@@ -114,6 +114,13 @@ func (r *Record) Update(ctx context.Context, value any) error {
 			errs.C(errorClass, errs.TypeCastingError))
 	}
 
+	// before the lock: the check reads r itself if a value holds it
+	for _, v := range m {
+		if err := refuseSelf("Record.Update", r, v); err != nil {
+			return err
+		}
+	}
+
 	r.lock.Lock()
 	defer r.lock.Unlock()
 
@@ -145,6 +152,10 @@ func (r *Record) Type() string { return "record" }
 // Clone deep-clones the Record: a fresh Record with each field's Value.Clone,
 // preserving insertion order.
 func (r *Record) Clone() data.Value {
+	if r == nil {
+		return (*Record)(nil)
+	}
+
 	r.lock.Lock()
 	defer r.lock.Unlock()
 
@@ -197,10 +208,14 @@ func (r *Record) SetField(_ context.Context, name string, v data.Value) error {
 		return err
 	}
 
-	if v == nil {
+	if _, ok := heldValue(v); !ok {
 		return errs.New(
 			errs.M("record field %q value couldn't be nil", name),
 			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	if err := refuseSelf("Record.SetField", r, v); err != nil {
+		return err
 	}
 
 	r.lock.Lock()

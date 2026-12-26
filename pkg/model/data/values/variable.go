@@ -73,6 +73,10 @@ func (v *Variable[T]) Type() string {
 
 // Clone creates a clone of the Variable with same value.
 func (v *Variable[T]) Clone() data.Value {
+	if v == nil {
+		return (*Variable[T])(nil)
+	}
+
 	v.lock.Lock()
 	defer v.lock.Unlock()
 

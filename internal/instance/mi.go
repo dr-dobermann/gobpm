@@ -132,7 +132,18 @@ func (ls *loopState) captureSequentialOutput(
 		return err
 	}
 
-	return st.staging.SetAt(ctx, entry.host.loopCounterSnap(), d.Value().Get(ctx))
+	return st.staging.SetAt(ctx, entry.host.loopCounterSnap(), iterationResult(ctx, d.Value()))
+}
+
+// iterationResult is what an iteration's output is collected as: the payload of a
+// scalar, and a clone of a record, a list or a map (ADR-011 v.11 §2.9.8). A
+// composite value stays navigable that way, and the checkpoint can store it.
+func iterationResult(ctx context.Context, v data.Value) any {
+	if data.IsComposite(v) {
+		return v.Clone()
+	}
+
+	return v.Get(ctx)
 }
 
 // evalCompletion evaluates the boolean completionCondition at the host scope
@@ -443,10 +454,10 @@ func seedStaging(
 		}
 
 		// the codec wraps scalars in canonical values; the live staging
-		// holds RAW elements (captureSequentialOutput stores Get's
-		// result) — unwrap, so the published output stays uniform.
+		// holds what iterationResult gives — unwrap the same way, so the
+		// published output stays uniform.
 		if v, ok := el.(data.Value); ok {
-			el = v.Get(ctx)
+			el = iterationResult(ctx, v)
 		}
 
 		if err := staging.SetAt(ctx, i, el); err != nil {

@@ -188,7 +188,7 @@ func (ge *GExpression) Evaluate(
 	// The clone carries the DECLARED type, so Update still enforces it — but
 	// it is this call's own value, not the shared declared one.
 	out := ge.result.Structure().Clone()
-	if err := out.Update(ctx, res.Get(ctx)); err != nil {
+	if err := data.CopyValue(ctx, out, res); err != nil {
 		return nil,
 			errs.New(
 				errs.M("result value updating failed"),

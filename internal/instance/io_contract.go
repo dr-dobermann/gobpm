@@ -127,7 +127,7 @@ func bindDeclared(in *data.Parameter, d data.Data) (*data.Parameter, error) {
 
 	ctx := context.Background()
 
-	if uerr := iae.Value().Update(ctx, d.Value().Get(ctx)); uerr != nil {
+	if uerr := data.CopyValue(ctx, iae.Value(), d.Value()); uerr != nil {
 		return nil, uerr
 	}
 

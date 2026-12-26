@@ -99,12 +99,8 @@ func (f frozenCollection) Unlock()           { f.c.Unlock() }
 func (f frozenCollection) Type() string      { return f.c.Type() }
 func (f frozenCollection) Clone() data.Value { return freeze(f.c.Clone()) }
 
-func (f frozenCollection) Count() int                      { return f.c.Count() }
-func (f frozenCollection) Rewind()                         { f.c.Rewind() }
-func (f frozenCollection) GoTo(p any) error                { return f.c.GoTo(p) }
-func (f frozenCollection) Next(d data.StepDirection) error { return f.c.Next(d) }
-func (f frozenCollection) GetKeys() []any                  { return f.c.GetKeys() }
-func (f frozenCollection) Index() any                      { return f.c.Index() }
+func (f frozenCollection) Count() int     { return f.c.Count() }
+func (f frozenCollection) GetKeys() []any { return f.c.GetKeys() }
 
 func (f frozenCollection) GetAll(ctx context.Context) []any {
 	raw := f.c.GetAll(ctx)

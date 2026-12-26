@@ -307,7 +307,7 @@ func (ls *loopState) captureIterationOutput(
 		return err
 	}
 
-	c.value = d.Value().Get(ctx)
+	c.value = iterationResult(ctx, d.Value())
 	c.filled = true
 
 	return nil

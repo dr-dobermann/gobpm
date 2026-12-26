@@ -125,7 +125,22 @@ func TestDeriveKey(t *testing.T) {
 // TestDeriveKeyPresentButNilValue covers FIX-014 1.7: a retrieval expression
 // that yields a present Value carrying no payload (Get == nil) fails correlation
 // (ok == false) rather than stamping a "<nil>" key part.
+//
+// A list, a record and a map give no key either (FIX-043): printed, an empty one
+// would match every other empty one.
 func TestDeriveKeyPresentButNilValue(t *testing.T) {
+	for name, v := range map[string]data.Value{
+		"nil":    values.NewVariable[any](nil),
+		"list":   values.NewArray[int](),
+		"record": values.EmptyRecord(),
+		"map":    values.EmptyMap[int](),
+	} {
+		t.Run(name, func(t *testing.T) { deriveNoKey(t, v) })
+	}
+}
+
+func deriveNoKey(t *testing.T, v data.Value) {
+	t.Helper()
 	require.NoError(t, data.CreateDefaultStates())
 
 	ctx := context.Background()
@@ -139,7 +154,7 @@ func TestDeriveKeyPresentButNilValue(t *testing.T) {
 	// delegates to the expression's Evaluate.
 	expr := mockdata.NewMockFormalExpression(t)
 	expr.EXPECT().Evaluate(mock.Anything, mock.Anything).
-		Return(values.NewVariable[any](nil), nil)
+		Return(v, nil)
 
 	re, err := bpmncommon.NewCorrelationPropertyRetrievalExpression(expr, m)
 	require.NoError(t, err)

@@ -150,7 +150,7 @@ func installDataAPI(
 			return 0
 		}
 
-		lv, err := toLua(ls, d.Value().Get(ctx))
+		lv, err := valueToLua(ctx, ls, name, 0, d.Value())
 		if err != nil {
 			ls.RaiseError("datum %q: %s", name, err.Error())
 

@@ -753,7 +753,21 @@ func (t *track) iterationKey(
 			errs.E(err))
 	}
 
-	return keyName, fmt.Sprint(v.Get(context.Background())), nil
+	var key any
+	if !data.IsNil(v) && !data.IsComposite(v) {
+		key = v.Get(context.Background())
+	}
+
+	// Printed, a missing key would be "<nil>" and an empty list "[]", and all
+	// iterations without a key would correlate with each other.
+	if key == nil {
+		return "", "", errs.New(
+			errs.M("iteration correlation of %q gave no scalar key", node.Name()),
+			errs.C(errorClass, errs.OperationFailed),
+			errs.D(observability.AttrNodeID, node.ID()))
+	}
+
+	return keyName, fmt.Sprint(key), nil
 }
 
 // armWaiters subscribes the node's definitions. Per-trigger registration is the

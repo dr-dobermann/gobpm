@@ -200,39 +200,14 @@ func (r *structRecord) Unlock() { r.mu.Unlock() }
 // Type returns the cached Go type name (no per-access reflection).
 func (r *structRecord) Type() string { return r.ta.name }
 
-// Clone returns an independent wrapped copy: the struct copied by value,
-// slice fields re-backed with a fresh array (elements value-copied), and
-// passthrough data.Value fields cloned via their own Clone. Pointer, map,
-// and opaque internals stay shared — the documented shallow rule
-// (SRD-045 §4.4).
+// Clone returns an independent wrapped copy: nothing a path can reach is shared
+// with the live struct (ADR-011 v.11 §2.9.1). What no path can enter — an
+// unexported or excluded field, an opaque leaf — is copied as Go assigns it.
 func (r *structRecord) Clone() data.Value {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	n := reflect.New(r.ta.goType).Elem()
-	n.Set(r.ptr)
-
-	for _, fi := range r.ta.fields {
-		switch fi.kind {
-		case kindCollection:
-			old := n.Field(fi.index)
-			if old.IsNil() {
-				continue
-			}
-
-			fresh := reflect.MakeSlice(old.Type(), old.Len(), old.Len())
-			reflect.Copy(fresh, old)
-			n.Field(fi.index).Set(fresh)
-
-		case kindPassthrough:
-			if v, ok := n.Field(fi.index).Interface().(data.Value); ok &&
-				v != nil {
-				n.Field(fi.index).Set(reflect.ValueOf(v.Clone()))
-			}
-		}
-	}
-
-	return &structRecord{ptr: n, ta: r.ta, mu: &sync.Mutex{}}
+	return &structRecord{ptr: cloneNative(r.ptr), ta: r.ta, mu: &sync.Mutex{}}
 }
 
 // fieldInfo resolves a participating field by its process name, or reports a

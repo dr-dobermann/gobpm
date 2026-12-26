@@ -104,6 +104,12 @@ func DeriveKey(
 		// A present Value may still carry no payload (an unset optional field);
 		// an absent payload can't contribute a key part, so correlation fails
 		// (ok=false) rather than stamping a "<nil>" part (ADR-016 v.1).
+		// A list, a record or a map is no key part either: printed, an empty one
+		// would match every other empty one.
+		if data.IsComposite(val) {
+			return "", false, nil
+		}
+
 		raw := val.Get(ctx)
 		if raw == nil {
 			return "", false, nil

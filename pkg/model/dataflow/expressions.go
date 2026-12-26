@@ -210,7 +210,7 @@ func applyShape(
 			return err
 		}
 
-		if err := target.Update(ctx, v.Get(ctx)); err != nil {
+		if err := data.CopyValue(ctx, target, v); err != nil {
 			return opErr("couldn't write the transformation result of "+owner+" into "+targetName, err)
 		}
 
@@ -257,7 +257,7 @@ func applyAssignment(
 	// A head-only to replaces the whole value; SetPath refuses an empty
 	// path for exactly that reason (ADR-011 §2.9.3).
 	if rest == "" {
-		if err := target.Update(ctx, v.Get(ctx)); err != nil {
+		if err := data.CopyValue(ctx, target, v); err != nil {
 			return opErr("couldn't write assignment #"+strconv.Itoa(idx)+" of "+owner+" into "+targetName, err)
 		}
 
