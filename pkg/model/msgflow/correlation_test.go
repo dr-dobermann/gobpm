@@ -227,3 +227,35 @@ func TestMissingKeyProperties(t *testing.T) {
 	require.Equal(t, []string{"id", "region"},
 		msgflow.MissingKeyProperties(key, nil))
 }
+
+// TestKeyPart (FIX-043): only a scalar payload can be a part of a key.
+func TestKeyPart(t *testing.T) {
+	ctx := context.Background()
+
+	for want, v := range map[string]data.Value{
+		"":   values.NewVariable(""),
+		"7":  values.NewVariable(7),
+		"ab": values.NewVariable("ab"),
+	} {
+		got, ok := msgflow.KeyPart(ctx, v)
+		require.True(t, ok)
+		require.Equal(t, want, got)
+	}
+
+	ring := map[string]any{}
+	ring["me"] = ring
+
+	for name, v := range map[string]data.Value{
+		"no value":    nil,
+		"nil payload": values.NewVariable[any](nil),
+		"nil pointer": values.NewVariable[*int](nil),
+		"pointer":     values.NewVariable(new(int)),
+		"ring":        values.NewVariable(ring),
+		"raw slice":   values.NewVariable([]int{1}),
+		"list":        values.NewArray(1),
+	} {
+		got, ok := msgflow.KeyPart(ctx, v)
+		require.False(t, ok, name)
+		require.Empty(t, got, name)
+	}
+}

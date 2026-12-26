@@ -327,8 +327,8 @@ both pass. One lock for all values would close this, but unrelated instances wou
 wait for each other, and a host that holds the `Lock` of a value could block them. A
 raw Go map that contains itself is one scalar in a `Variable`, and Go's own `fmt`
 does not end on it; Lua refuses it by its depth (§3.2.8), the error texts of the data
-layer name types and not values, but a correlation key or `ItemDefinition.String`
-prints it. A host that assigns a dynamic record to a field of its own struct, which
+layer name types and not values, and it is no correlation key, but
+`ItemDefinition.String` prints it. A host that assigns a dynamic record to a field of its own struct, which
 that record holds, closes a ring past the check; `Clone` of it then does not return.
 A wrapped struct that points back to itself, such as a child with a pointer to its
 parent, can't be checked to its end and is refused.
@@ -426,8 +426,8 @@ Each caller was read for what it does with a whole list and with an empty one:
 |---|---|---|
 | eleven copies: `event.go`, `task.updateOutputs`, `goexpr`, `service/operation.go` (2), `gooper`, `dataflow.go` (2), `expressions.go` (2), `io_contract.go` | the whole list; another element type is an error and faults the instance | `data.CopyValue` |
 | `msgflow.Send`, `SendResolved` | the payload is a `[]T` | the `Get` of a clone, so that the message shares nothing with the instance |
-| `track.iterationKey` | a printed list would be a key, and `nil` gives `"<nil>"`: iterations without a key would correlate with each other | **refused** for nil and for a composite value, naming the node |
-| `msgflow.DeriveKey` | the same for a composite value; nil is "no key" already | **no key** for a composite value |
+| `track.iterationKey` | a printed list would be a key, and `nil` gives `"<nil>"`: iterations without a key would correlate with each other | **refused** for a value that `msgflow.KeyPart` refuses, naming the node |
+| `msgflow.DeriveKey` | the same for a composite value; nil is "no key" already | **no key** for a value that `KeyPart` refuses: nil, a composite value, a payload that is a pointer or a raw Go map or slice. A pointer prints as its address, and a nil one as `"<nil>"` |
 | `lite` `readRef` | the classified error "navigate into it or use len()", as for a record | none |
 | `hinteraction.Identifiers` | all names of the list, where it took one | none |
 | boolean, integer, string and time results | the type assertion fails and the caller's own error follows | none |
@@ -553,7 +553,7 @@ Each test fails on the code before the change, except T-9, which pins what
 | T-7 | `TestDiffCollectionsReturnsBrokenGetAt` | replaces the FIX-028 test: old side, new side, a nested list, a failing field and a failing entry; the error names the path, no changes are returned | §3.2.6 |
 | T-8 | `TestCommitDiffFailureAppliesNothing` | the second of three data fails; none is stored and the prior values stay | §3.2.7 |
 | T-9 | `TestCommitRepeatedName` | a name twice in a batch gives the changes it gives today | §3.2.7 |
-| T-10 | `TestIterationKeyRefuses` | nil, an empty list, a list, a record: an error that names the node, no key is registered; `DeriveKey` gives no key for a composite value | §3.2.8 |
+| T-10 | `TestIterationKeyRefuses` | nil, an empty list, a list, a record: an error that names the node, no key is registered; `DeriveKey` gives no key for a composite value; `TestKeyPart` walks the payloads | §3.2.8 |
 | T-11 | `TestCloneSharesNothing` | every row of §1.8, a map of structs, a named slice type, a ring and a shared pointer, a registered type whose view gives the Go type; each is changed in the original, the clone stays and the diff reports the path. A registered type whose view does not is cloned without an error. `TestCloneSharesNothingInRing`, `TestCloneOfRegisteredType`, `TestCloneOfClosedParts`, `TestValuesHeldAsAny`, `TestSliceOfValuesIsDetached` and, in `values`, `TestNestedValuesAreCloned` cover the parts. Replaces the shared-pointer case of `TestClone` | §3.2.2, §3.2.5 |
 | T-22 | `TestRefusesToContainItself` | every storing method and twin: directly, two levels down, through a wrapped struct; the same value twice side by side is accepted | §3.2.3 |
 | T-31 | `TestStructWithoutFieldsIsScalar`, `TestTimeFieldIsStored` | a changed `time.Time` field is one `Change`; its kind is scalar; it survives a checkpoint; an empty dynamic record stays a record | §3.2.1 |

@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   process writes through it. A clone of a large structure costs more.
 - **`options.Option` has a new method, `IsNil() bool`.** Your own option type
   needs it.
+- **A pointer, a raw Go map or a raw slice is no correlation key.** Printed, a
+  pointer is its address, and a nil one matched every other nil one. The new
+  `msgflow.KeyPart` tells what can be a part of a key.
 - **`Variable.Type` takes the lock of the variable**, as `Get` does. Don't call it
   while you hold that lock.
 

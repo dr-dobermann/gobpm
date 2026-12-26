@@ -73,7 +73,7 @@ func TestLuaReadsLists(t *testing.T) {
 
 	for name, want := range map[string]string{
 		"raw": "contains itself", "rawel": "contains itself",
-		"ring": "contains itself", "chans": "chans[0]", "odd": "odd",
+		"ring": "contains itself", "chans": "chans[0]", "odd": "odd.ch",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := run(t, "return {x = data."+name+"}", r)

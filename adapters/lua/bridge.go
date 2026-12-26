@@ -85,7 +85,7 @@ func valueToLua(
 	}
 
 	if !data.IsComposite(v) {
-		return toLua(l, path, depth, v.Get(ctx))
+		return partToLua(ctx, l, path, depth, v.Get(ctx))
 	}
 
 	t := &tableFiller{ctx: ctx, l: l, path: path, depth: depth, t: l.NewTable()}

@@ -96,7 +96,7 @@ of field payloads. When you already hold a *concrete* generic value
 | Method | Role |
 |---|---|
 | `Count() int` | length. |
-| `GetAt(ctx, index) (any, error)` | read element at index; an error if it is nil or absent. |
+| `GetAt(ctx, index) (any, error)` | read element at index; an error if there is no such index. A nil element comes back as nil from an `Array`, and as an error of class `errs.EmptyNotAllowed` from a wrapped slice; `data.IsAbsent` tells this class from a failed read. |
 | `SetAt(ctx, index, value) error` | write at index: `[0,len)` replaces, `len` appends, `>len` errors (ADR-011 v.6 §2.9.3). |
 | `Add(ctx, value) error` | append to the end. |
 | `GetAll(ctx) []any` | every element. |

@@ -2,6 +2,7 @@ package checkpoint_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -226,6 +227,28 @@ func TestCodecErrors(t *testing.T) {
 			require.Contains(t, err.Error(), "/proc/sp-1")
 			require.Contains(t, err.Error(), "hot")
 			require.Contains(t, err.Error(), "isn't checkpoint-codable")
+		})
+
+	t.Run("a struct without a readable field",
+		func(t *testing.T) {
+			type open struct {
+				Mu *sync.Mutex `gobpm:"mu"`
+				N  int         `gobpm:"n"`
+			}
+
+			type hidden struct {
+				Mu *sync.Mutex `gobpm:"-"`
+				N  int         `gobpm:"n"`
+			}
+
+			_, err := checkpoint.EncodeValue(ctx, "job",
+				adapters.MustWrap(&open{Mu: &sync.Mutex{}}))
+			require.ErrorContains(t, err, ".mu")
+			require.ErrorContains(t, err, "isn't checkpoint-codable")
+
+			_, err = checkpoint.EncodeValue(ctx, "job",
+				adapters.MustWrap(&hidden{Mu: &sync.Mutex{}}))
+			require.NoError(t, err)
 		})
 
 	t.Run("a nil datum is rejected",

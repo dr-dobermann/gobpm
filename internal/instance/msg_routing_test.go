@@ -510,6 +510,9 @@ func TestIterationKeyRefuses(t *testing.T) {
 
 	for name, v := range map[string]data.Value{
 		"nil":        values.NewVariable[any](nil),
+		"nil string": values.NewVariable[*string](nil),
+		"pointer":    values.NewVariable(new(string)),
+		"raw map":    values.NewVariable(map[string]any{}),
 		"empty list": values.NewArray[int](),
 		"list":       values.NewArray(1),
 		"record":     values.EmptyRecord(),

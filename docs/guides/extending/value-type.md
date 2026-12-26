@@ -60,8 +60,8 @@ What the engine relies on:
 - **`Clone` shares nothing** with the original that a path can reach. When neither
   the `Clone` of a view nor its `Get` gives a `T`, a `T` inside another struct is
   copied as Go assigns it, so it shares its pointers.
-- **`GetAt` of a list** returns an error of class `errs.EmptyNotAllowed` for a nil
-  element, which then counts as absent. Any other error, except out of range and
+- **`GetAt` of a list** returns nil or an error of class `errs.EmptyNotAllowed` for a
+  nil element; either way it counts as absent. Any other error, except out of range and
   empty collection, means that the read failed: the commit stops and stores nothing.
 
 To make the type **navigable** by path (`stamp.unix`, `feed.ticks[0].n`),
