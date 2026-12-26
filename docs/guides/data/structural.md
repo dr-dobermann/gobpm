@@ -69,8 +69,7 @@ type Map interface {
 ```
 
 `data.Collection` extends `Value` with positional access; the members that
-matter for path work are `GetAt(ctx, index)` and `SetAt(ctx, index, value)` —
-the cursor-free index read/write. `SetAt` replaces at `[0, len)`, appends at
+matter for path work are `GetAt(ctx, index)` and `SetAt(ctx, index, value)`. `SetAt` replaces at `[0, len)`, appends at
 `index == len`, and errors past that.
 
 > A structural value is discovered, never declared: the walker type-asserts a
@@ -241,7 +240,7 @@ to inspect structure, without hand-walking the capabilities:
 |---|---|
 | `Walk(ctx, v, visit)` | visits every node depth-first with its full path (root path `""`) |
 | `SchemaAt(ctx, v, path)` | the `[]FieldInfo` shape at one level (a record's fields, a list slot `"[]"`, or a scalar leaf) |
-| `DiffValues(root, old, new)` | one `data.Change{Path, Type}` per changed path — the commit-diff |
+| `DiffValues(root, old, new)` | one `data.Change{Path, Type}` per changed path — the commit-diff — or an error |
 | `PathsOverlap(a, b)` | whether two paths address overlapping data (a change at one affects the other) |
 
 `DiffValues` is what surfaces per-entry `DataChange` facts at an activity
@@ -249,6 +248,11 @@ boundary: committing a changed map yields a `Change` carrying a `["key"]` path
 (`rates["EUR"]` updated, `rates["JPY"]` added, `rates["GBP"]` deleted) — the diff
 walks the structure element by element, and a nil old/new collapses a whole
 subtree to one `Change` at its root.
+
+A nil element counts as absent: a nil that becomes an item is `Value_Added`, an item
+that becomes nil is `Value_Deleted`. If a part can't be read for another reason, or
+the value is nested deeper than `data.MaxDepth`, `DiffValues` returns an error that
+names the path, and the commit stores nothing.
 
 ## See also
 

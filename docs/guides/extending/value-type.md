@@ -51,6 +51,19 @@ type Value interface {
 }
 ```
 
+What the engine relies on:
+
+- **`Get` returns the whole value and never panics.** For a list that is a slice,
+  empty for an empty list. If `Get` of a view returns the registered Go type, the
+  engine can copy a `T` inside another struct through the view.
+- **`Update` replaces the whole value**, or returns an error and changes nothing.
+- **`Clone` shares nothing** with the original that a path can reach. When neither
+  the `Clone` of a view nor its `Get` gives a `T`, a `T` inside another struct is
+  copied as Go assigns it, so it shares its pointers.
+- **`GetAt` of a list** returns an error of class `errs.EmptyNotAllowed` for a nil
+  element, which then counts as absent. Any other error, except out of range and
+  empty collection, means that the read failed: the commit stops and stores nothing.
+
 To make the type **navigable** by path (`stamp.unix`, `feed.ticks[0].n`),
 return a value that also satisfies `data.Record` (fields) or `data.Collection`
 (elements). The simplest way is `values.MustRecord(values.F(name, v), …)` — the

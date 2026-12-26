@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-
+- **Helpers for code that walks a `data.Value`**: `data.CopyValue`, `IsNil`,
+  `IsAbsent`, `IsComposite`, `CheckDepth` and `MaxDepth`, and
+  `options.CheckNil` for functions that take options.
 - **`errs.Option`, and three more `observability` keys.** `errs.E`, `M`, `C`
   and `D` returned an unexported type, so a caller could pass them to
   `errs.New` but never name or collect them; the type is now exported as
@@ -24,6 +26,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   update had just left a version behind).
 
 ### Changed
+
+- **`Get` and `Update` of a list work on the whole list** (ADR-011 v.11). *The
+  compiler does not show this change: check every `Get` and `Update` of an
+  `Array` or a wrapped slice.* `Get` returns a slice of all elements, `Update`
+  replaces them all; both used one element, chosen by a cursor. Use `GetAt` and
+  `SetAt` for one element. Two consequences: a Data Association between lists of
+  different element types, or from a list into a scalar, is now an error, and so
+  is a condition that compares a list with a scalar. (#400)
+- **`Array.GetT` and `Array.UpdateT` take and return `[]T`**, and `InsertT`
+  accepts the end position and an empty array, as `Insert` does.
+- **`data.DiffValues` returns `([]Change, error)`.** If a part of a value can't be
+  read, the commit stores nothing and the instance faults.
+- **A composite result of an iteration stays a `data.Value`**, where it became a
+  `map[string]any`, so `results[0].price` is readable by path.
+- **A clone of a wrapped struct copies what its pointers lead to.** A host that
+  keeps a pointer into a struct it gave to a process no longer sees what the
+  process writes through it. A clone of a large structure costs more.
+- **`options.Option` has a new method, `IsNil() bool`.** Your own option type
+  needs it.
+- **`Variable.Type` takes the lock of the variable**, as `Get` does. Don't call it
+  while you hold that lock.
 
 - **Contributions must agree to a future Apache-2.0 license.** gobpm is
   LGPL-3.0 and intends to move to Apache-2.0 (#386). Contributors keep the
@@ -71,7 +94,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `modernc.org/libc` 1.77 declare it — the adapter moves from 1.59.0 to
   1.60.1 in the same change.
 
+### Removed
+
+- **The cursor of `data.Collection`**: `Rewind`, `GoTo`, `Next`, `Index`, and with
+  them `Array.GoToT`, `IndexT`, `GetP`, `GetAllT` and `data.StepDirection`. Use
+  `for i, el := range list.GetT()`, `GetAt` and `SetAt`.
+
 ### Fixed
+
+- **Data or a nil from the caller no longer stops the host application** (#400).
+  These cases panicked and now return an error or a defined value: `Get` of an
+  empty list; a wrapped slice that the host has shortened; a nil element in a
+  committed `[]*T`; a nil value stored into a list or a map; a nil option given to
+  a constructor; `flow.BaseNode` and `BaseElement` used as elements; `Outputs` of
+  a `UserTask` built without its constructor; an ordering condition of a decision
+  table over nil. A value that contains itself is refused, and a value nested
+  deeper than 1000 levels is an error, where the walk never ended. For the same
+  reason a wrapped struct that points back to itself can't be stored into a
+  dynamic list, record or map.
+- **A list copied by a Data Association, an operation or a message arrives
+  whole.** Only one element was copied, without an error.
+- **A clone shares nothing with its original.** Values nested in a list, a record
+  or a map, and objects behind the pointers of a wrapped struct, were shared
+  between instances, and their changes were missing from the commit-diff.
+- **A `time.Time` in a wrapped struct is reported and stored.** Its change was
+  missing from the commit-diff, and a checkpoint lost it without an error. Any
+  other struct without a readable field now makes the checkpoint fail; hide it
+  with `gobpm:"-"`.
+- **A completed human task of a parallel activity is no longer lost.** If the
+  completion arrived while the instance was being released from memory, it could
+  be dropped, and the process never ended.
+- **A restored Transaction that is cancelled at once doesn't run its body again.**
+  If the body reached its Cancel End Event before the restored activity had found
+  its scope, the body started a second time and ended in an incident.
+- **An instance whose Sub-Process waits is released from memory every time.** If
+  the body began to wait too early, the instance stayed in memory until its next
+  event.
+- **A script in Lua reads lists, records and maps**, where it read only `[]any`
+  and `map[string]any`.
+- **`data.MustProperty` applies its options.** It dropped them without an error.
 
 
 - **The Go toolchain is pinned to `go1.27.5`.** Two standard-library

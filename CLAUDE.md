@@ -297,7 +297,8 @@ GoBPM is a BPMN v2 compliant Business Process Management engine with an event-dr
 Library code panics only through `errs.Panic`, in two cases: in a `Must…`
 constructor, and in a guard for a state that only a defect of the engine can
 produce. A comment at the guard says why the state is unreachable. Whatever a
-caller can cause is returned as an error.
+caller can cause is returned as an error. `TestPanicsAreSanctioned` in
+`internal/lintcfg` holds the list of the allowed guards.
 
 ## Testing Strategy
 

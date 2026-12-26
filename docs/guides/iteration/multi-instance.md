@@ -357,7 +357,8 @@ is claimed.
 
 Two rules, and they differ deliberately:
 
-- **An empty or missing key refuses.** There is no sensible slot for a result
+- **An empty or missing key refuses**, and so does a key that is a list, a record
+  or a map. There is no sensible slot for a result
   with no key, and silently dropping one iteration's output is the failure
   these strategies exist to make impossible.
 - **A duplicate key overwrites by default**, consistent with the last-wins
@@ -374,6 +375,13 @@ The three are alternative *readings* of the same results, not stages of a
 pipeline: an array and a map disagree about what a result is indexed by, and
 reduce says there is nothing to assemble. Declaring a second is refused where
 it is written.
+
+### A result keeps its kind
+
+A record, list or map that an iteration produces stays one in the assembled
+result, so `results[0].price` is readable by path. The same holds on the way in: an
+element that is a record is bound to the item name as a record, and `item.price`
+works inside the iteration.
 
 ### Nothing sees a half-assembled result
 
