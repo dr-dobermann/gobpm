@@ -144,6 +144,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An instance whose Sub-Process waits is released from memory every time.** If
   the body began to wait too early, the instance stayed in memory until its next
   event.
+- **A restored instance that stops or interrupts a scope at once no longer ends the
+  host application.** The engine called into tracks it had not started yet.
+- **Interrupted work doesn't come back after a crash.** A checkpoint written right
+  after a boundary event had interrupted an activity still carried that activity, so
+  a restart ran it again beside the flow that had replaced it.
+- **`InstanceHandle.OpenIncidents` agrees with `Incidents`.** The count could already
+  be one while the list was still empty.
 - **A script in Lua reads lists, records and maps**, where it read only `[]any`
   and `map[string]any`.
 - **`data.MustProperty` applies its options.** It dropped them without an error.

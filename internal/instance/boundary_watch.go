@@ -265,11 +265,17 @@ func (ls *loopState) armBoundaries(
 
 	for _, bev := range host.BoundaryEvents() {
 		armed, ok := ls.armOne(t, node, bev)
-		if !ok {
-			return // the instance is failing — armOne reported it
-		}
-
 		ws = append(ws, armed...)
+
+		if !ok {
+			// the instance is failing — armOne reported it. What was armed
+			// before the failure is kept for the track's end to withdraw.
+			if len(ws) > 0 {
+				ls.watchers[t.ID()] = ws
+			}
+
+			return
+		}
 	}
 
 	if len(ws) > 0 {
@@ -380,7 +386,7 @@ func (ls *loopState) armOne(
 			ls.inst.fail(werr)
 			ls.stopAll()
 
-			return nil, false
+			return ws, false
 		}
 
 		ws = append(ws, w)
@@ -534,7 +540,7 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 		// the scope closes as a unit.
 		ls.cancelHostScope(ev.track)
 
-		ev.track.cancel()
+		ls.interrupt(ev.track)
 		ls.disarmBoundaries(hostID)
 
 		// an interrupting fire on an incident-holding node overtakes the
@@ -708,7 +714,7 @@ func (ls *loopState) matchErrorScopeChain(ctx context.Context, t *track) bool {
 			// the exception flow replaces the host's continuation.
 			ls.spawnForks(ctx,
 				trackEvent{track: entry.host, succs: succsOf(bev.Outgoing())})
-			entry.host.cancel()
+			ls.interrupt(entry.host)
 			ls.flipNotParked(entry.host)
 			ls.disarmBoundaries(entry.host.ID())
 

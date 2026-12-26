@@ -392,11 +392,40 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 	ls.checkpointNow(context.WithoutCancel(ctx))
 }
 
+// interrupt ends one track from outside: an interrupting event, or the cancel of
+// the scope it runs in. Called only on the loop goroutine.
+//
+// The track's goroutine notices the cancel later, and until then its state still
+// reads as live. A checkpoint written in between must not carry it, or a restart
+// would bring the interrupted work back beside the flow that replaced it; that is
+// what the mark is for.
+//
+// A restored track has no cancel until it is spawned, and a track spawned before
+// it may already interrupt it.
+func (ls *loopState) interrupt(t *track) {
+	t.interrupted = true
+
+	if t.cancel != nil {
+		t.cancel()
+	}
+}
+
 // spawn registers a track, adds it to the read snapshot, counts it active, and
 // runs it in its own goroutine. Called only on the loop goroutine.
+//
+// A track of a stopping instance, or one interrupted before its turn, isn't
+// started: a restored instance knows all its tracks before the first of them runs.
 func (ls *loopState) spawn(ctx context.Context, t *track) {
 	ls.inst.tracks[t.ID()] = t
 	ls.inst.addToSnap(t)
+
+	if ls.stopping || t.interrupted {
+		t.stop()
+		t.updateState(TrackCanceled)
+
+		return
+	}
+
 	ls.active++
 	ls.incScope(t)
 
@@ -491,8 +520,11 @@ func (ls *loopState) stopAll() {
 		// blocked in Exec) is interrupted — stopIt is only checked between nodes, not
 		// mid-Exec (SRD-030 §3.3, the cooperative-cancellation contract of SRD-029).
 		// On the abort/fault paths the instance ctx is already canceled, so this is a
-		// no-op there (CancelFunc is idempotent).
-		t.cancel()
+		// no-op there (CancelFunc is idempotent). A restored track that spawn has
+		// not reached yet has nothing to cancel.
+		if t.cancel != nil {
+			t.cancel()
+		}
 		// Wake a track parked on evtCh: the loop is its sole sender, so closing
 		// here is safe and doubles as teardown (SRD-027 FR-7). stopIt covers the
 		// between-node path, t.cancel() the running one, the closed channel the parked one.

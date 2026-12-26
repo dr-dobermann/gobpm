@@ -156,6 +156,14 @@ the engine:
 - `TestAReleasedHostEndsDehydratedNotFailed`, in about 7 % of the runs under load: an
   instance whose Sub-Process waits for a person is never released from memory.
 
+### §1.13 A restored instance stops the host, or runs interrupted work again
+
+`TestRestartRecoveryBoundaryDeadline` failed in 1 of 72 runs on the untouched
+`master`. Under load on this branch the same test ended the test binary once with a
+nil pointer dereference in `loopState.stopAll`. The log shows an instance restored
+with two tracks: a User Task that its boundary timer had already interrupted, and
+the flow that had replaced it.
+
 ## §2 Root Cause Analysis
 
 ### §2.1 A list answers for one element
@@ -221,12 +229,26 @@ there was none. And a host says that it waits only after the loop has answered i
 the body parks before that, the loop finds the host at work, keeps the instance in
 memory, and no later event makes it look again.
 
-### §2.8 Tests held the defects in place
+### §2.8 A track is known before it is started and after it is interrupted
+
+`Restore` puts all tracks into the registry, and the loop then starts them one by one.
+`track.cancel` is set when a track starts. If an earlier track stops the instance or
+interrupts a scope, `stopAll`, `cancelScope` and `interruptScopeSiblings` call the
+`cancel` of tracks that have none yet, and the loop goes on to start them.
+
+At the other end, the loop interrupts a track by its context, and the state of the
+track changes only when its goroutine notices. `captureDocument` asks the state, so a
+checkpoint written in between carries the interrupted track, without the boundary that
+was already withdrawn. After a crash at that moment the task is back beside the flow
+that replaced it.
+
+### §2.9 Tests held the defects in place
 
 `TestBaseNodeGenericPanics`, `TestBaseElementETypePanics`, `clone_test.go`,
 `TestDiffCollectionsFailFastOnBrokenGetAt` and a case in
 `slicecollection_test.go` assert these panics, and `TestClone` in `clone_test.go` of
-the adapters asserts the shared pointer. `TestNoMustCallsInLibrary` looks only for
+the adapters asserts the shared pointer. `TestArmBoundaryRegisterFailureFaults`
+emptied the registry first, because `stopAll` would have panicked on it. `TestNoMustCallsInLibrary` looks only for
 calls of `Must…`; nothing looks for `errs.Panic` itself.
 
 ## §3 Solution
@@ -526,6 +548,17 @@ flight, and `applyDelivery` reports each one when it is done with it.
 cancelled anyway. `scopeExec.run` emits `evWaitArmed` once it waits, the event that a
 parked track already uses to make the loop look again.
 
+The loop interrupts a track only through the new `loopState.interrupt`, which marks it
+and calls its `cancel` if it has one; `stopAll` checks for a missing `cancel` too.
+`spawn` doesn't start a track of a stopping instance or one that is marked. The capture
+leaves out a marked track, its boundaries and its call, and a sweep doesn't name it.
+If the second boundary of an activity can't be armed, the first is withdrawn when the
+track ends; it used to stay registered.
+
+`Instance.OpenIncidents` counts the published list of incidents. It had a counter of its
+own, which was raised before the list was published, so a host could read one open
+incident and an empty list.
+
 #### §3.2.15 Documents
 
 - ADR-002 v.3, ADR-011 v.11, ADR-034 v.2 and their Russian twins are already in
@@ -585,6 +618,7 @@ Each test fails on the code before the change, except T-9, which pins what
 | T-29 | `TestConditionalSeesPointerChange` | a change through a pointer of a wrapped struct wakes a Conditional event |
 | T-30 | `TestHumanFanOutIsThreeAddressableTasks` | exists; passes 60 times in a row. `TestACompletionForAFanOutThatIsNotRunningIsHeld` and `TestATakenBatchKeepsTheActivityBusy` in `internal/instance` pin the two windows of §2.7 |
 | T-33 | `TestForeignBindingSurvivesRestore`, `TestAReleasedHostEndsDehydratedNotFailed` | exist; each passes 3000 times in a row. `TestCanceledHostOpensNoScope` in `internal/instance` pins the first window |
+| T-35 | `TestInterruptedTrackIsNotCaptured`, `TestScopeCanceledBeforeItsTracksStart`, `TestPartlyArmedBoundariesAreWithdrawn`, `TestArmBoundaryRegisterFailureFaults` | in `internal/instance`: the cases of §2.8. `TestRestartRecoveryBoundaryDeadline` cuts the crashed engine off from the store |
 
 ### §4.3 Gate
 
@@ -692,8 +726,12 @@ list and a map already have their kinds in it.
 - **The cursor was the cause, not the empty list.** The issue names a panic of `Get`.
   The same method made an association copy one element of a list, so the contract
   changed (ADR-011 v.11 §2.9.8) and not only the empty case.
-- **Three defects of the engine came from tests that failed now and then** (§1.11,
-  §1.12). They fail on `master` too. None was a fault of a test.
+- **Defects of the engine came from tests that failed now and then** (§1.11 to
+  §1.13), on `master` too. In one case the test was at fault as well: its "crashed"
+  engine kept running and competed for the instance (§1.13).
+- **The panic of §1.13 came up after the document was accepted**, in a series of runs
+  under load; a single green `make ci` had not shown it. No independent review has read
+  this repair.
 - **A repair brought in a new defect.** A wrapped struct began to keep a clone of what
   it is given, and `SetPath` went on writing into the original. The second review pass
   found it; no test of the first draft would have.
@@ -707,9 +745,15 @@ list and a map already have their kinds in it.
 
 ### §8.3 Backlog
 
-None. An observation outside this fix: an instance whose parallel Multi-Instance
+Nothing of this fix. An observation beside it: an instance whose parallel Multi-Instance
 Sub-Process holds human tasks is not released from memory, on `master` as well. No
 data is lost.
+
+A second one needs a decision of its own. `claimForWake` takes over an instance without
+looking whether the lease of another engine is still valid, so two engines on one store
+may both run it at a shared deadline. ADR-033 §2.8 says that the first claim wins.
+Refusing a valid lease alone isn't enough: a released instance keeps its lease until it
+expires, although the ADR says that the release gives it up.
 
 ## §9 Open questions
 

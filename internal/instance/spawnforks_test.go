@@ -62,9 +62,8 @@ func TestSpawnForks(t *testing.T) {
 		require.True(t, inst.tracks[forked[0]].stopIt.Load(),
 			"a track forked while stopping must be stopped at once")
 
-		// the forked track really runs now — drain its terminal event so its
-		// goroutine exits (the loop is absent in this direct-drive test).
-		drainUntilEnd(t, inst, forked[0])
+		require.True(t, inst.tracks[forked[0]].inState(TrackCanceled))
+		require.Zero(t, ls.active, "and isn't started")
 	})
 
 	t.Run("newTrack build error records the error and stops the instance", func(t *testing.T) {

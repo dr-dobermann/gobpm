@@ -172,7 +172,7 @@ func (ls *loopState) catchEscalationBoundary(
 	ls.cancelScope(path, observability.PhaseCanceled)
 	ls.spawnForks(ctx,
 		trackEvent{track: entry.host, succs: succsOf(bev.Outgoing())})
-	entry.host.cancel()
+	ls.interrupt(entry.host)
 	ls.flipNotParked(entry.host)
 	ls.disarmBoundaries(entry.host.ID())
 }

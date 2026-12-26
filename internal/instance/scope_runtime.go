@@ -975,7 +975,7 @@ func (ls *loopState) cancelScope(path scope.DataPath, phase observability.Phase)
 		}
 
 		t.stop()
-		t.cancel()
+		ls.interrupt(t)
 		ls.flipNotParked(t)
 		ls.disarmBoundaries(t.ID())
 	}

@@ -216,6 +216,12 @@ func (ls *loopState) captureDocument(
 			continue
 		}
 
+		// an interrupted track is over, although its goroutine may not have
+		// noticed yet.
+		if t.interrupted {
+			continue
+		}
+
 		rec, live, err := trackRecord(ctx, ls, t, ls.iter[t.ID()])
 		if err != nil {
 			return nil, "encode: " + err.Error()
@@ -291,7 +297,7 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 
 	for trackID, ws := range ls.watchers {
 		t, live := ls.inst.tracks[trackID]
-		if !live || !liveTrackStates[t.currentState()] {
+		if !live || t.interrupted || !liveTrackStates[t.currentState()] {
 			continue
 		}
 
@@ -377,6 +383,11 @@ func (ls *loopState) callRecords() []checkpoint.CallRecord {
 	out := make([]checkpoint.CallRecord, 0, len(ls.calls))
 
 	for id, entry := range ls.calls {
+		// the caller isn't in the document, so its call can't be resumed.
+		if entry.track.interrupted {
+			continue
+		}
+
 		out = append(out, checkpoint.CallRecord{
 			ChildID: id,
 			NodeID:  entry.node.ID(),
@@ -411,11 +422,11 @@ func (ls *loopState) sweepRecords(
 			Wait:      run.sweep.wait,
 		}
 
-		if run.sweep.thrower != nil {
+		if run.sweep.thrower != nil && !run.sweep.thrower.interrupted {
 			rec.ThrowerTrack = run.sweep.thrower.ID()
 		}
 
-		if run.sweep.txHost != nil {
+		if run.sweep.txHost != nil && !run.sweep.txHost.interrupted {
 			rec.TxHostTrack = run.sweep.txHost.ID()
 		}
 

@@ -108,7 +108,7 @@ func (ls *loopState) finalizeTransaction(
 		ls.spawnForks(ctx, trackEvent{track: host, succs: succsOf(bev.Outgoing())})
 	}
 
-	host.cancel()
+	ls.interrupt(host)
 	ls.flipNotParked(host)
 	ls.disarmBoundaries(host.ID())
 }

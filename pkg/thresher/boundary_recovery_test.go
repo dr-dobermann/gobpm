@@ -2,6 +2,7 @@ package thresher_test
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -93,25 +94,18 @@ func boundedTaskProc(
 // escalation can fire inside this test is if the RECORDED one was restored.
 func TestRestartRecoveryBoundaryDeadline(t *testing.T) {
 	repo := memrepo.New()
+	link1 := &storeLink{Repository: repo}
 	dist1 := &annCollector{}
 	dist2 := &annCollector{}
 
-	// Far enough out that engine-1 cannot fire the boundary — and complete the
-	// instance, leaving engine-2 nothing in flight to recover — before the
-	// crash-and-recover sequence finishes. Engine-1 is abandoned by lease, not
-	// stopped, so it keeps running and its own timer stays armed; at 700ms this
-	// test lost that race about once in a full parallel `go test ./...` sweep.
-	// The margin costs nothing in assertion strength: an overdue RESTORED
-	// deadline fires immediately (TestRestartRecoveryOverdueTimer pins that),
-	// so the test proves the same thing whether the deadline is still ahead at
-	// recovery time or already behind.
+	// far enough out for the crash and the recovery to come first
 	deadline := time.Now().Add(2500 * time.Millisecond)
 
 	var esc1, esc2 atomic.Bool
 
 	p1 := boundedTaskProc(t, "rr-bnd", deadline, &esc1)
 
-	th1 := bndEngine(t, "engine-1", repo, 80*time.Millisecond, dist1, p1)
+	th1 := bndEngine(t, "engine-1", link1, 80*time.Millisecond, dist1, p1)
 
 	h, err := th1.StartLatest(p1.ID())
 	require.NoError(t, err)
@@ -152,7 +146,11 @@ func TestRestartRecoveryBoundaryDeadline(t *testing.T) {
 	require.True(t, deadline.Equal(doc.Boundaries[0].Timer.Deadline),
 		"the recorded deadline is the one the boundary was armed with")
 
-	// crash by abandonment: let engine-1's lease lapse.
+	// Engine-1 crashes: nothing it does reaches the store any more. Letting only
+	// its lease lapse isn't enough, because its timer for the same deadline stays
+	// armed, and it would compete with engine-2 for the instance.
+	link1.cut.Store(true)
+
 	time.Sleep(120 * time.Millisecond)
 
 	// engine-2's own definition resolves an HOUR out: if the recovery
@@ -166,10 +164,38 @@ func TestRestartRecoveryBoundaryDeadline(t *testing.T) {
 	}, 6*time.Second, 5*time.Millisecond,
 		"the recovered boundary must fire at its RECORDED deadline — a "+
 			"re-evaluated one would have restarted the escalation clock")
+	require.False(t, esc1.Load(), "a crashed engine runs nothing")
 }
 
+// storeLink is the connection of one engine to the shared store. A crashed engine
+// has none: after the cut it neither reads nor writes a record.
+type storeLink struct {
+	repository.Repository
+	cut atomic.Bool
+}
+
+func (l *storeLink) Save(ctx context.Context, rec repository.InstanceRecord) error {
+	if l.cut.Load() {
+		return errStoreCut
+	}
+
+	return l.Repository.Save(ctx, rec)
+}
+
+func (l *storeLink) Load(
+	ctx context.Context, id string,
+) (repository.InstanceRecord, bool, error) {
+	if l.cut.Load() {
+		return repository.InstanceRecord{}, false, errStoreCut
+	}
+
+	return l.Repository.Load(ctx, id)
+}
+
+var errStoreCut = errors.New("the engine has crashed")
+
 // bndEngine boots a checkpoint-armed engine with a task distributor and the
-// given lease TTL — the short TTL is how engine-1 "crashes" (abandonment).
+// given lease TTL.
 func bndEngine(
 	t *testing.T, name string, repo repository.Repository,
 	ttl time.Duration, dist *annCollector, p *process.Process,

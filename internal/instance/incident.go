@@ -161,9 +161,19 @@ func (inst *Instance) refreshIncidentsSnap() {
 
 // OpenIncidents reports the number of incidents still needing a continuation —
 // a retry, a resolution, or an operator's give-up. Lock-free; safe off the
-// loop goroutine.
+// loop goroutine. It counts the views, so whoever reads a count above zero finds
+// the incident among them.
 func (inst *Instance) OpenIncidents() int {
-	return int(inst.openIncCount.Load())
+	n := 0
+	views := inst.IncidentViews()
+
+	for i := range views {
+		if incidentStateFromName[views[i].State].open() {
+			n++
+		}
+	}
+
+	return n
 }
 
 // openIncidents counts incidents still needing a continuation. Loop goroutine
@@ -254,7 +264,6 @@ func (ls *loopState) raiseIncident(ctx context.Context, t *track) {
 
 	inc := ls.inst.openIncidentAt(node.ID(), t.scopePath, t.scopeSeg)
 	if inc == nil {
-		ls.inst.openIncCount.Add(1)
 		inc = &incident{
 			id:        foundation.GenerateID(),
 			nodeID:    node.ID(),
@@ -401,10 +410,6 @@ func (inst *Instance) restoreIncidents(doc *checkpoint.Document) error {
 			data:       rec.Data,
 			attempts:   rec.Attempts,
 			state:      st,
-		}
-
-		if st.open() {
-			inst.openIncCount.Add(1)
 		}
 	}
 
@@ -612,7 +617,7 @@ func (ls *loopState) closeIncident(
 	inc.state = to
 	inc.retryAt = time.Time{}
 	inc.lastAt = ls.inst.now()
-	ls.inst.openIncCount.Add(-1)
+	ls.inst.refreshIncidentsSnap()
 
 	details := map[string]string{
 		observability.AttrAction:     to.String(),
@@ -921,7 +926,7 @@ func (ls *loopState) closeIncidentsOnProgress(t *track) {
 		inc.retryAt = time.Time{}
 		inc.lastAt = ls.inst.now()
 
-		ls.inst.openIncCount.Add(-1)
+		ls.inst.refreshIncidentsSnap()
 
 		ls.inst.report(observability.Fact{
 			Kind:     observability.KindFault,

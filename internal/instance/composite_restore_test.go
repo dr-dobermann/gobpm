@@ -364,7 +364,8 @@ func TestSequentialMIRestoresAtPass(t *testing.T) {
 	doc := captureAt(t, s, func(d *checkpoint.Document) bool {
 		rec := hostMI(d, "cr-mi")
 
-		return rec != nil && rec.Completed == 1 && openScope(d)
+		return rec != nil && rec.Completed == 1 && openScope(d) &&
+			atCatch(d, "cr-mi") == 1
 	})
 
 	require.Equal(t, int32(2), count.Load(),
@@ -406,7 +407,8 @@ func TestStandardLoopRestoresAtPass(t *testing.T) {
 	doc := captureAt(t, s, func(d *checkpoint.Document) bool {
 		rec := hostMI(d, "cr-sl")
 
-		return rec != nil && rec.Completed == 1 && openScope(d)
+		return rec != nil && rec.Completed == 1 && openScope(d) &&
+			atCatch(d, "cr-sl") == 1
 	})
 
 	require.Equal(t, int32(2), count.Load())
@@ -509,7 +511,8 @@ func miCapturedDoc(
 	doc := captureAt(t, s, func(d *checkpoint.Document) bool {
 		rec := hostMI(d, key)
 
-		return rec != nil && rec.Completed == 1 && openScope(d)
+		return rec != nil && rec.Completed == 1 && openScope(d) &&
+			atCatch(d, key) == 1
 	})
 
 	return doc, s, &count, &gate
@@ -886,7 +889,8 @@ func TestSequentialMIRestoreAtPassZero(t *testing.T) {
 	doc := captureAt(t, s, func(d *checkpoint.Document) bool {
 		rec := hostMI(d, "cr-mi0")
 
-		return rec != nil && rec.Completed == 0 && openScope(d)
+		return rec != nil && rec.Completed == 0 && openScope(d) &&
+			atCatch(d, "cr-mi0") == 1
 	})
 
 	require.Equal(t, int32(1), count.Load(), "pass 0's work ran pre-crash")
@@ -949,6 +953,21 @@ func TestCaptureDefersOnUncodableStaging(t *testing.T) {
 		"the deferral must carry the ENCODE reason (review note T3)")
 }
 
+// atCatch counts the body tracks of gatedBodyProcess recorded at the catch. One
+// that is recorded earlier, at the work, rightly repeats the work after a restore,
+// so a test that counts the runs of the work has to wait for it.
+func atCatch(d *checkpoint.Document, key string) int {
+	n := 0
+
+	for i := range d.Tracks {
+		if d.Tracks[i].NodeID == key+"-b-catch" {
+			n++
+		}
+	}
+
+	return n
+}
+
 // parallelCapturedDoc runs a 3-instance parallel MI to "one completed,
 // two parked" and captures that document.
 func parallelCapturedDoc(
@@ -1004,7 +1023,7 @@ func parallelCapturedDoc(
 		rec := fanOutRecord(d, key+"-body")
 
 		return rec != nil && runningOrdinals(rec) != nil &&
-			len(runningOrdinals(rec)) == 2
+			len(runningOrdinals(rec)) == 2 && atCatch(d, key) == 2
 	})
 
 	return doc, s, &count, &gate
