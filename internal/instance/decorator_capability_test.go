@@ -132,7 +132,6 @@ func TestAnActivityReadsBusyWhileItHasWorkToApply(t *testing.T) {
 	require.True(t, es.busy(), "a completion is waiting to be applied")
 
 	es.takeDeliveries()
-	es.delivering()
 	require.True(t, es.busy(), "and now it is being applied")
 
 	es.delivered()

@@ -760,9 +760,7 @@ func (d *iterDecorator) runParallel(
 	// `parking` then added back — so the ordinal stayed marked as waiting
 	// forever, `anyWaiting` never went false, and the track never left the
 	// loop's waiting set.
-	for ord, def := range d.t.takePendingCompletions() {
-		d.deliver(ord, def)
-	}
+	d.t.drainCompletions(d.deliver)
 
 	// A FAN-OUT THAT HOLDS NO WAIT genuinely runs at once — a Script or
 	// Service Task iteration does its work rather than waiting for somebody,
@@ -1150,25 +1148,14 @@ func (d *iterDecorator) applyParallel(
 
 		case <-d.deliveries():
 			for _, dlv := range d.takeDeliveries() {
-				e, leaf := run.execs[dlv.ord].(*nodeExec)
-				if !leaf {
-					continue // an ordinal nothing is running — a late drop
-				}
-
-				// APPLIED ONCE PER ORDINAL. A second delivery for an
-				// iteration already applied is dropped rather than counted:
-				// decrementing twice would end the barrier one approval
-				// early, and the iteration whose delivery never came would
-				// be abandoned holding a task somebody is still looking at.
-				if e.finished.Load() {
-					continue
-				}
-
-				if err := d.applyOne(ctx, it, b, step, e, dlv); err != nil {
+				applied, err := d.applyDelivery(ctx, it, b, step, run, dlv)
+				if err != nil {
 					return nil, err
 				}
 
-				outstanding--
+				if applied {
+					outstanding--
+				}
 			}
 		}
 
@@ -1178,6 +1165,39 @@ func (d *iterDecorator) applyParallel(
 	}
 
 	return d.finishParallel(it, run, b, step)
+}
+
+// applyDelivery applies one delivery of a batch and reports whether it ended an
+// iteration's wait. Either way the delivery is no longer in flight afterwards
+// (see eventSubs.takeDeliveries).
+func (d *iterDecorator) applyDelivery(
+	ctx context.Context,
+	it miIterator,
+	b *parallelBarrier,
+	step *stepInfo,
+	run parallelRun,
+	dlv iterationDelivery,
+) (bool, error) {
+	defer d.delivered()
+
+	e, leaf := run.execs[dlv.ord].(*nodeExec)
+	if !leaf {
+		return false, nil // an ordinal nothing is running — a late drop
+	}
+
+	// APPLIED ONCE PER ORDINAL. A second delivery for an iteration already
+	// applied is dropped rather than counted: decrementing twice would end the
+	// barrier one approval early, and the iteration whose delivery never came
+	// would be abandoned holding a task somebody is still looking at.
+	if e.finished.Load() {
+		return false, nil
+	}
+
+	if err := d.applyOne(ctx, it, b, step, e, dlv); err != nil {
+		return false, err
+	}
+
+	return true, nil
 }
 
 // applyOne applies ONE iteration's completion, start to finish, before any

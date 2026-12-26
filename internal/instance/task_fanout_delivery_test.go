@@ -82,10 +82,11 @@ func TestACompletionGoesToTheINSTANCEThatOwnsIt(t *testing.T) {
 	require.Contains(t, ls.waiting, tr.ID(),
 		"the track stays parked while any instance still holds work")
 
-	require.False(t, d.busy(),
-		"and idle once the decorator has TAKEN it: from here the applying "+
-			"half is counted by the decorator itself (applyOne), not by the "+
-			"queue it just drained")
+	require.True(t, d.busy(),
+		"taken is not applied yet: the batch stays in flight (FIX-043)")
+
+	d.delivered()
+	require.False(t, d.busy(), "and idle once the decorator has applied it")
 
 	ls.deliverCompletion(taskEntry{track: tr, ord: 0}, def, "bob")
 	require.NotContains(t, ls.waiting, tr.ID(),
@@ -154,14 +155,48 @@ func TestACompletionForAFanOutThatIsNotRunningIsHeld(t *testing.T) {
 	ls.deliverCompletion(
 		taskEntry{track: tr, node: tr.steps[0].node, ord: 1}, def, "alice")
 
-	held := tr.takePendingCompletions()
+	require.True(t, tr.iterationsBusy(),
+		"a completion the track holds is work in progress: released now, the "+
+			"track would take it along (FIX-043)")
+
+	held := map[int]flow.EventDefinition{}
+	take := func(ord int, d flow.EventDefinition) {
+		require.True(t, len(tr.pendingCompletions) > 0,
+			"a completion is delivered before the track forgets it")
+
+		held[ord] = d
+	}
+
+	tr.drainCompletions(take)
 	require.Len(t, held, 1)
 	require.Equal(t, def.ID(), held[1].ID(),
 		"kept for the instance whose work it is")
+	require.False(t, tr.iterationsBusy())
 
-	require.Nil(t, tr.takePendingCompletions(),
+	clear(held)
+	tr.drainCompletions(take)
+	require.Empty(t, held,
 		"and taken ONCE: they belong to the decorator that took them, and a "+
 			"second run must not re-deliver work already completed")
+}
+
+// TestATakenBatchKeepsTheActivityBusy (FIX-043): two completions taken in one
+// batch are applied one after the other, and the activity is not idle between
+// them.
+func TestATakenBatchKeepsTheActivityBusy(t *testing.T) {
+	es := newEventSubs("inst", "node")
+
+	es.deliver(0, sigDefN(t, "a"))
+	es.deliver(1, sigDefN(t, "b"))
+
+	require.Len(t, es.takeDeliveries(), 2)
+	require.True(t, es.busy())
+
+	es.delivered()
+	require.True(t, es.busy(), "the second one is still to be applied")
+
+	es.delivered()
+	require.False(t, es.busy())
 }
 
 // TestTheHandoverAccountingBalances: the activity reads busy from the moment
@@ -191,7 +226,6 @@ func TestTheHandoverAccountingBalances(t *testing.T) {
 
 	// what the decorator does with it: take the delivery, apply it, account.
 	require.Len(t, d.takeDeliveries(), 1)
-	d.delivering()
 	d.delivered()
 
 	require.False(t, d.busy(),
