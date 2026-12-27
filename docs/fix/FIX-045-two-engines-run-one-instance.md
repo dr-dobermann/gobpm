@@ -590,7 +590,7 @@ one group are safe only as far as the older one is.
 | `c1bf32cb` | milestone 4: renewal, release, the second listing, `WaitCompletion` |
 | `87d8d406` | the end-to-end tests of PostgreSQL |
 | `061c1af8` | what the audit of the code against the documents found |
-| `bb4d8a59`, `fbbc4f5c` | what the review of the branch found: §3.3.6 |
+| `bb4d8a59`, `fbbc4f5c`, `57742f35` | what the review of the branch found: §3.3.6 |
 
 ### §8.2 Empirical findings against the draft
 
