@@ -1419,7 +1419,8 @@ func (t *Thresher) resolveAndLaunch(
 // freeEndedKey gives a correlation key up if the instance that has it is over, and this
 // engine can't know that by itself: the instance has left memory here, and another engine
 // may have finished it. One that goes on elsewhere keeps its key, because the conversation
-// goes on.
+// goes on. If this engine has lost it and the other one has left it, it comes back here:
+// the start joins it, so somebody has to run it.
 func (t *Thresher) freeEndedKey(ctx context.Context, nsKey string) {
 	inst := t.keyOwnerLocked(nsKey)
 	if inst == nil || !t.cfg.repoSet || endStates.Has(inst.State()) ||
@@ -1438,6 +1439,17 @@ func (t *Thresher) freeEndedKey(ctx context.Context, nsKey string) {
 
 	if !found || rec.Status.IsTerminal() {
 		t.freeKeyLocked(nsKey, inst.ID())
+
+		return
+	}
+
+	if inst.State() != instance.Detached {
+		return // it waits here
+	}
+
+	// a valid lease refuses the claim
+	if err := t.recoverListed(ctx, inst.ID()); err != nil {
+		t.reportRecoveryFailure(inst.ID(), err)
 	}
 }
 

@@ -249,7 +249,8 @@ func TestKillAndResume(t *testing.T) {
 	toStore := &link{Repo: repo}
 	ctx := context.Background()
 
-	deadline := time.Now().Add(1200 * time.Millisecond)
+	// far enough for the renewals to be seen first
+	deadline := time.Now().Add(3 * time.Second)
 
 	var hitA, hitB atomic.Bool
 
@@ -285,7 +286,8 @@ func TestKillAndResume(t *testing.T) {
 	toStore.cut.Store(true)
 	time.Sleep(120 * time.Millisecond) // A's lease lapses
 
-	p2 := timerProc(t, "pg-e2e", deadline, &hitB)
+	// if B evaluated the expression again, nothing would fire here
+	p2 := timerProc(t, "pg-e2e", deadline.Add(time.Hour), &hitB)
 
 	_, fwB, cancelB := bootEngine(t, "engine-b", "g", repo,
 		time.Minute, p2)
@@ -298,7 +300,7 @@ func TestKillAndResume(t *testing.T) {
 		"engine B must claim and recover the abandoned instance")
 
 	require.Eventually(t, func() bool { return hitB.Load() },
-		3*time.Second, 10*time.Millisecond,
+		6*time.Second, 10*time.Millisecond,
 		"the restored timer must fire at the recorded deadline on B")
 
 	require.Eventually(t, func() bool {

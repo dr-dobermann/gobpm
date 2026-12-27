@@ -491,9 +491,16 @@ func TestAKeyStaysWithItsConversation(t *testing.T) {
 
 	inst, err := th.instanceByID("i-ky")
 	require.NoError(t, err)
+
+	changeRecord(t, th, "i-ky", func(r *repository.InstanceRecord) {
+		r.Lease.Owner, r.Lease.Expiry = "engine-9", th.cfg.Clock().Now().Add(time.Hour)
+		r.Lease.Incarnation++
+	})
 	inst.Lose("engine-9")
 	require.False(t, free(), "it goes on elsewhere")
 	require.False(t, th.reserveKeyLocked("k"))
+	require.Equal(t, "engine-9", leaseOf(t, th, "i-ky").Owner)
+	require.False(t, th.hasInstance("i-ky"))
 
 	changeRecord(t, th, "i-ky", func(r *repository.InstanceRecord) {
 		r.Status = repository.StatusCompleted
@@ -506,6 +513,49 @@ func TestAKeyStaysWithItsConversation(t *testing.T) {
 
 	require.True(t, free())
 	require.True(t, th.reserveKeyLocked("k"))
+}
+
+// The engine that took the instance over has crashed. A start with its key joins it, so
+// it comes back here.
+func TestAStartBringsAnAbandonedConversationBack(t *testing.T) {
+	for name, broken := range map[string]bool{"": false, "a broken record": true} {
+		t.Run(name, func(t *testing.T) {
+			th, cancel := armedWakeEngine(t, "engine-kb")
+			defer cancel()
+
+			rec := waitingRecord(t, th, "i-kb")
+			longWait(t, &rec)
+			require.NoError(t, th.cfg.Repository().Save(t.Context(), rec))
+			parkedHere(t, th, "i-kb")
+			th.bindKeyLocked("k", "i-kb")
+
+			inst, err := th.instanceByID("i-kb")
+			require.NoError(t, err)
+
+			changeRecord(t, th, "i-kb", func(r *repository.InstanceRecord) {
+				r.Lease.Owner, r.Lease.Expiry = "engine-9", th.cfg.Clock().Now()
+				r.Lease.Incarnation++
+
+				if broken {
+					r.Payload = []byte("{")
+				}
+			})
+			inst.Lose("engine-9")
+
+			fw := &failureWatch{}
+			t.Cleanup(th.Observe(fw).Cancel)
+
+			th.freeEndedKey(t.Context(), "k")
+			require.Equal(t, !broken, th.hasInstance("i-kb"))
+
+			if broken {
+				require.Eventually(t, func() bool { return fw.failed("i-kb") },
+					5*time.Second, time.Millisecond)
+			}
+
+			require.False(t, th.reserveKeyLocked("k"), "the conversation keeps its key")
+		})
+	}
 }
 
 // A start asks the store before it joins an instance that is out of memory.

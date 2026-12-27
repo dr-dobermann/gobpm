@@ -214,8 +214,9 @@ func (t *Thresher) reserveKeyLocked(nsKey string) bool {
 // keyOwnerLiveLocked reports whether a reservation still names a conversation
 // nothing may duplicate: a start in flight, or a tracked instance that has not
 // reached a terminal state. One that another engine has is such an instance too:
-// its conversation goes on there (freeEndedKey asks the store). An id the registry no longer knows — forgotten, or
-// lost with the engine that ran it — is not live. Caller holds m.
+// its conversation goes on there (freeEndedKey asks the store). An id the registry no
+// longer knows — forgotten, or lost with the engine that ran it — is not live. Caller
+// holds m.
 func (t *Thresher) keyOwnerLiveLocked(owner string) bool {
 	if owner == keyInFlight {
 		return true

@@ -448,6 +448,7 @@ that the answer is an error.
   claim it like one that this engine doesn't have (`recoverOutdated`, `checkHeldChild`).
 - **A correlation key stays with its conversation.** A start with the key joins an
   instance that goes on elsewhere, and asks the store whether it does (`freeEndedKey`).
+  If the engine that took it over has crashed, the start brings it back.
 - **A discarded instance withdraws its messages as well.** The instance is subscribed to
   them, and not the track (`Discard`).
 - **A record of an earlier engine keeps the task of its running pass** in a sequential
@@ -515,7 +516,7 @@ unless a row says otherwise. T-20 to T-29 are about one engine. The test sets th
 | T-28 | a restored step with a signal boundary fails | the engine holds the subscription, and the signal wakes the instance |
 | T-29 | the store fails to take a checkpoint of an instance that only waits | the next renewal writes it; if that fails too, the lease is renewed alone |
 | T-30 | another engine has claimed an instance that is out of memory here, and has left it; the same for a called instance | the listing, or the recovery of the caller, claims it again |
-| T-31 | a start with the key of an instance that has gone on elsewhere, and of one that has ended there | it joins; it starts a new instance |
+| T-31 | a start with the key of an instance that has gone on elsewhere, and of one that has ended there, and of one that a crashed engine has left | it joins; it starts a new instance; it joins, and the instance comes back |
 
 T-1, T-3 to T-6 and T-20 to T-28 fail before the change. The tests of
 `claimForWake` in `wake_internal_test.go` and
