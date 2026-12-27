@@ -39,9 +39,11 @@ taken before a release keeps speaking for the instance after it is rebuilt.
 State is read lock-free.
 
 `StateDetached` is not terminal either, but this engine has nothing more to do for
-the instance. It appears only where several engines share a store: an engine that
-couldn't reach the store for longer than its lease finds out, at its next save, that
-another one has taken the instance over. It cancels the steps it runs, reports no end,
+the instance. It appears only where several engines share a store, or where a record is
+deleted. An engine that couldn't reach the store for longer than its lease finds out, at
+its next save, that another one has taken the instance over. And an engine that still
+holds the waits of an instance out of memory finds out, when one of them fires or when
+`WaitCompletion` looks at the record, that another one has finished it. The engine cancels the steps it runs, reports no end,
 and withdraws nothing that the new owner needs, such as a human task or a called
 instance. `WaitCompletion`, `Cancel`, the incident operations and the actions on a task
 of the instance return an error of the class `errs.NotOwner`, whose detail `owner_engine_id` names

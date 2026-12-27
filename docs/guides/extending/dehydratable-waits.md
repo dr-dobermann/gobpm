@@ -101,9 +101,10 @@ has gone: the *engine* was subscribed all along, and it rebuilds the instance
 from its checkpoint before delivering.
 
 A held wait is a released instance's only way back, so the engine surrenders a
-hold only once a wake has actually succeeded. A wake that fails keeps its hold
-and retries after `WithWakeRetryBackoff`, so the instance recovers by itself
-once the cause clears.
+hold only once a wake has succeeded, or once the record says that there is nothing
+left to wake: the instance is finished or gone, or it doesn't wait for this event any
+more. A wake that fails keeps its hold. A timer is tried again after
+`WithWakeRetryBackoff`, so the instance recovers by itself once the cause clears.
 
 `ReleaseWaits` withdraws *every* hold a track owns at once — which is also how an
 Event-Based Gateway's losing arms are released when one wins. A track really can

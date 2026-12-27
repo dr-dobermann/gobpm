@@ -846,6 +846,12 @@ func TestAnIteratedHumanTaskKeepsWhatItHasGot(t *testing.T) {
 				activities.ErrorOnKeyRewrite())),
 			want: dict,
 		},
+		"sequential": {lc: multi(activities.WithSequential())},
+		"parallel":   {lc: multi(), parallel: true},
+		"parallel, array": {
+			lc: multi(activities.WithOutputCollection("all", "result")), want: list,
+			parallel: true,
+		},
 		"sequential, map": {
 			lc: multi(activities.WithSequential(),
 				activities.WithResultMap("all", "result", ownResult(t),

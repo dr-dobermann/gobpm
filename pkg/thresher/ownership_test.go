@@ -116,15 +116,25 @@ func running(t *testing.T, runs *atomic.Int32, n int32) {
 // FIX-045 T-5, T-6 and T-18: an engine without its store runs a step past its lease,
 // and another engine takes the instance over and finishes it.
 func TestALostInstanceIsDetached(t *testing.T) {
-	var runs1, runs2 atomic.Int32
+	var runs1, runs2, next, after1, after2 atomic.Int32
 
 	gate1, gate2 := make(chan struct{}), make(chan struct{})
+	found := make(chan struct{})
 	close(gate2)
 
 	repo, clk := memrepo.New(), clocktest.New(dehydrationEpoch)
 	cord := &storeLink{Repository: repo}
-	p1 := rowProc(t, "lost", heldStep(t, "lost-step", &runs1, gate1, nil))
-	p2 := rowProc(t, "lost", heldStep(t, "lost-step", &runs2, gate2, nil))
+	proc := func(
+		runs, after *atomic.Int32, gate, nextGate chan struct{},
+	) *process.Process {
+		// steps don't wait for a save, so the next one may have begun when a save
+		// finds the loss
+		return rowProc(t, "lost", heldStep(t, "lost-step", runs, gate, nil),
+			heldStep(t, "lost-next", &next, nextGate, nil),
+			countingTask(t, "lost-after", after, func() error { return nil }))
+	}
+	p1 := proc(&runs1, &after1, gate1, found)
+	p2 := proc(&runs2, &after2, gate2, gate2)
 
 	th1, _ := waitEngine(t, "engine-1", cord, clk, membroker.New(),
 		&annCollector{}, p1)
@@ -153,11 +163,13 @@ func TestALostInstanceIsDetached(t *testing.T) {
 
 	cord.cut.Store(false)
 	close(gate1)
+	renewed(t, clk, func() bool { return h.State() == thresher.StateDetached })
 
 	st, err = h.WaitCompletion(shortCtx(t))
 	require.Equal(t, thresher.StateDetached, st)
 	requireNotOwner(t, err, "engine-2")
 	require.Equal(t, thresher.StateDetached, h.State())
+	close(found)
 	require.Eventually(t, func() bool {
 		return thresher.LoopEnded(h) && fw.saw(observability.KindInstanceState,
 			observability.PhaseDetached)
@@ -166,6 +178,8 @@ func TestALostInstanceIsDetached(t *testing.T) {
 		observability.PhaseDetached))
 	require.Zero(t, fw.count(observability.KindInstanceState,
 		observability.PhaseCompleted), "nobody is told that it finished here")
+	require.Zero(t, after1.Load(), "no step begins after the loss is found")
+	require.EqualValues(t, 1, after2.Load())
 
 	lost := fw.last(observability.KindInstanceState, observability.PhaseDetached)
 	require.Equal(t, "engine-1", lost.Details[observability.AttrEngineID])

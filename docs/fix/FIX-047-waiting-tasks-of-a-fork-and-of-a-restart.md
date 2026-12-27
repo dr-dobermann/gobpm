@@ -164,7 +164,7 @@ and the last save goes on from the record before that save.
 
 | Alternative | Pros | Cons | Decision |
 |---|---|---|---|
-| A. Build forked tracks on their own goroutine | removes the class of the error | the loop would no longer be the only writer of positions (ADR-001) | rejected |
+| A. Build forked tracks on their own goroutine | removes the class of the error | the loop would no longer be the only writer of positions (ADR-001 v.6) | rejected |
 | B. Give `events` a buffer | one line | the same hang, later | rejected |
 | C. Pass `atConstruction` to the two, and register a job at birth | the rule of the neighbours | every new wait has to follow it; a test per kind stands over it | chosen |
 
@@ -261,7 +261,7 @@ T-1 has a row for each waiting kind.
 ## §6 Regressions and side effects
 
 - A job that was in flight at the restart may be done twice, if the queue has
-  survived as well. ADR-021 requires a worker to use `Job.ID` as the idempotency key,
+  survived as well. ADR-021 v.1 requires a worker to use `Job.ID` as the idempotency key,
   and the id stays the same.
 - A record written before the change has no id of the job: such a job gets a new one.
   It has no pass of a looped task either, so such a loop begins again.
@@ -279,7 +279,15 @@ FIX-045; ADR-033 v.6 §2.3 (at least once).
 
 ## §8 Implementation summary
 
-> Filled in after landing.
+Commits `4c38e9f3`, `de0f41e0` (§1.10, §1.11) and `f556b8ac` (branch
+`fix/lease-ownership`).
+
+- The first version let the other branches start before this one had armed its wait, and
+  gave an iterated worker task a job too many. The review found both.
+- The order of the events was not enough for §1.4. A capture reads the position directly
+  from the track, which has moved before the loop hears of it. One of fifteen runs with
+  the race detector showed a record with one branch; `f556b8ac` counts such moves.
+- A record written before the change keeps its `loop_counter` and is read.
 
 ---
 

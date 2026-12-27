@@ -2,6 +2,7 @@ package thresher_test
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -464,8 +465,9 @@ func TestRestartRecoveryConditional(t *testing.T) {
 
 // annCollector is a TaskDistributor recording announcements.
 type annCollector struct {
-	mu    sync.Mutex
-	tasks []string
+	mu        sync.Mutex
+	tasks     []string
+	withdrawn []string
 }
 
 func (ac *annCollector) Distribute(
@@ -479,7 +481,21 @@ func (ac *annCollector) Distribute(
 	return nil
 }
 
-func (ac *annCollector) Withdraw(context.Context, string) error { return nil }
+func (ac *annCollector) Withdraw(_ context.Context, id string) error {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+
+	ac.withdrawn = append(ac.withdrawn, id)
+
+	return nil
+}
+
+func (ac *annCollector) isWithdrawn(id string) bool {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+
+	return slices.Contains(ac.withdrawn, id)
+}
 
 // taskIDs returns a copy of the announced task ids.
 func (ac *annCollector) taskIDs() []string {

@@ -278,6 +278,10 @@ func TestABoundaryOfAReleasableInstanceFires(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, thresher.StateCompleted, st)
 					require.Zero(t, thresher.HeldSubscriptions(th))
+
+					if interrupting {
+						require.True(t, dist.isWithdrawn(dist.taskIDs()[0]))
+					}
 				})
 			}
 		}
@@ -492,6 +496,7 @@ func TestAGatewayArmFiresAReleasedInstance(t *testing.T) {
 				require.EqualValues(t, 1, timed.Load()+told.Load())
 				require.Equal(t, name == "timer", timed.Load() == 1)
 				require.Zero(t, thresher.HeldSubscriptions(th))
+				require.Zero(t, thresher.HeldWaits(th))
 			})
 		}
 	}

@@ -331,8 +331,9 @@ instance recovers by itself once the cause clears.
 With several engines, more than one may hold the waits of the same
 instance, because a starting engine takes over what nobody owns. The one
 that gets the trigger first claims the instance and runs it. The others look
-at the record before they wake anything: they wait while its lease is valid,
-and give their holds up when the wait is over. `WaitCompletion` on such an
+at the record before they wake anything. While its lease is valid, a timer is
+tried again later, and a message or a signal is dropped with a warning that names
+the owner. When the wait is over, they give their holds up. `WaitCompletion` on such an
 engine looks at the record once in a lease window, and returns an error of
 the class `errs.NotOwner` when another engine has the instance.
 

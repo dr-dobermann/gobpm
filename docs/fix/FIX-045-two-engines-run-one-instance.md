@@ -338,9 +338,9 @@ the wait that fired. Its answer is one of: *claimed* with the record, *held
 elsewhere* with the owner, *finished*, *wait gone*. The last three are errors of
 one type, `refusal`. An engine without a repository has no record to decide by, so
 it refuses with an ordinary error and loses nothing. Before it claims, it decodes
-the checkpoint and checks the registered version. A changed record is read again
-three times at most, as `wakeClaimAttempts` does now; after that the answer is
-an error.
+the checkpoint and checks the registered version. A record that
+changes in between is read again, in three attempts at most (`claimAttempts`); after
+that the answer is an error.
 
 - **The wait in the record.** The hold's track must be in the document, and the
   node at which it stands, or a boundary event that guards this node, must have
@@ -357,7 +357,7 @@ an error.
   record is read. For a trigger, an unfinished caller whose record doesn't name
   this engine as the owner gives *held elsewhere*, whether its lease is valid or
   not. Recovery claims a child through its caller, as now. A finished caller
-  makes `finishOrphanedChild` end the child, and the answer is *finished*; a
+  makes `endOrphan` end the child, and the answer is *finished*; a
   caller that is gone is an error. Both are what recovery does now. `Cancel` alone
   claims the child of a finished caller, because it ends the child itself.
 - **Recovery** doesn't claim a valid lease of its own engine id either. The
@@ -463,8 +463,8 @@ an error.
 
 ## §4 Verification
 
-All tests run two engines of one group over one store, both working and both
-with access to it, unless a row says otherwise. Clocks are set by the test.
+T-1 to T-19 run engines of one group over one store, working and with access to it,
+unless a row says otherwise. T-20 to T-28 are about one engine. The test sets the clocks.
 
 ### §4.1 Regression tests
 
@@ -474,7 +474,7 @@ with access to it, unless a row says otherwise. Clocks are set by the test.
 | T-2 | T-1, engine 1 is cut off from the store right after its claim and its lease expires | the deferred timer of engine 2 wakes the instance and finishes it |
 | T-3 | §1.2 | nothing is rebuilt; engine 2 has no holds of the instance; its state there is `Detached` |
 | T-4 | §1.3 with a step of four windows | engine 2 recovers nothing; the step ran once |
-| T-5 | §1.3 with engine 1 cut off during the step and connected again after engine 2 recovered it | `after` runs only on engine 2; engine 1 is `Detached`; `WaitCompletion` there returns `errs.NotOwner` with the owner |
+| T-5 | §1.3 with engine 1 cut off during the step and connected again after engine 2 recovered it | no step begins on engine 1 after its save has found the loss (steps don't wait for a save, so some may begin before); engine 1 is `Detached`; `WaitCompletion` there returns `errs.NotOwner` with the owner |
 | T-6 | T-5 at the last step of the process | engine 1 never reports `Completed` |
 | T-7 | the store fails and comes back, nobody claims | the instance goes on and saves again |
 | T-8 | a save arrives and its answer is lost: in the middle, and the last one | the next save takes the version; the end is reported; the instance is not lost |
@@ -518,8 +518,8 @@ call the store.
 
 ## §5 Prevention
 
-- The tests of §4.1 share a helper that starts two working engines over one
-  store, so that the next change of a wait or of a state can be tried there.
+- The tests of §4.1 share helpers (`waitEngine`, `claimCases`, `storeLink`) that start
+  working engines over one store and cut one off, so that the next change of a wait or of a state can be tried there.
 
 ## §6 Regressions and side effects
 
@@ -548,13 +548,46 @@ one group are safe only as far as the older one is.
 
 ## §7 Related
 
-- ADR-033 v.6 §2.8, §2.10, §4, §5; ADR-007 v.2 §2.4 (the holders).
+- ADR-033 v.6 §2.8, §2.10, §4, §5; ADR-007 v.2.2 §2.4 (the holders).
 - #406 — an instance that is never released from memory; its lease is renewed
   as long as the engine runs.
 
 ## §8 Implementation summary
 
-Filled after landing.
+### §8.1 Stages by commit (branch `fix/lease-ownership`)
+
+| Commit | Scope |
+|---|---|
+| `3153fa85` | the documents, before the code |
+| `bde04a06` | milestone 1: §1.4 to §1.8, an instance outside memory is reached |
+| `4c38e9f3`, `de0f41e0`, `f556b8ac` | FIX-047 |
+| `3f1178b0` | FIX-046 |
+| `f176699f` | milestone 2: a refused save, the loss, the state `Detached` |
+| `57b838e7` | milestone 3: the claim by the record, whole call trees |
+| `c1bf32cb` | milestone 4: renewal, release, the second listing, `WaitCompletion` |
+| `87d8d406` | the end-to-end tests of PostgreSQL |
+
+### §8.2 Empirical findings against the draft
+
+- **A call tree is claimed and restored whole.** The draft claimed the caller and then
+  its calls one by one, so a failure in the middle left a part of the tree running.
+- **A given-back claim counts as this engine's own.** Without that, the next attempt took
+  the number for that of another engine and gave a wait up that nobody else had.
+- **An engine can hold a called instance that another one runs** and not know it yet, so
+  its record is read as well before its caller comes back.
+- **Steps don't wait for a save.** After a cut the old engine may begin further steps
+  until a save or a renewal finds the loss. The draft of T-5 promised less.
+- **A wake latch can outlive the engine that took it.** A request that waited over a
+  restart of the engine took the latch for its own.
+- **Tests and an example that showed a crash by leaving an engine alone** proved the
+  absence of the renewal. They cut the engine off from the store now.
+  `examples/restart-recovery` proved nothing before: its engines were in two groups.
+- **Two defects next to the change** are fixed here: a rebuilt instance got a new start
+  time, and an instance was registered after it had started.
+
+### §8.3 Backlog
+
+None in this document. ADR-033 v.6 §5 names the search for orphans while an engine runs.
 
 ## §9 Open questions
 

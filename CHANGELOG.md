@@ -70,9 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An engine looks at the record before it brings an instance back.** A timer, a
   message, a signal, a task action, an operation on an incident and `Cancel` claim an
   instance only if no other engine holds it, it isn't finished, and the wait is still in
-  its record. Otherwise a timer is tried again later, and the others are refused; an
-  action on a task or an incident and `Cancel` then return `errs.NotOwner`. A called
-  instance stays with the engine that has its caller. (#405)
+  its record. While another engine holds it, a timer is tried again later and the others
+  are refused; an action on a task or an incident and `Cancel` then return
+  `errs.NotOwner`. If the instance or the wait is over, the engine gives the wait up. A
+  called instance stays with the engine that has its caller. (#405)
 - **An engine renews its leases.** An instance in memory keeps its lease through a step of
   any length: the engine writes it every third of `WithLeaseTTL`. Before, a step longer
   than the lease let another engine run the instance a second time. An instance that

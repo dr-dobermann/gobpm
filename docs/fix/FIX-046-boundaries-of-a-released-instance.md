@@ -140,7 +140,7 @@ The time left to the recorded deadline becomes the interval of the cycles after 
 | Alternative | Pros | Cons | Decision |
 |---|---|---|---|
 | A. Keep both sources, and let the holder be silent while the instance is in memory | small | a trigger that comes while the instance leaves memory is lost: the arm has gone, and the holder trusts it | rejected |
-| B. Don't hold message and signal boundaries; the instance stays in memory | smallest | contradicts ADR-007 §2.4; "approve or cancel by a message" keeps every such instance in memory | rejected |
+| B. Don't hold message and signal boundaries; the instance stays in memory | smallest | contradicts ADR-007 v.2.2 §2.4; "approve or cancel by a message" keeps every such instance in memory | rejected |
 | C. A held boundary has one source, the holder, and a wake names the boundary | the rule that already serves the waits of a track; one path for a live and a released instance | the wake carries what it is for | chosen |
 
 ### §3.2 Contracts
@@ -261,7 +261,13 @@ FIX-045; SRD-071 (boundaries as held waits).
 
 ## §8 Implementation summary
 
-> Filled in after landing.
+Commit `3f1178b0` (branch `fix/lease-ownership`).
+
+- The review of the milestone found that a stop of an instance with an open incident
+  never released the holds of its boundaries (T-15), and that a trigger could be applied
+  while the loop was already letting its tracks go (T-16).
+- The claim of FIX-045 decides since `57b838e7` whether a boundary that fires is still in
+  the record.
 
 ---
 
