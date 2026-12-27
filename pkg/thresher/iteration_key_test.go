@@ -209,6 +209,7 @@ func waitingInstance(
 		}, 5*time.Second, time.Millisecond)
 	}
 	held(th)
+	settledOut(t, h)
 
 	if how == "after a restart" {
 		require.Eventually(t, func() bool {

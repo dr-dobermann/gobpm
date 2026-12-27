@@ -243,14 +243,14 @@ type iterDecorator struct {
 	// current — this fences the field it points at.
 	live atomic.Pointer[execHandle]
 
-	// fanned is the iteration set of a PARALLEL run, held while the barrier
-	// awaits them. `live` names the ONE iteration a sequential pass is
+	// fanned are the iterations of a PARALLEL run that the barrier hasn't
+	// counted yet. `live` names the ONE iteration a sequential pass is
 	// running, which cannot describe N at once — and what the activity
 	// awaits is the conjunction over all of them (ADR-025, §2.13b.1e).
 	//
 	// Guarded by its own mutex: the decorator's goroutine builds and clears
 	// it while the loop reads it to ask what this activity awaits.
-	fanned []*nodeExec
+	fanned []activityExec
 
 	// seed is the restored executor set this activity resumes from, taken
 	// from the track at the start of the run (SRD-090.A FR-7).
@@ -503,9 +503,6 @@ func (d *iterDecorator) refuseIfParked(i int) error {
 		errs.D(observability.AttrNodeID, d.step.node.ID()))
 }
 
-// awaits reports what the decorator's live iteration awaits — the conjunction
-// is trivial while at most one iteration runs (ADR-025, §2.13's
-// releasability rule takes its general form when parallel iterations arrive).
 // delivered ends the work of one iteration. The others may only wait now, and no
 // event says so to the loop.
 func (d *iterDecorator) delivered() {
@@ -513,15 +510,29 @@ func (d *iterDecorator) delivered() {
 	d.t.instance.recheckIdle()
 }
 
+// awaits reports what the activity awaits (ADR-025, §2.13).
 func (d *iterDecorator) awaits() awaitKind {
-	// a PARALLEL run: the activity awaits whatever ANY iteration still
-	// awaits. The conjunction is the point — with N iterations sharing a
-	// track, reporting only one of them would let the activity read as
-	// finished while somebody still holds work (ADR-025, §2.13b.1e).
 	d.fannedMu.Lock()
 	fanned := d.fanned
 	d.fannedMu.Unlock()
 
+	// the iterations of a COMPOSITE run on their own, so the activity only waits if
+	// each of them does. The rest of what they do is told by the tracks of their
+	// bodies.
+	if d.composite && len(fanned) > 0 {
+		for _, e := range fanned {
+			if e.awaits() != awaitScope {
+				return awaitNothing
+			}
+		}
+
+		return awaitScope
+	}
+
+	// the iterations of a leaf share its track: the activity awaits whatever ANY of
+	// them still awaits. With N of them sharing a track, reporting only one would
+	// let the activity read as finished while somebody still holds work (ADR-025,
+	// §2.13b.1e).
 	for _, e := range fanned {
 		if k := e.awaits(); k != awaitNothing {
 			return k
@@ -545,11 +556,28 @@ func (d *iterDecorator) awaits() awaitKind {
 // setFanned records the iteration set a parallel run is awaiting, so the
 // activity can answer what it awaits as the conjunction over them. Cleared
 // when the barrier is done with them.
-func (d *iterDecorator) setFanned(ee []*nodeExec) {
+func (d *iterDecorator) setFanned(ee []activityExec) {
 	d.fannedMu.Lock()
 	defer d.fannedMu.Unlock()
 
 	d.fanned = ee
+}
+
+// dropFanned takes an iteration out of the set.
+func (d *iterDecorator) dropFanned(e activityExec) {
+	d.fannedMu.Lock()
+	defer d.fannedMu.Unlock()
+
+	// a new slice: the loop may be reading the old one
+	left := make([]activityExec, 0, len(d.fanned))
+
+	for _, o := range d.fanned {
+		if o != e {
+			left = append(left, o)
+		}
+	}
+
+	d.fanned = left
 }
 
 // state reports the ACTIVITY's iteration state: the live iteration's ordinal
@@ -710,16 +738,17 @@ func (d *iterDecorator) runParallel(
 	// so the set is posted before any of them starts: an iteration that parks
 	// immediately must already be counted, or the activity would read as
 	// awaiting nothing while somebody holds work.
-	leaves := make([]*nodeExec, 0, len(insts))
+	fanned := make([]activityExec, 0, len(insts))
 
 	for _, e := range insts {
 		if le, ok := e.(*nodeExec); ok {
 			le.concurrent = true
-			leaves = append(leaves, le)
 		}
+
+		fanned = append(fanned, e)
 	}
 
-	d.setFanned(leaves)
+	d.setFanned(fanned)
 	defer d.setFanned(nil)
 
 	run := parallelRun{
@@ -1018,6 +1047,16 @@ func (b *parallelBarrier) took(
 	}
 }
 
+// counted says that the result of an iteration has been recorded. Until then the
+// iteration neither works nor waits, so the activity isn't released and the result can't
+// get lost. The one that stops the others stays in the set: they still seem to wait until
+// each has noticed, and the activity must not be released meanwhile.
+func (b *parallelBarrier) counted(ord int) {
+	if !b.stopping {
+		b.d.dropFanned(b.run.execs[ord])
+	}
+}
+
 // parkIterations parks every iteration's wait, one at a time on the decorator's
 // own goroutine, and reports which of them ended up holding one.
 //
@@ -1292,7 +1331,8 @@ func (d *iterDecorator) awaitParallel(
 			//
 			// The state is what distinguishes a release from a cancellation
 			// — errStopped alone cannot, since it covers both.
-			if errors.Is(res.err, errStopped) &&
+			if (errors.Is(res.err, errStopped) ||
+				errors.Is(res.err, errDehydrated)) &&
 				t.inState(TrackDehydrated) {
 				released = true
 
@@ -1319,6 +1359,7 @@ func (d *iterDecorator) awaitParallel(
 		}
 
 		b.took(ctx, it, res.ord)
+		b.counted(res.ord)
 		d.delivered()
 	}
 

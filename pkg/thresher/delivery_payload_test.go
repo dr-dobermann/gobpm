@@ -379,7 +379,7 @@ func TestIterationCorrelatedRouting(t *testing.T) {
 	h, err := th.StartLatest(p.ID())
 	require.NoError(t, err)
 
-	awaitParked(t, h, 2)
+	settledOut(t, h)
 
 	ctx := context.Background()
 
@@ -551,7 +551,7 @@ func TestIterationRoutingKillAndResume(t *testing.T) {
 
 	instID := h.ID()
 
-	awaitParked(t, h, 2)
+	settledOut(t, h)
 
 	ctx := context.Background()
 
@@ -604,35 +604,11 @@ func TestIterationRoutingKillAndResume(t *testing.T) {
 	}, 2*time.Second, 5*time.Millisecond,
 		"engine-2 must claim and recover the abandoned instance")
 
-	// the restored iteration must re-register its wait before the
-	// envelope is published — poll the recovered instance's tokens
-	// rather than guessing a duration.
+	// the iteration that is left waits again before its message is published.
 	require.Eventually(t, func() bool {
-		rh, ok := th2.Instance(instID)
-		if !ok {
-			return false
-		}
-
-		// count BOTH iterations, never "any one token": the kill lands
-		// before either delivery, so both re-arm on restore. Returning
-		// on the FIRST parked token would publish the envelope keyed "a"
-		// while only one iteration has re-armed — and a half-armed set
-		// can match it into the OTHER instance. The broker does not lose
-		// it (an unmatched envelope waits in its inbox for a matching
-		// subscription, per the messaging conformance suite); what a
-		// premature publish risks is the wrong iteration being served,
-		// which is silent where a delay is not.
-		parked := 0
-
-		for _, tk := range rh.Tokens() {
-			if tk.State == thresher.TokenWaitForEvent {
-				parked++
-			}
-		}
-
-		return parked == 2
+		return thresher.HeldSubscriptions(th2) == 1
 	}, 5*time.Second, 5*time.Millisecond,
-		"both restored iterations must re-arm their waits")
+		"the restored iteration must re-arm its wait")
 
 	require.NoError(t, broker.Publish(ctx, messaging.Envelope{
 		Name: "confirm", Payload: "a", CorrelationKey: "a"}))

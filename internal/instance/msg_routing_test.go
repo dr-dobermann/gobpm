@@ -330,6 +330,27 @@ func TestAWaitNamesItsIteration(t *testing.T) {
 	}
 }
 
+// FIX-049 T-17: a hold brings the key of its own iteration only. That of another one
+// would call a message for which nobody waits yet.
+func TestAHoldBringsTheKeyOfItsIteration(t *testing.T) {
+	s, _ := routedMIProcess(t, "own-key", make(chan string, 2), true)
+	holders := newFakeHolders()
+	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
+		&recordingProducer{}, nil, WithWaitHolders(holders))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, inst.Run(ctx))
+
+	require.Eventually(t, func() bool { return holders.subCount() == 2 },
+		3*time.Second, time.Millisecond)
+
+	holders.mu.Lock()
+	defer holders.mu.Unlock()
+	require.ElementsMatch(t, [][]string{{"a"}, {"b"}}, holders.keys)
+}
+
 // failingAdder is a parent EventProducer whose subscription-extension
 // capability always fails, counting the receivers it was asked about —
 // the extendNode degradation branch.

@@ -788,23 +788,12 @@ func (t *track) iterationKey(
 func (t *track) armKeyed(
 	en flow.EventNode, defs []flow.EventDefinition, key string,
 ) error {
-	if key == "" {
-		return t.armWaiters(en, defs)
+	// The registration of the instance and the hold bring the key to the broker.
+	if key != "" {
+		t.instance.corr.addIterKey(t.ID(), key)
 	}
 
-	t.instance.corr.addIterKey(t.ID(), key)
-
-	if err := t.armWaiters(en, defs); err != nil {
-		return err
-	}
-
-	// A hold and the instance bring the key with their registration. An activity that
-	// subscribes for its iterations knows no keys.
-	if !t.held.Load() {
-		t.instance.corr.extendReceivers(key)
-	}
-
-	return nil
+	return t.armWaiters(en, defs)
 }
 
 // armWaiters subscribes the node's definitions. Per-trigger registration is the

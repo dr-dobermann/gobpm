@@ -430,6 +430,7 @@ type fakeHolders struct {
 	mu       sync.Mutex
 	held     map[string]time.Time
 	subs     map[string]bool
+	keys     [][]string // of each hold of a subscription
 	tasks    map[string]string
 	released map[string]int
 	decline  bool
@@ -488,7 +489,7 @@ func (f *fakeHolders) HoldTimer(
 func (f *fakeHolders) HoldSubscription(
 	instanceID, trackID string,
 	eDef flow.EventDefinition,
-	_ []string,
+	convKeys []string,
 	_ exec.WaitKind,
 	_ *exec.WaitIteration,
 ) error {
@@ -500,6 +501,7 @@ func (f *fakeHolders) HoldSubscription(
 	defer f.mu.Unlock()
 
 	f.subs[instanceID+"|"+trackID+"|"+eDef.ID()] = true
+	f.keys = append(f.keys, convKeys)
 
 	return nil
 }

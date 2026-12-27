@@ -198,6 +198,8 @@ func waitingHosts(t *testing.T) map[string]struct {
 			times(t, activities.WithSequential(),
 				activities.WithCardinality(mixCard(t, 3))),
 			humanNode(t, "ask"), countingTask(t, "in", &none, nil)), 1},
+		"parallel": {inParallel(t, "body", 3, nil, humanNode(t, "ask"),
+			countingTask(t, "in", &none, nil)), 3},
 		"a parallel task inside":   {subProcess(t, "body", nil, iterated()), 3},
 		"a sequential task inside": {subProcess(t, "body", nil, iterated(activities.WithSequential())), 1},
 	}
@@ -338,7 +340,7 @@ func recordedResults(t *testing.T, repo repository.Repository, id string) int {
 }
 
 // FIX-049 T-8, T-9: the results of the iterations are at their ordinals after a
-// restart between any two of them, and nothing is behind them.
+// release and a restart between any two of them, and nothing is behind them.
 func TestTheResultsOfASubProcessSurviveARestart(t *testing.T) {
 	const n = 3
 
@@ -400,6 +402,10 @@ func TestTheResultsOfASubProcessSurviveARestart(t *testing.T) {
 				require.Eventually(t, func() bool {
 					return recordedResults(t, repo, id) == round+1
 				}, 5*time.Second, time.Millisecond, "the result is recorded")
+
+				h, known := th.Instance(id)
+				require.True(t, known)
+				settledOut(t, h)
 				crash(store, stop)
 				clk.Advance(2 * time.Minute)
 			}

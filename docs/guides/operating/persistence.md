@@ -302,6 +302,10 @@ from, so nothing ever releases). What releases today:
   rehydrated task is never re-issued under a new one — and the instance
   is held in memory for the duration of the action, so a caller never
   sees dehydration at all.
+- **A Sub-Process whose body waits** — released with the waits of its body, also when it
+  is a Multi-Instance or a Standard Loop. If its iterations run in parallel, the instance
+  is released when each of them waits or has ended; one that works, or waits for a
+  condition, keeps the instance in memory.
 - **A wait guarded by a boundary event** — released when the boundary is
   held too. A boundary is not a track, so it is easy to forget that it
   is also a wait: "approve within 24 hours or escalate" is *two* things

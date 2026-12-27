@@ -163,6 +163,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An instance whose parallel Sub-Process waits leaves memory** (#406). A
+  parallel Multi-Instance Sub-Process with human tasks, timers, messages or signals in
+  its body kept its instance in memory until the last of them. It is released now when
+  every iteration waits or has ended, as the sequential one is.
 - **A message or a repeating timer that comes at once doesn't stop its wait** (#406). An
   event that arrived while its wait was being registered ended the wait silently, and later
   events for it were lost.
