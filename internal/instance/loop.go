@@ -434,10 +434,10 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 	ls.finish(ctx)
 }
 
-// finish brings the instance to its end. The end is reported after the attempt to save
-// it. If the record belongs to another engine, the instance hasn't finished here at all.
-// If the store fails, the end is reported all the same, and so is the failure (ADR-033,
-// §2.8).
+// finish brings the instance to its end. The end is reported after its save. If the
+// record belongs to another engine, the instance hasn't finished here at all. If the end
+// can't be saved, it is reported all the same, and whoever waits for it is told so
+// (ADR-033, §2.8).
 func (ls *loopState) finish(ctx context.Context) {
 	inst := ls.inst
 
@@ -469,10 +469,14 @@ func (ls *loopState) finish(ctx context.Context) {
 
 	// WithoutCancel: a Terminate arrives BY canceling ctx, and the terminal
 	// record is the one write that must not be lost to that cancellation.
-	if ls.writeCheckpoint(context.WithoutCancel(ctx), final) == saveLost {
+	switch ls.saveEnd(context.WithoutCancel(ctx), final) {
+	case saveLost:
 		ls.detach()
 
 		return
+
+	case saveUndecided, saveImpossible:
+		inst.unsavedEnd.Store(true)
 	}
 
 	inst.setState(final)

@@ -1674,6 +1674,10 @@ func (t *Thresher) instanceOptions(settled chan struct{}) []instance.Option {
 		instance.WithChildRelease(t.releaseChild),
 	}
 
+	if engCtx, running := t.engineContext(); running {
+		opts = append(opts, instance.WithEngineStop(engCtx.Done()))
+	}
+
 	if t.cfg.repoSet {
 		opts = append(opts,
 			instance.WithCheckpointing(t.id, t.group, t.cfg.leaseTTL),

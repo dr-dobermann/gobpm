@@ -38,8 +38,10 @@ type Instance struct {
 	startTime time.Time
 	// cpTried is when the lease was last written, or was to be. Loop only.
 	cpTried time.Time
-	ctx     context.Context
-	cancel  context.CancelFunc
+	// cpExpiry is when the lease in the record runs out. Loop only.
+	cpExpiry time.Time
+	ctx      context.Context
+	cancel   context.CancelFunc
 	engrenv.EngineRuntime
 	td                  interactor.TaskDistributor
 	parentEventProducer eventproc.EventProducer
@@ -108,6 +110,8 @@ type Instance struct {
 	// written before the state becomes Detached, and read after.
 	lost     chan struct{}
 	newOwner string
+	// engineStop is closed when the engine is being stopped; nil without an engine.
+	engineStop <-chan struct{}
 	// parentInstanceID/callNodeID are the call linkage (SRD-050): when set,
 	// report stamps them on every fact so a child instance's trace stitches
 	// back to its caller's Call Activity node. Empty for a top-level instance.
@@ -183,6 +187,9 @@ type Instance struct {
 	// call; the loop's detector honors the pin.
 	dehydrationPins atomic.Int32
 	state           atomic.Uint32
+	// unsavedEnd says that the instance has finished and its record doesn't. It is
+	// written before settled is closed, and read after.
+	unsavedEnd atomic.Bool
 	// The checkpoint cursors (SRD-070 FR-4): the lease TTL, the CAS
 	// record version, the lease fencing incarnation (grows on reclaim,
 	// SRD-071+). Non-pointer tail — see cpOwner above.
@@ -438,6 +445,8 @@ type newConfig struct {
 	childRelease func(childID string, reason error)
 	// settled is the engine's per-instance-ID terminal signal (SRD-071).
 	settled chan struct{}
+	// engineStop is the engine's stop signal; nil without an engine.
+	engineStop <-chan struct{}
 	// rootData is committed into the root scope at construction — the Call
 	// Activity's inputs (SRD-050), the same injection point as an event
 	// payload (bindEventPayload). Its len/cap and the checkpoint cursors
@@ -558,6 +567,23 @@ func withConversationKey(name, value string) newOption {
 	}
 }
 
+// loadScope opens the root scope of the instance with the data of its process.
+func (inst *Instance) loadScope(parentRoot scope.DataPath) error {
+	if err := inst.sc.load(
+		parentRoot, inst.s.ProcessName, inst.s.Properties,
+		inst.s.DataObjects, inst.DataStores(), inst.ExpressionEngine(),
+		inst); err != nil {
+		return errs.New(
+			errs.M("couldn't load process'es properties into Instance scope"),
+			errs.E(err),
+			errs.C(errorClass, errs.BulidingFailed),
+			errs.D(observability.AttrProcessName, inst.s.ProcessName),
+			errs.D(observability.AttrProcessID, inst.s.ProcessID))
+	}
+
+	return nil
+}
+
 // New creates a new Instance from the Snapshot s and sets state to Created.
 // parentRoot is the container-scope path the instance's root scope attaches
 // under (sub-process / call-activity nesting, future); scope.EmptyDataPath
@@ -613,6 +639,7 @@ func New(
 		childRelease:        cfg.childRelease,
 		waitHolders:         cfg.waitHolders,
 		settled:             cfg.settled,
+		engineStop:          cfg.engineStop,
 		loopDone:            make(chan struct{}),
 		lost:                make(chan struct{}),
 		parentEventProducer: ep,
@@ -637,16 +664,8 @@ func New(
 	inst.performers, inst.iterations = newPerformers(), newIterations()
 	inst.iterationOwners = newIterationOwners()
 
-	if err := inst.sc.load(
-		parentRoot, inst.s.ProcessName, inst.s.Properties,
-		inst.s.DataObjects, inst.DataStores(), inst.ExpressionEngine(),
-		&inst); err != nil {
-		return nil, errs.New(
-			errs.M("couldn't load process'es properties into Instance scope"),
-			errs.E(err),
-			errs.C(errorClass, errs.BulidingFailed),
-			errs.D(observability.AttrProcessName, s.ProcessName),
-			errs.D(observability.AttrProcessID, s.ProcessID))
+	if err := inst.loadScope(parentRoot); err != nil {
+		return nil, err
 	}
 
 	// Seed the initial root data: the born-from-event payload (resolving the

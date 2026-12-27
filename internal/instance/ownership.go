@@ -22,6 +22,8 @@ const (
 	saveUndecided
 	// saveLost: the instance doesn't belong to this engine any more.
 	saveLost
+	// saveImpossible: the state can't be written, however often it is tried.
+	saveImpossible
 )
 
 // saveRecord writes the record of the instance. If the store refuses it, somebody has
@@ -68,6 +70,7 @@ func (inst *Instance) saveRecord(
 	}
 
 	inst.cpRecVersion++
+	inst.cpExpiry = rec.Lease.Expiry
 
 	return saveDone
 }

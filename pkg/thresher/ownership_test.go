@@ -543,16 +543,24 @@ func TestAStoreThatFailsOnceTakesNothingAway(t *testing.T) {
 		}
 		p := rowProc(t, "fickle", countingTask(t, "f-1", &first, nil),
 			countingTask(t, "f-2", &second, nil))
-		th := ownerEngine(t, repo, &withdrawals{}, p)
+		clk := clocktest.New(dehydrationEpoch)
+		th, _ := waitEngine(t, "engine-1", repo, clk, membroker.New(),
+			&annCollector{}, p)
 		fw := &factWatch{}
 		t.Cleanup(th.Observe(fw).Cancel)
 
 		h, err := th.StartLatest(p.ID())
 		require.NoError(t, err)
 
-		st, err := h.WaitCompletion(shortCtx(t))
+		// the last save is repeated after a short pause
+		require.Eventually(t, func() bool {
+			clk.Advance(time.Second)
+
+			return h.State() == thresher.StateCompleted
+		}, 5*time.Second, 5*time.Millisecond)
+
+		_, err = h.WaitCompletion(shortCtx(t))
 		require.NoError(t, err)
-		require.Equal(t, thresher.StateCompleted, st)
 		require.EqualValues(t, 1, first.Load())
 		require.EqualValues(t, 1, second.Load())
 		require.Zero(t, fw.count(observability.KindInstanceState,
@@ -594,9 +602,8 @@ func TestAStoreThatFailsOnceTakesNothingAway(t *testing.T) {
 		})
 
 		t.Run(fmt.Sprintf("save %d fails", n), func(t *testing.T) {
-			// nothing follows the last save, so its end is reported and not saved
 			_, st := run(t, n, saveFails)
-			require.Equal(t, n < all, st == repository.StatusCompleted)
+			require.Equal(t, repository.StatusCompleted, st)
 		})
 	}
 }

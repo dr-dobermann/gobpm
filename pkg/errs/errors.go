@@ -57,6 +57,10 @@ const (
 	// or its record is gone. The detail owner_engine_id names the other engine, and
 	// is empty if there is none.
 	NotOwner = "NOT_OWNER"
+	// NotSaved says that an instance has finished on this engine, but the store hasn't
+	// taken its end (ADR-033, §2.8). The record still says that it runs, so an engine of
+	// the group may repeat its last steps and finish it again.
+	NotSaved = "NOT_SAVED"
 
 	// ConditionFailed represents a condition failure error code.
 	ConditionFailed = "CONDITION_FAILED"

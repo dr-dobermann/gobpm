@@ -141,11 +141,12 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 	if deferReason != "" {
 		inst.reportCheckpointDeferred(deferReason)
 
-		return saveUndecided
+		return saveImpossible
 	}
 
-	// asked after the capture: a track may have moved while it was read
-	if ls.moveOwed() {
+	// asked after the capture: a track may have moved while it was read. After the
+	// last step no event follows, and the record of an end shows no move.
+	if !persistedStatusOf(inst, st).IsTerminal() && ls.moveOwed() {
 		ls.saveDue = true
 
 		return saveUndecided
@@ -157,7 +158,7 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 	if err != nil {
 		inst.reportCheckpointDeferred("marshal: " + err.Error())
 
-		return saveUndecided
+		return saveImpossible
 	}
 
 	res := inst.saveRecord(ctx, repository.InstanceRecord{

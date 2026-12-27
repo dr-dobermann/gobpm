@@ -356,6 +356,12 @@ func (h *InstanceHandle) Incidents() []IncidentView {
 // across as many dehydration/hydration cycles as the instance goes through
 // (ADR-007, §2.4).
 //
+// If the store doesn't take the end of the instance, the engine repeats the save while its
+// lease is valid, and WaitCompletion returns only then: the state, and an error of the
+// class errs.NotSaved whose cause is the error that stopped the instance, if there is
+// one. The instance has finished here, but another engine may repeat its last steps
+// (ADR-033, §2.8).
+//
 // If another engine has the instance, WaitCompletion returns an error of the class
 // errs.NotOwner, which names that engine (ADR-033, §2.8). The state tells the two cases
 // apart:
@@ -378,7 +384,7 @@ func (h *InstanceHandle) WaitCompletion(
 
 		select {
 		case <-h.settled:
-			return h.State(), h.current().LastErr()
+			return h.State(), h.current().EndErr()
 
 		case <-at.inst.Lost():
 			// it may have come back as another object since
