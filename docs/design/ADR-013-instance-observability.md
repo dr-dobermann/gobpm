@@ -252,7 +252,7 @@ level the single producer (§2.7) writes, per the ADR-022 v.1 §2.4 semantics.
 | `EngineState` | Thresher | Starting, Started, Paused, Stopping, Stopped (⏳Resumed as a distinct phase — resuming re-emits Started meanwhile) | engine | Info |
 | `HubState` | EventHub | Started, Stopped, ⏳Paused/Resumed | engine | Info |
 | `ProcessLifecycle` | process definition | Registered, Unregistered, VersionSuperseded | engine | Info |
-| `InstanceState` | instance | Created, Active, Terminating, Completed, Terminated, Failed, ⏳Suspended/Resumed | instance | Info (Failed → Error) |
+| `InstanceState` | instance | Created, Active, Terminating, Completed, Terminated, Failed, Dehydrated, Detached (both ADR-033), ⏳Suspended/Resumed | instance | Info (Failed → Error) |
 | `NodeProgress` | node on a track | Entered, Executing, Completed, Failed, Canceled, Merged, Parked (BPMN §13.3.2-aligned, un-collapsed — §2.10) | instance | Debug |
 | `GatewayDecision` | gateway | BranchesChosen (the taken flow(s) in details) | instance | Debug |
 | `EventFlow` | event definition | Registered, Fired, Delivered, Dropped, Unregistered | engine | Debug |

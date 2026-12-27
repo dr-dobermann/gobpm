@@ -2,12 +2,12 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.5 |
-| Date | 2026-08-06 |
+| Status | Draft |
+| Version | v.6 |
+| Date | 2026-12-27 |
 | Owner | Ruslan Gabitov |
-| Refines | [SAD-001 v.1](SAD-001-vision-and-architecture.md) §10 (save/restore as P0: "goroutines are the execution medium, persistence is the state of record"), [ADR-001 v.6](ADR-001-execution-model.md) (the runtime whose state this makes durable), [ADR-007 v.2](ADR-007-in-memory-long-waits.md) (the in-memory long-wait model — dehydration & wake-on-trigger — whose durable half this owns) |
-| Related | [ADR-006 v.4](ADR-006-events-and-subscriptions.md) (subscriptions), [ADR-013 v.2](ADR-013-instance-observability.md) (facts vs state), [ADR-014 v.1](ADR-014-message-handling.md) / [ADR-016 v.1](ADR-016-message-correlation.md) (correlation state), [ADR-017 v.1](ADR-017-channel-based-event-processing.md) (the loop as sole state owner), [ADR-021 v.1](ADR-021-service-task-execution-model.md) (the job queue's own durability), [ADR-023 v.3](ADR-023-sub-process-and-call-activity.md) (scopes, child instances), [ADR-025 v.2](ADR-025-activity-iteration-loop-and-multi-instance.md) (iteration state), [ADR-026 v.1](ADR-026-compensation-events.md) (the completion ledger) |
+| Refines | [SAD-001](SAD-001-vision-and-architecture.md) §10 (save/restore as P0: "goroutines are the execution medium, persistence is the state of record"), [ADR-001](ADR-001-execution-model.md) (the runtime whose state this makes durable), [ADR-007](ADR-007-in-memory-long-waits.md) (the in-memory long-wait model — dehydration & wake-on-trigger — whose durable half this owns) |
+| Related | [ADR-006](ADR-006-events-and-subscriptions.md) (subscriptions), [ADR-013](ADR-013-instance-observability.md) (facts vs state), [ADR-014](ADR-014-message-handling.md) / [ADR-016](ADR-016-message-correlation.md) (correlation state), [ADR-017](ADR-017-channel-based-event-processing.md) (the loop as sole state owner), [ADR-021](ADR-021-service-task-execution-model.md) (the job queue's own durability), [ADR-023](ADR-023-sub-process-and-call-activity.md) (scopes, child instances), [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md) (iteration state), [ADR-026](ADR-026-compensation-events.md) (the completion ledger) |
 
 This ADR is the **Persistence & State ADR** that ADR-001, ADR-007 and the
 Repository skeleton have been deferring to. It decides what a Process
@@ -46,10 +46,10 @@ lease is part of the record from the first one).
   a goroutine on a channel (ADR-017's model) — cheap, but nothing
   survives a restart, and a UserTask waiting three days still holds
   its goroutine. Suspend/resume does not exist; the observability
-  taxonomy reserves `Paused`/`Resumed` slots for it (ADR-013 v.2).
+  taxonomy reserves `Paused`/`Resumed` slots for it (ADR-013).
 - **The state to capture has grown.** Since the runtime core landed,
   an instance's in-flight state spans: the scope tree's data
-  ([ADR-010 v.2](ADR-010-process-data-model.md) / [ADR-011 v.7](ADR-011-process-data-flow.md)), the track table, event subscriptions and armed
+  ([ADR-010](ADR-010-process-data-model.md) / [ADR-011](ADR-011-process-data-flow.md)), the track table, event subscriptions and armed
   handlers (ADR-006, ADR-023), conversation keys (ADR-016), iteration
   state (ADR-025), the completion ledger with its data snapshots
   (ADR-026), parked human tasks and enqueued jobs (ADR-020/021).
@@ -74,7 +74,7 @@ atomically per instance, containing only what cannot be re-derived:
    datum name, value, state), parent links — the ADR-011 data plane at
    its last consistent commit. Values serialize through the engine's
    canonical value model (single values, arrays, records, maps —
-   ADR-011 v.7); an unserializable payload is a **loud checkpoint
+   ADR-011); an unserializable payload is a **loud checkpoint
    error**, not a silent skip.
 4. **The track table**: per live track — position (node id), the
    track/step state, lineage (fork parentage), and its scope path.
@@ -148,7 +148,7 @@ explicit:
   correlation dedups by key (ADR-016), the job queue reconciles by
   lock state (ADR-021 owns its own durability and reclaim), the task
   distributor re-announces parked tasks idempotently (the
-  announce/take model of [ADR-020 v.1](ADR-020-human-interaction-execution-model.md)).
+  announce/take model of [ADR-020](ADR-020-human-interaction-execution-model.md)).
 - **Facts are observability, not state** (ADR-013): the observer
   stream is never replayed from storage and never read back to rebuild
   state; recovery emits fresh facts about what recovery did.
@@ -213,7 +213,7 @@ model** this ADR makes durable:
   whatever is due (overdue timers fire once, §2.5).
 - **Engine-level pause** (the whole runtime) is the same quiesce
   applied to all resident instances; it fills the reserved
-  `Paused`/`Resumed` observability slots (ADR-013 v.2). Suspension is
+  `Paused`/`Resumed` observability slots (ADR-013). Suspension is
   state (it survives a restart); pause is runtime posture (it does
   not).
 
@@ -244,7 +244,7 @@ facade. The rule generalizes across every storage-backed module:
   module owns a namespaced slice of the shared database (a schema or
   table prefix) with its own embedded migrations — DDL and dialect
   live inside the module's storage implementation, where they are
-  legitimate; the engine core stays storage-blind (the SAD-001 v.1 §3
+  legitimate; the engine core stays storage-blind (the SAD-001 §3
   G2 dependency posture — the zero-config engine keeps its in-memory
   defaults with no database anywhere).
 - **The `Migrator` capability convention** (optional, one method:
@@ -288,60 +288,138 @@ Several engine processes MAY share one database. This layer owns the
 **correctness** of that sharing; the *distribution* of work stays
 with the Distribution & Scale ADR (§5). The model:
 
-- **Engines are partitioned into named groups.** The group is part of
-  the engine's configured identity (engine id + group name), not of the
-  storage wiring: every record an engine creates carries its group, and
-  the recovery listing and wake-on-trigger claims are **group-scoped** —
-  an engine never sees, let alone claims, another group's instances. A
-  cluster is therefore the set of engines sharing one store under one
-  group name; several clusters MAY share one database without
-  interference. An engine with no configured group forms a
-  **single-engine group under its own engine id** — clustering is
-  **explicit, never accidental**: only engines deliberately sharing a
-  group name form a cluster, and accidental co-tenancy of one database
-  is inert (no cross-claims). The engine id is therefore a stable,
-  operator-chosen identity — which it already is: it names the lease
-  owner. The zero-config posture stays configuration-free: a restarted
-  engine, keeping its id, recovers its own instances without naming a
-  group. The store keeps a **group registry** alongside the records:
-  the first engine of a group establishes it (idempotently), records
-  reference established groups only, and an engine MAY assert
-  membership in an **existing** group — a join asserted against an
-  absent group fails loud at startup, turning the typo that would
-  otherwise silently mint a fresh partition into a refusal. Deployment
-  parity (below) becomes a per-group contract — parity is owed within
-  a group, never across groups.
+- **Engines are partitioned into named groups.** The group is part of the
+  engine's configured identity (engine id + group name), not of the storage
+  wiring: every record an engine creates carries its group, and the recovery
+  listing and wake-on-trigger claims are **group-scoped** — an engine never
+  sees, let alone claims, another group's instances. A cluster is therefore the
+  set of engines sharing one store under one group name; several clusters MAY
+  share one database without interference. An engine with no configured group
+  forms a **single-engine group under its own engine id** — clustering is
+  **explicit, never accidental**: only engines deliberately sharing a group name
+  form a cluster, and accidental co-tenancy of one database is inert (no
+  cross-claims). The engine id is therefore a stable, operator-chosen identity —
+  which it already is: it names the lease owner. The zero-config posture stays
+  configuration-free: a restarted engine, keeping its id, recovers its own
+  instances without naming a group. The store keeps a **group registry**
+  alongside the records: the first engine of a group establishes it
+  (idempotently), records reference established groups only, and an engine MAY
+  be configured to join an **existing** group only — a join asserted against an
+  absent group fails loud at startup, turning the typo that would otherwise
+  silently mint a fresh partition into a refusal. Deployment parity (below)
+  becomes a per-group contract — parity is owed within a group, never across
+  groups.
 - **Instance ownership is a lease.** An engine claims an instance
   before running it (at start, hydration, or wake-on-trigger): a
   per-instance lease record — owner engine id + incarnation, expiry —
-  written with the same CAS discipline as the checkpoint.
-  Lease renewal rides the instance's checkpoint writes plus a
-  low-frequency heartbeat for long-quiet instances; completion,
-  dehydration and suspension release the lease.
+  written with the same CAS discipline as the checkpoint. The lease is a
+  part of the instance's record, so a save of either is one write.
+  Every claim raises the incarnation in the record by one, whoever
+  claims, and every save of the claimer carries it: two runs under one
+  engine id are told apart too. An engine **holds** an instance while the
+  lease names it.
+- **A lease is renewed while the instance is in memory.** Every
+  checkpoint write renews it. If nothing is written for a third of the
+  lease window, the engine renews the lease alone, without a new
+  checkpoint, so a step longer than the window doesn't lose the
+  instance. A renewal that fails is repeated after another third; one
+  that is refused is a refused save (below). A write is *refused* if the
+  store answers that the version of the record has changed; it *fails*
+  if anything else goes wrong.
+- **A lease is released when the instance leaves memory** and is not finished.
+  It leaves memory when it dehydrates, when it is suspended, and when nothing
+  but incidents for an operator is left of it. The record then names no owner
+  and keeps the incarnation. A finished instance keeps its last owner in the
+  record: nobody can claim it, and the record tells who finished it.
 - **CAS is the fencing token.** Every checkpoint save carries the
-  record version AND the owner's lease incarnation; a save from an
-  engine whose lease expired or was reclaimed **fails loud** — a
-  zombie engine (paused VM, network partition survivor) can never
-  overwrite the new owner's state. The failed engine drops the
-  instance and re-reads (its local state is disposable — the store is
-  the record, §2.3).
+  record version AND the owner's lease incarnation, so a zombie engine
+  (paused VM, network partition survivor) can never overwrite the new
+  owner's state. An expired lease that nobody has claimed is still the
+  engine's: the next save renews it.
+- **A refused save makes the engine read the record.** The first line
+  that fits decides:
+
+  | Case | What the engine does |
+  |---|---|
+  | the record is gone or has another incarnation | the instance is **lost** |
+  | the record has the same incarnation and is finished: the last save arrived, and only its answer did not | reports the end |
+  | the record has the same incarnation and is not finished: an earlier save arrived, and only its answer did not | takes the version of the record and saves again, once; after that the next save decides |
+  | the record cannot be read | goes on, and the next save decides |
+
+  The end of an instance is reported after the attempt to make its last
+  save. If the save is refused and the instance is lost, nobody is told
+  that it finished here. If the store fails, the end is reported together
+  with the fact that it is not saved.
+
+- **A lost instance is dropped, not terminated.** It is alive in the
+  store, so the engine that lost it cancels its running steps, writes
+  nothing more, gives up the waits it held, and starts no compensation
+  and no error handling. It doesn't withdraw the human tasks and
+  doesn't terminate the called instances: both belong to the new owner
+  now. A step that ignores the cancellation runs to its end, and its
+  result is dropped.
+- **Whoever waits for a lost instance is told.** Waiting for its completion,
+  canceling it, and acting on its tasks or incidents through the engine that
+  lost it return an error of its own class that names the present owner, if
+  there is one. The host reads the outcome from the store, or asks that owner by
+  its own means. The state of such an instance is `Detached`: it is over for
+  this engine only. An instance that has left memory here is not lost when
+  another engine takes it: its state and its waits stay, and they may still
+  bring it back. It is lost when the record is finished or gone. Waiting for the
+  completion of such an instance looks at the record once in a lease window and
+  returns the same error in both cases, since this engine cannot tell when the
+  other one will finish.
 - **Claim-first wake semantics.** Recovery listing returns unowned or
-  lease-expired instances only; wake-on-trigger claims before
-  hydrating — the first claimer wins, losers drop the attempt and the
-  trigger's at-least-once seam (message retry, timer re-check, task
-  re-announce) routes it to whoever owns the instance. Overdue-timer
-  scans in a fleet are therefore naturally deduplicated: firing
-  requires the claim.
+  lease-expired instances only. A trigger claims before it hydrates, and
+  the first line that fits the record decides:
+
+  | The record | Outcome |
+  |---|---|
+  | the instance is finished or gone | no claim; the instance is lost here |
+  | another engine holds the instance by a valid lease, or it is a called instance and this engine is not the owner of its unfinished caller | no claim, and the wait stays. A timer is tried again later; a message, a signal, a task action and an operator's request are refused, and their senders repeat them (§2.3) |
+  | the wait that fired is no longer in it | no claim; the engine gives this wait up |
+  | it is a called instance and its caller is finished | the engine finishes the interrupted cascade (§2.10); the instance is lost here |
+  | no owner, an expired lease, or a lease of this engine | the engine claims and hydrates |
+  | it changes between the reading and the claim | the engine reads it again and decides anew |
+
+  A wait is still in the record if the same track stands at the node that
+  waits for this event and, for a timer, with the same deadline. Several
+  engines may hold the same wait, since each one that has had the
+  instance armed it: the first claim wins, and the others find out by
+  this table. None of the refusals is a failure of the instance.
+  The second half of the second row keeps a call tree on one engine
+  (§2.10): the engine that owns the caller has had the called instance as
+  well, so it has the same wait. An engine that
+  wakes an instance it has just dehydrated waits for the end of its own
+  last save first.
+- **A claim that comes to nothing is given back.** If the instance
+  cannot be rebuilt after the claim, the engine releases the lease, so
+  that another one may try. A call tree is claimed whole before any
+  instance of it is rebuilt. If a claim or a rebuild in it fails, the
+  engine drops the instances of the tree that this attempt has rebuilt
+  and releases all that it has claimed.
 - **Orphan recovery is lease expiry.** A crashed engine's instances
   become claimable when their leases lapse — no coordinator, no
   membership protocol; the store's CAS is the only synchronization
-  primitive this layer needs. Lease reclaim is observable (an
-  operator-visible fact naming both engines).
-- **Deployment parity is the operator's contract.** A checkpoint pins
-  its process version (§2.1); an engine can only claim instances whose
-  pinned version it has registered — a claim against an unregistered
-  version is refused loud. Distributing definitions themselves is the
-  Distribution & Scale ADR's territory.
+  primitive this layer needs. An engine lists the claimable instances
+  when it starts and once more one lease window later, because the
+  leases of an engine that has just crashed, itself included, are still
+  valid at the first listing. It skips those it already has. Lease reclaim
+  is observable (an operator-visible fact naming both engines).
+- **A step may still run twice.** Without a connection to the store an
+  engine goes on working and learns of the loss from its first refused
+  save; until then the new owner may repeat its last steps. This is the
+  at-least-once rule of §2.3. Stopping at the end of the lease instead
+  would stop a single engine at every long outage of its database.
+- **The clocks of a group agree** much closer than the lease window: the
+  expiry is written by one engine and judged by another. They also use the
+  same lease window. Both are the operator's contract, as the next rule
+  is.
+- **Deployment parity is the operator's contract.** A checkpoint pins its
+  process version (§2.1); an engine can only claim instances whose pinned
+  version it has registered — a claim against an unregistered version is refused
+  loud before it is made, for that instance only. Distributing definitions
+  themselves is the Distribution & Scale ADR's territory.
 
 ### 2.9 Observability
 
@@ -350,7 +428,7 @@ hydration/dehydration and suspend/resume/recovery emit instance-scoped
 facts at lifecycle volume (never per-checkpoint — a checkpoint
 accompanies an already-observable transition; a per-checkpoint fact
 would double the stream for zero information). The exact
-kinds/phases/details ride the SRDs under ADR-013 v.2's open taxonomy
+kinds/phases/details ride the SRDs under ADR-013's open taxonomy
 and masking rules (names and counts, never payload values).
 
 ### 2.10 Composite constructs capture faithfully — child instances are durable
@@ -411,15 +489,18 @@ a refusal because nothing signals it. Hence the rule set:
   to a call tree. A child whose lease is genuinely held elsewhere
   (a live engine still running it) is not claimable and the parent's
   recovery fails loud as above — affinity removes the self-inflicted
-  split, not the legitimate conflict.
+  split, not the legitimate conflict. A claimable child whose caller
+  another engine holds is left to that engine. This is the usual state of
+  a child that waits outside memory, not a failure.
 
   A child whose caller is **terminal** is therefore not revived
   either: a parent completes only after its call returns, and a
   terminating parent terminates its children, so a terminal caller
   with a live child is an **interrupted cancel cascade** (§2.7's
-  restart contract read through ADR-023's cascade). Recovery
-  **finishes the cascade** — it writes the child's terminal record and
-  reports it — rather than reviving an instance whose outcome has no
+  restart contract read through ADR-023's cascade). Recovery, or a
+  trigger that fires for such a child, **finishes the cascade** if the
+  child is claimable — it claims the child, writes its terminal record
+  and reports it — rather than reviving an instance whose outcome has no
   consumer, or leaving a permanent resident of every future listing.
   Never silent, either way.
 
@@ -435,14 +516,14 @@ a refusal because nothing signals it. Hence the rule set:
 |---|---|
 | Transitions are the normative persist points ("engine MUST persist state" at transitions) | the vendored extract, `state-machines/activity-lifecycle.md` (BPMN §13.3.2, Fig. 13.2) |
 | The process-level lifecycle recovery re-enters | `state-machines/process-lifecycle.md` |
-| Save/restore is P0; checkpoint-at-transition; bounded recovery | SAD-001 v.1 §10 |
-| Track state = position + state + scope data + lineage; per-node state contract; immutable shared definitions | ADR-007 v.2 §3 (relocated from ADR-001) |
-| The loop as sole owner of instance state (the consistent-cut premise) | ADR-001 v.6, ADR-017 v.1 |
-| Correlation keys / dedup-by-key on redelivery | ADR-014 v.1, ADR-016 v.1 |
-| The job queue's own durability, lock reclaim | ADR-021 v.1 §2.4/§2.7 |
-| The completion ledger must survive (compensability of completed work) | ADR-026 v.1 §2.7 |
+| Save/restore is P0; checkpoint-at-transition; bounded recovery | SAD-001 §10 |
+| Track state = position + state + scope data + lineage; per-node state contract; immutable shared definitions | ADR-007 §3 (relocated from ADR-001) |
+| The loop as sole owner of instance state (the consistent-cut premise) | ADR-001, ADR-017 |
+| Correlation keys / dedup-by-key on redelivery | ADR-014, ADR-016 |
+| The job queue's own durability, lock reclaim | ADR-021 §2.4/§2.7 |
+| The completion ledger must survive (compensability of completed work) | ADR-026 §2.7 |
 | The BPMN standard is silent on storage mechanics | no clause governs persistence in §13–§14; the extract covers only the state machines |
-| Instance-level distribution rides sticky ownership + persistence rehydration | SAD-001 v.1 §13 (preliminary; the future Distribution & Scale ADR's home) |
+| Instance-level distribution rides sticky ownership + persistence rehydration | SAD-001 §13 (preliminary; the future Distribution & Scale ADR's home) |
 | Composition at construction; no cross-module imports | ADR-003 §4.4 (the depguard-enforced rule §2.7 promotes) |
 
 ## 4. Alternatives considered
@@ -454,6 +535,10 @@ a refusal because nothing signals it. Hence the rule set:
 | C. **Goroutine release first, durability later** (pure ADR-007 now) | quick memory win for huge waiting populations | rewires the same wait bookkeeping twice; invents an ephemeral wait-state shape the durable model would redefine; resume path never exercises recovery | ❌ rejected — this ordering discussion is what triggered this ADR; the wait descriptor is designed once, durably |
 | D. **A universal Repository** serving every module's persistence (engine state, authz, jobs, history through one interface) | one seam to learn | irreconcilable data shapes force generic query/DDL surface — a homemade data-definition language and de-facto ORM; every consumer's schema churn becomes interface churn | ❌ rejected — one narrow port per consumer (§2.7) |
 | E. **A shared db-driver seam in core** (modules speak SQL through an engine-owned connector) | full query power per module; one connection story | picks a storage paradigm for everyone (non-SQL backends become second-class); the zero-config in-memory engine becomes the special case; core inherits a dialect against the SAD G2 posture; and the ecosystem already ships the connector (`database/sql` + drivers) | ❌ rejected — the handle is the user's, shared at construction (§2.7) |
+| G. **One lease per engine** instead of one per instance: a single renewal keeps everything the engine has | one small write per window, whatever the number of instances | every claim and every fenced save has to join two records; changes the port that every store implements | ❌ rejected for now — the port stays as it is; worth another look when the renewals of many quiet instances weigh on a store |
+| H. **Keep the lease of a dehydrated instance** and renew it from outside memory | a wake never meets another owner; a crash of the holder is seen by its expiry | a thousand waiting instances cost a thousand writes per window, which is what dehydration avoids | ❌ rejected — the lease is released, and the claim decides who wakes |
+| I. **Follow a lost instance** and report its outcome to those who wait for it here | the host needs no second place to ask | a link between engines, which belongs to the Distribution & Scale ADR (§5) | ❌ rejected (owner) — an error that names the present owner |
+| J. **Let a lost instance run on**, with its saves refused | nothing to stop | the rest of the process runs twice and not only the last step; the host is told `Completed` by an engine whose work was thrown away | ❌ rejected (owner) |
 | F. **Checkpoint snapshot + derived arming + per-node wait descriptors** (chosen) | one writer, consistent cuts for free; bounded recovery; ADR-007 becomes a projection | requires the serialization discipline of §2.1 (canonical values, loud on unserializable) | ✅ chosen |
 
 ## 5. Deferrals
@@ -463,6 +548,10 @@ a refusal because nothing signals it. Hence the rule set:
   the Distribution & Scale ADR (SAD §13), on top of this layer's state
   of record and §2.8 locking. The boundary: THIS ADR makes engines
   sharing a store **safe**; that ADR makes them **cooperative**.
+- **Looking for orphans while an engine runs.** A running engine doesn't
+  take over the instances of a crashed one; the next engine that starts
+  does. A search at intervals would also find every dehydrated instance,
+  which has no owner either, and would need a way to tell the two apart.
 - **History / audit store** (queryable execution history beyond the
   live checkpoint) — a future ADR; the observer stream remains the
   live audit today.
@@ -481,7 +570,7 @@ a refusal because nothing signals it. Hence the rule set:
   the instance record — which needs its own extraction/index design in
   the storage adapters (per §2.7's composition rule).
 - **Ledger nesting fidelity** — a completed child scope's ledger is
-  folded into its parent's entry (ADR-026 v.1 §2.1); the checkpoint
+  folded into its parent's entry (ADR-026 §2.1); the checkpoint
   flattens the fold into ordinal-ordered siblings, which preserves the
   reverse completion order the sweep runs by (§2.10 restores
   correctly) but loses the nesting and the display names. Cosmetic;
@@ -496,6 +585,7 @@ finalized); then suspend/resume and the engine pause.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
+| v.6 | 2026-12-27 | Ruslan Gabitov | **Draft.** §2.8 decides what v.5 left open about the ownership of an instance: when a lease is renewed and released, what a refused save means, what happens to a lost instance and to those who wait for it (the state `Detached`), when a trigger may claim, and the second listing after a start. §2.10: a claimable child whose caller another engine holds is no failure; a trigger finishes an interrupted cancel cascade as recovery does. §4: alternatives G to J. §5: the search for orphans while an engine runs. References to other documents lose their versions. Motivated by #405: two engines on one store could run one instance at the same time. |
 | v.5 | 2026-08-09 | Ruslan Gabitov | **Accepted** (landed via SRD-087: the unconditional child rule, the transitive claim, the finished cascade; make ci green, diff-coverage 96.3%). §2.10 gains **recovery affinity**: a parent and the children it awaits are ONE recoverable unit, so an engine claiming a parent claims its recorded call tree transitively in the same sweep, and an engine meeting a child first defers it to the parent's claim. This closes the multi-engine split that left a correctly-recovered parent unable to re-link a correctly-recovered child (#308): the failure was self-inflicted by claim granularity, not by anything wrong with either instance. Affinity is a claiming rule, not a distribution policy — §2.8's claim-first semantics and group scoping are unchanged, only the granularity of one claim grows. A child whose lease is genuinely held by a live engine stays unclaimable and the loud refusal stands. Cross-engine re-link proper (remote child handles, cross-engine completion and cancel) is explicitly NOT decided here and stays a §5 distribution concern. Implementation by the accompanying SRD. |
 | v.4 | 2026-08-06 | Ruslan Gabitov | **Composite-construct fidelity** (new §2.10, motivated by the capture-deferral stopgap and its silent siblings): faithful capture is the norm — a composite scope, sequential/parallel multi-instance, a Standard Loop, a resolving compensation sweep and an in-flight Call Activity all record their position in the document, and hydration rebuilds each at that position (never re-executing completed work); the deferral posture is retired (refusal remains only for unserializable data, loud). **Child instances are durable and symmetrically linked**: every instance — root or called child — checkpoints under the same repository/group; the parent records the call descriptor, the child the reverse linkage; recovery restores both ends (completion watch re-established, cancel cascade survives); a missing counterpart fails the restore loud — a child instance is state, not an effect, so duplicating one is designed out. §2.1 grows: item 5 covers both iteration strategies, item 6 adds the sweep position, new item 7 the call linkage; §2.2 clarifies re-enter applies to steps, not recorded composites. New §5 deferral: ledger nesting fidelity (flattening preserves sweep order; nesting/names cosmetic); the incident-store deferral refreshed to current truth — incidents are durable per instance since the incidents landing, what stays deferred is the cross-instance queryable surface. |
 | v.3 | 2026-08-04 | Ruslan Gabitov | Two partitioning principles, motivated by the first durable Repository adapter (postgres) — partitioning must be in the port's contract before a second implementation freezes it. **Engine groups** (§2.8): the group is part of the engine's configured identity (not storage wiring); records carry their creator's group and the recovery listing / wake claims are group-scoped, so several clusters may share one database without interference; an unnamed engine forms a single-engine group under its own id — clustering is explicit opt-in, never accidental (zero-config restart recovery unchanged); deployment parity becomes a per-group contract. **Tenant linkage** (§2.7): tenants partition data ownership orthogonally to groups — one instance belongs to exactly one tenant, one engine may serve many; unspecified → the default tenant (flag-designated in the registry, exactly one per engine group — never a reserved id); storage keeps a tenant registry (tenants table) that records reference; only the durable linkage lands here — tenant-scoped APIs, enforcement and lifecycle are a future Multi-tenancy ADR (new §5 deferral). §2.7's skeleton-growth list adds the group and the tenant to the record. |

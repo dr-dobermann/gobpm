@@ -1,0 +1,441 @@
+# FIX-045 «Two engines on one store run the same instance»
+
+**Type:** FIX (one-shot; not rewritten after landing).
+**Status:** Draft.
+**Date:** 2026-12-27.
+**Author:** Ruslan Gabitov.
+**Branch:** `fix/lease-ownership`.
+**Issue:** #405.
+**Paired doc:** none.
+**Upstream:** ADR-033 v.6 §2.8, §2.10 (ownership of an instance; raised to this
+version here); ADR-013 v.3 §2.6 (the state `Detached`).
+
+**Grounded in (internal artifacts):**
+- `pkg/thresher/wake.go` — `claimForWake`, `rebuildAndContinue`,
+  `wakeInstanceAttempt`, `reportWakeFailure`.
+- `pkg/thresher/timer_service.go` — `fireDue`, `deferHold`, `timerHold`;
+  `subscription_holder.go` — `wakeFromSubscription`, `reportDropOrFailure`.
+- `pkg/thresher/recovery.go` — `recoverInstances`, `claimRecord`, `recoverOne`,
+  `finishOrphanedChild`; `pkg/thresher/handle.go` — `WaitCompletion`, `Cancel`.
+- `internal/instance/checkpoint_capture.go` — `checkpointNow`;
+  `internal/instance/loop.go` — `loop`, `exitLoop`, `stopAll`, `drop`,
+  `parkOnIncidents`.
+- `pkg/thresher/discovery.go` — `Forget`, `instanceTerminal` (`StageSettled`);
+  `invoker.go` — `childProcess`, `lazyChild`.
+- `pkg/repository/repository.go` — `Lease`, `Repository`.
+
+**Terms.** *Held*, *lost* and *released* are used as ADR-033 v.6 §2.8 defines
+them. A *hold* is a timer or a subscription that an engine keeps for a
+dehydrated instance.
+
+---
+
+## §1 Symptoms
+
+Each symptom was reproduced on `72768eae` by a throwaway test: two live engines
+of one group over one in-memory store, each with its own clock. The process is
+start → timer → `lane` → `after` → end; the third case has no timer.
+
+### §1.1 A trigger takes the instance from a working engine
+
+Both engines hold the timer. Engine 1 wakes the instance and is inside `lane`
+when the timer of engine 2 fires. Engine 2 takes the record although the lease
+of engine 1 is valid. From then on every save of engine 1 is refused
+(`CheckpointDeferred`), it still reports `Completed`, and the store keeps the
+instance `Active`.
+
+### §1.2 A finished instance comes back
+
+Engine 1 has finished the instance. The timer of engine 2 rebuilds it from the
+terminal record and reports `Hydrated` and `Completed` a second time.
+
+### §1.3 A step longer than the lease runs twice
+
+Engine 1 is inside `lane` for longer than the lease window (30 s by default) and
+writes nothing meanwhile. Engine 2 starts, sees an expired lease and recovers
+the instance. Both engines run `lane`, and both run `after` as well:
+
+```
+lane1=1 after1=1 lane2=1 after2=1
+```
+
+Both report `Completed`. The first repetition is allowed (effects are
+at-least-once, ADR-033 v.6 §2.3); the second is not, because the refused save
+after `lane` had already told engine 1 that the instance was no longer its own.
+
+### §1.4 `Cancel` of an instance that waits for an operator is lost
+
+Found while the cases of a release were enumerated; one engine is enough. A
+service task fails, no retry is scheduled, and the instance leaves memory with
+one open incident. `Cancel` returns only when its context ends, and the instance
+stays as it was:
+
+```
+cancel: state=Active err=context deadline exceeded
+```
+
+### §1.5 A called instance outlives its canceled caller
+
+The same defect one level lower, reproduced with one engine. The called instance
+waits for a timer outside memory. `Cancel` of the caller returns `Terminated`,
+but the child stays `Dehydrated`, and when its timer fires it runs its steps:
+
+```
+parent=Terminated child=Dehydrated
+after timer: child=Completed lane=1 after=1
+```
+
+---
+
+## §2 Root Cause Analysis
+
+### §2.1 A wake doesn't look at the record
+
+`claimForWake` checks only the group. It reads neither the status nor the lease,
+and a lost compare-and-set makes it read the record and claim again:
+
+```go
+if err := repo.Save(ctx, rec); err != nil {
+	lastErr = err
+
+	continue // the record moved under us — re-read and re-claim
+}
+```
+
+The retry exists for one case: the dehydrating loop of the same engine publishes
+`Dehydrated` first and saves after it (`exitLoop`), so a wake can come between.
+The same retry overrides another engine.
+
+### §2.2 The lease is neither renewed nor released
+
+`checkpointNow` is the only writer of the lease of a running instance. A quiet
+instance writes nothing, so its lease expires under it. At dehydration it writes
+a full lease again, so another engine cannot tell a waiting instance from a
+running one until the window is over.
+
+### §2.3 A refused save changes nothing
+
+`checkpointNow` treats every failed save alike:
+
+```go
+if err := inst.Repository().Save(ctx, rec); err != nil {
+	inst.reportCheckpointDeferred("save: " + err.Error())
+
+	return
+}
+```
+
+A refusal because of a new owner (`errs.ConcurrentUpdate`) and an unreachable
+database both leave the instance running.
+
+### §2.4 The end is announced before it is saved
+
+`exitLoop` calls `settleFinalState` and `markSettled` and only then writes the
+terminal checkpoint, so the host learns of a completion that the store may
+refuse.
+
+### §2.5 A claim is not given back
+
+`recoverOne` and `rebuildAndContinue` claim first and look for the pinned
+process version later. If the rebuild fails, the record names an owner that runs
+nothing.
+
+### §2.6 A cancel is sent to an instance without a loop
+
+`InstanceHandle.Cancel` sends the request through a rebuild only if the state is
+`Dehydrated`. An instance that `parkOnIncidents` let go has no loop either, but
+its state stays `Active`, so the request cancels a context that nobody reads.
+`childProcess.Terminate` and `lazyChild.Terminate` in `pkg/thresher/invoker.go`
+call `Instance.Cancel` whatever the state is.
+
+### §2.7 Why it was not caught
+
+`git grep` over `*_test.go` finds tests with two engines in
+`boundary_recovery_test.go`, `call_recovery_test.go`, `dehydration_test.go`,
+`restart_recovery_test.go` and others. In all of them the first engine is
+stopped or cut off from the store before the second one acts. No test has two
+engines that both work and both reach the store.
+
+---
+
+## §3 Solution
+
+The rules are those of ADR-033 v.6 §2.8. This section says where they live.
+
+### §3.1 Alternatives considered
+
+The alternatives to the rules are in ADR-033 v.6 §4 (G to J). For the
+implementation:
+
+| Alternative | Pros | Cons | Decision |
+|---|---|---|---|
+| A. A renewal goroutine of the engine that walks over all instances | one timer | touches the record version, which belongs to the loop of the instance: two writers, and the renewal would refuse the loop's own save | ❌ rejected |
+| B. A renewal in the loop of the instance | the loop stays the only writer | one timer per instance in memory | ✅ chosen |
+| C. A method `Renew` in the `Repository` port | writes the lease only, not the payload | every store has to change, including those of the users | ❌ rejected — `Load` and `Save` are enough: one read and one write per third of the window |
+| D. Keep the last payload in memory for the renewal | no read | the state of every quiet instance is in memory twice | ❌ rejected |
+| E. Keep the retry of a lost compare-and-set and add a check of the owner | smaller change | the wake still races with the own last save and may read the state before it | ❌ rejected — the wake waits for the end of the loop (`Instance.Done`) |
+
+### §3.2 Contracts
+
+**`pkg/errs`:** the class `NotOwner = "NOT_OWNER"` — another engine holds the
+instance or has finished it. The error carries the instance id and, if there is
+one, the owner.
+
+**`pkg/thresher`:**
+- `StateDetached InstanceState = "Detached"`.
+- `WaitCompletion` returns `StateDetached` and an `errs.NotOwner` error for a
+  lost instance. For an instance that has left memory it reads the record once
+  in a lease window:
+
+  | The record | Result |
+  |---|---|
+  | finished or gone | the instance becomes lost here: its holds are released, and the result is that of a lost one |
+  | another engine holds it by a valid lease | the error, with the state the instance has here; the state and the holds stay |
+  | anything else, or it cannot be read | goes on waiting |
+- `Cancel`, the incident operations and the task actions return the same error
+  for a lost instance and when the claim is refused.
+- `Cancel` reaches an instance that waits for an operator the way it reaches a
+  dehydrated one: through a rebuild. An engine without a repository has nothing
+  to rebuild from and returns the error of the incident operations
+  (`errs.OperationFailed`).
+- `Terminate` of a called instance does the same. It is called from the loop of
+  the caller, so it doesn't wait: the rebuild runs in a goroutine of the engine,
+  and a failure is logged and reported as the fact `Failed` of the child.
+  Recovery or the next trigger then finishes the cascade (ADR-033 v.6 §2.10).
+- `Forget` accepts a lost instance, and `StageSettled` lists it: nothing of it
+  runs here.
+
+**`pkg/observability`:** the phase `Detached` of `KindInstanceState`, with the
+details `engine` (this one) and `owner` (the present one, empty if none). The
+facts `Recovered` and `Hydrated` get `previous_owner` if the claim took an
+expired lease of another engine.
+
+### §3.3 Changes by file
+
+#### §3.3.1 `internal/instance/ownership.go` — new file
+
+- **Renewal.** The loop has one more channel, armed for a third of the window
+  after the last attempt to write the lease, through the engine's clock. When it
+  fires, the loop loads the record and saves it with a new expiry, the payload
+  unchanged. The loop itself does it, so it stays the only writer. An instance
+  without checkpointing has no such channel. One whose first save never
+  succeeded has no record: it writes a checkpoint instead.
+- **Classification of a refused save.** One function serves the checkpoint, the
+  renewal and the release. It loads the record and answers *lost*, *finished
+  here*, *take this version and save again*, or *undecided* by the table of
+  ADR-033 v.6 §2.8. It saves again once; a second refusal is undecided until the
+  next save.
+- **Loss.** `detach` ends the loop of a lost instance. It differs from `stopAll`
+  and `drop` in what it leaves alone:
+
+  | | `stopAll` and `drop` | `detach` |
+  |---|---|---|
+  | contexts of the tracks, parked goroutines | canceled, woken | the same |
+  | holds, event handlers of the scopes | released | the same |
+  | human tasks | withdrawn from the distributor | left there |
+  | called instances | terminated | left running; each finds out by its own save |
+  | state | `Terminating`, then `Terminated` | `Detached` |
+  | ledgers, error handling, compensation | discarded or run | nothing |
+  | last checkpoint | written | not written |
+  | the channel of completion (`settled`) | closed | not closed; the instance has a channel of its own for the loss |
+
+  The channel of completion stays open for two reasons: the watcher of a Call
+  Activity waits on it and would resume the caller as after a normal end, and
+  the engine may claim the same instance again later, with the same channel. The
+  caller of a lost child needs no signal. A child is claimed elsewhere only
+  together with its caller, so the next save or renewal of the caller decides
+  about the caller itself.
+
+#### §3.3.2 `internal/instance/checkpoint_capture.go`, `loop.go`
+
+- A save that is refused goes to the classification; any other error is reported
+  as `CheckpointDeferred`, as now.
+- The checkpoint of a dehydration and of `parkOnIncidents` writes an empty owner
+  and the same incarnation. (`Suspend` is not implemented yet, so the third way
+  out of memory has no code.) A restored instance that has nothing but incidents
+  for an operator leaves in `loopPreflight`: it saves the record that it was
+  restored from with an empty owner. If a `Cancel` came with the rebuild, it
+  goes through `exitLoop` instead and ends `Terminated`.
+- `exitLoop` writes the terminal checkpoint first and then settles the state,
+  reports it and closes `settled`. If the save says *lost*, the instance is
+  detached instead; *finished here* counts as a save that arrived. The status to
+  be written is passed to the capture, because the state of the instance does
+  not have it yet.
+- `loopPreflight` ends a restored instance without tracks the same way; today it
+  sets `Completed` and leaves without a checkpoint and without closing
+  `settled`.
+
+#### §3.3.3 `pkg/thresher/claim.go` — new file
+
+`claimForWake` and `claimRecord` become one function that decides by the table
+of claims of ADR-033 v.6 §2.8. Its input is the instance id and, for a trigger,
+the wait that fired. Its answer is one of: *claimed* with the record, *held
+elsewhere* with the owner, *finished*, *wait gone*. Before it claims, it decodes
+the checkpoint and checks the registered version. A changed record is read again
+three times at most, as `wakeClaimAttempts` does now; after that the answer is
+an error.
+
+- **The wait in the record.** The hold's track must be in the document, and the
+  node at which it stands, or a boundary event that guards this node, must have
+  the definition of the hold. If the record has a deadline for this wait, it
+  must equal the one the hold was armed with. `timerHold` gets a field for it,
+  because `deferHold` overwrites `deadline` with the time of the next attempt.
+- **The caller.** If the document names a caller, the lease of the caller's
+  record is read. For a trigger, an unfinished caller whose record doesn't name
+  this engine as the owner gives *held elsewhere*, whether its lease is valid or
+  not. Recovery claims a child through its caller, as now. A finished caller
+  makes `finishOrphanedChild` end the child, and the answer is *finished*; a
+  caller that is gone is an error. Both are what recovery does now.
+- **Recovery** doesn't claim a valid lease of its own engine id either. The
+  listing doesn't return such an instance, but `recoverCallTree` can meet one as
+  a child. It belongs to the previous run of the engine, and the second listing
+  finds it.
+- **The incarnation** in the record is raised by one with every claim.
+- **Giving back.** If the rebuild fails after the claim, the lease is saved with
+  an empty owner. A failure to do so is logged, and the lease expires.
+- **A call tree** is claimed whole and then rebuilt, children first as now. If a
+  part fails, the instances that this attempt has rebuilt end by `detach` after
+  a save that releases them, and the claims of the others are given back.
+
+#### §3.3.4 `pkg/thresher/wake.go`, `timer_service.go`, `subscription_holder.go`, `handle.go`, `invoker.go`
+
+- Before the claim, a wake waits until the loop of the instance has ended, or
+  the engine stops. It gets there only if this engine has the instance and it is
+  dehydrated, so all that is left of the loop is its last save.
+- The answers of a claim lead to:
+
+  | Answer | Timer | Message or signal |
+  |---|---|---|
+  | claimed | the hold that fired is released, as now | the same |
+  | finished | all holds of the instance are released; it becomes `Detached` | the same |
+  | wait gone | this hold is released | the same |
+  | held elsewhere | the hold is deferred by `WithWakeRetryBackoff`; logged at Debug, because it is tried again | the hold stays; the trigger is dropped and logged at Warn with the owner |
+  | an error | the hold is deferred; the fact `Failed`, as now | the hold stays; the fact `Failed`, as now |
+
+  The callback of the timer service returns *release* or *defer* accordingly,
+  instead of whether the instance was woken.
+
+- `rebuildForOp` serves the cancel of §1.4 and §1.5: `Cancel` and `Terminate` go
+  there when the loop of the instance has ended without a final state and the
+  instance is not `Detached`.
+
+#### §3.3.5 `pkg/thresher/recovery.go`
+
+- A second listing runs one lease window after the first, in the context of the
+  engine. Both skip the instances that this engine has and that are not
+  detached. A detached one that is claimed again keeps its handle, as after a
+  dehydration; a call of `WaitCompletion` that has already returned the error is
+  not repeated.
+- `finishOrphanedChild` leaves a child whose caller another engine holds without
+  the fact `Failed`; it logs at Debug. The terminal record that it writes for a
+  child of a finished caller is a claim: it raises the incarnation and names
+  this engine, or the engine that ran the child would take the end for its own.
+
+#### §3.3.6 Documents
+
+- `docs/guides/operating/persistence.md`: effects are at-least-once; sharing one
+  store; the end of *Dehydration*.
+- `docs/guides/operating/instance-lifecycle.md`: the state `Detached` and what a
+  host does with it.
+- `docs/guides/extending/repository.md`: who writes the lease and when.
+- `docs/guides/reference/engine-options.md`: `WithLeaseTTL`,
+  `WithWakeRetryBackoff`.
+- `CHANGELOG.md`: Added, Changed (the order of the last save and the report),
+  Fixed.
+- The comments of the code that refers to ADR-033 §2.8 and §2.10, as listed by
+  `make ref-check`.
+
+---
+
+## §4 Verification
+
+All tests run two engines of one group over one store, both working and both
+with access to it, unless a row says otherwise. Clocks are set by the test.
+
+### §4.1 Regression tests
+
+| # | Case | Assertion |
+|---|---|---|
+| T-1 | §1.1 | engine 2 claims nothing; engine 1 finishes; the record is `Completed`; `lane` and `after` ran once |
+| T-2 | T-1, engine 1 is cut off from the store and its lease expires | the deferred timer of engine 2 wakes the instance and finishes it |
+| T-3 | §1.2 | nothing is rebuilt; engine 2 has no holds of the instance; its state there is `Detached` |
+| T-4 | §1.3 with a step of four windows | engine 2 recovers nothing; the step ran once |
+| T-5 | §1.3 with engine 1 cut off during the step and connected again after engine 2 recovered it | `after` runs only on engine 2; engine 1 is `Detached`; `WaitCompletion` there returns `errs.NotOwner` with the owner |
+| T-6 | T-5 at the last step of the process | engine 1 never reports `Completed` |
+| T-7 | the store fails and comes back, nobody claims | the instance goes on and saves again |
+| T-8 | a save arrives and its answer is lost: in the middle, and the last one | the next save takes the version; the end is reported; the instance is not lost |
+| T-9 | loss with a parked human task and a called instance | the task is not withdrawn, the child is not terminated, the caller is not resumed |
+| T-10 | loss of an instance with compensation and an Error boundary | neither runs |
+| T-11 | dehydration; waiting with open incidents | the record has no owner and keeps the incarnation |
+| T-12 | the table of claims, a row per case, for a timer, a boundary timer, a message, a signal, a task action, an incident operation and `Cancel` | the outcome of the row; the hold is kept or released as it says |
+| T-13 | a claim for a child whose caller engine 1 owns, by a valid and by an expired lease | refused; no fact `Failed` at a start of engine 2 |
+| T-14 | the pinned version is not registered; the rebuild fails; the same for the second child of a call tree | no claim; the lease is given back; of a call tree, nothing runs and nothing is claimed |
+| T-15 | an engine restarts under its id at once after a crash | the second listing recovers the instance, once |
+| T-16 | a wake between the state `Dehydrated` and the last save (the store holds the save) | one claim, and the saved state is the dehydrated one |
+| T-17 | `WaitCompletion` on engine 1 for a dehydrated instance that engine 2 woke, and that engine 2 finished | the error within one window; the state and the holds as §3.2 says |
+| T-18 | `Forget` and `StageSettled` with a lost instance | accepted; listed |
+| T-19 | renewal and release with PostgreSQL and SQLite | the lease in the store as in memory |
+| T-20 | §1.4, one engine | `Cancel` returns `Terminated`, and the record is terminal; without a repository it returns an error |
+| T-21 | §1.5, one engine; the same after a restart | the child ends `Terminated`, its record is terminal, no step of it runs |
+| T-22 | the timer of a child whose caller's record is finished (the cancel didn't reach it) | the child's record becomes `Terminated`; no step runs |
+
+T-1, T-3 to T-6 and T-20 to T-22 fail before the change. The tests of
+`claimForWake` in `wake_internal_test.go` and
+`TestRecoveryAffinityUnclaimableChild` are changed only where they assert the
+old rule.
+
+### §4.2 The race detector
+
+The tests of `internal/instance` and `pkg/thresher` run 15 times with `-race`
+before the audit.
+
+### §4.3 The gate
+
+`make ci` with PostgreSQL; `make lock-sweep`, because the claim and the renewal
+call the store.
+
+---
+
+## §5 Prevention
+
+- The tests of §4.1 share a helper that starts two working engines over one
+  store, so that the next change of a wait or of a state can be tried there.
+
+## §6 Regressions and side effects
+
+### §6.1 What may rely on the old behaviour
+
+- **A host that reads the lease of a waiting instance** finds no owner. In the
+  repository: `examples/restart-recovery` and the tests that wait for
+  `Lease.Owner`; those that look at a dehydrated instance are changed.
+- **The number of writes grows**: one read and one write per instance in memory
+  and third of the window. `WithLeaseTTL` controls it.
+- **`WaitCompletion` returns after the last save**, so a slow store delays it.
+  When it returns a final state, the record is terminal, which it was not
+  before, unless the store failed.
+- **`WaitCompletion` can return an error while the instance is alive** on
+  another engine. A host with one engine per group never sees it.
+- **A new engine that starts takes every waiting instance of the group at once**
+  and holds its waits too, where it did so after the end of the lease. The claim
+  decides who wakes.
+
+### §6.2 Rollback
+
+Revert the commits. The format of the record and the port do not change, and an
+older engine reads an empty owner as an expired lease (`Lease.Expired`, and the
+listing of every store). Engines of both versions in
+one group are safe only as far as the older one is.
+
+## §7 Related
+
+- ADR-033 v.6 §2.8, §2.10, §4, §5; ADR-007 v.2 §2.4 (the holders).
+- #406 — an instance that is never released from memory; its lease is renewed
+  as long as the engine runs.
+
+## §8 Implementation summary
+
+Filled after landing.
+
+## §9 Open questions
+
+None.
