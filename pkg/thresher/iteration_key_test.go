@@ -2,6 +2,8 @@ package thresher_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,8 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/messaging"
 	"github.com/dr-dobermann/gobpm/pkg/messaging/membroker"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
+	"github.com/dr-dobermann/gobpm/pkg/model/data"
+	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
 	"github.com/dr-dobermann/gobpm/pkg/repository/memrepo"
 	"github.com/dr-dobermann/gobpm/pkg/thresher"
@@ -131,4 +135,275 @@ func TestARecordedIterationKeyRefusesNothing(t *testing.T) {
 
 		return err == nil && ok && rec.Status == repository.StatusCompleted
 	}, 5*time.Second, time.Millisecond)
+}
+
+// crossedRows builds a parallel activity in a parallel one, two by two. The iterations
+// 0/1 and 1/0 wait for the same value, and the other two for their own names.
+func crossedRows(t *testing.T, key string, got chan<- string) *process.Process {
+	t.Helper()
+	require.NoError(t, data.CreateDefaultStates())
+
+	body := iterCorrBody(t, key, got, true,
+		func(read dataByName) (string, error) {
+			row, err := read("row")
+			if err != nil {
+				return "", err
+			}
+
+			item, err := read("item")
+
+			return row + item, err
+		},
+		func(name string) string {
+			if name[0] != name[1] {
+				return "k"
+			}
+
+			return name
+		})
+
+	return iterCorrAround(t, key, []string{"0", "1"}, subProcess(t, key+"-rows",
+		times(t, activities.WithInputCollection("items", "row")), body))
+}
+
+// waitingInstance runs an instance until n iterations wait, on an engine that is as
+// how says. It returns a function that waits until the instance has completed.
+func waitingInstance(
+	t *testing.T, how string, broker messaging.MessageBroker, n int,
+	build func() *process.Process,
+) func() {
+	t.Helper()
+
+	if how == "without a repository" {
+		th, err := thresher.New("engine", thresher.WithoutBanner(),
+			thresher.WithoutStartupConfig(), thresher.WithMessageBroker(broker))
+		require.NoError(t, err)
+
+		ctx, stop := context.WithCancel(context.Background())
+		t.Cleanup(stop)
+
+		p := build()
+		_, err = th.RegisterProcess(p)
+		require.NoError(t, err)
+		require.NoError(t, th.Run(ctx))
+
+		h, err := th.StartLatest(p.ID())
+		require.NoError(t, err)
+		awaitParked(t, h, n)
+
+		return func() { completes(t, h) }
+	}
+
+	repo := memrepo.New()
+	cord, wire := &storeLink{Repository: repo}, &cuttableBroker{MessageBroker: broker}
+	p := build()
+	th, _, stop := iterCorrEngine(t, "engine-1", cord, wire, 80*time.Millisecond, p)
+	t.Cleanup(stop)
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+
+	held := func(th *thresher.Thresher) {
+		require.Eventually(t, func() bool {
+			return thresher.HeldSubscriptions(th) == n
+		}, 5*time.Second, time.Millisecond)
+	}
+	held(th)
+
+	if how == "after a restart" {
+		require.Eventually(t, func() bool {
+			_, doc := documentOf(t, repo, h.ID())
+
+			return liveIterations(doc) >= n
+		}, 5*time.Second, time.Millisecond)
+		wire.cut()
+		crash(cord, stop)
+		time.Sleep(120 * time.Millisecond) // longer than the lease
+
+		th, _, stop = iterCorrEngine(t, "engine-2", repo, broker, time.Minute, build())
+		t.Cleanup(stop)
+		held(th)
+	}
+
+	return func() {
+		require.Eventually(t, func() bool {
+			rec, ok, err := repo.Load(context.Background(), h.ID())
+
+			return err == nil && ok && rec.Status == repository.StatusCompleted
+		}, 5*time.Second, time.Millisecond)
+	}
+}
+
+// FIX-049 T-17: messages that the broker keeps from before the iterations have waited
+// reach each of them. The broker hands one over as soon as it is told the key.
+func TestMessagesFromBeforeTheWaitAreNotLost(t *testing.T) {
+	for _, stored := range []bool{false, true} {
+		t.Run(fmt.Sprint("stored ", stored), func(t *testing.T) {
+			for range 60 {
+				broker, got := membroker.New(), make(chan string, 4)
+				p := iterCorrOver(t, "early", got, true, []string{"a", "b", "c"})
+
+				opts := []thresher.Option{
+					thresher.WithoutBanner(), thresher.WithoutStartupConfig(),
+					thresher.WithMessageBroker(broker),
+				}
+				if stored {
+					opts = append(opts, thresher.WithRepository(memrepo.New()))
+				}
+
+				th, err := thresher.New("engine", opts...)
+				require.NoError(t, err)
+
+				ctx, stop := context.WithCancel(context.Background())
+
+				_, err = th.RegisterProcess(p)
+				require.NoError(t, err)
+				require.NoError(t, th.Run(ctx))
+
+				for _, v := range []string{"c", "b", "a"} {
+					confirm(t, broker, v, v)
+				}
+
+				h, err := th.StartLatest(p.ID())
+				require.NoError(t, err)
+				completes(t, h)
+				require.ElementsMatch(t, []string{"a=a", "b=b", "c=c"}, drained(got))
+				stop()
+			}
+		})
+	}
+}
+
+// engineWays are the ways an instance waits.
+var engineWays = []string{"without a repository", "with a repository", "after a restart"}
+
+// FIX-049 T-12, T-14: a message is for one iteration, and it gets the message once. One
+// that no key can be derived from is for none of them.
+func TestAMessageIsForOneIteration(t *testing.T) {
+	orders := map[string][][]string{
+		"b before a":       {{"b"}, {"a"}},
+		"both at once":     {{"a", "b"}},
+		"b twice":          {{"b"}, {"b", "a"}},
+		"without a key":    {{"?@a"}, {"b"}, {"a"}},
+		"of another value": {{"c@a"}, {"b"}, {"a"}},
+	}
+
+	for _, how := range engineWays {
+		for order, rounds := range orders {
+			t.Run(order+", "+how, func(t *testing.T) {
+				broker := membroker.New()
+				got := make(chan string, 8)
+				done := waitingInstance(t, how, broker, 2, func() *process.Process {
+					return iterCorrOver(t, "for-one", got, true, []string{"a", "b"})
+				})
+
+				for _, round := range rounds {
+					atOnce(t, len(round), func(i int) error {
+						// the broker brings "c@a" to those who wait for a
+						payload, key, found := strings.Cut(round[i], "@")
+						if !found {
+							key = payload
+						}
+
+						return broker.Publish(shortCtx(t), messaging.Envelope{
+							Name: "confirm", Payload: payload, CorrelationKey: key})
+					})
+				}
+
+				done()
+				require.ElementsMatch(t, []string{"a=a", "b=b"}, drained(got))
+			})
+		}
+	}
+}
+
+// drained reads what the iterations have reported.
+func drained(got <-chan string) []string {
+	var all []string
+
+	for {
+		select {
+		case s := <-got:
+			all = append(all, s)
+		default:
+			return all
+		}
+	}
+}
+
+// FIX-049 T-16: of the iterations with the same value the one with the lowest ordinals
+// gets the message, the outer ordinal first.
+func TestEqualValuesAreServedInOrder(t *testing.T) {
+	cases := map[string]struct {
+		build func(t *testing.T, got chan<- string) *process.Process
+		first []string
+		rest  []string
+		waits int
+	}{
+		"in a row": {
+			build: func(t *testing.T, got chan<- string) *process.Process {
+				return iterCorrOver(t, "equal", got, true,
+					[]string{"k#0", "k#1", "k#2"})
+			},
+			waits: 3, first: []string{"k#0=k", "k#1=k", "k#2=k"},
+		},
+		"nested": {
+			build: func(t *testing.T, got chan<- string) *process.Process {
+				return crossedRows(t, "crossed", got)
+			},
+			waits: 4, first: []string{"01=k", "10=k"}, rest: []string{"00", "11"},
+		},
+	}
+
+	for name, tc := range cases {
+		for _, how := range engineWays {
+			build := func(got chan<- string) func() *process.Process {
+				return func() *process.Process { return tc.build(t, got) }
+			}
+
+			t.Run(name+", one by one, "+how, func(t *testing.T) {
+				broker := membroker.New()
+				got := make(chan string, 8)
+				done := waitingInstance(t, how, broker, tc.waits, build(got))
+
+				for _, want := range tc.first {
+					confirm(t, broker, "k", "k")
+					served(t, got, want)
+				}
+
+				for _, value := range tc.rest {
+					confirm(t, broker, value, value)
+					served(t, got, value+"="+value)
+				}
+
+				done()
+				require.Empty(t, drained(got))
+			})
+
+			t.Run(name+", at once, "+how, func(t *testing.T) {
+				broker := membroker.New()
+				got := make(chan string, 8)
+				done := waitingInstance(t, how, broker, tc.waits, build(got))
+
+				all := append([]string{}, tc.rest...)
+				for range tc.first {
+					all = append(all, "k")
+				}
+
+				atOnce(t, len(all), func(i int) error {
+					return broker.Publish(shortCtx(t), messaging.Envelope{
+						Name: "confirm", Payload: all[i], CorrelationKey: all[i]})
+				})
+
+				done()
+
+				want := append([]string{}, tc.first...)
+				for _, value := range tc.rest {
+					want = append(want, value+"="+value)
+				}
+
+				require.ElementsMatch(t, want, drained(got))
+			})
+		}
+	}
 }

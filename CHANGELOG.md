@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `exec.WaitHolders.HoldSubscription` has a new parameter: the iteration that waits. It
+  concerns only those who implement the interface themselves (#406).
 - **`Get` and `Update` of a list work on the whole list** (ADR-011 v.11). *The
   compiler does not show this change: check every `Get` and `Update` of an
   `Array` or a wrapped slice.* `Get` returns a slice of all elements, `Update`
@@ -161,6 +163,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Of several iterations with the same value one gets the message** (#406). When
+  parallel iterations waited for equal values of the iteration key, one message could
+  complete more than one of them. Each message serves the waiting iteration with the
+  lowest ordinals.
+- **A message that came before its iteration waits is not lost** (#406). The broker was
+  told the key of a parallel iteration before the engine knew the wait, so a message that
+  the broker had kept could be taken and given to nobody.
 - **A sequential Multi-Instance with an iteration correlation gets every message**
   (#406). After the instance had left memory, or after a restart, the value of one
   iteration was taken for a key of the conversation, and the message for the next one was

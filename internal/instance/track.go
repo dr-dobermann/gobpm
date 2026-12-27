@@ -682,17 +682,6 @@ func (t *track) checkNodeTypeFor(
 	t.msgIterKey = keyValue
 	t.m.Unlock()
 
-	if keyValue != "" {
-		t.instance.corr.addIterKey(t.ID(), keyValue)
-		// a live message waiter subscribed before this iteration parked
-		// (a sibling registered first) carries the broker subscription —
-		// grow it with this iteration's value, exactly as a
-		// newly-learned conversation value grows it (SRD-017 §4.5); for
-		// the FIRST iteration the subscribe itself reads the value from
-		// CorrelationKeys(), and AddEventKey no-ops benignly.
-		t.instance.corr.extendReceivers(keyValue)
-	}
-
 	// Stash the timer plan BEFORE the wait is declared (SRD-070 FR-3):
 	// the evWaiting emit below lets the loop checkpoint immediately, and
 	// the captured record must already carry the deadline descriptor —
@@ -730,7 +719,7 @@ func (t *track) checkNodeTypeFor(
 		})
 	}
 
-	if err := t.armWaiters(en, defs); err != nil {
+	if err := t.armKeyed(en, defs, keyValue); err != nil {
 		return err
 	}
 
@@ -791,6 +780,31 @@ func (t *track) iterationKey(
 	}
 
 	return keyName, key, nil
+}
+
+// armKeyed arms the waits of an iteration that is told from others by key, which is
+// empty if it isn't. Only now may the broker hear of the key: a message that comes for
+// the iteration before the loop knows the wait finds nobody and is lost (ADR-006, §2.4).
+func (t *track) armKeyed(
+	en flow.EventNode, defs []flow.EventDefinition, key string,
+) error {
+	if key == "" {
+		return t.armWaiters(en, defs)
+	}
+
+	t.instance.corr.addIterKey(t.ID(), key)
+
+	if err := t.armWaiters(en, defs); err != nil {
+		return err
+	}
+
+	// A hold and the instance bring the key with their registration. An activity that
+	// subscribes for its iterations knows no keys.
+	if !t.held.Load() {
+		t.instance.corr.extendReceivers(key)
+	}
+
+	return nil
 }
 
 // armWaiters subscribes the node's definitions. Per-trigger registration is the
@@ -1262,14 +1276,37 @@ func (t *track) holdSubscription(d flow.EventDefinition) bool {
 		return false
 	}
 
-	// the conversation keys the instance's OWN registration would contribute
-	// (SRD-017 §4.3): the holder must subscribe to the same conversation.
+	// The holder subscribes to the conversation of the instance and to its own
+	// iteration. The key of another iteration comes with the hold of that one: until
+	// then nobody would take its message.
+	keys, iteration := inst.corr.conversation(), t.waitIteration(d)
+	if iteration != nil && iteration.Value != "" {
+		keys = append(keys, iteration.Value)
+	}
+
 	if err := inst.waitHolders.HoldSubscription(
-		inst.ID(), t.ID(), d, inst.CorrelationKeys(), exec.WaitNode); err != nil {
+		inst.ID(), t.ID(), d, keys, exec.WaitNode, iteration); err != nil {
 		return false
 	}
 
 	return true
+}
+
+// waitIteration names the iteration that waits for d, or gives nil if the catch
+// doesn't tell its iterations apart.
+func (t *track) waitIteration(d flow.EventDefinition) *exec.WaitIteration {
+	t.m.RLock()
+	defer t.m.RUnlock()
+
+	if d.Type() != flow.TriggerMessage || t.msgIterKeyName == "" {
+		return nil
+	}
+
+	return &exec.WaitIteration{
+		Key:      t.instance.corr.declaredKey(t.msgIterKeyName),
+		Value:    t.msgIterKey,
+		Ordinals: t.instance.iterationOrdinals(t.scopePath),
+	}
 }
 
 // stashTimerPlan records a timer wait's firing plan for the checkpoint

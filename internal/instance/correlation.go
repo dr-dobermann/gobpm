@@ -8,6 +8,7 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
+	"github.com/dr-dobermann/gobpm/pkg/model/expression"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/msgflow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
@@ -98,20 +99,12 @@ func (c *correlator) associate(name, value string) bool {
 // key returns nil (a wildcard subscription). Taken under c.m — forked tracks
 // run on concurrent goroutines.
 func (c *correlator) values() []string {
+	vals := c.conversation()
+
 	c.m.Lock()
 	defer c.m.Unlock()
 
-	if len(c.keys) == 0 && len(c.iterKeys) == 0 {
-		return nil
-	}
-
-	vals := make([]string, 0, len(c.keys)+len(c.iterKeys))
-	for _, v := range c.keys {
-		vals = append(vals, v)
-	}
-
-	// the parked iterations' values (SRD-085 FR-3) — each waiting
-	// execution is reachable by its own key.
+	// each waiting iteration is reachable by its own key.
 	for _, v := range c.iterKeys {
 		vals = append(vals, v)
 	}
@@ -119,22 +112,64 @@ func (c *correlator) values() []string {
 	return vals
 }
 
+// conversation returns the values of the conversation keys, without those of the
+// iterations.
+func (c *correlator) conversation() []string {
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	if len(c.keys) == 0 {
+		return nil
+	}
+
+	vals := make([]string, 0, len(c.keys))
+	for _, v := range c.keys {
+		vals = append(vals, v)
+	}
+
+	return vals
+}
+
+// declaredKey returns the correlation key that the process declares under the name,
+// or nil.
+func (c *correlator) declaredKey(name string) *bpmncommon.CorrelationKey {
+	for _, key := range c.inst.s.CorrelationKeys {
+		if key.Name == name {
+			return key
+		}
+	}
+
+	return nil
+}
+
 // deriveNamed derives the NAMED declared correlation key's value from a
 // received message's payload (SRD-085 FR-2) — the envelope side of the
-// iteration-correlation match, over the same DeriveKey machinery
-// validateAndAssociate uses. false when the key is unknown, the
-// definition carries no message, or derivation fails (each already a
-// logged concern on the conversation path).
+// iteration-correlation match. false when it can't be derived.
 func (c *correlator) deriveNamed(
 	ctx context.Context,
 	eDef flow.EventDefinition,
 	keyName string,
 ) (string, bool) {
+	v, ok, err := MessageKey(
+		ctx, c.inst.ExpressionEngine(), c.declaredKey(keyName), eDef)
+
+	return v, ok && err == nil
+}
+
+// MessageKey derives the value of key from the payload of the message that eDef
+// brings. It reports false for a definition that brings no message and for a message
+// without the key.
+func MessageKey(
+	ctx context.Context,
+	eng expression.Engine,
+	key *bpmncommon.CorrelationKey,
+	eDef flow.EventDefinition,
+) (string, bool, error) {
 	mr, ok := eDef.(interface {
 		Message() *bpmncommon.Message
 	})
 	if !ok {
-		return "", false
+		return "", false, nil
 	}
 
 	var payload any
@@ -142,21 +177,7 @@ func (c *correlator) deriveNamed(
 		payload = items[0].Structure().Get(ctx)
 	}
 
-	for _, key := range c.inst.s.CorrelationKeys {
-		if key.Name != keyName {
-			continue
-		}
-
-		v, ok, err := msgflow.DeriveKey(
-			ctx, c.inst.ExpressionEngine(), key, mr.Message(), payload)
-		if err != nil || !ok {
-			return "", false
-		}
-
-		return v, true
-	}
-
-	return "", false
+	return msgflow.DeriveKey(ctx, eng, key, mr.Message(), payload)
 }
 
 // The Instance is the hub-facing event processor for Message catches (SRD-027 FR-8).

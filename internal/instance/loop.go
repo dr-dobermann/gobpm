@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -965,6 +966,8 @@ type msgSub struct {
 	track   *track
 	keyName string
 	value   string
+	// ords are the ordinals of the iterations the track belongs to.
+	ords []int
 }
 
 // addMsgSub records a parked track's message subscription (SRD-085
@@ -1002,9 +1005,12 @@ func (ls *loopState) addMsgSub(id string, t *track) {
 		return
 	}
 
-	ls.msgIdx[id] = append(subs, msgSub{
-		track: t, keyName: keyName, value: value,
-	})
+	sub := msgSub{track: t, keyName: keyName, value: value}
+	if keyName != "" {
+		sub.ords = ls.inst.iterationOrdinals(t.scopePath)
+	}
+
+	ls.msgIdx[id] = append(subs, sub)
 }
 
 // resolveMsgSub picks the ONE subscription an arriving message serves
@@ -1012,7 +1018,10 @@ func (ls *loopState) addMsgSub(id string, t *track) {
 // routes directly (the pre-SRD-085 contract); keyed subscriptions
 // route by deriving the declared key's envelope-side value and
 // matching it — no match leaves every waiter parked for the next
-// message. Runs on the loop goroutine.
+// message. Of several that match, the one with the lowest ordinals gets it
+// (ADR-006, §2.9.3), as with the holders of a released instance. All
+// subscriptions of one definition belong to one catch, so they have one key.
+// Runs on the loop goroutine.
 func (ls *loopState) resolveMsgSub(
 	ctx context.Context, subs []msgSub, eDef flow.EventDefinition,
 ) *track {
@@ -1024,14 +1033,26 @@ func (ls *loopState) resolveMsgSub(
 		return subs[0].track
 	}
 
-	for _, sub := range subs {
-		derived, ok := ls.inst.corr.deriveNamed(ctx, eDef, sub.keyName)
-		if ok && derived == sub.value {
-			return sub.track
+	derived, ok := ls.inst.corr.deriveNamed(ctx, eDef, subs[0].keyName)
+
+	var first *msgSub
+
+	for i, sub := range subs {
+		if ok && derived == sub.value &&
+			(first == nil || slices.Compare(sub.ords, first.ords) < 0) {
+			first = &subs[i]
 		}
 	}
 
-	return nil
+	if first == nil {
+		ls.inst.Logger().Debug("no iteration waits for the message",
+			observability.AttrInstanceID, ls.inst.ID(),
+			observability.AttrEventDefinitionID, eDef.ID())
+
+		return nil
+	}
+
+	return first.track
 }
 
 // dispatchToParked sends a fired event to its parked-and-undelivered track. The target is

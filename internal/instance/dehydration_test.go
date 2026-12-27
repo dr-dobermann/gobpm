@@ -490,6 +490,7 @@ func (f *fakeHolders) HoldSubscription(
 	eDef flow.EventDefinition,
 	_ []string,
 	_ exec.WaitKind,
+	_ *exec.WaitIteration,
 ) error {
 	if f.decline {
 		return errors.New("declined")

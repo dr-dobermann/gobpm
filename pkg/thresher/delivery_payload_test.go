@@ -172,10 +172,30 @@ func iterCorrProcess(
 
 // iterCorrOver builds the same over other items, with more options for the
 // Multi-Instance. A payload "b/ORD-1" is for the iteration of b in the conversation
-// ORD-1, and from "?" no key can be derived.
+// ORD-1, and from "?" no key can be derived. The items "b#0" and "b#1" are two
+// iterations with the value b.
 func iterCorrOver(
 	t *testing.T, key string, got chan<- string, withIterCorr bool,
 	items []string, opts ...activities.MultiInstanceOption,
+) *process.Process {
+	t.Helper()
+
+	return iterCorrAround(t, key, items, iterCorrBody(t, key, got, withIterCorr,
+		func(read dataByName) (string, error) { return read("item") },
+		func(item string) string {
+			value, _, _ := strings.Cut(item, "#")
+
+			return value
+		}, opts...))
+}
+
+// dataByName reads an item of the scope as text.
+type dataByName func(name string) (string, error)
+
+// iterCorrAround builds the process with the declared keys and the items around the
+// body.
+func iterCorrAround(
+	t *testing.T, key string, items []string, body flow.Element,
 ) *process.Process {
 	t.Helper()
 
@@ -230,6 +250,30 @@ func iterCorrOver(
 		foundation.WithID(key+"-start"))
 	require.NoError(t, err)
 
+	end, err := events.NewEndEvent("end", foundation.WithID(key+"-end"))
+	require.NoError(t, err)
+
+	for _, e := range []flow.Element{start, body, end} {
+		require.NoError(t, p.Add(e))
+	}
+
+	link(t, start, body)
+	link(t, body, end)
+
+	return p
+}
+
+// iterCorrBody builds the iterated Sub-Process. name tells an iteration from the
+// others, and value is what its message is recognized by.
+func iterCorrBody(
+	t *testing.T, key string, got chan<- string, withIterCorr bool,
+	name func(read dataByName) (string, error), value func(name string) string,
+	opts ...activities.MultiInstanceOption,
+) *activities.SubProcess {
+	t.Helper()
+
+	require.NoError(t, data.CreateDefaultStates())
+
 	mi, err := activities.NewMultiInstance(append(opts,
 		activities.WithInputCollection("items", "item"))...)
 	require.NoError(t, err)
@@ -246,12 +290,19 @@ func iterCorrOver(
 	iterExpr := goexpr.Must(nil,
 		data.MustItemDefinition(values.NewVariable("")),
 		func(ctx context.Context, ds data.Source) (data.Value, error) {
-			d, err := ds.Find(ctx, "item")
+			it, err := name(func(n string) (string, error) {
+				d, err := ds.Find(ctx, n)
+				if err != nil {
+					return "", err
+				}
+
+				return fmt.Sprint(d.Value().Get(ctx)), nil
+			})
 			if err != nil {
 				return nil, err
 			}
 
-			return values.NewVariable(fmt.Sprint(d.Value().Get(ctx))), nil
+			return values.NewVariable(value(it)), nil
 		})
 
 	catchOpts := []options.Option{foundation.WithID(key + "-catch")}
@@ -276,13 +327,19 @@ func iterCorrOver(
 				return nil, fmt.Errorf("read confirm_in: %w", err)
 			}
 
-			item, err := r.GetData("item")
+			it, err := name(func(n string) (string, error) {
+				d, err := r.GetData(n)
+				if err != nil {
+					return "", fmt.Errorf("read %s: %w", n, err)
+				}
+
+				return fmt.Sprint(d.Value().Get(ctx)), nil
+			})
 			if err != nil {
-				return nil, fmt.Errorf("read item: %w", err)
+				return nil, err
 			}
 
-			got <- fmt.Sprintf("%v=%v",
-				item.Value().Get(ctx), pay.Value().Get(ctx))
+			got <- fmt.Sprintf("%v=%v", it, pay.Value().Get(ctx))
 
 			return nil, nil
 		})
@@ -304,17 +361,7 @@ func iterCorrOver(
 	link(t, catch, report)
 	link(t, report, bEnd)
 
-	end, err := events.NewEndEvent("end", foundation.WithID(key+"-end"))
-	require.NoError(t, err)
-
-	for _, e := range []flow.Element{start, body, end} {
-		require.NoError(t, p.Add(e))
-	}
-
-	link(t, start, body)
-	link(t, body, end)
-
-	return p
+	return body
 }
 
 // TestIterationCorrelatedRouting is SRD-085 T-2 — the §3 worked trace:

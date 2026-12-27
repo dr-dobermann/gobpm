@@ -24,7 +24,7 @@ ADR-020 v.4 §2.12.
 
 ## §1 Symptoms
 
-Each was reproduced by a throwaway test. §1.2 to §1.5 also happen on master without a
+Each was reproduced by a throwaway test. §1.2 to §1.5 and §1.8 also happen on master without a
 parallel Sub-Process, or after a restart. §1.6 appears only when §1.1 is repaired.
 
 ### §1.1 The instance is never released (#406)
@@ -78,6 +78,12 @@ Two parallel iterations wait with the same value `b`. On master, with a reposito
 message `b` completes both: 15 runs of 15. Without a repository it completes one, and the
 other waits for the next message. Found by the external review of this document.
 
+### §1.8 A message that came before its iteration waits is lost
+
+Three parallel iterations wait for `a`, `b` and `c`, and the messages are published before
+the instance starts. The broker keeps them, yet an iteration sometimes waits for ever: 13
+runs of 160 on master. Found by the check of the milestone that repairs §1.6.
+
 ---
 
 ## §2 Root Cause Analysis
@@ -111,6 +117,11 @@ other waits for the next message. Found by the external review of this document.
   subscription.
 - **§2.7** (§1.7) The same delivery to every holder. Each holder hands the message to the
   instance, and the instance picks a waiting iteration for each of them anew.
+- **§2.8** (§1.8) `checkNodeTypeFor` gives the key of an iteration to the broker first and
+  tells the loop about the wait after that; the hold is recorded later still, and each
+  holder brings the keys of all iterations. In between the broker hands over the message
+  and nobody is found for it. `ApplyProcessorKeys` names this order as the one that loses
+  messages.
 - **Not caught**, because the tests of a release have one waiting place, or stop the
   engine instead of releasing the instance; and the tests of the iteration correlation
   use an activity that kept its instance in memory.
@@ -183,14 +194,17 @@ records without them. The model has them, so they are read from there.
   start of the instance.
 - **`pkg/exec/waitholders.go`, `internal/instance/track.go`, `boundary_watch.go`.**
   `HoldSubscription` gets the iteration of the wait: the declared `CorrelationKey`, the
-  value, which may be an empty string, and the ordinals of all iterations that the catch
-  runs in, the outermost first and its own last if the catch itself is iterated. It is
+  value, which may be an empty string, and the ordinals of the parallel iterations that
+  the catch runs in, the outermost first. They are read from the path of its scope. The
+  iterations of a sequential activity follow one another, so there is nothing to choose
+  between. It is
   `nil` for a catch that declares no key, and for a boundary. It is data and no function,
   because a function would keep the released instance in memory.
-- **`pkg/thresher/subscription_holder.go`.** A holder with an iteration key derives the
+- **`pkg/thresher/iteration_holder.go` (new), `subscription_holder.go`.** A holder with an iteration key derives the
   key from the message and wakes its instance only if the values are equal. A message
   from which the key can't be derived is for none of them, as it is for an instance in
   memory. A message that is not for this holder is noted at Debug.
+  If the record of the instance can't be read, the message is dropped with a warning.
   Of the holders of one catch in one instance, one gets the message: the one with the
   lowest ordinals among those that match and are held when it arrives. The choice is made
   once for a message. The next message chooses anew, also among iterations that have come
@@ -198,6 +212,14 @@ records without them. The model has them, so they are read from there.
   definition hands over one message after another; a wake gives up the hold before it
   returns; and an instance in memory chooses itself, in `resolveMsgSub`, which follows the
   same order and passes over an iteration that has its message.
+  The waiter asks the holders in turn. The first one asked chooses and wakes, and the
+  others repeat its answer (`messageTurn`). If the instance isn't this engine's any more,
+  all of them give up their holds and the message goes back to the broker, also when it
+  is for none of them: other iterations may wait at the other engine.
+  The broker hears of an iteration only when its wait can be found: the key joins the
+  subscription after the loop knows the wait, or after the hold is recorded, and a holder
+  brings the key of its own iteration only. Before, `checkNodeTypeFor` told the broker
+  first, and a message that the broker had kept for that iteration came to nobody.
   The conversation keys of a holder only widen its subscription at the broker. They refuse
   no message, so an old value among them does no harm.
   After a restart a message may arrive while the iterations are still being held again. It
@@ -233,11 +255,12 @@ records without them. The model has them, so they are read from there.
 | T-11 | §1.5: a sequential Multi-Instance with an iteration correlation, released before each message | each message reaches its iteration |
 | T-12 | §1.6: a parallel one; `b` before `a`, both at once, `b` twice | each iteration gets its own message once |
 | T-16 | §1.7: two iterations with the same value, with a repository and without, and after a restart when both are held again; one message, then another, also at once; the same in nested parallel activities, at the ordinals 0/1 and 1/0 | the first message completes the iteration with the lower ordinals, 0/1 before 1/0; the second the other |
+| T-17 | §1.8: the messages are published before the instance starts, with a repository and without | each iteration gets its own |
 | T-13 | an engine starts with a record that has an iteration key among the conversation keys, as an earlier engine writes it; `b` comes through the broker | the message is taken; a message with a foreign value of another, true conversation key is still refused |
 | T-14 | a message whose key can't be derived | nobody is woken; a later message with the key is taken |
 | T-15 | an engine restart while a parallel Sub-Process is released, and a second one | the rest of the iterations complete; no completed one runs again |
 
-T-1, T-2, T-5, T-6, T-8, T-11 to T-13 and T-16 fail before the change. T-3, T-4, T-7, T-9, T-10,
+T-1, T-2, T-5, T-6, T-8, T-11 to T-13, T-16 and T-17 fail before the change. T-3, T-4, T-7, T-9, T-10,
 T-14 and T-15 guard the change itself.
 
 `TestIterationCorrelatedRouting` and `TestIterationRoutingKillAndResume` wait for tracks

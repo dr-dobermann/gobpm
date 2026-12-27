@@ -719,7 +719,44 @@ func iterationOrdinalOf(
 		return 0, false
 	}
 
-	rest, found := strings.CutPrefix(string(path), string(prefix))
+	return ordinalAfter(string(path), string(prefix))
+}
+
+// iterationOrdinals lists the ordinals of the parallel iterations that a scope belongs
+// to, the outermost first (ADR-006, §2.9.3). Such an iteration has a scope of its own,
+// so its path names it, also for a restored track that waits before its scope is
+// rebuilt. The iterations of a sequential activity follow one another, so there is
+// nothing to choose between.
+func (inst *Instance) iterationOrdinals(path scope.DataPath) []int {
+	var prefixes []string
+
+	inst.s.Walk(func(n flow.Node) bool {
+		if fansOut(n) {
+			prefixes = append(prefixes, scopeSegment(n)+"-")
+		}
+
+		return true
+	})
+
+	var ords []int
+
+	for _, seg := range strings.Split(string(path), scope.PathSeparator) {
+		for _, prefix := range prefixes {
+			if ord, ok := ordinalAfter(seg, prefix); ok {
+				ords = append(ords, ord)
+
+				break
+			}
+		}
+	}
+
+	return ords
+}
+
+// ordinalAfter reads the ordinal that follows prefix. What follows must read back as
+// exactly the number it names.
+func ordinalAfter(s, prefix string) (int, bool) {
+	rest, found := strings.CutPrefix(s, prefix)
 	if !found {
 		return 0, false
 	}

@@ -278,6 +278,58 @@ func TestIterationRoutingInInstance(t *testing.T) {
 	require.False(t, ok, "an undeclared key derives nothing")
 }
 
+// A held wait says which iteration waits: its declared key, its value and its ordinal.
+// A wait for a signal, and one without a declared key, say nothing.
+func TestAWaitNamesItsIteration(t *testing.T) {
+	sig, err := events.NewSignal("wi-sig", nil)
+	require.NoError(t, err)
+
+	for name, declared := range map[string]bool{"declared": true, "keyless": false} {
+		t.Run(name, func(t *testing.T) {
+			s, catchID := routedMIProcess(t, "wi-"+name, make(chan string, 2), declared)
+			inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
+				&recordingProducer{}, nil)
+			require.NoError(t, err)
+
+			defID := registeredConfirmID(t, inst, catchID)
+			def := firedConfirm(t, defID, "a")
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			require.NoError(t, inst.Run(ctx))
+
+			waits := func(def flow.EventDefinition) map[string][]int {
+				got := map[string][]int{}
+
+				if snap := inst.tracksSnap.Load(); snap != nil {
+					for _, tr := range *snap {
+						if it := tr.waitIteration(def); it != nil {
+							require.Equal(t, "iterKey", it.Key.Name)
+							got[it.Value] = it.Ordinals
+						}
+					}
+				}
+
+				return got
+			}
+
+			if !declared {
+				require.Eventually(t, func() bool {
+					return inst.State() == Terminated
+				}, 3*time.Second, time.Millisecond, "two waits without a key")
+				require.Empty(t, waits(def))
+
+				return
+			}
+
+			require.Eventually(t, func() bool { return len(waits(def)) == 2 },
+				3*time.Second, time.Millisecond)
+			require.Empty(t, waits(events.MustSignalEventDefinition(sig)))
+			require.Equal(t, map[string][]int{"a": {0}, "b": {1}}, waits(def))
+		})
+	}
+}
+
 // failingAdder is a parent EventProducer whose subscription-extension
 // capability always fails, counting the receivers it was asked about —
 // the extendNode degradation branch.
