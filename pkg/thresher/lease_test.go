@@ -375,8 +375,11 @@ func TestWaitCompletionLooksAtTheRecord(t *testing.T) {
 			told <- outcome{err, st}
 		}()
 	}
+
+	// the clock may go on while a look is under way, and the next window has begun then
+	ahead := time.Duration(0)
 	look := func() {
-		seen, waited := b.repo.reads.Load(), time.Duration(0)
+		seen, waited := b.repo.reads.Load(), ahead
 
 		require.Eventually(t, func() bool {
 			b.clk.Advance(time.Second)
@@ -385,6 +388,7 @@ func TestWaitCompletionLooksAtTheRecord(t *testing.T) {
 			return b.repo.reads.Load() > seen || len(told) > 0
 		}, 5*time.Second, time.Millisecond)
 		require.GreaterOrEqual(t, waited, leaseWindow, "one look in a window")
+		ahead = waited - leaseWindow
 	}
 
 	wait()
