@@ -106,7 +106,7 @@ func TestScopeCanceledBeforeItsTracksStart(t *testing.T) {
 
 	holders := newFakeHolders()
 	inst.waitHolders = holders
-	tr.held.Store(true)
+	tr.holding.Store(true)
 
 	child := holdEverything(t, ls, tr)
 

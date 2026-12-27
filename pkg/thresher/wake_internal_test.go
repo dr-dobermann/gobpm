@@ -1685,3 +1685,20 @@ func TestRollbackFailureJoinsTheCause(t *testing.T) {
 	require.ErrorContains(t, err, "no auto-start",
 		"and the failed rollback is reported beside it")
 }
+
+// A live instance is not rebuilt: a wake that finds one under the latch leaves
+// it, and a boundary's deadline, which carries no trigger, leaves it too — the
+// instance fires the boundary from its own arm.
+func TestAWakeLeavesALiveInstance(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-live")
+	defer cancel()
+
+	inst := residentInstance(t, th)
+
+	require.False(t, th.awaitParked(inst.ID()))
+	require.True(t, th.hydrateFromTimer(inst.ID(), nil))
+
+	live, err := th.instanceByID(inst.ID())
+	require.NoError(t, err)
+	require.Same(t, inst, live)
+}

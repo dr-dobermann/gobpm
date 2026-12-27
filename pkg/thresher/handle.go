@@ -3,6 +3,7 @@ package thresher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -62,18 +63,18 @@ type InstanceHandle struct {
 	obsMu     sync.Mutex
 }
 
-// cancelParkSeam runs inside Cancel between the state check and the direct
-// cancel — the window an instance can park in, and the reason the state is
-// re-read afterwards. It is nil in production and exists because that window
+// cancelParkSeam runs inside Cancel between the lookup of the instance and the
+// direct cancel — the window an instance can park in, and the reason Cancel
+// waits for the end of the loop. It is nil in production and exists because that window
 // cannot otherwise be aimed at: a test that merely races the two hits it by
 // luck, which is indistinguishable from a test that cannot fail.
 var cancelParkSeam func()
 
-// cancelRouteAttempts bounds Cancel's re-read of the instance's state. Each
-// pass either cancels a live instance or routes a parked one; the bound only
-// matters if the instance keeps parking between the two, which other traffic
-// can cause but cannot sustain.
-const cancelRouteAttempts = 3
+// opRouteAttempts bounds how often an operator's request looks for the
+// instance. Each pass either reaches a live instance or routes the request
+// through a rebuild; the bound only matters if other traffic keeps waking and
+// parking the instance between the two, which it can cause but cannot sustain.
+const opRouteAttempts = 3
 
 // handleObserver is one registration the handle re-attaches after a rebuild:
 // the fan-out closure is stable, the deregistration is not — it belongs to
@@ -268,22 +269,41 @@ func (h *InstanceHandle) DropIncident(
 
 // submitIncidentOp delivers an operator incident operation. A parked instance
 // (its loop exited on an incident park or a dehydration) is first rebuilt from
-// its checkpoint through the engine — the op is never lost to that race.
+// its checkpoint through the engine — the op is never lost to that race, nor to
+// another request that wakes the instance first.
 func (h *InstanceHandle) submitIncidentOp(
 	ctx context.Context, op instance.IncidentOp, incidentID string,
 ) error {
-	delivered, err := h.current().SubmitIncidentOp(ctx, op, incidentID)
-	if err != nil || delivered {
-		return err
+	var err error
+
+	for range opRouteAttempts {
+		var delivered bool
+
+		inst := h.current()
+		if instanceTerminal(inst.State()) {
+			return errs.New(
+				errs.M("incident op: instance %q has finished", h.ID()),
+				errs.C(errorClass, errs.InvalidState))
+		}
+
+		delivered, err = inst.SubmitIncidentOp(ctx, op, incidentID)
+		if err != nil || delivered {
+			return err
+		}
+
+		if h.th == nil {
+			return errs.New(
+				errs.M("incident op on a parked instance needs its engine"),
+				errs.C(errorClass, errs.InvalidState))
+		}
+
+		err = h.th.wakeForIncidentOp(ctx, h, op, incidentID)
+		if !errors.Is(err, errResident) {
+			return err
+		}
 	}
 
-	if h.th == nil {
-		return errs.New(
-			errs.M("incident op on a parked instance needs its engine"),
-			errs.C(errorClass, errs.InvalidState))
-	}
-
-	return h.th.wakeForIncidentOp(ctx, h, op, incidentID)
+	return routeErr("incident op", h.ID(), err)
 }
 
 // Incidents returns the instance's incidents, open and closed, ordered by
@@ -340,30 +360,21 @@ func (h *InstanceHandle) WaitCompletion(
 // it drives the instance's ctx-cancel cascade, never a back door. Idempotent — a
 // second call, or Cancel of an already-terminal instance, returns the terminal
 // state at once.
+//
+// An instance that has left memory has no loop to observe a cancellation, so the
+// request rides a rebuild, like an incident operation. That needs a repository:
+// without one there is nothing to rebuild from, and the error says so.
 func (h *InstanceHandle) Cancel(ctx context.Context) (InstanceState, error) {
-	// A DEHYDRATED instance has no loop to observe a context cancellation, so
-	// canceling here canceled a context nobody was reading: the request was
-	// lost and the next wake resumed the instance as if it had never been made
-	// (FIX-038 §1.10). It rides a rebuild instead, like an incident operation.
-	//
-	// The check and the cancel are NOT atomic, and the gap is the same defect
-	// again: an instance that parks between them takes the direct cancel to a
-	// loop that has already exited. So the state is re-read after canceling
-	// and the parked case routed — bounded, because an instance woken and
-	// re-parked by other traffic must not spin here.
-	// A handle always speaks for an instance — every constructor adopts one —
-	// so current() is not nil-guarded here, exactly as State() and Data() are
-	// not: a guard would only defer the same nil to WaitCompletion below.
-	for range cancelRouteAttempts {
+	if ctx == nil {
+		return h.State(), errs.New(
+			errs.M("Cancel: ctx is nil"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	var err error
+
+	for range opRouteAttempts {
 		inst := h.current()
-
-		if inst.State() == instance.Dehydrated && h.th != nil {
-			if err := h.th.cancelParked(ctx, h); err != nil {
-				return h.State(), err
-			}
-
-			return h.WaitCompletion(ctx)
-		}
 
 		if cancelParkSeam != nil {
 			cancelParkSeam()
@@ -371,10 +382,33 @@ func (h *InstanceHandle) Cancel(ctx context.Context) (InstanceState, error) {
 
 		inst.Cancel()
 
-		// It parked while that cancel was in flight, so nothing observed it.
-		if h.current().State() != instance.Dehydrated || h.th == nil {
+		// The end of the loop is what tells a cancel that was observed from one
+		// that nobody read: a state looked up before or after the call may
+		// change in between.
+		select {
+		case <-inst.Done():
+		case <-ctx.Done():
+			return h.State(), ctx.Err()
+		}
+
+		if instanceTerminal(inst.State()) || h.th == nil {
+			err = nil // the cancel has landed, whatever an earlier pass met
+
 			break
 		}
+
+		err = h.th.cancelParked(ctx, h)
+		if err == nil {
+			break
+		}
+
+		if !errors.Is(err, errResident) {
+			return h.State(), err
+		}
+	}
+
+	if err != nil {
+		return h.State(), routeErr("Cancel", h.ID(), err)
 	}
 
 	return h.WaitCompletion(ctx)

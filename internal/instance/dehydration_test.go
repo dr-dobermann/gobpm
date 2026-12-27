@@ -1320,6 +1320,9 @@ func TestHoldTaskWiresRealPredicate(t *testing.T) {
 	ls.maybeDehydrate(context.Background())
 	require.True(t, ls.dehydrating,
 		"the wired predicate reads the track's arm-time hold")
+
+	tr.releaseHolds()
+	require.NotEmpty(t, holders.released, "the hold ends with the wait")
 }
 
 // TestHoldTaskDeclinedStaysResident: without a registry the task is not held,

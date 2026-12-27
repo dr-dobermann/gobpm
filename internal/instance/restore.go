@@ -566,6 +566,12 @@ func restoredTrack(
 		adHocActivity: rec.AdHocActivity,
 	}
 
+	// The holds that let the instance leave memory outlive it, and this track
+	// may arm its wait without them: a deadline that has come near is waited for
+	// in memory. Whoever ends the track must still withdraw them, or a hold of a
+	// finished instance would wake it.
+	t.holding.Store(true)
+
 	if rec.Timer != nil {
 		t.timerDeadline = rec.Timer.Deadline
 		t.timerCycles = rec.Timer.CyclesLeft

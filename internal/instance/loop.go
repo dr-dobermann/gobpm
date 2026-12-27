@@ -268,7 +268,7 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 	ls.maybeDehydrate(ctx)
 
 	done := ctx.Done()
-	for ls.active > 0 || ls.pendingRetries() > 0 {
+	for ls.active > 0 || ls.awaitsRetry() {
 		done = ls.drainCancel(done)
 
 		select {
@@ -1102,7 +1102,10 @@ func (ls *loopState) drainCancel(done <-chan struct{}) <-chan struct{} {
 func (ls *loopState) loopPreflight() bool {
 	ls.rearmIncidentRetryTimer()
 
-	if ls.active > 0 {
+	// A cancel that came with the rebuild must reach the settling exit: an
+	// instance with nothing but incidents would otherwise park again and lose
+	// the request (ADR-013, §2.3).
+	if ls.active > 0 || ls.stopping {
 		return true
 	}
 
@@ -1112,7 +1115,7 @@ func (ls *loopState) loopPreflight() bool {
 		return false
 	}
 
-	return ls.pendingRetries() > 0
+	return ls.awaitsRetry()
 }
 
 // parkOnIncidents is the loop's incident exit (ADR-036, §2.2, SRD-079 §3.2):
@@ -1272,7 +1275,9 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 	// than ended: its wait is over either way (SRD-071 FR-3b).
 	ev.track.releaseHolds()
 
-	if !incident {
+	if incident {
+		ls.retakeBoundaryHolds(ev.track.ID())
+	} else {
 		ls.disarmBoundaries(ev.track.ID())
 	}
 }

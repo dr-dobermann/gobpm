@@ -104,23 +104,34 @@ func (t *Thresher) wakeInstanceAttempt(
 	// reports whether the loop took it; if it did not, fall through and wake the
 	// instance from its checkpoint — the trigger is never lost to that race
 	// (SRD-071 NFR-1).
-	if inst, err := t.instanceByID(instanceID); err == nil &&
-		inst.State() != instance.Dehydrated {
-		delivered, err := inst.WakeParkedTrack(pending.TrackID, pending.EDef)
-		if err != nil {
-			return err
+	if inst, err := t.instanceByID(instanceID); err == nil {
+		if instanceTerminal(inst.State()) {
+			t.cfg.logger.Debug("a trigger came for a finished instance",
+				observability.AttrInstanceID, instanceID,
+				"trigger", wakeTriggerLabel(pending))
+
+			return nil
 		}
 
-		if delivered {
-			return nil
+		delivered, err := deliverResident(inst, pending)
+		if delivered || err != nil {
+			return err
 		}
 	}
 
 	done, claimed := t.claimWake(instanceID)
 	if claimed {
-		defer t.releaseWake(instanceID)
+		if t.awaitParked(instanceID) {
+			defer t.releaseWake(instanceID)
 
-		return t.rebuildAndContinue(instanceID, pending)
+			return t.rebuildAndContinue(instanceID, pending)
+		}
+
+		// Resident again, or finished: a wake that ended between the delivery
+		// above and the latch brought it back. The next attempt sees which.
+		t.releaseWake(instanceID)
+
+		return t.retryWake(instanceID, pending, attempt)
 	}
 
 	// Another wake is rebuilding the instance. It carries ITS OWN trigger and
@@ -133,6 +144,53 @@ func (t *Thresher) wakeInstanceAttempt(
 		return wakeErr("the engine stopped while awaiting an in-flight wake", nil)
 	}
 
+	return t.retryWake(instanceID, pending, attempt)
+}
+
+// deliverResident hands the trigger to the loop of an instance in memory, and
+// reports whether the loop took it.
+func deliverResident(
+	inst *instance.Instance, pending *instance.PendingTrigger,
+) (bool, error) {
+	if inst.State() == instance.Dehydrated {
+		return false, nil
+	}
+
+	// A boundary's deadline carries no trigger (ADR-007, §2.3), and a live
+	// instance fires the boundary from its own arm. An instance parked on an
+	// incident is Active too, but it has no loop to do that.
+	if pending == nil {
+		return !loopEnded(inst), nil
+	}
+
+	return inst.WakeParkedTrack(pending.TrackID, pending.EDef)
+}
+
+// awaitParked reports whether the instance may be rebuilt: this engine doesn't
+// have it, or its loop has ended before the instance has finished. A dehydrated instance announces its state
+// before its last save, so the loop is awaited: a rebuild that came earlier
+// would read the record from before the dehydration. The caller holds the latch.
+func (t *Thresher) awaitParked(instanceID string) bool {
+	inst, err := t.instanceByID(instanceID)
+	if err != nil {
+		return true
+	}
+
+	if loopEnded(inst) {
+		return !instanceTerminal(inst.State())
+	}
+
+	if inst.State() != instance.Dehydrated {
+		return false
+	}
+
+	return t.awaitWake(inst.Done())
+}
+
+// retryWake delivers the trigger again from the top, a bounded number of times.
+func (t *Thresher) retryWake(
+	instanceID string, pending *instance.PendingTrigger, attempt int,
+) error {
 	// Bounded, so a storm of concurrent wakes cannot recurse without end.
 	// Exhausting the attempts is LOUD: the trigger could not be delivered, and
 	// silence is exactly what made the original defect invisible.

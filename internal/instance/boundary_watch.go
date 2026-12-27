@@ -215,6 +215,17 @@ func (ls *loopState) releaseBoundaryHolds(trackID string) {
 	}
 }
 
+// retakeBoundaryHolds holds the boundaries of a failed track again. They stay armed
+// over its incident (ADR-036, §2.4), but the withdrawal of the track's own wait
+// takes every hold of the track, theirs included.
+func (ls *loopState) retakeBoundaryHolds(trackID string) {
+	for _, w := range ls.watchers[trackID] {
+		if w.held {
+			w.held = ls.holdBoundary(w)
+		}
+	}
+}
+
 // boundariesHeld reports whether every boundary armed over trackID can wake a
 // RELEASED instance (SRD-071 FR-9a). A track with no boundaries trivially
 // qualifies; one guarded by an arm no holder took keeps its instance resident.

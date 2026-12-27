@@ -483,7 +483,12 @@ func trackRecord(
 		LoopCounter:   t.loopCounter,
 	}
 
-	if t.state == TrackWaitForEvent && !t.timerDeadline.IsZero() {
+	// A released wait needs its deadline more than a live one: the last save
+	// before the instance leaves memory is the only place that keeps it
+	// (ADR-033, §2.5).
+	waits := t.state == TrackWaitForEvent || t.state == TrackDehydrated
+
+	if waits && !t.timerDeadline.IsZero() {
 		rec.Timer = &checkpoint.TimerDescriptor{
 			Deadline:   t.timerDeadline,
 			CyclesLeft: t.timerCycles,

@@ -1,5 +1,9 @@
 package thresher
 
+import (
+	"github.com/dr-dobermann/gobpm/internal/instance"
+)
+
 // SignalCatchers reports how many signal-catch processors the engine's hub
 // currently holds for name — the deterministic readiness gate for black-box
 // signal tests (FIX-021): a catcher's token parks before its hub registration
@@ -22,3 +26,44 @@ func SignalCatchers(th *Thresher, name string) int {
 // harness that can produce a parked instance lives in thresher_test, and the
 // window it aims at is here; this is the bridge. Pass nil to clear it.
 func SetCancelParkSeam(f func()) { cancelParkSeam = f }
+
+// LoopEnded reports whether the instance has finished or left memory.
+func LoopEnded(h *InstanceHandle) bool { return loopEnded(h.current()) }
+
+// HoldWakeLatch takes the wake latch of an instance, so that every other
+// request for it waits. It returns what wakes the instance under that latch and
+// what lets the others go on.
+func HoldWakeLatch(th *Thresher, id string) (wake func() error, release func()) {
+	if _, claimed := th.claimWake(id); !claimed {
+		panic("the wake latch of " + id + " is taken")
+	}
+
+	return func() error {
+			return th.rebuildAndContinue(id, nil, instance.WithResidentPin())
+		}, func() {
+			th.releaseWake(id)
+		}
+}
+
+// RetryUnderLatch wakes an instance for a retry of its incident. The caller holds
+// the wake latch.
+func RetryUnderLatch(th *Thresher, id, incidentID string) error {
+	resp := make(chan error, 1)
+
+	return th.rebuildAndContinue(id, nil, instance.WithPendingIncidentOp(
+		instance.IncidentRetry, incidentID, resp))
+}
+
+// TerminateReattachedChild ends a called instance as the caller does that was
+// restored before it.
+func TerminateReattachedChild(th *Thresher, id string) {
+	(&lazyChild{thr: th, id: id}).Terminate()
+}
+
+// HeldSubscriptions counts the subscriptions that the engine holds for instances.
+func HeldSubscriptions(th *Thresher) int {
+	th.subMu.Lock()
+	defer th.subMu.Unlock()
+
+	return len(th.subs)
+}

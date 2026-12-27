@@ -6,8 +6,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dr-dobermann/gobpm/internal/instance"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dr-dobermann/gobpm/internal/instance"
+	"github.com/dr-dobermann/gobpm/pkg/errs"
+	"github.com/dr-dobermann/gobpm/pkg/model/activities"
+	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
+	"github.com/dr-dobermann/gobpm/pkg/model/data"
+	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/events"
+	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/process"
+	"github.com/dr-dobermann/gobpm/pkg/model/service"
+	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
 )
 
 // TestAwaitOpVerdictHonoursTheCallerContext: a request that rode a rebuild is
@@ -61,44 +72,22 @@ func TestRebuildForOpReportsAFailedClaim(t *testing.T) {
 // instance from. The failure must name the operation and the instance — an
 // operator whose request never reached a loop has to be told.
 //
-// THE ABSENT RECORD IS PINNED, not assumed. `start → end` completes in
-// microseconds and writes its record, and once that record exists the rebuild
-// SUCCEEDS — so a test that merely starts the instance and asks immediately is
-// racing its own fixture, and passes only while the request wins. It lost on a
-// slower CI runner, where the record had already landed (2026-08-29,
-// `docs/iteration-vocabulary`; the same commit passed on a re-run).
-//
-// Deleting the record states the premise as a fact instead: whatever the
-// scheduler does, there is nothing to rebuild from.
+// The absent record is pinned: the instance waits for its operator without a loop, and
+// only then is its record taken away.
 func TestRebuildForOpReportsAFailedRebuild(t *testing.T) {
 	th, stop := armedWakeEngine(t, "engine-op-rebuild-fail")
 	defer stop()
 
-	proc := noneStartProcess(t, "p-op-rebuild-fail")
-	_, err := th.RegisterProcess(proc)
-	require.NoError(t, err)
-
-	h, err := th.StartLatest(proc.ID())
-	require.NoError(t, err)
+	h := parkedOnIncident(t, th, "p-op-rebuild-fail")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-
-	// wait for the record to exist, then take it away — waiting first so the
-	// delete cannot land BEFORE the instance writes, which would leave the
-	// same race running in the other direction.
-	require.Eventually(t, func() bool {
-		_, ok, lErr := th.cfg.Repository().Load(ctx, h.ID())
-
-		return lErr == nil && ok
-	}, 5*time.Second, 5*time.Millisecond,
-		"the instance records itself; the test removes what it records")
 
 	require.NoError(t, th.cfg.Repository().Delete(ctx, h.ID()))
 
 	resp := make(chan error, 1)
 
-	err = th.rebuildForOp(ctx, h, "cancel", resp,
+	err := th.rebuildForOp(ctx, h, "cancel", resp,
 		instance.WithPendingCancel(resp))
 	require.Error(t, err)
 	require.ErrorContains(t, err, "cancel: the parked instance")
@@ -110,4 +99,98 @@ func TestRebuildForOpReportsAFailedRebuild(t *testing.T) {
 	require.True(t, claimed, "a failed request releases the wake latch")
 
 	th.releaseWake(h.ID())
+}
+
+// parkedOnIncident starts an instance whose only step fails, and waits until its
+// loop has ended.
+func parkedOnIncident(
+	t *testing.T, th *Thresher, key string,
+) *InstanceHandle {
+	t.Helper()
+	require.NoError(t, data.CreateDefaultStates())
+
+	p, err := process.New(key)
+	require.NoError(t, err)
+
+	start, err := events.NewStartEvent("start")
+	require.NoError(t, err)
+
+	op, err := gooper.New(key+"-op",
+		func(context.Context, service.DataReader, *data.ItemDefinition,
+		) (*data.ItemDefinition, error) {
+			return nil, errors.New("the step fails")
+		})
+	require.NoError(t, err)
+
+	step, err := activities.NewServiceTask("step", op,
+		activities.WithoutParams())
+	require.NoError(t, err)
+
+	require.NoError(t, p.Add(start))
+	require.NoError(t, p.Add(step))
+	_, err = flow.Link(start, step)
+	require.NoError(t, err)
+
+	_, err = th.RegisterProcess(p)
+	require.NoError(t, err)
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return h.OpenIncidents() == 1 && loopEnded(h.current())
+	}, 5*time.Second, 5*time.Millisecond)
+
+	return h
+}
+
+// An instance parked on an incident says Active, but there is no loop to fire a
+// boundary whose deadline has passed.
+func TestADeadlineIsNotTakenWithoutALoop(t *testing.T) {
+	th, stop := armedWakeEngine(t, "engine-no-loop")
+	defer stop()
+
+	h := parkedOnIncident(t, th, "p-no-loop")
+	require.Equal(t, StateActive, h.State())
+
+	taken, err := deliverResident(h.current(), nil)
+	require.NoError(t, err)
+	require.False(t, taken)
+
+	require.True(t, th.awaitParked(h.ID()), "it may be rebuilt")
+}
+
+func TestAFinishedInstanceIsNotWoken(t *testing.T) {
+	th, stop := armedWakeEngine(t, "engine-finished")
+	defer stop()
+
+	proc := noneStartProcess(t, "p-finished")
+	_, err := th.RegisterProcess(proc)
+	require.NoError(t, err)
+
+	h, err := th.StartLatest(proc.ID())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return loopEnded(h.current()) },
+		5*time.Second, 5*time.Millisecond)
+
+	require.False(t, th.awaitParked(h.ID()))
+
+	// a message is offered to the loop whatever track it is for
+	late := events.MustMessageEventDefinition(bpmncommon.MustMessage("late",
+		data.MustItemDefinition(values.NewVariable(""))), nil)
+	require.NoError(t, th.wakeInstance(h.ID(),
+		&instance.PendingTrigger{TrackID: "t", EDef: late}),
+		"there is nothing left to wake, so the trigger isn't kept")
+	require.Equal(t, StateCompleted, h.State())
+}
+
+func TestRouteErr(t *testing.T) {
+	var ae *errs.ApplicationError
+
+	err := routeErr("Cancel", "i-1", errResident)
+	require.ErrorAs(t, err, &ae)
+	require.True(t, ae.HasClass(errs.OperationFailed))
+	require.ErrorContains(t, err, "i-1")
+
+	other := errors.New("other")
+	require.Equal(t, other, routeErr("Cancel", "i-1", other))
 }

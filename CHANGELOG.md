@@ -118,6 +118,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`Cancel` reaches an instance that has left memory** (#405). An instance that
+  waited for an operator to resolve its incident kept `Cancel` until its context
+  ended and stayed as it was; a called instance outside memory outlived its
+  cancelled caller and ran on when its timer fired. Both now end `Terminated`.
+  `Cancel` and `Shutdown` no longer wait for a retry that is scheduled for later.
+  Without a repository, `Cancel` of an instance that waits for an operator returns
+  an error at once.
+- **An engine that starts after the deadline of a released timer recovers the
+  instance** (#405). The last save before an instance left memory lost the
+  deadline: a passed one made the recovery fail, and a duration started anew.
+- **A finished instance stays finished** (#405). An incident operation, or a
+  `Cancel` that came while the instance was finishing, rebuilt it from its final
+  record. The operation is now refused with `errs.InvalidState`.
 - **Data or a nil from the caller no longer stops the host application** (#400).
   These cases panicked and now return an error or a defined value: `Get` of an
   empty list; a wrapped slice that the host has shortened; a nil element in a

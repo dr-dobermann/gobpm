@@ -813,6 +813,13 @@ func (ls *loopState) pendingRetries() int {
 	return n
 }
 
+// awaitsRetry reports whether a scheduled retry keeps the loop alive. A
+// stopping instance doesn't wait for one: a retry would run work that has been
+// canceled, and the cancel would last until the retry is due.
+func (ls *loopState) awaitsRetry() bool {
+	return !ls.stopping && ls.pendingRetries() > 0
+}
+
 // applyDueIncidentRetries fires every scheduled retry whose deadline passed,
 // then re-arms the timer. Loop goroutine only.
 func (ls *loopState) applyDueIncidentRetries(ctx context.Context) {

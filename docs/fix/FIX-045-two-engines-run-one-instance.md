@@ -85,6 +85,36 @@ parent=Terminated child=Dehydrated
 after timer: child=Completed lane=1 after=1
 ```
 
+### §1.6 `Cancel` waits for a scheduled retry
+
+Found while §1.4 was repaired. A step fails and its retry is due in an hour.
+`Cancel` and `Thresher.Shutdown` return only when their context ends, because the
+loop waits for the retry of an instance that is stopping:
+
+```
+cancel: state=Terminating err=context deadline exceeded
+```
+
+### §1.7 The deadline of a released timer is lost
+
+Found by the tests of §1.4. The last save before an instance leaves memory has no
+deadline. An engine that starts after that deadline can't rebuild the instance:
+
+```
+track state=TrackDehydrated timer=<nil>
+recovery failed for instance … couldn't use past time as a timer
+```
+
+ADR-033 v.6 §2.5 says that an overdue timer fires once, immediately. Before the
+deadline the instance is rebuilt, but a timer with a duration starts anew. `Cancel`
+fails the same way, because it rebuilds the instance.
+
+### §1.8 A finished instance is woken by its old deadline
+
+Found by the tests of §1.5. An instance waits for a timer outside memory, and less
+than an hour before the deadline it is rebuilt for a `Cancel`. It ends
+`Terminated`. At the deadline it is rebuilt again and runs to its end.
+
 ---
 
 ## §2 Root Cause Analysis
@@ -148,7 +178,32 @@ its state stays `Active`, so the request cancels a context that nobody reads.
 `childProcess.Terminate` and `lazyChild.Terminate` in `pkg/thresher/invoker.go`
 call `Instance.Cancel` whatever the state is.
 
-### §2.7 Why it was not caught
+The loop also counts the scheduled retries as work left, and doesn't ask whether
+the instance is stopping (§1.6). `rebuildForOp` and `wakeInstanceAttempt` don't
+look, once they have the latch, whether the wake that held it before has brought
+the instance back: a second rebuild runs a second loop. Nor do they look whether
+that wake has run the instance to its end: then a `Cancel` rebuilds it from its
+final record and stores `Terminated` over `Completed`. An incident operation on a
+finished instance does the same without any race.
+
+### §2.7 The record and the holds of a released wait
+
+- `trackRecord` in `internal/instance/checkpoint_capture.go` writes the deadline
+  only for a track in `TrackWaitForEvent`. At the last save the state is already
+  `TrackDehydrated` (§1.7).
+- `releaseHolds` in `internal/instance/track.go` withdraws the holds only if
+  `held` is set, and that means "the whole wait is held". A deadline that has come
+  near is waited for in memory, so a rebuilt track is not `held`, and the hold of
+  its earlier life stays (§1.8). The same is true for a gateway that has a near
+  timer and a message: the subscription for the message outlives the instance.
+- A rebuilt timer has its deadline from the record, but `checkNodeType` computes the
+  plan again and overwrites it. A date gives the same deadline, a duration a new one
+  (§1.7).
+- `ReleaseWaits` withdraws all holds of a track. When a step fails, the boundaries
+  stay armed over its incident (ADR-036 v.2 §2.4), but their holds go with the
+  track's own.
+
+### §2.8 Why it was not caught
 
 `git grep` over `*_test.go` finds tests with two engines in
 `boundary_recovery_test.go`, `call_recovery_test.go`, `dehydration_test.go`,
@@ -317,7 +372,19 @@ an error.
 
 - `rebuildForOp` serves the cancel of §1.4 and §1.5: `Cancel` and `Terminate` go
   there when the loop of the instance has ended without a final state and the
-  instance is not `Detached`.
+  instance is not `Detached`. `Terminate` does it on a goroutine of the engine,
+  because the loop of the caller must not wait for the store; if it fails, the
+  fact `Failed` names the child and its caller.
+- Whoever gets the latch checks that the loop has ended before it rebuilds. If it
+  has not, another request has brought the instance back, and this one is delivered
+  to the live instance. If the instance has finished, `Cancel` returns its final
+  state, an incident operation is refused with `errs.InvalidState`, and a trigger is
+  dropped and logged at Debug.
+- `internal/instance`: a stopping instance doesn't wait for retries; the last save
+  writes the deadline of a released wait; a track remembers apart from `held` that
+  the engine has holds of it, and a rebuilt track assumes so. A restored wait keeps
+  its recorded plan until the track leaves the node. The boundaries that were held
+  are held again after an incident.
 
 #### §3.3.5 `pkg/thresher/recovery.go`
 
@@ -378,8 +445,14 @@ with access to it, unless a row says otherwise. Clocks are set by the test.
 | T-20 | §1.4, one engine | `Cancel` returns `Terminated`, and the record is terminal; without a repository it returns an error |
 | T-21 | §1.5, one engine; the same after a restart | the child ends `Terminated`, its record is terminal, no step of it runs |
 | T-22 | the timer of a child whose caller's record is finished (the cancel didn't reach it) | the child's record becomes `Terminated`; no step runs |
+| T-23 | §1.6: `Cancel` and `Shutdown` with a retry due in an hour | the end at once; no retry runs |
+| T-24 | a cancel, an incident operation and a timer that wait for the latch while another request brings the instance back | the request is done; the incarnation shows no needless rebuild |
+| T-25 | §1.7 with a date and with a duration: an engine starts after the deadline; a second timer follows | the first fires at once, the second at its own time |
+| T-26 | §1.8; a gateway with a near timer and a message, and the timer wins | nothing wakes the instance; no subscription is left |
+| T-27 | a cancel and an incident operation that wait for a wake, and that wake finishes the instance | the final record stands; `Cancel` returns `Completed`, the operation is refused |
+| T-28 | a restored step with a signal boundary fails | the engine holds the subscription, and the signal wakes the instance |
 
-T-1, T-3 to T-6 and T-20 to T-22 fail before the change. The tests of
+T-1, T-3 to T-6 and T-20 to T-28 fail before the change. The tests of
 `claimForWake` in `wake_internal_test.go` and
 `TestRecoveryAffinityUnclaimableChild` are changed only where they assert the
 old rule.

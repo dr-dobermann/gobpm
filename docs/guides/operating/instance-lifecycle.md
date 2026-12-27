@@ -132,6 +132,17 @@ unwinds — never a back door into the instance's internals. `Cancel` is
 returns the terminal state at once. A cancelled instance settles in
 `StateTerminated`.
 
+`Cancel` also reaches an instance that has left memory, because it waits for a
+timer, a message, a human task or an operator: the engine rebuilds the instance
+from its record and terminates it. A retry that is scheduled for later is not
+waited for. Without a repository there is no record, so an instance that waits for
+an operator to resolve its incident can't be cancelled: `Cancel` returns an error
+of the class `errs.OperationFailed`. `ctx` must not be nil.
+
+The instances that a cancelled one has called end with it. One that is out of
+memory is cancelled in the background, so `Cancel` may return before it has ended.
+If it can't be cancelled, the fact `InstanceState` / `Failed` names it.
+
 > The same abnormal end happens without a host call when a branch reaches a
 > **Terminate End Event** — the engine terminates the whole instance and it
 > settles in `Terminated` (not `Completed`). See the `terminate-end-event`

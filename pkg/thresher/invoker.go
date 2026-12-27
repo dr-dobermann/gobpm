@@ -120,7 +120,8 @@ func (t *Thresher) InvokeProcess(
 	stopDisplaced(displaced)
 	h.reattachObservers()
 
-	return &childProcess{inst: inst, settled: settled, version: resolved}, nil
+	return &childProcess{
+		thr: t, inst: inst, settled: settled, version: resolved}, nil
 }
 
 // checkCallOutputs refuses a call whose caller declares an output the callee's
@@ -180,6 +181,7 @@ func outputsFromResult(result []data.Data, names []string) []data.Data {
 // a thin, read-only projection the caller loop watches. It never exposes the
 // instance object, only the call protocol's surface.
 type childProcess struct {
+	thr  *Thresher
 	inst *instance.Instance
 	// settled is the engine-owned, cross-rebuild terminal signal: closed only
 	// when the child reaches Completed/Terminated, and handed to every rebuild
@@ -247,9 +249,55 @@ func (c *childProcess) Outputs(names []string) ([]data.Data, error) {
 	return out, nil
 }
 
-// Terminate ends the child (the cancel cascade, ADR-023, §2.7). Idempotent — the
-// instance's Cancel is idempotent.
-func (c *childProcess) Terminate() { c.inst.Cancel() }
+// Terminate ends the child (the cancel cascade, ADR-023, §2.7). Idempotent.
+func (c *childProcess) Terminate() { c.thr.terminateChild(c.ID()) }
+
+// terminateChild cancels a called instance on behalf of its caller. The cancel
+// itself is immediate for a child in memory; one that has left it is reached
+// through a rebuild. That may wait for the store, and the loop of the caller
+// must not, so a goroutine of the engine sees it through.
+func (t *Thresher) terminateChild(childID string) {
+	h, ok := t.Instance(childID)
+	if !ok {
+		return // never resident here: its own engine or recovery ends it
+	}
+
+	h.current().Cancel()
+
+	ctx, running := t.engineContext()
+	if !running {
+		return
+	}
+
+	go func() {
+		// A stopping engine takes the child down with itself, or leaves its
+		// record to recovery, which finishes the cascade (ADR-033, §2.10).
+		if _, err := h.Cancel(ctx); err != nil && ctx.Err() == nil &&
+			!instanceTerminal(h.current().State()) {
+			t.reportChildCancelFailure(h, err)
+		}
+	}()
+}
+
+// reportChildCancelFailure tells the operator that a called instance outlived
+// its caller.
+func (t *Thresher) reportChildCancelFailure(h *InstanceHandle, err error) {
+	t.cfg.logger.Warn("couldn't cancel a called instance",
+		observability.AttrInstanceID, h.ID(),
+		observability.AttrParentInstanceID, h.ParentID(),
+		observability.AttrError, err.Error())
+
+	t.producer.Report(observability.Fact{
+		Kind:  observability.KindInstanceState,
+		Phase: observability.PhaseFailed,
+		Details: map[string]string{
+			observability.AttrInstanceID:       h.ID(),
+			observability.AttrParentInstanceID: h.ParentID(),
+			observability.AttrReason:           "cancel",
+			observability.AttrError:            err.Error(),
+		},
+	})
+}
 
 // Interface implementation checks.
 // reattachChild re-finds a recorded child instance after a restart
@@ -263,6 +311,7 @@ func (c *childProcess) Terminate() { c.inst.Cancel() }
 func (t *Thresher) reattachChild(childID string) (exec.ChildProcess, error) {
 	if inst, err := t.instanceByID(childID); err == nil {
 		return &childProcess{
+			thr:     t,
 			inst:    inst,
 			settled: t.settledFor(childID),
 			version: inst.Version(),
@@ -361,11 +410,7 @@ func (c *lazyChild) Outputs(names []string) ([]data.Data, error) {
 	return (&childProcess{inst: inst}).Outputs(names)
 }
 
-func (c *lazyChild) Terminate() {
-	if inst, err := c.thr.instanceByID(c.id); err == nil {
-		inst.Cancel()
-	}
-}
+func (c *lazyChild) Terminate() { c.thr.terminateChild(c.id) }
 
 // settledChild is a child that finished while the engine was down: its
 // terminal repository record is the whole truth — Done is already

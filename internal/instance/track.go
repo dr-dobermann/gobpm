@@ -355,7 +355,13 @@ type track struct {
 	// detector — an unheld wait keeps the instance resident (no wait releases
 	// without something that can wake it). atomic: the loop's detector reads it
 	// across goroutines from the arming track.
-	held        atomic.Bool
+	held atomic.Bool
+	// holding says that the engine may have holds of this track, whether or not
+	// they cover its whole wait: held answers "may the instance leave memory",
+	// holding answers "is there anything to withdraw". They differ when only a
+	// part of the arms was taken, and after a rebuild, where the track finds the
+	// holds of its earlier life and may not take them again.
+	holding     atomic.Bool
 	timerHinted bool
 	// compWaitRestored marks a RESTORED wait-throw thrower (SRD-082
 	// FR-6): it re-parks without re-throwing — its adopted sweep is
@@ -677,8 +683,12 @@ func (t *track) checkNodeTypeFor(
 	// the evWaiting emit below lets the loop checkpoint immediately, and
 	// the captured record must already carry the deadline descriptor —
 	// stashing after the emit races the capture (caught under -race).
-	for _, d := range defs {
-		t.stashTimerPlan(d, t)
+	//
+	// A restored wait has its plan already. A new one would start a duration anew.
+	if !t.timerHinted {
+		for _, d := range defs {
+			t.stashTimerPlan(d, t)
+		}
 	}
 
 	// Declare the wait BEFORE registering: a waiter may deliver an event
@@ -801,6 +811,8 @@ func (t *track) armWaiters(en flow.EventNode, defs []flow.EventDefinition) error
 		}
 
 		if t.holdWait(d) {
+			t.holding.Store(true)
+
 			continue
 		}
 
@@ -1196,7 +1208,9 @@ func (t *track) releaseHolds() {
 		return
 	}
 
-	if t.held.Swap(false) && t.instance.waitHolders != nil {
+	t.held.Store(false)
+
+	if t.holding.Swap(false) && t.instance.waitHolders != nil {
 		t.instance.waitHolders.ReleaseWaits(t.instance.ID(), t.ID())
 	}
 }
@@ -1400,7 +1414,12 @@ func (t *track) parkHumanTask(e *nodeExec, node flow.Node) error {
 	// hand the task to the engine's holder, so an action on it can wake a
 	// released instance (SRD-071 FR-3/FR-8). Declined (no registry) → the wait
 	// simply stays resident.
-	t.held.Store(t.holdTask(node))
+	taken := t.holdTask(node)
+	t.held.Store(taken)
+
+	if taken {
+		t.holding.Store(true)
+	}
 
 	if t.instance.State() == Active {
 		t.instance.emit(trackEvent{
@@ -2366,6 +2385,10 @@ func (t *track) advance(succs []successor) error {
 
 		compSnap = snap
 	}
+
+	// a recorded timer plan belonged to the wait that is left here: the next one
+	// has its own
+	t.timerHinted = false
 
 	// Guard the append: checkNodeType below may register a mid-flow event whose
 	// waiter fires synchronously (a broker-buffered message) and reads t.steps
