@@ -849,3 +849,55 @@ func TestUnstoppableWaiterYieldsToAReplacement(t *testing.T) {
 	require.Equal(t, eventproc.EventWaiter(replacement), got,
 		"the definition keeps the waiter that claimed it, not the stranded one")
 }
+
+// A waiter that has ended and is still in the registry takes no processor. The hub
+// builds another one, whether it finds the ended one before the build or after it.
+func TestAnEndedWaiterIsReplaced(t *testing.T) {
+	for name, late := range map[string]bool{
+		"found before the build": false, "installed during the build": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub, err := New(enginert.Default())
+			require.NoError(t, err)
+			require.NoError(t, hub.Start(context.Background()))
+
+			def, err := events.NewTerminateEventDefinition()
+			require.NoError(t, err)
+
+			ended := &faultyWaiter{countingWaiter: newCountingWaiter(def),
+				addErr: eventproc.ErrWaiterOver}
+			install := func() {
+				hub.m.Lock()
+				defer hub.m.Unlock()
+
+				hub.waiters[def.ID()] = ended
+			}
+
+			if !late {
+				install()
+			}
+
+			built := &faultyWaiter{countingWaiter: newCountingWaiter(def)}
+			build := func(_ eventproc.EventHub, ep eventproc.EventProcessor,
+				_ flow.EventDefinition, _ renv.EngineRuntime,
+			) (eventproc.EventWaiter, error) {
+				if late {
+					install()
+				}
+
+				return built, built.AddEventProcessor(ep)
+			}
+
+			ep := mockeventproc.NewMockEventProcessor(t)
+			ep.EXPECT().ID().Return("ep-replaces").Maybe()
+
+			require.NoError(t, hub.registerWaiter(ep, def, build))
+			require.Zero(t, built.stops.Load())
+
+			hub.m.Lock()
+			defer hub.m.Unlock()
+
+			require.Same(t, built, hub.waiters[def.ID()])
+		})
+	}
+}

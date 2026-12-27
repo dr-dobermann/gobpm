@@ -1,6 +1,8 @@
 package thresher
 
 import (
+	"maps"
+
 	"github.com/dr-dobermann/gobpm/internal/instance"
 )
 
@@ -66,6 +68,22 @@ func HeldSubscriptions(th *Thresher) int {
 	defer th.subMu.Unlock()
 
 	return len(th.subs)
+}
+
+// HoldAgain holds every subscription of the engine once more, as a rebuilt instance does.
+func HoldAgain(th *Thresher) error {
+	th.subMu.Lock()
+	held := maps.Clone(th.subs)
+	th.subMu.Unlock()
+
+	for k, h := range held {
+		if err := th.HoldSubscription(
+			k.instanceID, k.trackID, h.eDef, h.convKeys, h.kind); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // HeldWaits counts the deadlines and the subscriptions that the engine holds.

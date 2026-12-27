@@ -25,6 +25,10 @@ var ErrRejected = errors.New("event rejected: not for this processor")
 // §2.8).
 var ErrNotTaken = errors.New("event not taken: the wait isn't this processor's any more")
 
+// ErrWaiterOver is returned by an EventWaiter that takes no more processors, because it
+// has ended. The EventHub builds another waiter then.
+var ErrWaiterOver = errors.New("the event waiter has ended")
+
 // EventProcessor and EventProducer are the public node-facing event contracts
 // (ADR-012). They live in pkg/eventproc; the aliases here let the internal
 // EventHub/EventWaiter and the internal consumers keep referring to them

@@ -35,6 +35,8 @@ type readStore struct {
 	reads atomic.Int32
 	// broken makes every reading fail.
 	broken atomic.Bool
+	// onRead runs once after the next reading.
+	onRead atomic.Pointer[func()]
 }
 
 func (s *readStore) Load(
@@ -46,7 +48,13 @@ func (s *readStore) Load(
 		return repository.InstanceRecord{}, false, errStoreDown
 	}
 
-	return s.Repository.Load(ctx, id)
+	rec, found, err := s.Repository.Load(ctx, id)
+
+	if f := s.onRead.Swap(nil); f != nil {
+		(*f)()
+	}
+
+	return rec, found, err
 }
 
 // claimBed is an engine with one instance that has left memory.

@@ -763,7 +763,7 @@ func TestWakeFromSubscriptionDropsAForeignConversation(t *testing.T) {
 	pending := &instance.PendingTrigger{TrackID: "t-1"}
 
 	// a correlation-classed failure must not surface as a wake failure.
-	th.reportDropOrFailure(h, pending, wakeSignalDef(t, "drop-sig"),
+	th.reportDropOrFailure(h, pending, wakeSignalDef(t, "drop-sig"), 0,
 		gerrs.New(
 			gerrs.M("the trigger belongs to another conversation"),
 			gerrs.C(correlationDropClass)))
@@ -772,7 +772,7 @@ func TestWakeFromSubscriptionDropsAForeignConversation(t *testing.T) {
 		"a foreign conversation is a benign drop, not a failure")
 
 	// anything else still reports.
-	th.reportDropOrFailure(h, pending, wakeSignalDef(t, "drop-sig"),
+	th.reportDropOrFailure(h, pending, wakeSignalDef(t, "drop-sig"), 0,
 		wakeErr("something broke", nil))
 
 	require.Eventually(t, sink.sawFailed, 2*time.Second, 10*time.Millisecond,
@@ -1748,7 +1748,7 @@ func TestMoveWaits(t *testing.T) {
 	require.NotNil(t, h)
 	require.Len(t, th.subs, 1)
 
-	p := th.pendingOf(h, wakeSignalDef(t, "again"))
+	p, _ := th.pendingOf(h, wakeSignalDef(t, "again"))
 	require.Equal(t, "new", p.TrackID)
 	require.True(t, p.Boundary)
 	require.Same(t, sig, p.EDef, "the definition it was armed with")

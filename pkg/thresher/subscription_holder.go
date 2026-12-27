@@ -38,6 +38,9 @@ type subHolder struct {
 	convKeys []string
 	// kind says whether the wait is the track's own or a boundary's.
 	kind exec.WaitKind
+	// again counts how often a rebuilt instance has found this hold and kept it.
+	// Guarded by the engine's subMu.
+	again int
 }
 
 // CorrelationKeys implements the message waiter's declared-filter capability
@@ -116,6 +119,7 @@ func (t *Thresher) HoldSubscription(
 	if prev != nil && prev.sameAs(h) {
 		// A rebuilt instance holds its waits again, and this one has never
 		// been given up.
+		prev.again++
 		t.subMu.Unlock()
 
 		return nil
@@ -208,9 +212,10 @@ func (t *Thresher) MoveWaits(instanceID, fromTrackID, toTrackID string) {
 
 // pendingOf builds what the holder's wake carries. A boundary is named by the
 // definition it was armed with: a signal arrives with the definition of its sender.
+// The second result is h.again at this moment.
 func (t *Thresher) pendingOf(
 	h *subHolder, eDef flow.EventDefinition,
-) *instance.PendingTrigger {
+) (*instance.PendingTrigger, int) {
 	t.subMu.Lock()
 	defer t.subMu.Unlock()
 
@@ -220,7 +225,7 @@ func (t *Thresher) pendingOf(
 		p.EDef, p.Boundary = h.eDef, true
 	}
 
-	return p
+	return p, h.again
 }
 
 // ReleaseWaits implements exec.WaitHolders: withdraw EVERY hold taken for a
@@ -295,19 +300,24 @@ func (t *Thresher) withdraw(instanceID, trackID string, h *subHolder) {
 func (t *Thresher) wakeFromSubscription(
 	h *subHolder, eDef flow.EventDefinition,
 ) error {
-	pending := t.pendingOf(h, eDef)
-	err := t.wakeInstance(h.instanceID, pending)
+	for {
+		pending, again := t.pendingOf(h, eDef)
+		err := t.wakeInstance(h.instanceID, pending)
 
-	if h.eDef.Type() == flow.TriggerMessage && refusedFor(err) != 0 {
-		t.reportReturned(h, pending, err)
-		t.giveUpHold(h)
+		if h.eDef.Type() != flow.TriggerMessage || refusedFor(err) == 0 {
+			t.reportDropOrFailure(h, pending, eDef, again, err)
 
-		return eventproc.ErrNotTaken
+			return nil
+		}
+
+		if t.giveUpHold(h, again) {
+			t.reportReturned(h, pending, err)
+
+			return eventproc.ErrNotTaken
+		}
+
+		// the instance has come back meanwhile, and the message is for it
 	}
-
-	t.reportDropOrFailure(h, pending, eDef, err)
-
-	return nil
 }
 
 // reportReturned records a message that goes back to the broker. Nothing is lost, so
@@ -322,9 +332,19 @@ func (t *Thresher) reportReturned(
 		observability.AttrError, err.Error())
 }
 
-// giveUpHold gives up one held subscription.
-func (t *Thresher) giveUpHold(h *subHolder) {
-	t.dropSubscriptions(func(_ subKey, held *subHolder) bool { return held == h })
+// giveUpHold gives up one held subscription because of an answer about the instance that
+// was asked for when h.again was again. It reports false if the instance has come back
+// since and has kept the hold: then the answer is out of date, and the hold stays.
+func (t *Thresher) giveUpHold(h *subHolder, again int) bool {
+	kept := false
+
+	t.dropSubscriptions(func(_ subKey, held *subHolder) bool {
+		kept = kept || held == h && h.again != again
+
+		return held == h && h.again == again
+	})
+
+	return !kept
 }
 
 // reportDropOrFailure classifies a wake's outcome: nothing to say on success, a
@@ -336,6 +356,7 @@ func (t *Thresher) reportDropOrFailure(
 	h *subHolder,
 	pending *instance.PendingTrigger,
 	eDef flow.EventDefinition,
+	again int,
 	err error,
 ) {
 	if err == nil {
@@ -358,7 +379,7 @@ func (t *Thresher) reportDropOrFailure(
 
 	case waitGone:
 		t.reportRefusedWake(h.instanceID, pending, err)
-		t.giveUpHold(h)
+		t.giveUpHold(h, again)
 
 	case heldElsewhere:
 		// a signal: the engine that has the instance gets its own, and nobody

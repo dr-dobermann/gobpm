@@ -253,6 +253,55 @@ func TestAMessageThatOneProcessorTakesIsDelivered(t *testing.T) {
 	require.Empty(t, b.back)
 }
 
+// A processor that joins while the only other one refuses the message is asked too, and
+// the waiter goes on for it.
+func TestAProcessorThatJoinsDuringARefusalGetsTheMessage(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	eDef := msgEventDef(t)
+	hub := mockeventproc.NewMockEventHub(t)
+	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+
+	b := &fullBroker{ch: make(chan messaging.Envelope, 1)}
+	b.ch <- messaging.Envelope{Name: "order placed", Payload: 1}
+
+	var w eventproc.EventWaiter
+
+	taken := make(chan struct{}, 1)
+	gone, joins := mockeventproc.NewMockEventProcessor(t),
+		mockeventproc.NewMockEventProcessor(t)
+	gone.EXPECT().ID().Return("gone").Maybe()
+	joins.EXPECT().ID().Return("joins").Maybe()
+	gone.EXPECT().ProcessEvent(mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, flow.EventDefinition) error {
+			return errors.Join(eventproc.ErrNotTaken,
+				w.AddEventProcessor(joins), w.RemoveEventProcessor(gone))
+		}).Once()
+	joins.EXPECT().ProcessEvent(mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, flow.EventDefinition) error {
+			taken <- struct{}{}
+
+			return nil
+		}).Once()
+
+	w, err := waiters.NewMessageWaiter(hub, gone, eDef, "",
+		brokerRT{enginert.Default(), b})
+	require.NoError(t, err)
+	require.NoError(t, w.Service(t.Context()))
+
+	select {
+	case <-taken:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the processor waits for nothing")
+	}
+
+	require.Equal(t, eventproc.WSRunned, w.State())
+	require.NoError(t, w.Stop())
+	<-w.Done()
+	require.Empty(t, b.back)
+	require.ErrorIs(t, w.AddEventProcessor(joins), eventproc.ErrWaiterOver)
+}
+
 // A waiter that can't start gives back what its subscription has got meanwhile.
 func TestAWaiterThatCannotStartReturnsMessages(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())

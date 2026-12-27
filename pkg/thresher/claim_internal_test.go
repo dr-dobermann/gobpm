@@ -13,6 +13,7 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/pkg/clock/clocktest"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
+	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
@@ -188,7 +189,7 @@ func TestAGiveBackThatFailsIsLogged(t *testing.T) {
 	require.Contains(t, log.String(), "i-gb")
 }
 
-// A dropped trigger is told at Warn with the engine that has the instance.
+// FIX-048 T-6: a dropped signal is told at Warn with the engine that has the instance.
 func TestADroppedTriggerNamesTheOwner(t *testing.T) {
 	log := &warnLog{}
 
@@ -199,11 +200,13 @@ func TestADroppedTriggerNamesTheOwner(t *testing.T) {
 	def := wakeSignalDef(t, "dt")
 	h := &subHolder{th: th, instanceID: "i-dt", trackID: "t-1", eDef: def}
 
-	th.reportDropOrFailure(h, th.pendingOf(h, def), def,
+	pending, again := th.pendingOf(h, def)
+
+	th.reportDropOrFailure(h, pending, def, again,
 		refuse(finishedAlready, "i-dt", ""))
 	require.Empty(t, log.String(), "nothing is lost")
 
-	th.reportDropOrFailure(h, th.pendingOf(h, def), def,
+	th.reportDropOrFailure(h, pending, def, again,
 		refuse(heldElsewhere, "i-dt", "engine-9"))
 	require.Contains(t, log.String(), "engine-9")
 }
@@ -313,4 +316,28 @@ func TestABrokenCallTreeLeavesNoSubscription(t *testing.T) {
 	require.ErrorContains(t, th.recoverListed(t.Context(), "P"), "doesn't rebuild")
 	require.Positive(t, hub.taken)
 	require.Zero(t, hub.standing)
+}
+
+// An answer that is older than the last hold doesn't take the wait away.
+func TestAnOutdatedAnswerKeepsTheHold(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-out")
+	defer cancel()
+
+	def := wakeSignalDef(t, "out")
+	hold := func() {
+		require.NoError(t, th.HoldSubscription("i-1", "t-1", def, nil, exec.WaitNode))
+	}
+	hold()
+
+	h := th.subs[subKey{"i-1", "t-1", def.ID()}]
+	_, again := th.pendingOf(h, def)
+
+	hold()
+	require.False(t, th.giveUpHold(h, again))
+	require.Len(t, th.subs, 1)
+
+	_, again = th.pendingOf(h, def)
+	require.True(t, th.giveUpHold(h, again))
+	require.Empty(t, th.subs)
+	require.True(t, th.giveUpHold(h, again), "it is given up already")
 }

@@ -152,6 +152,23 @@ func TestAnEndThatIsNotSaved(t *testing.T) {
 	require.Equal(t, "engine-2", b.record(t).Lease.Owner)
 }
 
+// FIX-048 T-18: the other instances of the engine run on meanwhile.
+func TestATimerFiresDuringTheLastSaves(t *testing.T) {
+	b := newEndBed(t)
+
+	var hit atomic.Bool
+
+	p := longTimerProc(t, "last-timer", dehydrationEpoch.Add(20*time.Second), &hit)
+	_, err := b.th.RegisterProcess(p)
+	require.NoError(t, err)
+
+	_, err = b.th.StartLatest(p.ID())
+	require.NoError(t, err)
+
+	b.until(t, hit.Load)
+	require.Equal(t, thresher.StateActive, b.h.State())
+}
+
 // FIX-048 T-14: another engine has taken the instance meanwhile.
 func TestAnInstanceLostBeforeItsLastSave(t *testing.T) {
 	b := newEndBed(t)

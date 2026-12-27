@@ -209,7 +209,8 @@ func (mw *messageWaiter) EventDefinition() flow.EventDefinition {
 	return mw.eDef
 }
 
-// AddEventProcessor adds ep to the waiter's processor list (idempotent).
+// AddEventProcessor adds ep to the waiter's processor list (idempotent). A waiter that
+// has ended refuses with eventproc.ErrWaiterOver: nothing would serve ep.
 //
 // Registry work ONLY — it reaches neither the processor nor the broker, so the
 // EventHub may (and does) call it under its own lock. The joining processor's
@@ -228,6 +229,10 @@ func (mw *messageWaiter) AddEventProcessor(ep eventproc.EventProcessor) error {
 
 	mw.m.Lock()
 	defer mw.m.Unlock()
+
+	if _, over := terminalStates[mw.state]; over {
+		return eventproc.ErrWaiterOver
+	}
 
 	// IndexFunc, not Index: an EventProcessor is an interface, and comparing
 	// one whose dynamic type is uncomparable — a struct holding a slice or a
@@ -623,7 +628,7 @@ func (mw *messageWaiter) runMessageService(
 			if errors.Is(err, eventproc.ErrNotTaken) {
 				notTaken = append(notTaken, env)
 
-				mw.endUntaken()
+				mw.reportUntaken()
 
 				return
 			}
@@ -708,54 +713,74 @@ func (mw *messageWaiter) processMessageEvent(
 // §2): the receiver's loop runs the correlation gate and drops a mismatch on
 // its side, so a non-nil return is a real delivery failure, not a mismatch.
 // ErrNotTaken is no failure: deliver returns it if no processor has taken the message.
+// One that has joined meanwhile is asked too, and if there is none, the waiter has ended.
 func (mw *messageWaiter) deliver(
 	ctx context.Context,
 	eDef flow.EventDefinition,
 ) error {
-	mw.m.Lock()
-	processors := append([]eventproc.EventProcessor(nil), mw.processors...)
-	mw.m.Unlock()
+	var asked []eventproc.EventProcessor
 
-	mw.rt.Logger().Debug("message waiter delivering",
-		observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name,
-		"processors", len(processors))
-
-	taken := false
-
-	for _, ep := range processors {
-		err := ep.ProcessEvent(ctx, eDef)
-		if errors.Is(err, eventproc.ErrNotTaken) {
-			continue
+	for {
+		processors := mw.unaskedOrEnd(asked)
+		if len(processors) == 0 {
+			return eventproc.ErrNotTaken
 		}
 
-		if err != nil {
-			return err
+		mw.rt.Logger().Debug("message waiter delivering",
+			observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name,
+			"processors", len(processors))
+
+		taken := false
+
+		for _, ep := range processors {
+			err := ep.ProcessEvent(ctx, eDef)
+			if errors.Is(err, eventproc.ErrNotTaken) {
+				continue
+			}
+
+			if err != nil {
+				return err
+			}
+
+			taken = true
 		}
 
-		taken = true
-	}
+		if taken {
+			return nil
+		}
 
-	if !taken {
-		return eventproc.ErrNotTaken
+		asked = append(asked, processors...)
 	}
-
-	return nil
 }
 
-// endUntaken ends a waiter whose message nobody has taken. The processors may have
-// unregistered already, and then the hub has stopped the waiter and doesn't know it any
-// more.
-func (mw *messageWaiter) endUntaken() {
+// unaskedOrEnd returns the processors that are not in asked. If there are none, it ends
+// the waiter under the same lock, so that nobody joins one that serves no more.
+func (mw *messageWaiter) unaskedOrEnd(
+	asked []eventproc.EventProcessor,
+) []eventproc.EventProcessor {
 	mw.m.Lock()
+	defer mw.m.Unlock()
 
-	_, over := terminalStates[mw.state]
-	if !over {
+	var left []eventproc.EventProcessor
+
+	for _, ep := range mw.processors {
+		if !slices.ContainsFunc(asked, sameProcessor(ep)) {
+			left = append(left, ep)
+		}
+	}
+
+	if _, over := terminalStates[mw.state]; len(left) == 0 && !over {
 		mw.state = eventproc.WSEnded
 	}
 
-	mw.m.Unlock()
+	return left
+}
 
-	if over {
+// reportUntaken tells the hub that the waiter has ended because nobody has taken its
+// message. If the processors have unregistered already, the hub has stopped the waiter
+// and doesn't know it any more.
+func (mw *messageWaiter) reportUntaken() {
+	if mw.State() != eventproc.WSEnded {
 		return
 	}
 

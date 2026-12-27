@@ -132,6 +132,11 @@ goes back. For a signal nothing changes, the warning included.
 | all answer `ErrNotTaken`, or no processor is left | returns the message and ends |
 | the waiter was stopped before it has given the message to a processor | returns the message and ends |
 
+A processor that joins while the others refuse the message is asked too. If none is
+left to ask, the waiter ends in the same step, and one that has ended takes no
+processor: it answers `ErrWaiterOver`, and the hub builds another waiter. Without
+this an instance that comes back at that moment would wait for ever.
+
 **Returning.** On every way out, the ordinary end of a wait included, the waiter
 
 1. unsubscribes;
@@ -158,7 +163,8 @@ This relies on three promises of the port:
 **The subscription hold** that was given the message is given up in all three
 cases. The other holds of the instance stay: each finds out by its own trigger.
 The lease isn't touched, because it names another engine. If the instance comes
-back to this engine, its rebuild holds the wait again.
+back to this engine, its rebuild holds the wait again. If it has come back before
+the hold is given up, the hold stays and the message is delivered once more.
 
 **The broker port.** The comment of `MessageBroker` says that a message is given
 to one subscription, also if several match equally.
@@ -185,6 +191,8 @@ How it repeats:
 - the pauses run on the engine's clock. A trigger or an event that comes in a pause
   is dropped, as after the end: the timer service is one for all instances and must
   not wait;
+- a move that no event has settled does not hold the last save back: the loop of
+  events has ended, so nothing would settle it any more;
 - a cancel of the instance doesn't end the loop, the stop of the engine does. The
   instance gets the engine's stop signal by an option of its constructor;
 - every failed attempt is reported by `CheckpointDeferred`, as today.
@@ -198,15 +206,16 @@ there is one. `Detached` stays the state of a lost instance. `childProcess` does
 
 | File | Change |
 |---|---|
-| `internal/eventproc/eventproc.go` | `ErrNotTaken` |
+| `internal/eventproc/eventproc.go` | `ErrNotTaken`, `ErrWaiterOver` |
+| `internal/eventproc/eventhub/eventhub.go` | an ended waiter is replaced |
 | `internal/eventproc/eventhub/waiters/message.go` | the table of answers; returning |
 | `pkg/thresher/subscription_holder.go` | the answer of the holder; the subscription hold is given up |
 | `pkg/messaging/messagebroker.go`, `membroker/membroker.go` | the contract in words |
-| `internal/instance/loop.go`, `ownership.go`, `instance.go` | the repeated last save; the unsaved end; the option |
+| `internal/instance/last_save.go` (new), `loop.go`, `ownership.go`, `checkpoint_capture.go`, `instance.go` | the repeated last save; the unsaved end; the option |
 | `pkg/errs/errors.go` | `NotSaved` |
 | `pkg/thresher/handle.go`, `thresher.go` | the error of `WaitCompletion`; the option is passed |
-| `docs/guides/operating/persistence.md`, `docs/guides/extending/message-broker.md` | both rules, the shared broker, the repeated message |
-| `CHANGELOG.md` | Fixed |
+| `docs/guides/operating/persistence.md`, `instance-lifecycle.md`, `docs/guides/extending/message-broker.md`, `repository.md` | both rules, the shared broker, the repeated message |
+| `CHANGELOG.md` | Changed, Fixed |
 
 ---
 
@@ -232,6 +241,8 @@ there is one. `Detached` stays the state of a lost instance. `childProcess` does
 | T-16 | a value that is not serializable: one attempt, `errs.NotSaved` |
 | T-17 | a child with an unsaved end: its caller goes on |
 | T-18 | a timer of another instance fires on time during the repetitions |
+| T-19 | a processor that joins during a refusal gets the message, and an ended waiter is replaced |
+| T-20 | an instance that comes back during a refusal keeps its wait and gets the message |
 
 Every rule is broken once to see a test fail. `internal/instance`, `pkg/thresher`
 and the waiters run 15 times under the race detector. Then `make ci`.
@@ -254,6 +265,9 @@ ADR-033 v.7 §2.8 does so for each kind of trigger.
 - With a repository, an instance whose data can't be serialized completes with
   `errs.NotSaved`. Its end wasn't saved before either, and nobody was told.
 - A returned message may be received after a later one.
+- A late request to an instance that is repeating its last save, for example the
+  report of a worker, is answered when the repetitions end. Before, the loop had
+  ended at once.
 - No public signature changes, and the record keeps its form.
 - Rollback: revert the commits.
 
@@ -265,7 +279,9 @@ Not changed:
   for it is dropped by its loop. The loop doesn't answer the waiter (ADR-017), and
   an answer would touch every way a message is delivered: `ProcessEvent` of an
   instance, a decorator and a boundary, and `WakeParkedTrack`. The window is
-  between the first message and the end of the subscription.
+  between the first message and the end of the subscription;
+- a message that at least one track of an instance rejects by its correlation, while
+  the others no longer wait, is dropped: a rejection counts as an answer.
 
 ---
 

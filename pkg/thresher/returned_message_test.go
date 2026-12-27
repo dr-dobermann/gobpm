@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dr-dobermann/gobpm/pkg/clock/clocktest"
 	"github.com/dr-dobermann/gobpm/pkg/messaging"
 	"github.com/dr-dobermann/gobpm/pkg/messaging/membroker"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
@@ -15,6 +16,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
+	"github.com/dr-dobermann/gobpm/pkg/repository/memrepo"
 	"github.com/dr-dobermann/gobpm/pkg/thresher"
 )
 
@@ -121,6 +123,63 @@ func TestTheOtherWaitsOfTheInstanceStay(t *testing.T) {
 	require.NoError(t, b.raised(t, c))
 	b.keptByBroker(t)
 	require.Equal(t, 1, thresher.HeldSubscriptions(b.th))
+}
+
+// The instance comes back while the engine still handles the refusal: the wait stays held,
+// and the message is for this engine.
+func TestAWaitThatIsHeldAgainDuringARefusalStays(t *testing.T) {
+	c := claimCases()["message"]
+	b := c.bed(t)
+	b.change(t, owned("engine-9"))
+
+	comeBack := func() {
+		b.change(t, func(r *repository.InstanceRecord) {
+			r.Lease = repository.Lease{Incarnation: r.Lease.Incarnation}
+		})
+		require.NoError(t, thresher.HoldAgain(b.th))
+	}
+	b.repo.onRead.Store(&comeBack)
+
+	require.NoError(t, c.raise(t, b))
+	b.done(t, "message")
+}
+
+// FIX-048 T-4: two engines are subscribed for one non-interrupting boundary, and every
+// message fires it once.
+func TestEachMessageFiresABoundaryOnceInAGroup(t *testing.T) {
+	const messages = 5
+
+	var lane atomic.Int32
+
+	repo, broker := memrepo.New(), membroker.New()
+	clk := clocktest.New(dehydrationEpoch)
+	build := func() *process.Process {
+		return guarded(t, "cl-grp", humanNode(t, "cl-grp-task").(flow.ActivityNode),
+			msgDef(t, "cl-msg"), false, &lane, nil)
+	}
+
+	p := build()
+	first, _ := waitEngine(t, "engine-1", repo, clk, broker, &annCollector{}, p)
+	h, err := first.StartLatest(p.ID())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return thresher.LoopEnded(h) },
+		5*time.Second, time.Millisecond)
+
+	second, _ := waitEngine(t, "engine-2", repo, clk, broker, &annCollector{}, build())
+	require.Eventually(t, func() bool {
+		return thresher.HeldSubscriptions(second) == 1
+	}, 5*time.Second, time.Millisecond)
+	require.Equal(t, 1, thresher.HeldSubscriptions(first))
+
+	for n := int32(1); n <= messages; n++ {
+		require.NoError(t, broker.Publish(context.Background(),
+			messaging.Envelope{Name: "cl-msg", Payload: "x"}))
+		require.Eventually(t, func() bool { return lane.Load() == n },
+			5*time.Second, time.Millisecond)
+	}
+
+	require.Never(t, func() bool { return lane.Load() != messages },
+		50*time.Millisecond, 5*time.Millisecond)
 }
 
 // FIX-048 T-4, T-10: an engine gives up the wait of a non-interrupting boundary and
