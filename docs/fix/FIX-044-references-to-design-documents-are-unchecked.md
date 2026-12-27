@@ -143,7 +143,8 @@ The rule goes to `CLAUDE.md`, in a section of its own; other places refer to it.
 
 Rules 1 and 2 are about the documents and their twins, rules 3 to 6 about
 references in files that are not Markdown; `refcheck` does not read Markdown. There
-a SAD, an ADR and a guide name no version either. An SRD or a FIX names the version
+a SAD, an ADR and a guide name no version either, and put no comma before the
+section: `ADR-006 §2.9.3`. An SRD or a FIX names the version
 of the SAD or the ADR it was written against, as a part of the record, and has no
 version of its own (owner).
 
@@ -154,7 +155,7 @@ code does not refer to one. If no SAD or ADR gives the reason, either it is miss
 there and is added first, or the reason is local and the comment states it in words.
 A test may name the requirement or the defect it proves. The present references to an
 SRD or a FIX stay for now and are not checked: 1298 comments in 218 files, without
-the tests, name nothing else, and each needs a decision of its own.
+the tests, name nothing else, and each needs a decision of its own (#409).
 
 References to BPMN, such as `BPMN §10.5.1`, stay in the code and are not checked
 either: the step covers the project's own contracts in `docs/design`, and BPMN 2.0
@@ -216,13 +217,17 @@ By hand:
 | `internal/instance/mi.go` | `ADR-025 §2.4–§2.9` | `ADR-025, §2.4, §2.5, §2.6, §2.7, §2.8 and §2.9` |
 | `pkg/model/events/start.go`, `waiters/timer.go` | a slash after a line break | `and` |
 | `pkg/observability/fact.go` | `ADR-010/011` | `ADR-010 and ADR-011` |
-| `internal/instance/result_assembly_test.go` | `ADR-025 §2.6 as extended by §2.6.1` | `ADR-025, §2.6 and §2.6.1` |
+| `internal/instance/result_assembly_test.go` | `ADR-025 §2.6 as extended by §2.6.1` | `ADR-025, §2.6 and §2.6.1, which extends it` |
+| `checkpoint/document.go`, `Document.Calls` | `ADR-033 v.4 §2.1 item 7` | `ADR-033, §2.1, item 7` |
 | `pkg/exec/waitholders.go`, `WaitHolders` | `the ADR §2.4 safety` | `the ADR-007, §2.4 safety` |
+| `compensation_ledger.go` | `cite "the ADR-025 §2.10 deferral"`, a quotation that the comma would change | `rest on a deferral in ADR-025, §2.10` |
 
-The last three are not reported by `refcheck`: it reads `ADR-010` and `§2.6` and
-takes the rest for an explanation, and an `ADR` without a number is no identifier.
-They were found by a search of our own. It joins the lines of a comment, reads a
-reference by rules 3 and 4 of §3.2, and lists it if one of these follows: a slash
+The last five are not reported by `refcheck`: it reads `ADR-010`, `§2.6` and `§2.1`
+and takes the rest for an explanation, an `ADR` without a number is no identifier,
+and a changed quotation is a correct reference. The item and the quotation were
+found by the review, the other three by a search of our own. It joins the lines of
+a comment, reads a reference by rules 3 and 4 of §3.2, and lists it if one of these
+follows: a slash
 and a digit, or a `§` within the next 22 characters with no semicolon, closing
 bracket or capital letter before it. A capital letter begins the name of another
 source, such as `BPMN`. It also lists `ADR` or `SAD` without a number before a
@@ -275,7 +280,8 @@ has changed or not. The base serves only to find the sections that have changed.
   `TestRefcheckScriptIsTheRelease` compares the whole script with the one of the
   release in the module cache, where `make tools` puts it: only the header and the
   line `code=` may differ. Without it the tests of the other repository would say
-  nothing about this copy. It is skipped if the release is not in the cache.
+  nothing about this copy. It is skipped if the release is not in the cache, and
+  fails if the release is there without the script.
 
 The first is skipped, with a hint to `make tools`, if `refcheck` is not in `PATH`,
 as `run_examples_test.go` does without `timeout`. The gate loses nothing by it:
@@ -291,11 +297,10 @@ as `run_examples_test.go` does without `timeout`. The gate loses nothing by it:
   `brew install coreutils bash git`.
 - `CONTRIBUTING.md`: `make ref-check` in the list of the checks.
 - `CONTRIBUTING.md` also names the base and where the rules of a reference stand.
-- `docs/backlog.md`: the form of a reference in the entry about versions.
 - `scripts/check-tool-pins.sh`: the PR of the bot says that the script has to be
   taken over by hand.
-- `CHANGELOG.md`, `[Unreleased]`, *Added*: the step. *Changed*: error texts that name an ADR have a
-  comma before the section and no version.
+- `CHANGELOG.md`, `[Unreleased]`, *Added*: the step. *Changed*: error texts that
+  name an ADR have a comma before the section and no version.
 
 ## §4 Verification
 
@@ -382,13 +387,44 @@ Revert the merge. No data and no API depend on it.
 
 ## §8 Implementation summary
 
-> Filled after landing.
-
 ### §8.1 Stages by commit (branch `fix/design-references`)
+
+| Commit | Scope |
+|---|---|
+| `3ebc5a34` | this document, before the code |
+| `213ac89b` | §3.3.1: titles, headings, the second §2.11 of ADR-013 |
+| `b9567af5` | §3.3.2: the form of the references |
+| `0828b2a6` | §3.3.3 to §3.3.6: the script, the step of the gate, the tests |
+| `75f3d39b` | review pass 1; the rule about the reason and the landing in §3.2 |
+| `5adf59da` | review pass 2 |
 
 ### §8.2 Empirical findings against the draft
 
+- **The draft had the rule about versions wrong.** It said that a reference in
+  Markdown keeps the version of its target. The owner's rule is that only the record
+  of an SRD or a FIX does (§3.2).
+- **The rule about the reason came during the review.** The owner asked that code
+  refer to a SAD or an ADR first. The present references are a work of their own.
+- **The rewrite needed a reader.** `refcheck` accepts `ADR-033, §2.1 item 7` and reads
+  only the section; a comma put into a quotation makes it a wrong quotation. The
+  comparison of §4.2 shows neither.
+- **A copy of a tested script is not a tested script.** The draft compared only the
+  version in the header, so any other line could change unseen.
+  `TestRefcheckScriptIsTheRelease` came from the first review pass.
+- **Cases missing from the first tests** were found by breaking the script on purpose
+  and by the check of the milestone: a section of the third level, a file that is neither Go nor Markdown, a SAD, and a
+  file of `docs/design` that is not Markdown.
+- **The independent review took two passes**, by `qwen3.8-max`. Of the 20 notes of the
+  first, 13 were agreed, six rejected, and one went to #409. All five notes of the
+  second were agreed; none was a defect of the engine or of the step. Their repairs
+  were not reviewed again.
+
 ### §8.3 Backlog
+
+- #409: the comments that refer only to an SRD or a FIX, and the references to BPMN
+  in the code.
+- The twins of ADR-006 and ADR-013 are at an older version than the English texts
+  (§3.3.1).
 
 ## §9 Open questions
 
