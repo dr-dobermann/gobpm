@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dr-dobermann/gobpm/internal/instance"
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
@@ -31,6 +32,12 @@ func parkedHere(t *testing.T, th *Thresher, id string) {
 	t.Helper()
 
 	require.NoError(t, th.recoverTree(t.Context(), id))
+	leavesMemory(t, th, id)
+}
+
+func leavesMemory(t *testing.T, th *Thresher, id string) {
+	t.Helper()
+
 	require.Eventually(t, func() bool {
 		inst, err := th.instanceByID(id)
 
@@ -244,11 +251,7 @@ func TestARecoveryLeavesWhatHasComeBack(t *testing.T) {
 
 	require.NoError(t, th.revive(t.Context(),
 		revival{id: "i-cb", purpose: claimToRecover}))
-	require.Eventually(t, func() bool {
-		inst, err := th.instanceByID("i-cb")
-
-		return err == nil && loopEnded(inst)
-	}, 5*time.Second, time.Millisecond)
+	leavesMemory(t, th, "i-cb")
 	changeRecord(t, th, "i-cb", func(r *repository.InstanceRecord) {
 		r.Lease = repository.Lease{Incarnation: r.Lease.Incarnation}
 	})
@@ -256,6 +259,68 @@ func TestARecoveryLeavesWhatHasComeBack(t *testing.T) {
 	th.releaseWake("i-cb")
 	require.NoError(t, <-done)
 	require.EqualValues(t, 1, leaseOf(t, th, "i-cb").Incarnation)
+}
+
+// A called instance that has come back while its caller waited for it is checked like one
+// that was here before.
+func TestACallThatHasComeBackIsChecked(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-cc")
+	defer cancel()
+
+	rec := waitingRecord(t, th, "i-cc")
+	longWait(t, &rec)
+	require.NoError(t, th.cfg.Repository().Save(t.Context(), rec))
+
+	_, held := th.claimWake("i-cc")
+	require.True(t, held)
+
+	done := make(chan error, 1)
+	tree := &callTree{thr: th, seen: map[string]struct{}{}}
+
+	go func() { done <- tree.claimChild(t.Context(), "i-cc") }()
+
+	// it sends no sign that it waits; too short a pause only proves less
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, th.revive(t.Context(),
+		revival{id: "i-cc", purpose: claimToRecover}))
+	leavesMemory(t, th, "i-cc")
+	changeRecord(t, th, "i-cc", func(r *repository.InstanceRecord) {
+		r.Lease = repository.Lease{Owner: "engine-9", Incarnation: 7,
+			Expiry: wakeEpoch.Add(time.Minute)}
+	})
+
+	th.releaseWake("i-cc")
+	require.ErrorContains(t, <-done, `is live on engine "engine-9"`)
+	tree.releaseLatches()
+}
+
+// Whoever has the wake latch deals with the instance, so a look at its record doesn't
+// take the instance away.
+func TestALookLeavesAWakeAlone(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-lw")
+	defer cancel()
+
+	rec := waitingRecord(t, th, "i-lw")
+	longWait(t, &rec)
+	require.NoError(t, th.cfg.Repository().Save(t.Context(), rec))
+	parkedHere(t, th, "i-lw")
+	changeRecord(t, th, "i-lw", func(r *repository.InstanceRecord) {
+		r.Status = repository.StatusCompleted
+	})
+
+	h, has := th.Instance("i-lw")
+	require.True(t, has)
+
+	_, held := th.claimWake("i-lw")
+	require.True(t, held)
+	require.NoError(t, h.lookForOwner(t.Context()))
+	require.Equal(t, StateDehydrated, h.State())
+	require.Equal(t, 1, HeldWaits(th))
+
+	th.releaseWake("i-lw")
+	require.NoError(t, h.lookForOwner(t.Context()))
+	require.Equal(t, StateDetached, h.State())
+	require.Zero(t, HeldWaits(th))
 }
 
 // A cancel that a crash has interrupted at the root ends everything below it, whatever
@@ -323,6 +388,113 @@ func TestAReleasedCallThatHasComeBack(t *testing.T) {
 	require.True(t, <-done)
 }
 
+// residentCall is a called instance in memory whose caller nobody runs.
+func residentCall(t *testing.T, th *Thresher) *instance.Instance {
+	t.Helper()
+
+	recs := callingRecords(t, th, "P", "C")
+	caller := recs["P"]
+	caller.Lease = repository.Lease{Owner: th.id, Incarnation: 1,
+		Expiry: wakeEpoch.Add(-time.Minute)}
+	recs["P"] = caller
+	saveAll(t, th, recs)
+	require.NoError(t, th.recoverTree(t.Context(), "C"))
+
+	inst, err := th.instanceByID("C")
+	require.NoError(t, err)
+	require.False(t, loopEnded(inst), "its timer is too short to leave memory")
+
+	return inst
+}
+
+// A called instance in memory ends its loop itself and gives its lease back once.
+func TestAResidentCallLeavesWithItsCaller(t *testing.T) {
+	th, stop := armedWakeEngine(t, "engine-rl")
+	defer stop()
+
+	inst := residentCall(t, th)
+	version := func() int64 {
+		rec, _, err := th.cfg.Repository().Load(t.Context(), "C")
+		require.NoError(t, err)
+
+		return rec.RecVersion
+	}
+
+	var before int64
+
+	require.Eventually(t, func() bool { // the first checkpoint has been made
+		was := before
+		before = version()
+
+		return was == before && leaseOf(t, th, "C").Owner == th.id
+	}, 5*time.Second, 20*time.Millisecond)
+
+	done := make(chan bool, 1)
+	go func() { done <- th.childReleased("C", errors.New("no such call")) }()
+
+	select {
+	case released := <-done:
+		require.True(t, released)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "nobody has told the instance")
+	}
+
+	require.True(t, loopEnded(inst))
+	require.Equal(t, instance.Detached, inst.State())
+	require.Empty(t, leaseOf(t, th, "C").Owner)
+	require.Equal(t, before+1, version(), "given back once")
+}
+
+// A claim that comes to nothing doesn't touch an instance whose loop still runs: the
+// number of the claim belongs to the loop.
+func TestAClaimGivenBackLeavesALoopAlone(t *testing.T) {
+	th, stop := armedWakeEngine(t, "engine-gl")
+	defer stop()
+
+	inst := residentCall(t, th)
+	was := inst.Incarnation()
+
+	rec, _, err := th.cfg.Repository().Load(t.Context(), "C")
+	require.NoError(t, err)
+
+	rec.Lease.Incarnation = was + 1
+	th.giveBack(t.Context(), &claim{rec: rec})
+	require.Equal(t, was, inst.Incarnation())
+}
+
+// The engine stops and starts again while a request waits for the latch. The request
+// hasn't got it then, and must not say so.
+func TestARequestThatOutlivesTheEngineHasNoLatch(t *testing.T) {
+	th, stop := armedWakeEngine(t, "engine-rs")
+	defer stop()
+
+	_, held := th.claimWake("i-rs")
+	require.True(t, held)
+
+	old := th.engine.Load()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	next := *old
+	next.ctx = ctx
+
+	dead, kill := context.WithCancel(context.Background())
+	gone := *old
+	gone.ctx = dead
+	th.engine.Store(&gone)
+
+	got := make(chan error, 1)
+	go func() { got <- th.awaitClaim(t.Context(), "i-rs", "test") }()
+
+	time.Sleep(50 * time.Millisecond) // it gives no sign that it waits
+	th.engine.Store(&next)
+	kill()
+
+	require.Error(t, <-got)
+	th.engine.Store(old)
+	th.releaseWake("i-rs")
+}
+
 // The caller comes back to an engine that has lost the called instance to another one,
 // which has finished it: the record says how, and the old object never would.
 func TestACallLostHereIsReadFromItsRecord(t *testing.T) {
@@ -331,12 +503,17 @@ func TestACallLostHereIsReadFromItsRecord(t *testing.T) {
 
 	callWithParkedChild(t, th)
 	changeRecord(t, th, "C", func(r *repository.InstanceRecord) {
-		r.Status = repository.StatusCompleted
+		r.Status = repository.StatusTerminated
 	})
+
+	_, held := th.claimWake("C")
+	require.True(t, held)
 	th.loseInstance("C", "engine-9")
+	th.releaseWake("C")
 
 	child, err := th.reattachChild("C")
 	require.NoError(t, err)
+	require.Error(t, child.Failed(), "it was terminated there")
 
 	select {
 	case <-child.Done():

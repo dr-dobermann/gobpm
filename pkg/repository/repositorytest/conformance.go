@@ -71,6 +71,7 @@ var conformanceTests = map[string]func(*testing.T, repository.Repository){
 	"PayloadIsolation":              testPayloadIsolation,
 	"DeleteIdempotent":              testDeleteIdempotent,
 	"ListFilters":                   testListFilters,
+	"LeaseRenewedAndReleased":       testLeaseRenewedAndReleased,
 	"ListGroupScoped":               testListGroupScoped,
 	"ListEmptyGroupRejected":        testListEmptyGroupRejected,
 	"ListUnregisteredGroupEmpty":    testListUnregisteredGroupEmpty,
@@ -290,6 +291,52 @@ func testListFilters(t *testing.T, r repository.Repository) {
 	want := []string{"claimable", "lease-lapsed"}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("ListInFlight = %v, want %v", ids, want)
+	}
+}
+
+// testLeaseRenewedAndReleased: a lease moves while the document stays, and a lease
+// without an owner keeps its incarnation and makes the record claimable at once.
+func testLeaseRenewedAndReleased(t *testing.T, r repository.Repository) {
+	ctx := context.Background()
+	want := rec("i1")
+	want.Lease = repository.Lease{
+		Owner: "e1", Incarnation: 4, Expiry: now.Add(time.Minute)}
+	mustSave(t, r, want)
+
+	steps := []struct {
+		name  string
+		lease repository.Lease
+		free  bool
+	}{
+		{"renewed", repository.Lease{
+			Owner: "e1", Incarnation: 4, Expiry: now.Add(2 * time.Minute)}, false},
+		{"released", repository.Lease{Incarnation: 4}, true},
+	}
+
+	for _, step := range steps {
+		got := loaded(t, r)
+		got.Lease = step.lease
+		mustSave(t, r, got)
+
+		got = loaded(t, r)
+		if got.Lease.Owner != step.lease.Owner ||
+			got.Lease.Incarnation != step.lease.Incarnation ||
+			!got.Lease.Expiry.Equal(step.lease.Expiry) {
+			t.Fatalf("%s: lease %+v, want %+v", step.name, got.Lease, step.lease)
+		}
+
+		if !bytes.Equal(got.Payload, want.Payload) {
+			t.Fatalf("%s: the payload has changed", step.name)
+		}
+
+		ids, err := r.ListInFlight(ctx, want.Group, now.Add(time.Minute))
+		if err != nil {
+			t.Fatalf("%s: ListInFlight: %v", step.name, err)
+		}
+
+		if slices.Contains(ids, want.ID) != step.free {
+			t.Fatalf("%s: listed %v, want claimable %v", step.name, ids, step.free)
+		}
 	}
 }
 

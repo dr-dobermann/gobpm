@@ -448,6 +448,11 @@ an error.
 - `docs/guides/extending/repository.md`: who writes the lease and when.
 - `docs/guides/reference/engine-options.md`: `WithLeaseTTL`,
   `WithWakeRetryBackoff`.
+- `pkg/repository/repositorytest`: a case for a lease that is renewed and released, so
+  that every store is checked.
+- `examples/restart-recovery`: the crash was shown by leaving a working engine alone,
+  which renews its lease now, so the example cuts it off from the store. Its engines get
+  one group: each was a group of its own, so the second one never recovered anything.
 - ADR-022 v.6 §2.5: the keys `engine_id` and `owner_engine_id`.
 - `CHANGELOG.md`: Added, Changed (the order of the last save and the report),
   Fixed.

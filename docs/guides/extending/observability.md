@@ -218,7 +218,7 @@ Two optional visibility capabilities hang off an `AuthorizationProvider` (not
 the observer): `LogRedactor` (`RedactLog`) transforms or suppresses the log
 echo, and `ObservationFilter` (`FilterObservation`) gates per-recipient
 delivery on the observer stream. Both are asserted once at start/registration —
-absent means pass-through (ADR-013 v.2 §2.11).
+absent means pass-through (ADR-013 §2.11).
 
 Reach for each seam by intent:
 

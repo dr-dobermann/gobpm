@@ -2,6 +2,7 @@ package thresher
 
 import (
 	"context"
+	"time"
 
 	gerrs "github.com/dr-dobermann/gobpm/pkg/errs"
 
@@ -25,9 +26,25 @@ func (t *Thresher) recoverInstances(ctx context.Context) {
 	}
 
 	for _, id := range ids {
+		if ctx.Err() != nil {
+			return // a stopping engine takes nothing over
+		}
+
 		if err := t.recoverListed(ctx, id); err != nil {
 			t.reportRecoveryFailure(id, err)
 		}
+	}
+}
+
+// recoverLater lists once more after one lease window: by then the leases have expired
+// that an engine left behind when it crashed, this one included, just before the start
+// (ADR-033, §2.8).
+func (t *Thresher) recoverLater(ctx context.Context, due <-chan time.Time) {
+	select {
+	case <-due:
+		t.recoverInstances(ctx)
+
+	case <-ctx.Done():
 	}
 }
 

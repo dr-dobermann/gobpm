@@ -30,6 +30,9 @@ import (
 type loopState struct {
 	inst *Instance
 
+	// renewC fires when the lease may have to be renewed; nil without checkpointing.
+	renewC <-chan time.Time
+
 	// waiting holds tracks parked on their evtCh and not yet delivered (SRD-027 FR-4):
 	// presence ⟺ parked-and-undelivered. evWaiting adds a track; the first evDeliver for
 	// it removes it and sends the event (the winner); a later evDeliver for it finds it
@@ -148,6 +151,8 @@ type loopState struct {
 	// end. abandoned says besides that this engine has to give the lease back.
 	detached  bool
 	abandoned bool
+	// releasing says that the instance leaves memory and its record gets no owner.
+	releasing bool
 
 	// saveDue asks for a checkpoint after any event: a track was born on a waiting
 	// node, which sends no event of its own, or a checkpoint has waited for a fork.
@@ -273,6 +278,11 @@ func (inst *Instance) start(
 	return ls.loopPreflight(ctx)
 }
 
+// goesOn reports whether the loop has something to wait for.
+func (ls *loopState) goesOn() bool {
+	return ls.active > 0 || ls.awaitsRetry() || ls.awaitsArm()
+}
+
 // loop is the single owner of the Instance's lifecycle state (the tracks
 // registry and the run state). Tracks never mutate that state directly — they
 // emit events here, applied in order in this one goroutine, so no lock guards
@@ -289,6 +299,7 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 	// The activation checkpoint (SRD-070 FR-4): the instance's first
 	// durable record — created-and-running with its seeded data.
 	ls.checkpointNow(ctx)
+	ls.armRenewal()
 
 	// An instance can be fully idle the moment it starts: every initial track
 	// BORN parked on a held, dehydratable wait (an event-born instance whose
@@ -299,7 +310,7 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 	ls.maybeDehydrate(ctx)
 
 	done := ctx.Done()
-	for ls.active > 0 || ls.awaitsRetry() || ls.awaitsArm() {
+	for ls.goesOn() {
 		done = ls.drainCancel(done)
 
 		select {
@@ -312,6 +323,9 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 			// then persist the new attempt under the incident transition.
 			ls.applyDueIncidentRetries(ctx)
 			ls.maybeCheckpoint(ctx, evIncident)
+
+		case <-ls.renewC:
+			ls.renewLease(ctx)
 
 		case ev := <-ls.triggers():
 			ls.apply(ctx, ev)
@@ -404,7 +418,7 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 	// terminal state — a trigger hydrates it back.
 	if ls.dehydrating {
 		inst.setStateDetailed(Dehydrated, ls.dehydrationDetails())
-		ls.checkpointNow(ctx)
+		ls.release(ctx)
 
 		return
 	}
@@ -1237,7 +1251,14 @@ func (ls *loopState) loopPreflight(ctx context.Context) bool {
 		return false
 	}
 
-	return ls.awaitsRetry() || ls.awaitsArm()
+	if ls.awaitsRetry() || ls.awaitsArm() {
+		return true
+	}
+
+	// it leaves memory again, with the record that it came from
+	ls.inst.giveBack(context.WithoutCancel(ctx))
+
+	return false
 }
 
 // parkOnIncidents is the loop's incident exit (ADR-036, §2.2, SRD-079 §3.2):
@@ -1252,9 +1273,16 @@ func (ls *loopState) parkOnIncidents(ctx context.Context) bool {
 		return false
 	}
 
-	ls.checkpointNow(ctx)
+	ls.release(ctx)
 
 	return true
+}
+
+// release writes the last record of an instance that leaves memory, without an owner. A
+// stop of the engine doesn't keep it back, or the others would wait for the lease to end.
+func (ls *loopState) release(ctx context.Context) {
+	ls.releasing = true
+	ls.checkpointNow(context.WithoutCancel(ctx))
 }
 
 // failFromTrack surfaces a TrackFailed track's error as an instance failure: it

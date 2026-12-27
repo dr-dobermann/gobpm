@@ -35,6 +35,7 @@ func (inst *Instance) saveRecord(
 ) saveResult {
 	repo := inst.Repository()
 
+	inst.cpTried = inst.now()
 	rec.RecVersion = inst.cpRecVersion
 
 	err := repo.Save(ctx, rec)
@@ -79,8 +80,64 @@ func refused(err error) bool {
 	return errors.As(err, &ae) && ae.HasClass(errs.ConcurrentUpdate)
 }
 
-// giveBack releases the lease of an instance that this engine has claimed and can't
-// run, so that another one may try. If the store fails, the lease runs out by itself.
+// renewalsPerLease is how often a lease is renewed within its window, so that one
+// failure of the store doesn't lose the instance (ADR-033, §2.8).
+const renewalsPerLease = 3
+
+// armRenewal sets the time at which the lease is due if nothing is written until then.
+func (ls *loopState) armRenewal() {
+	inst := ls.inst
+	if inst.cpOwner == "" || ls.detached {
+		ls.renewC = nil
+
+		return
+	}
+
+	due := inst.cpTried.Add(inst.cpTTL / renewalsPerLease)
+	ls.renewC = inst.Clock().After(due.Sub(inst.now()))
+}
+
+// renewLease writes the lease alone, unless a checkpoint has done it since the timer was
+// set. The document of the record stays as it is: between two transitions there is
+// nothing new to save.
+func (ls *loopState) renewLease(ctx context.Context) {
+	inst := ls.inst
+	defer ls.armRenewal()
+
+	if ls.detached ||
+		inst.now().Before(inst.cpTried.Add(inst.cpTTL/renewalsPerLease)) {
+		return
+	}
+
+	inst.cpTried = inst.now()
+
+	// a step may take long to notice that the instance is being stopped
+	ctx = context.WithoutCancel(ctx)
+
+	rec, found, err := inst.Repository().Load(ctx, inst.ID())
+
+	switch {
+	case err != nil:
+		inst.reportCheckpointDeferred("renew: " + err.Error())
+
+	case !found && inst.cpRecVersion == 0:
+		ls.checkpointNow(ctx) // no save has arrived yet
+
+	case !found:
+		ls.detach()
+
+	default:
+		// if another engine has claimed the record, the save finds it out
+		rec.Lease = ls.lease()
+
+		if inst.saveRecord(ctx, rec) == saveLost {
+			ls.detach()
+		}
+	}
+}
+
+// giveBack releases the lease of an instance that this engine has claimed and doesn't
+// run, so that another one may. If the store fails, the lease runs out by itself.
 func (inst *Instance) giveBack(ctx context.Context) {
 	if inst.cpOwner == "" {
 		return

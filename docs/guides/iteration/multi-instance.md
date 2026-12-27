@@ -398,7 +398,7 @@ Worked end-to-end: [`examples/multi-instance-human/`](../../../examples/multi-in
 
 Parallel iterations execute over ONE shared node graph, so a catch
 inside the body is the SAME node for every iteration. Two rules keep
-that sharing safe (ADR-006 v.5 §2.9):
+that sharing safe (ADR-006 §2.9):
 
 - **The payload binds per delivery.** Each iteration captures the item
   of the delivery IT received and binds it in its own execution frame

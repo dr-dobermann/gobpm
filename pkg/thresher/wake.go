@@ -317,11 +317,12 @@ func (t *Thresher) awaitClaim(
 		}
 
 		engCtx, running := t.engineContext()
-		if !running || engCtx.Err() != nil {
-			return t.errEngineNotRunning(op)
+		if running && engCtx.Err() == nil && ctx.Err() != nil {
+			return ctx.Err()
 		}
 
-		return ctx.Err()
+		// the engine has stopped, even if it has been started again since
+		return t.errEngineNotRunning(op)
 	}
 
 	return gerrs.New(

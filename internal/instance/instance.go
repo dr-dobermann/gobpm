@@ -36,8 +36,10 @@ const errorClass = "INSTANCE_ERROR"
 // Instance represents a process instance for execution.
 type Instance struct {
 	startTime time.Time
-	ctx       context.Context
-	cancel    context.CancelFunc
+	// cpTried is when the lease was last written, or was to be. Loop only.
+	cpTried time.Time
+	ctx     context.Context
+	cancel  context.CancelFunc
 	engrenv.EngineRuntime
 	td                  interactor.TaskDistributor
 	parentEventProducer eventproc.EventProducer

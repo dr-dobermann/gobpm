@@ -358,7 +358,9 @@ func (h *InstanceHandle) Incidents() []IncidentView {
 //
 // If another engine has taken the instance over, WaitCompletion returns StateDetached
 // and an error of the class errs.NotOwner, which names that engine (ADR-033, §2.8).
-// The instance is over here only, and its outcome is in the store.
+// The instance is over here only, and its outcome is in the store. An instance that has
+// left memory may be woken by another engine without this one being told, so its record
+// is looked at once in a lease window; the state it has here stays then.
 func (h *InstanceHandle) WaitCompletion(
 	ctx context.Context,
 ) (InstanceState, error) {
@@ -384,10 +386,59 @@ func (h *InstanceHandle) WaitCompletion(
 		case <-at.moved:
 			// the instance came back as another object, which may be lost too
 
+		case <-h.nextLook():
+			if err := h.lookForOwner(ctx); err != nil {
+				return h.State(), err
+			}
+
 		case <-ctx.Done():
 			return h.State(), ctx.Err()
 		}
 	}
+}
+
+// nextLook is when the record of an instance out of memory is to be looked at. Without
+// a repository there is none.
+func (h *InstanceHandle) nextLook() <-chan time.Time {
+	if h.th == nil || !h.th.cfg.repoSet {
+		return nil
+	}
+
+	return h.th.cfg.Clock().After(h.th.cfg.leaseTTL)
+}
+
+// lookForOwner returns an error if another engine has the instance now. An instance that
+// is finished or gone becomes lost here, and whoever waits learns of it from there. A
+// record that can't be read says nothing.
+func (h *InstanceHandle) lookForOwner(ctx context.Context) error {
+	inst := h.current()
+	if !loopEnded(inst) || instanceOver(inst.State()) {
+		return nil
+	}
+
+	t := h.th
+
+	rec, found, err := t.cfg.Repository().Load(ctx, h.ID())
+	if err != nil {
+		return nil //nolint:nilerr // the next look decides
+	}
+
+	if found && !rec.Status.IsTerminal() {
+		if rec.Lease.Owner == t.id || rec.Lease.Expired(t.cfg.Clock().Now()) {
+			return nil
+		}
+
+		return refuse(heldElsewhere, h.ID(), rec.Lease.Owner)
+	}
+
+	// Whoever has the latch deals with the instance now, and finds out as well.
+	if _, claimed := t.claimWake(h.ID()); claimed {
+		defer t.releaseWake(h.ID())
+
+		t.loseInstance(h.ID(), rec.Lease.Owner)
+	}
+
+	return nil
 }
 
 // Cancel requests termination of the instance and blocks until it reaches a

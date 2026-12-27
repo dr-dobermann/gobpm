@@ -180,10 +180,12 @@ type storeLink struct {
 	cut atomic.Bool
 	// last lets one more save through, and cuts the engine off then.
 	last atomic.Bool
+	// saves makes only the saves fail.
+	saves atomic.Bool
 }
 
 func (l *storeLink) Save(ctx context.Context, rec repository.InstanceRecord) error {
-	if l.cut.Load() {
+	if l.cut.Load() || l.saves.Load() {
 		return errStoreCut
 	}
 

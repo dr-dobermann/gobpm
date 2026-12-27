@@ -33,12 +33,18 @@ import (
 type readStore struct {
 	repository.Repository
 	reads atomic.Int32
+	// broken makes every reading fail.
+	broken atomic.Bool
 }
 
 func (s *readStore) Load(
 	ctx context.Context, id string,
 ) (repository.InstanceRecord, bool, error) {
 	defer s.reads.Add(1)
+
+	if s.broken.Load() {
+		return repository.InstanceRecord{}, false, errStoreDown
+	}
 
 	return s.Repository.Load(ctx, id)
 }

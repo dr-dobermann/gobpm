@@ -23,7 +23,7 @@ recovers what the store says is unfinished (see
 
 `repository.Repository` is a compare-and-set store over
 `InstanceRecord`, the group-scoped recovery listing, and the
-engine-group registry (ADR-033 v.5 §2.8):
+engine-group registry (ADR-033 §2.8):
 
 ```go
 type Repository interface {
@@ -82,8 +82,8 @@ type InstanceRecord struct {
 | `ID` | the instance id — your primary key. |
 | `Payload` | the engine's **schema-versioned checkpoint document**, opaque bytes. The serialization model is the engine's; the storage's job is bytes. Store and return **copies** — never alias the caller's slice. |
 | `Lease` | the **ownership claim** (ADR-033 §2.8): the engine running the instance, its fencing incarnation, and the claim's expiry. A zero lease means "unowned"; `Lease.Expired(now)` reports whether it still holds. |
-| `Group` | the creator engine's group (ADR-033 v.5 §2.8) — **never empty**: an ungrouped engine forms a single-engine group under its own id, and a store MUST reject a group-less record. |
-| `Tenant` | the owning tenant (ADR-033 v.5 §2.7). `""` means the group's default tenant; resolution is the store's concern (the postgres adapter resolves it to the group's flag-designated default row). The engine stamps `""` until the Multi-tenancy ADR lands. |
+| `Group` | the creator engine's group (ADR-033 §2.8) — **never empty**: an ungrouped engine forms a single-engine group under its own id, and a store MUST reject a group-less record. |
+| `Tenant` | the owning tenant (ADR-033 §2.7). `""` means the group's default tenant; resolution is the store's concern (the postgres adapter resolves it to the group's flag-designated default row). The engine stamps `""` until the Multi-tenancy ADR lands. |
 | `RecVersion` | the compare-and-set version — see `Save`. |
 | `Status` | `StatusActive`, `StatusSuspended` (in-flight, refuses triggers — reserved for the suspend/resume slice), or terminal `StatusCompleted` / `StatusTerminated` (`Status.IsTerminal()`). |
 
@@ -155,8 +155,9 @@ structurally, no import needed:
 
 The full trace lives in [Persistence & recovery](../operating/persistence.md):
 the instance loop `Save`s a consistent-cut document after each
-observable transition (renewing its lease), a terminal outcome flips
-the status, and a starting engine `ListInFlight`s + claims (CAS,
+observable transition (renewing its lease), and `Load`s and `Save`s the
+record with a new expiry every third of the window when nothing else is
+written; a terminal outcome flips the status, and a starting engine `ListInFlight`s + claims (CAS,
 incarnation+1) + `Load`s + restores. A save from an engine whose lease
 was reclaimed fails with `ConcurrentUpdate`. The engine then `Load`s the
 record: if another incarnation stands there, or none, the instance is
@@ -167,10 +168,10 @@ reached, and the instance runs on with a `CheckpointDeferred` warning.
 
 The same port is what makes **dehydration** possible: an instance idle on held
 waits releases its goroutines and is rebuilt from its checkpoint when a trigger
-arrives. One consequence matters to an adapter author: a dehydrated instance has
-no loop, so **its lease lapses by design** — the record stays in-flight and will
-list as claimable. That is intended, not a leak; restart recovery reclaims it if
-the engine that owned it died, and a live engine keeps waking it from memory.
+arrives. One consequence matters to an adapter author: the last save of such an
+instance has **a lease without an owner** and keeps the incarnation. Store both as
+they come: the record stays in-flight and lists as claimable at once, and the next
+claim counts the incarnation on.
 
 ## See also
 

@@ -168,12 +168,23 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 		// the tenant stays the default ("") until the Multi-tenancy ADR
 		// wires real assignment.
 		Group: inst.cpGroup,
-		Lease: repository.Lease{
-			Owner:       inst.cpOwner,
-			Incarnation: inst.cpIncarnation,
-			Expiry:      inst.now().Add(inst.cpTTL),
-		},
+		Lease: ls.lease(),
 	})
+}
+
+// lease is what the next record says about the owner. An instance that leaves memory
+// has none, so that any engine of the group may go on with it (ADR-033, §2.8).
+func (ls *loopState) lease() repository.Lease {
+	inst := ls.inst
+	if ls.releasing {
+		return repository.Lease{Incarnation: inst.cpIncarnation}
+	}
+
+	return repository.Lease{
+		Owner:       inst.cpOwner,
+		Incarnation: inst.cpIncarnation,
+		Expiry:      inst.now().Add(inst.cpTTL),
+	}
 }
 
 // captureDocument builds the Schema-1 document from the loop-confined

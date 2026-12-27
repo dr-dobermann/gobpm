@@ -216,13 +216,14 @@ func bootEngine(
 // are CAS-fenced, and detach its copy.
 func TestRestartRecoveryTimer(t *testing.T) {
 	repo := memrepo.New()
+	cord := &storeLink{Repository: repo}
 	deadline := time.Now().Add(700 * time.Millisecond)
 
 	var hit1, hit2 atomic.Bool
 
 	p1 := timerProc(t, "rr-timer", deadline, &hit1)
 
-	th1, fw1, cancel1 := bootEngine(t, "engine-1", repo,
+	th1, fw1, cancel1 := bootEngine(t, "engine-1", cord,
 		80*time.Millisecond, p1)
 	defer cancel1() // teardown only; the "crash" is abandonment, not cancel
 
@@ -234,6 +235,7 @@ func TestRestartRecoveryTimer(t *testing.T) {
 	// wait until the park checkpoint exists, then let the lease lapse.
 	waitParkedRecord(t, repo, instID, true)
 
+	cord.cut.Store(true)               // the crash
 	time.Sleep(120 * time.Millisecond) // > engine-1's lease TTL
 
 	p2 := timerProc(t, "rr-timer", deadline, &hit2)
@@ -246,6 +248,9 @@ func TestRestartRecoveryTimer(t *testing.T) {
 			observability.PhaseRecovered)
 	}, 2*time.Second, 5*time.Millisecond,
 		"engine-2 must claim and recover the abandoned instance")
+
+	// engine-1 was only cut off, and reaches the store again before its timer fires
+	cord.cut.Store(false)
 
 	// the recovered instance fires at the RECORDED deadline and completes.
 	require.Eventually(t, func() bool {
@@ -261,8 +266,8 @@ func TestRestartRecoveryTimer(t *testing.T) {
 	}, 3*time.Second, 10*time.Millisecond,
 		"the completed record must belong to the recovering engine")
 
-	// T-7: the zombie engine-1 also fires (its own memory copy) but its
-	// saves are fenced: it gives the instance up and never overwrites a state.
+	// T-7: the zombie engine-1 has its own copy in memory, but its saves are
+	// fenced: it gives the instance up and never overwrites a state.
 	require.Eventually(t, func() bool {
 		return fw1.saw(observability.KindInstanceState,
 			observability.PhaseDetached)
@@ -417,6 +422,7 @@ func condProc(
 // evaluation over the restored world (SRD-070 §4.6).
 func TestRestartRecoveryConditional(t *testing.T) {
 	repo := memrepo.New()
+	cord := &storeLink{Repository: repo}
 
 	val := values.NewVariable(false)
 
@@ -424,7 +430,7 @@ func TestRestartRecoveryConditional(t *testing.T) {
 
 	p1 := condProc(t, "rr-cond", val, &hit1)
 
-	th1, _, cancel1 := bootEngine(t, "engine-1", repo,
+	th1, _, cancel1 := bootEngine(t, "engine-1", cord,
 		80*time.Millisecond, p1)
 	defer cancel1()
 
@@ -438,6 +444,7 @@ func TestRestartRecoveryConditional(t *testing.T) {
 	// "during the downtime" the condition's world changes.
 	require.NoError(t, val.Update(context.Background(), true))
 
+	cord.cut.Store(true)               // the crash
 	time.Sleep(120 * time.Millisecond) // the lease lapses
 
 	p2 := condProc(t, "rr-cond", val, &hit2)
@@ -587,12 +594,13 @@ func TestRestartRecoveryUserTask(t *testing.T) {
 // recovering engine fails THAT instance loud — the engine still starts.
 func TestRecoveryUnregisteredVersion(t *testing.T) {
 	repo := memrepo.New()
+	cord := &storeLink{Repository: repo}
 
 	var hit atomic.Bool
 
 	p1 := timerProc(t, "rr-missing", time.Now().Add(time.Hour), &hit)
 
-	th1, _, cancel1 := bootEngine(t, "engine-1", repo,
+	th1, _, cancel1 := bootEngine(t, "engine-1", cord,
 		50*time.Millisecond, p1)
 	defer cancel1()
 
@@ -605,6 +613,7 @@ func TestRecoveryUnregisteredVersion(t *testing.T) {
 		return ok && rec.Status == repository.StatusActive
 	}, 2*time.Second, 5*time.Millisecond)
 
+	cord.cut.Store(true)              // the crash
 	time.Sleep(80 * time.Millisecond) // the lease lapses
 
 	// engine-2 registers NOTHING — deployment parity broken on purpose.

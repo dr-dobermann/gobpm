@@ -750,6 +750,11 @@ func (t *Thresher) Run(ctx context.Context) error {
 	// start (an empty/fresh store recovers nothing).
 	if t.cfg.repoSet {
 		t.recoverInstances(runCtx)
+
+		// the leases of an engine that has just crashed are valid still
+		again := t.cfg.Clock().After(t.cfg.leaseTTL)
+
+		go t.recoverLater(runCtx, again)
 	}
 
 	return nil

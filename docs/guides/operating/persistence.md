@@ -199,10 +199,16 @@ Several engines MAY share one repository (ADR-033 §2.8). The rules:
 - engines that should recover each other share an **engine group**
   (`WithEngineGroup`, above); groups never cross-list;
 - an instance is **owned by a lease** (engine id + incarnation +
-  expiry); only its owner runs it;
+  expiry); only its owner runs it, and renews the lease every third of
+  its window for as long as the instance is in memory, also during a step
+  that takes hours;
+- an instance that **leaves memory gives its lease back**: any engine of
+  the group that has a reason to wake it may claim it at once;
 - a crashed engine's instances become claimable when the lease lapses
   (`WithLeaseTTL` tunes how fast) — no coordinator, the store's CAS is
-  the only synchronization primitive;
+  the only synchronization primitive. An engine lists the claimable
+  records when it starts and **once more one lease window later**, so one
+  that is restarted right after its crash gets its own instances back;
 - **deployment parity is the operator's contract**: an engine can only
   recover instances whose pinned process version it has registered, and
   the definitions must carry **stable element ids** —
@@ -316,16 +322,19 @@ blocking across as many dehydration cycles as the instance goes through,
 and a handle taken before a release keeps speaking for the instance after
 it is rebuilt.
 
-A dehydrated instance has no loop to renew its lease, so the lease
-lapses; that is deliberate and harmless on a single engine (the
-in-memory holder owns the wake), and after a crash it is exactly what
-lets restart recovery reclaim the instance. That fallback is for a
-crashed engine only — a running one never loses a wake source: if a wake
-fails (say the pinned process version is not registered on this engine),
-the hold is **kept and retried**, so the instance recovers by itself once
-the cause clears. A second engine claiming a
-lapsed-lease dehydrated instance is multi-node coordination — a later
-slice.
+A dehydrated instance has no loop to renew its lease, so its last
+checkpoint gives the lease back. On one engine nothing changes: the holder
+in memory owns the wake. If a wake fails (say the pinned process version is
+not registered on this engine), the hold is **kept and retried**, so the
+instance recovers by itself once the cause clears.
+
+With several engines, more than one may hold the waits of the same
+instance, because a starting engine takes over what nobody owns. The one
+that gets the trigger first claims the instance and runs it. The others look
+at the record before they wake anything: they wait while its lease is valid,
+and give their holds up when the wait is over. `WaitCompletion` on such an
+engine looks at the record once in a lease window, and returns an error of
+the class `errs.NotOwner` when another engine has the instance.
 
 ## Composite constructs restore at their position
 

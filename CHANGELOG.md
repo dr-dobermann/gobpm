@@ -73,6 +73,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its record. Otherwise a timer is tried again later, and the others are refused; an
   action on a task or an incident and `Cancel` then return `errs.NotOwner`. A called
   instance stays with the engine that has its caller. (#405)
+- **An engine renews its leases.** An instance in memory keeps its lease through a step of
+  any length: the engine writes it every third of `WithLeaseTTL`. Before, a step longer
+  than the lease let another engine run the instance a second time. An instance that
+  leaves memory gives its lease back at once. Every store gets a few more small writes.
+  (#405)
+- **An engine looks for instances to recover once more, one lease window after its
+  start**, so one that is restarted right after a crash gets its own back. (#405)
+- **`WaitCompletion` returns `errs.NotOwner`** within one lease window if another engine
+  has woken an instance that is out of memory here. (#405)
+- **The repository conformance suite checks a lease that is renewed and released.** Run it
+  against your own store. (#405)
 - **`exec.WaitHolders` has a new method, `MoveWaits`.** Your own implementation
   needs it.
 - **An instance with an armed Event Sub-Process or a repeating timer boundary stays in

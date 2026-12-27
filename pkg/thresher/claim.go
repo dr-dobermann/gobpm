@@ -328,6 +328,8 @@ func (t *Thresher) endOrphan(
 		},
 	})
 
+	// the end is in the store by now, so a broken record that names an instance above it
+	// finds a finished one
 	for i := range doc.Calls {
 		id := doc.Calls[i].ChildID
 		if err := t.recoverListed(ctx, id); err != nil {
@@ -350,11 +352,12 @@ func (t *Thresher) nextLease(rec repository.InstanceRecord) repository.Lease {
 // giveBack releases a claim that has come to nothing, so that another engine may try.
 // If the store fails, the lease runs out by itself. The instance that this engine has out
 // of memory takes the number of the claim over: nobody else has claimed it in between, and
-// the next claim must see that.
+// the next claim must see that. A lost one may still end its last step, and its number is
+// nobody's concern any more.
 func (t *Thresher) giveBack(ctx context.Context, c *claim) {
 	rec := c.rec
 
-	if inst, err := t.instanceByID(rec.ID); err == nil {
+	if inst, err := t.instanceByID(rec.ID); err == nil && loopEnded(inst) {
 		inst.Reclaimed(rec.Lease.Incarnation)
 	}
 
