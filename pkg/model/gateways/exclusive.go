@@ -43,7 +43,7 @@ func NewExclusiveGateway(opts ...options.Option) (*ExclusiveGateway, error) {
 // Gateway is cloned (direction and default flow shared by reference, fresh
 // shell, empty flows, no container). The gateway holds no execution data —
 // condition evaluation reads variables through the per-execution environment
-// (ADR-010 §2.4).
+// (ADR-010, §2.4).
 func (eg *ExclusiveGateway) Clone() (flow.Node, error) {
 	return &ExclusiveGateway{
 		Gateway: eg.clone(),
@@ -57,7 +57,7 @@ func (eg *ExclusiveGateway) Node() flow.Node {
 	return eg
 }
 
-// Exec routes the arriving token (ADR-005 v.2 §2.8, BPMN §13.4.2):
+// Exec routes the arriving token (ADR-005, §2.8, BPMN §13.4.2):
 //
 //   - A converging merge / single outgoing flow is a non-synchronizing
 //     pass-through (§2.3) — the outgoing flow is returned unconditionally.

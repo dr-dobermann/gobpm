@@ -16,7 +16,7 @@ const (
 	// TracksCount represents the tracks count variable name.
 	TracksCount = "TRACKS_CNT"
 	// CompletedBy names the performer register: a map of node name → the user who
-	// completed that human task (ADR-020 v.2 §2.4.2). Served here, under the
+	// completed that human task (ADR-020, §2.4.2). Served here, under the
 	// reserved read-only RUNTIME subtree, because the record is engine-published —
 	// a process reads who performed a task but must not be able to overwrite the
 	// answer, nor collide with it by naming a variable the same way.
@@ -30,7 +30,7 @@ const (
 	// that activity's iteration did (kind, total, completed, terminated).
 	// Served here, keyed by activity id, for two reasons that both matter —
 	// the RUNTIME name set stays closed, and a key disambiguates two iterated
-	// activities running at once, which a flat name could not (ADR-025
+	// activities running at once, which a flat name could not (ADR-025,
 	// §2.9.2). It outlives the activity: the counts at the activity's own
 	// scope end with the activation, and this is what answers "how many did
 	// we process?" one node later.
@@ -43,7 +43,7 @@ const (
 	// activity has one entry however many instances ran and whoever did them
 	// — the last completion wins and the rest are lost. Three approvals are
 	// three pieces of work by three people, and which of them approved item 2
-	// stays answerable after the activity has gone (ADR-025 §2.15).
+	// stays answerable after the activity has gone (ADR-025, §2.15).
 	IterationOwners = data.IterationOwnersName
 )
 

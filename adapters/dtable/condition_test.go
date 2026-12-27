@@ -83,7 +83,7 @@ func TestConditionVocabulary(t *testing.T) {
 		})
 }
 
-// TestMissingInput covers SRD-062 T-2 (ADR-029 §2.5): fail loud by default,
+// TestMissingInput covers SRD-062 T-2 (ADR-029, §2.5): fail loud by default,
 // IfPresent opts into the DMN no-match, and non-absence failures stay loud
 // even under IfPresent.
 func TestMissingInput(t *testing.T) {

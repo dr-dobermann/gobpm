@@ -15,7 +15,7 @@ import (
 )
 
 // The vocabulary's two halves: the Attr* constants that ARE the vocabulary, and
-// the ADR section that documents it. ADR-022 v.2 §2.5 requires them to agree,
+// the ADR section that documents it. ADR-022, §2.5 requires them to agree,
 // and this file is what makes that requirement real rather than aspirational —
 // by v.2 the prose rule alone had let 28 constants enter the code unregistered.
 const (
@@ -67,7 +67,7 @@ func attrConstants(t *testing.T, root string) map[string]string {
 	return out
 }
 
-// documentedKeys returns every `backticked` token inside ADR-022 §2.5 — both
+// documentedKeys returns every `backticked` token inside ADR-022, §2.5 — both
 // the canonical table and the descriptive list, since a constant may legitimately
 // be either. The section is delimited by its own headings, so a later section
 // growing a code span cannot silently widen what counts as documented.
@@ -96,7 +96,7 @@ func documentedKeys(t *testing.T, root string) map[string]bool {
 }
 
 // TestAttrConstantsAreRegistered (FIX-035 §4.1) closes the constants→doc
-// direction of ADR-022 v.2 §2.5: a key that exists in code but was never
+// direction of ADR-022, §2.5: a key that exists in code but was never
 // registered in the vocabulary fails the build. Before this test, 28 of 47
 // constants were in exactly that state — the registration rule was prose, and
 // prose is enforced by whoever happens to remember it.
@@ -116,7 +116,7 @@ func TestAttrConstantsAreRegistered(t *testing.T) {
 	}
 
 	require.Empty(t, missing,
-		"these Attr* constants are absent from ADR-022 §2.5. Add each to the "+
+		"these Attr* constants are absent from ADR-022, §2.5. Add each to the "+
 			"canonical table (it names WHICH object the event is about) or to "+
 			"the descriptive list (it characterises the event itself), and bump "+
 			"the ADR if it is canonical:\n  %s",
@@ -163,7 +163,7 @@ func TestDocumentedCanonicalKeysHaveConstants(t *testing.T) {
 	}
 
 	require.Empty(t, orphans,
-		"ADR-022 §2.5 canonizes these keys but pkg/observability declares no "+
+		"ADR-022, §2.5 canonizes these keys but pkg/observability declares no "+
 			"Attr* constant for them, so every call site must retype them as a "+
 			"string literal:\n  %s", strings.Join(orphans, "\n  "))
 }
@@ -283,7 +283,7 @@ func literalKeySites(
 // key stayed correct.
 //
 // The rule: errs.D's first argument is either an observability.Attr* selector,
-// or a literal that ADR-022 §2.5 lists as a descriptive attribute. Anything
+// or a literal that ADR-022, §2.5 lists as a descriptive attribute. Anything
 // else is a key nobody registered and nobody can reliably grep for.
 func TestErrDetailKeysAreVocabulary(t *testing.T) {
 	root := repoRoot(t)
@@ -319,7 +319,7 @@ func TestErrDetailKeysAreVocabulary(t *testing.T) {
 
 	require.Empty(t, offenders,
 		"errs.D is called with a key that is neither an observability.Attr* "+
-			"constant nor a descriptive attribute listed in ADR-022 §2.5. Either "+
+			"constant nor a descriptive attribute listed in ADR-022, §2.5. Either "+
 			"use the canonical constant for the entity, or register the key:\n  %s",
 		strings.Join(offenders, "\n  "))
 }

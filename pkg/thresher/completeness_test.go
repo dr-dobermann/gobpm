@@ -285,8 +285,8 @@ func workerProcess(t *testing.T, id, topic string) *process.Process {
 // covering ALL 13 observability catalog kinds across a set of focused
 // sub-scenarios launched under it. The observer sees every instance under the
 // engine, so the union of what the sub-scenarios emit is what we assert.
-// KindDataChange — deferred by SRD-041 — is wired by SRD-044 (the ADR-011
-// v.6 §2.9.4 commit-diff) and asserted like the rest.
+// KindDataChange — deferred by SRD-041 — is wired by SRD-044 (the ADR-011,
+// §2.9.4 commit-diff) and asserted like the rest.
 func TestEngineScopeEmissionCompleteness(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

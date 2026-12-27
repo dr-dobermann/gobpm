@@ -2,7 +2,7 @@
 -- search_path set to the adapter's schema; every name is unqualified
 -- on purpose.
 
--- The engine-group registry (FR-1, ADR-033 v.3 §2.8): records may
+-- The engine-group registry (FR-1, ADR-033, §2.8): records may
 -- reference established groups only — the FKs below turn the rule
 -- into a database guarantee.
 CREATE TABLE groups (
@@ -10,7 +10,7 @@ CREATE TABLE groups (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Tenants (ADR-033 v.3 §2.7): keyed per engine group. The default
+-- Tenants (ADR-033, §2.7): keyed per engine group. The default
 -- tenant is FLAG-designated, never a reserved id, and the partial
 -- unique index makes "one default per group" a database guarantee.
 -- name is the human-readable label; real tenant naming/management

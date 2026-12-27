@@ -3,7 +3,7 @@
 // values, and histogram distributions in memory, readable via Snapshot for
 // diagnostics and tests. To bound memory under high-cardinality attribute sets,
 // it caps the total number of series, dropping new series past the cap and
-// logging a single warning (ADR-002 §4.2).
+// logging a single warning (ADR-002, §4.2).
 package memmetrics
 
 import (
@@ -22,7 +22,7 @@ import (
 const DefaultMaxSeries = 1024
 
 // DefaultBuckets is the default set of histogram upper bounds (seconds-oriented,
-// matching the ADR-002 §8.5 latency histograms).
+// matching the ADR-002, §8.5 latency histograms).
 var DefaultBuckets = []float64{
 	.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10,
 }

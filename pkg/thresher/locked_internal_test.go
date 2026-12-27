@@ -156,7 +156,7 @@ func TestReservationIgnoresAnUntrackedOwner(t *testing.T) {
 }
 
 // TestRebindSkipsEmptyKeyValues: a checkpoint may carry a declared conversation
-// key that was never derived (ADR-033 §2.1 records the map, not only the
+// key that was never derived (ADR-033, §2.1 records the map, not only the
 // populated entries). An empty value identifies no conversation, so rebinding
 // it would reserve the namespaced key "" for the instance and swallow the next
 // unkeyed start.

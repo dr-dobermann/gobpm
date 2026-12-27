@@ -257,7 +257,7 @@ func (ge *GExpression) IsEvaluated() bool {
 // Dependencies implements data.DependencyLister: the read paths declared
 // via WithDependencies, or nil when the expression declared nothing (= may
 // read anything — its conditional subscription re-evaluates on every
-// non-empty commit, ADR-006 v.3 §2.7).
+// non-empty commit, ADR-006, §2.7).
 func (ge *GExpression) Dependencies() []string {
 	return ge.deps
 }

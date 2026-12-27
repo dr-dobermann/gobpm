@@ -9,7 +9,7 @@ import (
 )
 
 // MultiInstanceBehavior governs whether a Multi-Instance activity throws an
-// event as its instances complete (BPMN §13.3.7, ADR-025 §2.8).
+// event as its instances complete (BPMN §13.3.7, ADR-025, §2.8).
 type MultiInstanceBehavior string
 
 const (
@@ -87,7 +87,7 @@ type MultiInstanceLoopCharacteristics struct {
 	inputDataItem             string
 	outputDataItem            string
 	// result is the declared reading of the instances' results, nil for the
-	// last-wins default (ADR-025 §2.6.1).
+	// last-wins default (ADR-025, §2.6.1).
 	result *ResultStrategy
 
 	behavior MultiInstanceBehavior
@@ -185,7 +185,7 @@ func WithCompletionCondition(expr data.FormalExpression) MultiInstanceOption {
 	}
 }
 
-// WithBehavior sets the event-throwing behavior (BPMN §13.3.7, ADR-025 §2.8);
+// WithBehavior sets the event-throwing behavior (BPMN §13.3.7, ADR-025, §2.8);
 // the default is BehaviorAll (no event). See BehaviorNone/One/Complex.
 func WithBehavior(b MultiInstanceBehavior) MultiInstanceOption {
 	return func(mi *MultiInstanceLoopCharacteristics) error {
@@ -323,7 +323,7 @@ var behaviorSource = map[MultiInstanceBehavior]func(*MultiInstanceLoopCharacteri
 	BehaviorComplex: func(mi *MultiInstanceLoopCharacteristics) bool { return len(mi.complexBehaviorDefinition) > 0 },
 }
 
-// validateBehavior enforces the behavior⇄ref consistency (ADR-025 §2.8): each
+// validateBehavior enforces the behavior⇄ref consistency (ADR-025, §2.8): each
 // non-All mode requires exactly its own event source (no other set), and
 // BehaviorAll forbids all.
 func validateBehavior(mi *MultiInstanceLoopCharacteristics) error {
@@ -423,14 +423,14 @@ func (mi *MultiInstanceLoopCharacteristics) ComplexBehavior() []*ComplexBehavior
 }
 
 // A Multi-Instance has NO WithResultArray: the array strategy is already the
-// standard's own `loopDataOutputRef` assembly (ADR-025 §2.6/§2.6.1, BPMN
+// standard's own `loopDataOutputRef` assembly (ADR-025, §2.6 and §2.6.1, BPMN
 // §13.3.7), declared with WithOutputCollection. A second spelling of it would
 // be two ways to say one thing, which is the confusion "one strategy per
 // activity" exists to prevent. A Standard Loop gets WithLoopResultArray,
 // because the standard gives a loop no output aggregation at all.
 
 // WithResultMap declares that the instances' results are keyed by key,
-// evaluated in the COMPLETING INSTANCE's own frame (ADR-025 §2.6.1).
+// evaluated in the COMPLETING INSTANCE's own frame (ADR-025, §2.6.1).
 //
 // That timing is the point: it lets the key use something the instance
 // produced — the assignee of a User Task being the motivating case, since it
@@ -450,7 +450,7 @@ func WithResultMap(
 
 // WithResultReduce names the accumulating default under name: each instance's
 // writes land in the enclosing scope, and a later one replaces an earlier
-// (ADR-025 §2.6.1).
+// (ADR-025, §2.6.1).
 //
 // It changes no behavior — it IS the default — and exists so a model can
 // state the intent it is relying on. A sequential iteration reading what the

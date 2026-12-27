@@ -16,7 +16,7 @@ import (
 
 // fakeEngine evaluates through the test's own closure, so a test can assert
 // WHAT the expression was handed — the frame-backed data.Source is the
-// contract under test (ADR-011 §2.4), not any particular language.
+// contract under test (ADR-011, §2.4), not any particular language.
 type fakeEngine struct {
 	eval func(context.Context, data.Source) (data.Value, error)
 }

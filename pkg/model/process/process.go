@@ -44,7 +44,7 @@ type Process struct {
 	// artifacts is ordered, not keyed: artifacts have no name, and
 	// declaration order is what a round-trip reproduces (ADR-039).
 	artifacts []artifacts.Artifact
-	// ioSpec is the process's declared I/O contract (ADR-040 §2.1): one
+	// ioSpec is the process's declared I/O contract (ADR-040, §2.1): one
 	// input set, one output set, nil when the process declares none — the
 	// permissive, contract-less process (§2.5).
 	ioSpec *data.InputOutputSpecification
@@ -127,7 +127,7 @@ func (p *Process) Name() string {
 // Roles returns the resource roles declared on the Process itself
 // (BPMN Table 10.1 — the resources responsible for the Process, as distinct
 // from an Activity's own). They are carried and validated, but contribute to no
-// task's eligibility (ADR-020 v.3 §2.5.4).
+// task's eligibility (ADR-020, §2.5.4).
 func (p *Process) Roles() []*hi.ResourceRole {
 	return slices.Collect(maps.Values(p.roles))
 }
@@ -140,7 +140,7 @@ func (p *Process) LaneSets() []*lanes.LaneSet {
 
 // IOSpec returns the process's declared I/O contract (ADR-040), or nil when
 // the process declares none — the permissive, contract-less process that
-// accepts whatever its caller delivers (ADR-040 §2.5).
+// accepts whatever its caller delivers (ADR-040, §2.5).
 func (p *Process) IOSpec() *data.InputOutputSpecification {
 	return p.ioSpec
 }
@@ -179,7 +179,7 @@ func (p *Process) DataObjects() []*dataobjects.DataObject {
 }
 
 // addDataObject registers a Data Object on the Process (SRD-063 FR-1). A
-// DataObject is a scope-resident named container (ADR-030 §2.1), so its name
+// DataObject is a scope-resident named container (ADR-030, §2.1), so its name
 // must be unique among the Process's Data Objects and must not collide with a
 // Property — they share one scope name-space.
 func (p *Process) addDataObject(do *dataobjects.DataObject) error {
@@ -399,7 +399,7 @@ func (p *Process) Validate() error {
 
 	// Per-node self-validation (once the flows are linked): a node that needs to
 	// check its configuration against its incoming/outgoing flows — e.g. a Complex
-	// gateway's activation threshold against its incoming-flow count (ADR-005 v.3
+	// gateway's activation threshold against its incoming-flow count (ADR-005,
 	// §2.11) — implements Validate() and is checked here at registration.
 	for _, n := range p.nodes {
 		v, ok := n.(interface{ Validate() error })
@@ -415,13 +415,13 @@ func (p *Process) Validate() error {
 	p.validateTopLevelStarts(&ee)
 
 	// A Cancel End Event is invalid at the top level (BPMN §10.7 — "MAY NOT be
-	// used in any other type of Sub-Process or Process"; ADR-028 §2.6): a Process
+	// used in any other type of Sub-Process or Process"; ADR-028, §2.6): a Process
 	// is never a Transaction, so it passes isTransaction=false.
 	if err := events.ValidateCancelEndPlacement(p.Nodes(), false); err != nil {
 		ee = append(ee, err)
 	}
 
-	// Link pairing (ADR-006 v.4 §2.8, SRD-057 §3.3): every Link name in this
+	// Link pairing (ADR-006, §2.8, SRD-057 §3.3): every Link name in this
 	// top-level container must have exactly one target catch and ≥1 source
 	// throw. A nested Sub-Process validates its own Link namespace via its own
 	// Validate hook (above), so this pass is single-level by construction.
@@ -435,7 +435,7 @@ func (p *Process) Validate() error {
 	}
 
 	// An authorizing role cannot name its people through a directory the engine
-	// doesn't have (ADR-020 v.3 §2.5.4, SRD-075 FR-5). The Process passes its
+	// doesn't have (ADR-020, §2.5.4, SRD-075 FR-5). The Process passes its
 	// own roles too — it is not one of its own nodes.
 	if err := activities.ValidateResourceRoles(
 		p.Nodes(), p.Roles()); err != nil {
@@ -449,7 +449,7 @@ func (p *Process) Validate() error {
 	}
 
 	// The declared I/O contract shares the root scope's one namespace with
-	// the properties and data objects (ADR-040 §2.6), and the two directions
+	// the properties and data objects (ADR-040, §2.6), and the two directions
 	// share it with each other.
 	if err := p.validateIONames(); err != nil {
 		ee = append(ee, err)
@@ -463,7 +463,7 @@ func (p *Process) Validate() error {
 }
 
 // validateIONames refuses a declared parameter whose name collides with a
-// property, a data object, or a parameter of the other direction (ADR-040
+// property, a data object, or a parameter of the other direction (ADR-040,
 // §2.6 — one namespace), after the specification's own per-direction check.
 func (p *Process) validateIONames() error {
 	if p.ioSpec == nil {
@@ -512,12 +512,12 @@ func (p *Process) validateIONames() error {
 func ioClash(name string, dir data.Direction, with string) error {
 	return errs.New(
 		errs.M("%s parameter %q collides with %s: the root scope has one "+
-			"namespace (ADR-040 §2.6)", dir, name, with),
+			"namespace (ADR-040, §2.6)", dir, name, with),
 		errs.C(errorClass, errs.DuplicateObject))
 }
 
 // validateTopLevelStarts rejects a Conditional trigger on a top-level Start Event
-// (ADR-006 v.3 §2.7): a Process is the TOP-LEVEL container, and BPMN Table 10.84
+// (ADR-006, §2.7): a Process is the TOP-LEVEL container, and BPMN Table 10.84
 // forbids the condition to reference process data — the engine exposes no legal
 // static-attribute surface. The StartEvent itself stays constructible with it
 // (context-free), because the same type is the event-sub-process start, where the

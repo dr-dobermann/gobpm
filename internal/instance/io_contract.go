@@ -11,7 +11,7 @@ import (
 )
 
 // bindContract binds the launch's delivered data through the process's
-// declared input parameters (ADR-040 §2.2, SRD-093 FR-4/FR-5). It runs once,
+// declared input parameters (ADR-040, §2.2, SRD-093 FR-4/FR-5). It runs once,
 // at construction, after the raw delivery was committed: for each declared
 // input the delivered datum of its name is bound into an instance of the
 // DECLARED parameter — the declaration's item as the template, so the value
@@ -19,7 +19,7 @@ import (
 // root scope. A required input with no datum refuses the launch, and so does
 // a delivered datum naming no declared input: with a contract, the boundary
 // is strict both ways. A contract-less process (nil IOSpec) is untouched —
-// the permissive path of ADR-040 §2.5.
+// the permissive path of ADR-040, §2.5.
 func (inst *Instance) bindContract(cfg *newConfig) error {
 	ios := inst.s.IOSpec
 	if ios == nil {
@@ -100,9 +100,9 @@ func (inst *Instance) refuseUndeclared(
 	return nil
 }
 
-// unboundInput words the required-input refusal (ADR-040 §2.2): the same
+// unboundInput words the required-input refusal (ADR-040, §2.2): the same
 // words for every launch — an event-born one had its chance through the born
-// start's output associations, run before this check (ADR-040 v.2 §2.7).
+// start's output associations, run before this check (ADR-040, §2.7).
 func (inst *Instance) unboundInput(name string) error {
 	return errs.New(
 		errs.M("process %q: required input %q is unbound at launch",
@@ -112,7 +112,7 @@ func (inst *Instance) unboundInput(name string) error {
 }
 
 // bindDeclared instantiates the declared parameter and binds the delivered
-// value into it: the declaration's item is the template (ADR-010 §2.3), so a
+// value into it: the declaration's item is the template (ADR-010, §2.3), so a
 // value the declared type cannot hold is refused by the value itself, and
 // every later read sees exactly the declared item — Ready, since a value
 // arrived.
@@ -149,7 +149,7 @@ func bindDeclared(in *data.Parameter, d data.Data) (*data.Parameter, error) {
 }
 
 // collectOutputs reads the declared outputs from the root scope at normal
-// completion and copies them into the instance's result (ADR-040 §2.3,
+// completion and copies them into the instance's result (ADR-040, §2.3,
 // SRD-093 FR-8) — the contract's committed values, available after the
 // instance is reaped. A required output that is absent or not Ready is the
 // fault the caller reports: the process claimed a result it did not produce.
@@ -206,7 +206,7 @@ func (ls *loopState) collectOutputs() error {
 // normal completion (SRD-093 FR-9). Empty before completion, after an
 // abnormal end, and for a contract-less process. Every call hands out its
 // own copy of each value: the result is a committed value, never a live
-// view (ADR-040 §2.3a), and a reader mutating what it got must not reach the
+// view (ADR-040, §2.3a), and a reader mutating what it got must not reach the
 // instance's record or another reader.
 func (inst *Instance) Outputs() []data.Data {
 	stored := inst.result.Load()

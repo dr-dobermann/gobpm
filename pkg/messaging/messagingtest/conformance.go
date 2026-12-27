@@ -1,5 +1,5 @@
 // Package messagingtest publishes the MessageBroker conformance suite
-// (ADR-003 §4.2): every broker — the in-memory default and any adapter over a
+// (ADR-003, §4.2): every broker — the in-memory default and any adapter over a
 // real queue — proves the same routing contract by calling Conformance from a
 // one-line test.
 //

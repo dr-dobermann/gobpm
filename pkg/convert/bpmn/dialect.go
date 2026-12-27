@@ -12,7 +12,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/tasks"
 )
 
-// nsCamunda is the one vendor dialect this converter recognizes (ADR-024
+// nsCamunda is the one vendor dialect this converter recognizes (ADR-024,
 // §2.14). Recognizing it is what lets the importer MAP the parts the
 // model can hold and REPORT the parts it cannot; an unrecognized
 // namespace stays silent, because a converter cannot report on a
@@ -108,7 +108,7 @@ func nsAttrValue(se xml.StartElement, ns, local string) string {
 // the ones that never call this. Reporting from here reached only the
 // three builders that had something to map (§4.13).
 //
-// The mapped set is small on purpose (ADR-024 §2.14 rule 1): the
+// The mapped set is small on purpose (ADR-024, §2.14 rule 1): the
 // dialect never motivates a new model type, so what has no home is
 // reported rather than accommodated.
 func (p *parser) camundaOptions(se xml.StartElement, id string) []options.Option {

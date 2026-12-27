@@ -14,7 +14,7 @@ const (
 	// AdHocParallel lets another activity be selected at any time, including a
 	// second instance of one already running. It is gobpm's default: the
 	// metamodel declares none, and parallel is the less restrictive mode
-	// (ADR-035 v.1 §2.5, a registered engine choice).
+	// (ADR-035, §2.5, a registered engine choice).
 	AdHocParallel AdHocOrdering = "PARALLEL"
 
 	// AdHocSequential permits at most one live inner activity: another may be
@@ -77,7 +77,7 @@ func (s *adHocSpec) CompletionCondition() data.FormalExpression {
 }
 
 // WithAdHoc makes the SubProcess an Ad-Hoc Sub-Process (BPMN §13.3.5,
-// ADR-035 v.1) routed by r: inner activities carry no fixed order, and r
+// ADR-035) routed by r: inner activities carry no fixed order, and r
 // answers which of them may run next each time the container's scope opens and
 // each time an inner activity settles. An empty answer ends the container.
 //
@@ -86,7 +86,7 @@ func (s *adHocSpec) CompletionCondition() data.FormalExpression {
 // WithAdHocOrdering, WithAdHocManualSelection, WithAdHocCancelRemaining and
 // WithAdHocCompletion adjust that. A nil Router is rejected — routing is never
 // implied, and in particular never inferred from the order elements were added
-// (ADR-035 v.1 §2.9).
+// (ADR-035, §2.9).
 //
 // Mutually exclusive with WithTriggeredByEvent and WithTransaction.
 func WithAdHoc(r adhoc.Router) SubProcessOption {
@@ -133,7 +133,7 @@ func WithAdHocOrdering(o AdHocOrdering) SubProcessOption {
 // Router's answer directly, the container offers it as the enabled set and
 // waits for a host to activate one of the candidates. It is how BPMN's "one
 // enabled activity is selected, typically by a Human Performer" is expressed
-// without the engine blocking on a person (ADR-035 v.1 §2.6).
+// without the engine blocking on a person (ADR-035, §2.6).
 func WithAdHocManualSelection() SubProcessOption {
 	return SubProcessOption(func(cfg *subProcessConfig) error {
 		if err := cfg.requireAdHoc("WithAdHocManualSelection"); err != nil {
@@ -164,7 +164,7 @@ func WithAdHocCancelRemaining(cancel bool) SubProcessOption {
 // WithAdHocCompletion attaches BPMN's `completionCondition` (§13.3.5): it is
 // evaluated after each inner activity settles and, when true, ends the
 // container. It composes with the Router rather than competing with it — a true
-// condition is the empty answer, otherwise the Router decides (ADR-035 v.1
+// condition is the empty answer, otherwise the Router decides (ADR-035,
 // §2.4).
 func WithAdHocCompletion(expr data.FormalExpression) SubProcessOption {
 	return SubProcessOption(func(cfg *subProcessConfig) error {

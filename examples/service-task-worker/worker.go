@@ -17,7 +17,7 @@ import (
 // times out on a job's first two attempts (a plain technical error) and succeeds
 // on the third, returning a STRUCTURED receipt body — {reservationId,
 // warehouse:{id, zone}} — that the task's output mapping extracts nested fields
-// from by path (ADR-011 v.6 §2.9). Under WorkerTrusted the pool retries the
+// from by path (ADR-011, §2.9). Under WorkerTrusted the pool retries the
 // timeouts in-process; the engine only ever sees the success.
 func reserveWorker() localdispatcher.WorkerFunc {
 	var (

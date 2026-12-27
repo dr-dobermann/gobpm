@@ -143,7 +143,7 @@ func timerProc(
 	// element identity — two engines building the model from the same
 	// code otherwise mint different ids, and the recorded node cannot
 	// resolve in the recovering engine's registration (the deployment-
-	// parity contract, ADR-033 §2.8, covers ids too).
+	// parity contract, ADR-033, §2.8, covers ids too).
 	start, err := events.NewStartEvent("start",
 		foundation.WithID(key+"-start"))
 	require.NoError(t, err)

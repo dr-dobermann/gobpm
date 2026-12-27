@@ -25,7 +25,7 @@ func slot(ids ...string) interactor.ResolvedSlot {
 
 // ownTh builds a Thresher with one registered task carrying eligible, WITHOUT
 // starting an engine: the ownership operations are registry mutations that never
-// touch an instance (ADR-020 v.2 §2.1.1), so they are exercisable in isolation.
+// touch an instance (ADR-020, §2.1.1), so they are exercisable in isolation.
 // That is itself the point — a test that needed a running instance would disprove
 // the design.
 func ownTh(t *testing.T, eligible interactor.Eligibility) (*Thresher, string) {
@@ -57,7 +57,7 @@ func owner(t *testing.T, th *Thresher, taskID string) string {
 	return rec.owner
 }
 
-// TestClaimUnclaimReassign covers the operation matrix of ADR-020 v.2 §2.5.2 —
+// TestClaimUnclaimReassign covers the operation matrix of ADR-020, §2.5.2 —
 // each operation's guard and effect (SRD-073 V3–V9).
 func TestClaimUnclaimReassign(t *testing.T) {
 	ctx := context.Background()
@@ -167,7 +167,7 @@ func TestClaimUnclaimReassign(t *testing.T) {
 	})
 }
 
-// TestBornOwnership covers ADR-020 v.2 §2.5.3: a triad naming exactly one actor
+// TestBornOwnership covers ADR-020, §2.5.3: a triad naming exactly one actor
 // assigns the task at distribution, and that ownership is ordinary — releasable and
 // reassignable (SRD-073 V13, V14).
 func TestBornOwnership(t *testing.T) {
@@ -270,7 +270,7 @@ func TestOwnershipValidatesParameters(t *testing.T) {
 }
 
 // TestGateCompleteRefusesBeforeHydration covers the pre-hydration stages of
-// ADR-020 v.2 §2.4 in their own order — eligibility, then ownership — proving a
+// ADR-020, §2.4 in their own order — eligibility, then ownership — proving a
 // doomed completion is refused from the registry alone (SRD-073 FR-4).
 func TestGateCompleteRefusesBeforeHydration(t *testing.T) {
 	th, id := ownTh(t, interactor.Eligibility{CandidateUsers: slot("alice", "bob")})

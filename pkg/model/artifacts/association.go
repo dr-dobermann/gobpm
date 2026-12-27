@@ -29,7 +29,7 @@ var validDirections = map[AssociationDirection]struct{}{
 // An Association links two model elements: typically a TextAnnotation to the
 // element it annotates. The compensation shape of BPMN's <association> is NOT
 // represented here — the model realizes it as the boundary event's handler
-// (ADR-039 §2.4) — so an Association in a container's artifact collection is
+// (ADR-039, §2.4) — so an Association in a container's artifact collection is
 // always the plain, non-executable line.
 type Association struct {
 	source    foundation.Identifyer

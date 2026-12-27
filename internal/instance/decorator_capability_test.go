@@ -8,11 +8,11 @@ import (
 
 // A CAPABILITY WAIT is one addressed by a task identity rather than an event
 // definition — a human task awaiting a completion, an external-worker task
-// awaiting a report (ADR-025 §2.15a). These exercise the decorator's half of
+// awaiting a report (ADR-025, §2.15a). These exercise the decorator's half of
 // it directly: the integration case lives in pkg/thresher, whose coverage
 // credits that package rather than this one.
 
-// TestEachParkedInstanceGetsItsOwnIdentity (ADR-020 §2.12): N instances of one
+// TestEachParkedInstanceGetsItsOwnIdentity (ADR-020, §2.12): N instances of one
 // activity park at once, so the parked-work identity cannot be the activity's.
 //
 // One slot per activity is what made three approvals announce a single task:
@@ -52,7 +52,7 @@ func TestARestoredInstanceKeepsTheIdentityItWasAnnouncedUnder(t *testing.T) {
 			"for this ordinal must not blank one that is about to be minted")
 }
 
-// TestACompletionWaitsInTheDecoratorsQueue (ADR-025 §2.15a): a completion is
+// TestACompletionWaitsInTheDecoratorsQueue (ADR-025, §2.15a): a completion is
 // queued for the DECORATOR, naming the instance it belongs to, and waits there
 // until the decorator applies it.
 //
@@ -143,7 +143,7 @@ func TestAnActivityReadsBusyWhileItHasWorkToApply(t *testing.T) {
 			"activity permanently idle-looking")
 }
 
-// TestTheIdentitySetIsSnapshottedPerOrdinal (ADR-020 §2.12): the checkpoint
+// TestTheIdentitySetIsSnapshottedPerOrdinal (ADR-020, §2.12): the checkpoint
 // records what each instance was announced under, keyed by ordinal, because
 // the track's single recorded id can only ever carry one of N.
 func TestTheIdentitySetIsSnapshottedPerOrdinal(t *testing.T) {

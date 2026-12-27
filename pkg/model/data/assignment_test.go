@@ -20,7 +20,7 @@ func anExpr(t *testing.T) data.FormalExpression {
 }
 
 // TestNewAssignment is SRD-097 T-1: both halves are required, and `to` must
-// be a data path — the narrowing ADR-011 §2.4 makes.
+// be a data path — the narrowing ADR-011, §2.4 makes.
 func TestNewAssignment(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

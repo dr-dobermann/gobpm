@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// The Collaboration family, consumed definitionally per ADR-024 §2.15:
+// The Collaboration family, consumed definitionally per ADR-024, §2.15:
 // participants for which process each names, message flows for the
 // report. No § pins — the extract carries none for the family (#334).
 const (
@@ -161,7 +161,7 @@ func (p *parser) parseMessageFlow(spec *collabSpec, se xml.StartElement) error {
 
 // messageFlowLoss is why a <messageFlow> cannot survive the import: it
 // is the DRAWING of an exchange whose execution the engine performs
-// through message events and correlation keys (ADR-024 §2.15) — the
+// through message events and correlation keys (ADR-024, §2.15) — the
 // graph the engine runs is unchanged by its presence.
 const messageFlowLoss = "draws a message exchange between pools; the " +
 	"engine performs the exchange itself — a throw or send on one side, " +

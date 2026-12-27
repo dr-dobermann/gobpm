@@ -1,5 +1,5 @@
 // Package postgres provides the durable Repository adapter (SRD-078,
-// ADR-033 v.3): Process Instance checkpoints in a user-owned PostgreSQL
+// ADR-033): Process Instance checkpoints in a user-owned PostgreSQL
 // database, under a namespaced schema the adapter migrates itself
 // (renv.Migrator). The adapter implements the full grown contract —
 // CAS saves, ownership leases, the group registry and group-scoped
@@ -77,7 +77,7 @@ func WithLogger(l observability.Logger) Option {
 	}
 }
 
-// New builds a Repo over the user-owned database handle (ADR-033 §2.7
+// New builds a Repo over the user-owned database handle (ADR-033, §2.7
 // — the pool, the credentials and the driver belong to the embedder).
 // Run Migrate (or wire the Repo into thresher, which migrates at Run)
 // before the first Save.
@@ -114,7 +114,7 @@ func New(db *sql.DB, opts ...Option) (*Repo, error) {
 // ClusterCompatibility declares the adapter safe to share between
 // engines (renv.ClusterAware, SRD-078 FR-3).
 func (r *Repo) ClusterCompatibility() (bool, string) {
-	return true, "shared PostgreSQL store; CAS+lease fencing per ADR-033 §2.8"
+	return true, "shared PostgreSQL store; CAS+lease fencing per ADR-033, §2.8"
 }
 
 // t qualifies a table name with the configured schema.

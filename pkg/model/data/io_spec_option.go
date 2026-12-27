@@ -16,7 +16,7 @@ type IOSpecAdder interface {
 	AddIOParameters(dir Direction, params ...*Parameter) error
 }
 
-// IOSpecOption declares a callable's I/O contract (ADR-040 §2.1). The
+// IOSpecOption declares a callable's I/O contract (ADR-040, §2.1). The
 // dispatching constructor applies it by calling the func with a config
 // that implements IOSpecAdder.
 type IOSpecOption func(cfg IOSpecAdder) error
@@ -30,13 +30,13 @@ func (o IOSpecOption) IsNil() bool {
 }
 
 // WithInputs declares a callable's input parameters — its single input set
-// (ADR-040 §2.1). Accumulates across calls; a nil parameter is refused.
+// (ADR-040, §2.1). Accumulates across calls; a nil parameter is refused.
 func WithInputs(params ...*Parameter) IOSpecOption {
 	return withIOParams(Input, params)
 }
 
 // WithOutputs declares a callable's output parameters — its single output
-// set (ADR-040 §2.1). Accumulates across calls; a nil parameter is refused.
+// set (ADR-040, §2.1). Accumulates across calls; a nil parameter is refused.
 func WithOutputs(params ...*Parameter) IOSpecOption {
 	return withIOParams(Output, params)
 }

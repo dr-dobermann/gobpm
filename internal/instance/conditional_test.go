@@ -266,7 +266,7 @@ func TestConditionalDependencyFiltering(t *testing.T) {
 // parked track (the event-based-gateway multi-arm shape: the gateway's
 // Definitions() unions its arms') turn true in one sweep: the first (in
 // arming order) fires and its delivery flips the track, tearing BOTH entries
-// down; the second fire is void (ADR-006 v.3 §2.7 multi-fire ordering).
+// down; the second fire is void (ADR-006, §2.7 multi-fire ordering).
 // Exactly one delivery lands. The second watch is seeded directly — the
 // sweep contract does not care how an entry was armed; the end-to-end
 // multi-arm arming rides the M4 EBG tests.
@@ -867,7 +867,7 @@ func TestConditionalSurvivesMove(t *testing.T) {
 }
 
 // TestAWaitArmedBeforeItIsAnnouncedLosesItsTrigger (T-19, SRD-090.A M3f,
-// ADR-025 §2.13b.1): the announce must precede the arm. A wait registered
+// ADR-025, §2.13b.1): the announce must precede the arm. A wait registered
 // before the loop knows a waiter exists fires into a loop with nothing to
 // route it to, and the delivery is DROPPED — silently, which is why the
 // ordering is pinned by a test rather than trusted to review.

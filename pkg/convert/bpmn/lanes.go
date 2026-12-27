@@ -178,7 +178,7 @@ func buildLaneSets(
 // buildLaneSet builds one lane set and the lanes under it. Each built
 // lane and set with a declared id joins the assembly's lane lookup, so
 // an association can end on it (SRD-092 M5) — a lane is model-held, and
-// ADR-039 §2.6 reserves the report degradation for what the model does
+// ADR-039, §2.6 reserves the report degradation for what the model does
 // NOT hold. An id is 0..1 on both elements, so one without an id is
 // carried under a generated id (and, unreferencable, joins no lookup).
 func buildLaneSet(

@@ -15,7 +15,7 @@ type (
 	usrTaskConfig struct {
 		name string
 
-		// authorization triad (ADR-020 §2.5); up to one Assignment per slot.
+		// authorization triad (ADR-020, §2.5); up to one Assignment per slot.
 		assignee        *hi.Assignment
 		candidateUsers  *hi.Assignment
 		candidateGroups *hi.Assignment
@@ -26,7 +26,7 @@ type (
 
 		// taskPriority is the BPMN instance attribute of Table 10.14. The
 		// standard defines no scale, direction or default, so the engine assigns
-		// it none either (ADR-020 v.3 §2.11).
+		// it none either (ADR-020, §2.11).
 		taskPriority int
 	}
 
@@ -103,7 +103,7 @@ func (utc *usrTaskConfig) setAssignment(a *hi.Assignment) error {
 }
 
 // WithAssignee sets the task's assignee (actual owner) to a static user id. When
-// set, only that user may read/complete the task (ADR-020 §2.5). Rejects an empty
+// set, only that user may read/complete the task (ADR-020, §2.5). Rejects an empty
 // id.
 func WithAssignee(userID string) UsrTaskOption {
 	return func(cfg *usrTaskConfig) error {
@@ -188,7 +188,7 @@ func WithRenderer(r hi.Renderer) UsrTaskOption {
 			return fmt.Errorf("no renderer")
 		}
 
-		// Distinct renderers are deduplicated by identity only (ADR-020 §2.9): two
+		// Distinct renderers are deduplicated by identity only (ADR-020, §2.9): two
 		// renderers of the same implementation kind (e.g. two HTML forms) are
 		// legitimately different renderings and must both survive.
 		if slices.ContainsFunc(
@@ -234,7 +234,7 @@ func WithOutput(name, pType string, required bool) UsrTaskOption {
 // WithTaskPriority sets the UserTask's priority — the BPMN instance attribute
 // of Table 10.14 (§10.3.4.1).
 //
-// The SETTER is an engine extension, registered as such in SAD-001 §14.2.
+// The SETTER is an engine extension, registered as such in SAD-001, §14.2.
 // BPMN defines taskPriority as an instance attribute, which no XML definition
 // can set; the standard's whole normative text for it is "Returns the priority
 // of the User Task" — no scale, no direction, no default, and no behavior in
@@ -242,7 +242,7 @@ func WithOutput(name, pType string, required bool) UsrTaskOption {
 //
 // The engine therefore assigns the value NO meaning: it does not sort, schedule,
 // escalate or route on it, and deliberately does not feed it to an Ad-Hoc Router
-// (ADR-020 v.3 §2.11). It is carried and reported for an embedder to order its
+// (ADR-020, §2.11). It is carried and reported for an embedder to order its
 // own inbox by. Any value is accepted, including a negative one, because the
 // standard supplies no range to validate against — inventing one would be the
 // same over-reach as inventing an ordering.

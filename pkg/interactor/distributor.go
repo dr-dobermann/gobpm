@@ -3,7 +3,7 @@ package interactor
 import "context"
 
 // TaskDistributor is the embedder-provided boundary that surfaces human tasks
-// (ADR-020 §2.2), injected into the engine like MessageBroker or Clock. The
+// (ADR-020, §2.2), injected into the engine like MessageBroker or Clock. The
 // engine calls it to announce a newly parked UserTask and to retract one that is
 // no longer completable; it does NOT drive execution — the human acts through the
 // engine's Take/Complete entry points, which the engine authorizes.

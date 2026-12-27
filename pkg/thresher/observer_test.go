@@ -260,8 +260,8 @@ func runEngineWithLogger(
 
 // TestObserverPanicIsReported (FIX-035 §1.1): a panicking observer registered on
 // an INSTANCE HANDLE is no longer silent — the engine's own logger receives the
-// bounded Warn, and the subscription counts the panics. This is the half ADR-013
-// v.2 §5 prescribed ("drop-with-warning") and SRD-018 left unbuilt.
+// bounded Warn, and the subscription counts the panics. This is the half ADR-013,
+// §5 prescribed ("drop-with-warning") and SRD-018 left unbuilt.
 func TestObserverPanicIsReported(t *testing.T) {
 	proc := linearProcess(t, "obs-panic-log", 300*time.Millisecond)
 	wc := &warnCapture{}

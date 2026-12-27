@@ -9,7 +9,7 @@ package hinteraction
 // attributes or model associations" — so the whole hierarchy carries exactly one
 // bit of information: which role this is. The kind is that bit, which is why
 // gobpm models the chain as a discriminator rather than as four types that would
-// differ in no field (ADR-020 v.3 §2.5.4).
+// differ in no field (ADR-020, §2.5.4).
 type RoleKind string
 
 const (
@@ -46,7 +46,7 @@ var authorizingKinds = map[RoleKind]bool{
 }
 
 // Authorizes reports whether a role of this kind contributes to a task's
-// eligible set (ADR-020 v.3 §2.5.4). An unknown kind authorizes nothing.
+// eligible set (ADR-020, §2.5.4). An unknown kind authorizes nothing.
 func (k RoleKind) Authorizes() bool {
 	return authorizingKinds[k]
 }

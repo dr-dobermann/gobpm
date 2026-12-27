@@ -18,13 +18,13 @@ import (
 )
 
 // awaitKind classifies what an activity iteration is currently waiting on.
-// The distinction is load-bearing twice over (ADR-025 §2.13): only an
+// The distinction is load-bearing twice over (ADR-025, §2.13): only an
 // awaitEvent iteration holds a subscription the hub must know about, and only
 // an awaitEvent iteration contributes to the instance's residency. An
 // iteration awaiting a child scope's drain or a child instance is NOT doing
 // work — treating it as if it were would pin its process instance resident
 // for as long as the child waits, which for an iterated Sub-Process holding
-// parked User Tasks is the week-long approval case ADR-007 v.2.1 exists for.
+// parked User Tasks is the week-long approval case ADR-007 exists for.
 type awaitKind uint8
 
 const (
@@ -41,7 +41,7 @@ const (
 )
 
 // iterationState reports one activity iteration in the iteration vocabulary
-// (ADR-025 §2.9.1): the ordinal identifies it, and the rest says what it
+// (ADR-025, §2.9.1): the ordinal identifies it, and the rest says what it
 // is doing. The same shape is what the durable record persists, what the
 // token view projects and what an incident carries — one vocabulary, so the
 // three surfaces cannot describe an iteration differently (SRD-090.C).
@@ -55,7 +55,7 @@ type iterationState struct {
 }
 
 // activityExec executes ONE iteration of an activity and owns whatever that
-// iteration awaits (ADR-025 §2.13).
+// iteration awaits (ADR-025, §2.13).
 //
 // It is deliberately NOT exec.NodeExecutor (pkg/exec), which is the
 // interface a NODE implements to execute itself: that answers "how does this
@@ -98,7 +98,7 @@ type activityExec interface {
 	// on the node, which is the whole shape of this slice: a driver never
 	// learns that an activity iterates, it learns who owns the wait. A leaf
 	// or a composite iteration answers nil — it has one execution, which is
-	// its own subscriber (ADR-006 §2.9.5 Scope) — and a decorator answers
+	// its own subscriber (ADR-006, §2.9.5 Scope) — and a decorator answers
 	// itself, holding one subscription for the activity across every pass.
 	subscriber() activitySubscriber
 }
@@ -135,7 +135,7 @@ type nodeExec struct {
 	ord int
 
 	// parked is what THIS execution awaits, owned here rather than read off
-	// the track (ADR-025 §2.13: "a node executor … owns that node's wait";
+	// the track (ADR-025, §2.13: "a node executor … owns that node's wait";
 	// §2.13b.1e: "a track's state is what its executor awaits").
 	//
 	// Reading the track's state instead works only while a track and an
@@ -157,7 +157,7 @@ type nodeExec struct {
 	// EXECUTING its node is doing work and its track must stay resident; an
 	// iteration that has FINISHED is doing nothing, and treating the two alike
 	// would pin the process instance for as long as its remaining approvals
-	// take — the residency bug ADR-007 v.2.1 exists to prevent, reintroduced
+	// take — the residency bug ADR-007 exists to prevent, reintroduced
 	// one level down.
 	finished atomic.Bool
 
@@ -176,7 +176,7 @@ type nodeExec struct {
 // carries loop characteristics this slice has converted, a single iteration
 // otherwise. The caller does not care which — both satisfy activityExec, so
 // a track drives one executor and cannot tell how many iterations are behind
-// it (ADR-025 §2.13).
+// it (ADR-025, §2.13).
 //
 // Every kind routes through here now (SRD-090.A M3c): the leaf Standard
 // Loop was the last exception, and it is a decorator over node executors
@@ -211,7 +211,7 @@ func execFor(t *track, step *stepInfo) activityExec {
 }
 
 // iterDecorator drives the instances of a Multi-Instance activity, holding
-// one executor per iteration (ADR-025 §2.13). It implements activityExec
+// one executor per iteration (ADR-025, §2.13). It implements activityExec
 // itself, which is what closes the composition: to the track it is the thing
 // that runs the activity, exactly as a single iteration would be.
 //
@@ -246,7 +246,7 @@ type iterDecorator struct {
 	// fanned is the iteration set of a PARALLEL run, held while the barrier
 	// awaits them. `live` names the ONE iteration a sequential pass is
 	// running, which cannot describe N at once — and what the activity
-	// awaits is the conjunction over all of them (ADR-025 §2.13b.1e).
+	// awaits is the conjunction over all of them (ADR-025, §2.13b.1e).
 	//
 	// Guarded by its own mutex: the decorator's goroutine builds and clears
 	// it while the loop reads it to ask what this activity awaits.
@@ -257,11 +257,11 @@ type iterDecorator struct {
 	seed *checkpoint.IterationRecord
 
 	// results assembles the iterations' results the way the model declared
-	// they should be read (ADR-025 §2.6.1), nil for the last-wins default.
+	// they should be read (ADR-025, §2.6.1), nil for the last-wins default.
 	results *resultAssembly
 
 	// eventSubs makes the decorator the hub's subscriber for this activity's
-	// waits (ADR-006 §2.9.5, SRD-090.B FR-1): one identity per iterated
+	// waits (ADR-006, §2.9.5, SRD-090.B FR-1): one identity per iterated
 	// activity, one subscription per definition, alive while any iteration
 	// awaits it.
 	eventSubs
@@ -324,7 +324,7 @@ func (d *iterDecorator) iterKind() string {
 }
 
 // recordIteration reports this activity's account to the iteration's durable
-// register (ADR-025 §2.9.2). The counts at the activity's own scope end with
+// register (ADR-025, §2.9.2). The counts at the activity's own scope end with
 // the activation; this is what answers "how many did we process?" from a
 // later node, and what §2.6.1's map key has to key on.
 //
@@ -390,7 +390,7 @@ func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 
 	// the activity is ONE step of its token, so it transitions and records
 	// once here; TrackIterating then puts the passes below the state
-	// machine's granularity (ADR-025 §2.13b.1e). Until M3f the sequential
+	// machine's granularity (ADR-025, §2.13b.1e). Until M3f the sequential
 	// path did the opposite of the parallel one — every pass transitioned
 	// and recorded, so one activity reported N step executions.
 	d.t.updateState(TrackExecutingStep)
@@ -504,13 +504,13 @@ func (d *iterDecorator) refuseIfParked(i int) error {
 }
 
 // awaits reports what the decorator's live iteration awaits — the conjunction
-// is trivial while at most one iteration runs (ADR-025 §2.13's
+// is trivial while at most one iteration runs (ADR-025, §2.13's
 // releasability rule takes its general form when parallel iterations arrive).
 // busyIterations reports whether any iteration of a fanned-out activity is
-// executing rather than parked (ADR-025 §2.13b.1e, from the residency side).
+// executing rather than parked (ADR-025, §2.13b.1e, from the residency side).
 func (d *iterDecorator) busyIterations() bool {
 	// THE DECORATOR ANSWERS FOR ITS INSTANCES, because it is the one
-	// executing them (ADR-025 §2.15a). Busy means a delivery is queued or
+	// executing them (ADR-025, §2.15a). Busy means a delivery is queued or
 	// being applied; a released track cannot be taken away underneath it.
 	return d.busy()
 }
@@ -519,7 +519,7 @@ func (d *iterDecorator) awaits() awaitKind {
 	// a PARALLEL run: the activity awaits whatever ANY iteration still
 	// awaits. The conjunction is the point — with N iterations sharing a
 	// track, reporting only one of them would let the activity read as
-	// finished while somebody still holds work (ADR-025 §2.13b.1e).
+	// finished while somebody still holds work (ADR-025, §2.13b.1e).
 	d.fannedMu.Lock()
 	fanned := d.fanned
 	d.fannedMu.Unlock()
@@ -567,7 +567,7 @@ func (d *iterDecorator) state() iterationState {
 }
 
 // subscriber: the decorator holds ONE subscription per definition for the
-// whole activity, across every pass (ADR-006 §2.9.5, SRD-090.B FR-1/FR-2).
+// whole activity, across every pass (ADR-006, §2.9.5, SRD-090.B FR-1/FR-2).
 // completeIteration routes a COMPLETION to the iteration whose work it is.
 //
 // Ungated, unlike deliverTo: an event may reach an iteration that is no longer
@@ -602,7 +602,7 @@ func (d *iterDecorator) completeIteration(
 
 // deliverTo routes an occurrence to the iteration it is for.
 //
-// THE DECORATOR DECIDES, because it is what executes the iterations (ADR-025
+// THE DECORATOR DECIDES, because it is what executes the iterations (ADR-025,
 // §2.15a). A parallel fan-out queues the delivery and applies it serially on
 // its own goroutine — the iterations are state it owns, and the node they share
 // is the token's. Every other shape runs ONE pass at a time, and that pass is
@@ -624,7 +624,7 @@ func (d *iterDecorator) fansOutLeaves() bool {
 func (d *iterDecorator) subscriber() activitySubscriber { return d }
 
 // runParallel drives every iteration of a parallel leaf activity at once and
-// awaits them all (ADR-025 §2.13, SRD-090.A FR-5). The N-of-N barrier is
+// awaits them all (ADR-025, §2.13, SRD-090.A FR-5). The N-of-N barrier is
 // ordinary control flow on the decorator's own goroutine: no loop-owned
 // group, no per-iteration scope, and nothing spawns a track to iterate.
 //
@@ -638,7 +638,7 @@ func (d *iterDecorator) runParallel(
 	// the activity is ONE step of its token however many iterations run it,
 	// so the transitions are made here, once. TrackIterating then puts the
 	// iterations below the state machine's granularity, so none of them can
-	// report a step of its own (ADR-025 §2.13b.1e).
+	// report a step of its own (ADR-025, §2.13b.1e).
 	t.updateState(TrackExecutingStep)
 	t.record(TrackExecutingStep)
 	t.updateState(TrackIterating)
@@ -661,7 +661,7 @@ func (d *iterDecorator) runParallel(
 	// a RESTORED iteration takes back the identity it was announced under,
 	// before anything asks it for one. Without this each rebuilt iteration
 	// would mint a fresh id and every reference a person or a UI is holding
-	// would name nothing (ADR-020 §2.12, SRD-071 FR-8 at iteration
+	// would name nothing (ADR-020, §2.12, SRD-071 FR-8 at iteration
 	// granularity).
 	if d.seed != nil {
 		for _, inst := range d.seed.Instances {
@@ -707,7 +707,7 @@ func (d *iterDecorator) runParallel(
 
 	done := make(chan iterationDone, n)
 
-	// the activity's await is the conjunction over these (ADR-025 §2.13b.1e),
+	// the activity's await is the conjunction over these (ADR-025, §2.13b.1e),
 	// so the set is posted before any of them starts: an iteration that parks
 	// immediately must already be counted, or the activity would read as
 	// awaiting nothing while somebody holds work.
@@ -773,7 +773,7 @@ func (d *iterDecorator) runParallel(
 	}
 
 	// A FAN-OUT THAT HOLDS N WAITS applies their completions SERIALLY, on
-	// this goroutine (ADR-025 §2.15a).
+	// this goroutine (ADR-025, §2.15a).
 	//
 	// The concurrency it exists for is external — N people acting at the same
 	// time, in the distributor's inbox. Inside, applying one completion is
@@ -805,7 +805,7 @@ type parallelRun struct {
 
 	// execs is the iteration set, by ordinal. The decorator applies a
 	// delivery by looking its iteration up here — the iterations are state it
-	// owns, not goroutines with mailboxes of their own (ADR-025 §2.15a).
+	// owns, not goroutines with mailboxes of their own (ADR-025, §2.15a).
 	execs map[int]activityExec
 	// caps holds a COMPOSITE iteration's output cell, filled loop-side
 	// before its scope closed and read here once it reports. Empty for a
@@ -990,7 +990,7 @@ func (b *parallelBarrier) took(
 		return
 	}
 
-	// a completed iteration IS the observable transition (ADR-033 §2.2): the
+	// a completed iteration IS the observable transition (ADR-033, §2.2): the
 	// whole N-iteration run is one step execution emitting no track events, so
 	// without this post the position never persists (SRD-090.A FR-6).
 	if err := b.d.postPosition(ctx, b.completed, b.run.states); err != nil {
@@ -1040,7 +1040,7 @@ func (d *iterDecorator) parkIterations(
 			return nil, err
 		}
 
-		// asked of the EXECUTION, which owns its own wait (ADR-025 §2.13),
+		// asked of the EXECUTION, which owns its own wait (ADR-025, §2.13),
 		// and of the subscription set for an event wait — never of anything
 		// a delivery can clear underneath us.
 		if le.parked.Load() || d.waitingFor(ord) {
@@ -1097,7 +1097,7 @@ func sortedOrdinals(insts map[int]activityExec) []int {
 }
 
 // applyParallel is the leaf fan-out's N-of-N barrier, run as SERIAL
-// APPLICATION on the decorator's goroutine (ADR-025 §2.15a).
+// APPLICATION on the decorator's goroutine (ADR-025, §2.15a).
 //
 // It waits for deliveries, and applies each one where it arrives: bind the
 // payload into that iteration's frame, run its node, record its output. One at
@@ -1352,7 +1352,7 @@ func (d *iterDecorator) finishParallel(
 	}
 
 	// and the durable account, which outlives the activity the counts end
-	// with (ADR-025 §2.9.2).
+	// with (ADR-025, §2.9.2).
 	d.recordIteration(run.n, b.completed, b.terminated)
 
 	if err := it.publishOutput(t); err != nil {
@@ -1385,7 +1385,7 @@ func (d *iterDecorator) finishParallel(
 // THREE. The parallel path never had the defect; this is its order.
 //
 // active is 0 throughout: the pass has drained and the next one binds its
-// own 1 (ADR-025 §2.9 — a sequential activity honors the cap).
+// own 1 (ADR-025, §2.9 — a sequential activity honors the cap).
 func (d *iterDecorator) sequentialStep(
 	ctx context.Context, it miIterator, n int,
 ) (bool, error) {
@@ -1458,7 +1458,7 @@ func (d *iterDecorator) parallelStep(
 // than read back off it: the fan-out has to collect those loop-side, and the
 // builder is the one place that knows whether this iteration has one. Asking
 // the executor instead would mean asking what KIND of executor it is, which
-// is the one question the composition exists to make unanswerable (ADR-025
+// is the one question the composition exists to make unanswerable (ADR-025,
 // §2.13a). A leaf iteration captures through its own frame and returns nil.
 func (d *iterDecorator) iterationFor(
 	ctx context.Context, ord int, outs *iterationOutputs,
@@ -1719,7 +1719,7 @@ func (e *nodeExec) state() iterationState {
 
 // runPass executes ONE iteration of a sequential activity through the
 // executor the decorator holds for it. It lives on the decorator because the
-// decorator OWNS the iteration (ADR-025 §2.13) — leaving it on the track
+// decorator OWNS the iteration (ADR-025, §2.13) — leaving it on the track
 // left the driver split across both types, so the decorator delegated back to
 // the thing it was replacing. Originally SRD-086 FR-1's pass: bind,
 // run the iteration, take its output, post the pass to the loop's iteration
@@ -1778,7 +1778,7 @@ func (d *iterDecorator) runPass(
 		// arrival, and the pass would run its waiting node without waiting.
 		// Naming the execution is also what gives each pass its own
 		// parked-work identity: three passes over a User Task are three
-		// offers, one at a time (ADR-020 §2.12).
+		// offers, one at a time (ADR-020, §2.12).
 		if err := d.classifyPass(h.e, step); err != nil {
 			return nil, false, err
 		}

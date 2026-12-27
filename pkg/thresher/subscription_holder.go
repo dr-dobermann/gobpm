@@ -14,7 +14,7 @@ import (
 )
 
 // subHolder is the engine-owned hub subscriber standing in for ONE
-// message/signal wait of one track (ADR-007 v.2 §2.4, SRD-071 FR-3/FR-7). The
+// message/signal wait of one track (ADR-007, §2.4, SRD-071 FR-3/FR-7). The
 // hub points at it from the moment the wait is armed, so it outlives the
 // instance's goroutines: a trigger arriving after the instance released them
 // reaches the holder, never a vanished loop. On fire it drives the shared wake

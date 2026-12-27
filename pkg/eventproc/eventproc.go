@@ -1,7 +1,7 @@
 // Package eventproc holds the public event-production contracts a node
 // implements/consumes: EventProcessor (a node that handles a fired event) and
 // EventProducer (registers processors and propagates events). The EventHub and
-// EventWaiter implementations stay internal (ADR-012 v.1).
+// EventWaiter implementations stay internal (ADR-012).
 package eventproc
 
 import (

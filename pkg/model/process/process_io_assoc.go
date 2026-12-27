@@ -14,7 +14,7 @@ import (
 // declared input named inputName — the standard's process-level special
 // case: the process DataInputs are targets of its Start Event's output
 // associations (§10.4.2 p224), so a Message-Flow-triggered launch fills the
-// same contract a Call Activity binds directly (ADR-040 v.2 §2.7). from must
+// same contract a Call Activity binds directly (ADR-040, §2.7). from must
 // be a Start Event of this process and sourceID the id of one of its data
 // outputs — the element, not its item, since two definitions may share an
 // item; the mirror of AssociateOutput's targetID.

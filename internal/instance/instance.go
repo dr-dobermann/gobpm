@@ -48,7 +48,7 @@ type Instance struct {
 	scopeReq            chan scopeRequest
 	incidentReq         chan incidentRequest
 	invoker             exec.ProcessInvoker
-	// result holds the declared outputs read at normal completion (ADR-040
+	// result holds the declared outputs read at normal completion (ADR-040,
 	// §2.3): the contract's committed values, written once by the loop in
 	// exitLoop; copy-on-write (the tracksSnap pattern), since a host may ask
 	// Outputs() at any time and a read racing the store must see nothing or
@@ -59,11 +59,11 @@ type Instance struct {
 	sc          instanceScope
 	corr        correlator
 	// performers records who completed each human task, served read-only through
-	// the RUNTIME subtree and carried across a hydrate (ADR-020 v.2 §2.4.2).
+	// the RUNTIME subtree and carried across a hydrate (ADR-020, §2.4.2).
 	performers *performers
 	// iterations records what each iterated activity did — the durable half of
 	// §2.9's attributes, keyed by activity id so two concurrent iterations
-	// stay distinguishable (ADR-025 §2.9.2).
+	// stay distinguishable (ADR-025, §2.9.2).
 	iterations      *iterations
 	iterationOwners *iterationOwners
 	now             func() time.Time
@@ -71,7 +71,7 @@ type Instance struct {
 	lastErr         atomic.Pointer[error]
 	s               *snapshot.Snapshot
 	tracks          map[string]*track
-	// incidents is the durable record of unhandled failures (ADR-036 §2.1),
+	// incidents is the durable record of unhandled failures (ADR-036, §2.1),
 	// keyed by incident id. Mutated only on the loop goroutine; carried into
 	// the checkpoint by the persistence slice (SRD-079 §3.3). incidentsSnap
 	// is its projection for lock-free reads off the loop.
@@ -102,7 +102,7 @@ type Instance struct {
 	// cpOwner arms checkpointing (SRD-070 FR-4); its int-sized siblings
 	// (cpTTL/cpRecVersion/cpIncarnation) sit at the struct tail, outside
 	// the GC pointer scan (fieldalignment). cpGroup is the engine's
-	// group every record is stamped with (SRD-078 FR-2, ADR-033 §2.8).
+	// group every record is stamped with (SRD-078 FR-2, ADR-033, §2.8).
 	cpOwner string
 	cpGroup string
 	// waitHeld reports whether a parked track's wait has an engine-level holder
@@ -451,7 +451,7 @@ func withRootData(dd []data.Data) newOption {
 }
 
 // WithRootData is the exported twin of withRootData for the host's start
-// request (ADR-040 §2.2, SRD-093 FR-6): the values the engine binds through
+// request (ADR-040, §2.2, SRD-093 FR-6): the values the engine binds through
 // the process's declared inputs at launch — or, for a contract-less process,
 // commits into the root scope as they are.
 func WithRootData(dd []data.Data) Option {
@@ -611,7 +611,7 @@ func New(
 	}
 
 	// Announced only now: a launch the scope load or the I/O contract refuses
-	// (ADR-040 §2.2) never existed, so it must not leave a Created fact with
+	// (ADR-040, §2.2) never existed, so it must not leave a Created fact with
 	// no transition after it.
 	inst.announceCreated()
 
@@ -669,7 +669,7 @@ func (inst *Instance) seedInitialData(cfg *newConfig) (flow.Node, error) {
 	// A born start never runs as a node, so its output associations — the
 	// standard's route from a message payload into the process inputs or a
 	// data object (§10.4.2's Start/End case) — run here, before the contract
-	// is checked (ADR-040 v.2 §2.7, SRD-094 FR-5).
+	// is checked (ADR-040, §2.7, SRD-094 FR-5).
 	flush := noFlush
 
 	if bornStart != nil {
@@ -681,7 +681,7 @@ func (inst *Instance) seedInitialData(cfg *newConfig) (flow.Node, error) {
 	}
 
 	// The declared contract, if any, binds the delivered data through its
-	// input parameters — the one moment before any token exists (ADR-040
+	// input parameters — the one moment before any token exists (ADR-040,
 	// §2.9); a contract-less process is untouched.
 	if err := inst.bindContract(cfg); err != nil {
 		return nil, err
@@ -793,12 +793,12 @@ func (inst *Instance) emit(ev trackEvent) {
 // createTrack creates all initial tracks of the Instance.
 // seedableEntry reports whether n should seed an initial track: a no-incoming,
 // non-gateway, non-boundary node that is not the already-fired born start
-// (SRD-015 §4.4), not a scope-armed Event Sub-Process handler (ADR-023 v.2
+// (SRD-015 §4.4), not a scope-armed Event Sub-Process handler (ADR-023,
 // §2.10 / SRD-052 FR-3), not a Link event node — a Link catch (target) has
 // no incoming by design but is reached only via the redirect, and a Link throw
-// (source) is reached through its own incoming flow (ADR-006 v.4 §2.8) — and
+// (source) is reached through its own incoming flow (ADR-006, §2.8) — and
 // not a compensation handler, which is flow-less by design and runs only when
-// compensation is thrown (ADR-026 §2.3, SRD-059 FR-2).
+// compensation is thrown (ADR-026, §2.3, SRD-059 FR-2).
 func seedableEntry(n, bornStart flow.Node) bool {
 	if bornStart != nil && n.ID() == bornStart.ID() {
 		return false

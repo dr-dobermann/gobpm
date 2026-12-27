@@ -1,5 +1,5 @@
 // Command structural-data demonstrates reaching INTO a structural value by path
-// (ADR-011 v.6 §2.9). The "order" property is a record — {id, total, items:[…]}
+// (ADR-011, §2.9). The "order" property is a record — {id, total, items:[…]}
 // — and both a service task and a gateway condition address into it: the task
 // reads order.items[0].price through the narrow DataReader, and the exclusive
 // gateway routes on order.total.

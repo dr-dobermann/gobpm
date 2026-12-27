@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestOwnedTaskTeardownDropsTheRecord covers ADR-020 v.2 §2.1.1's cancellation rule
+// TestOwnedTaskTeardownDropsTheRecord covers ADR-020, §2.1.1's cancellation rule
 // (SRD-073 V19, V20): ownership grants an exclusive right to COMPLETE a task while it
 // lives, and no claim at all on the task's continued existence.
 //

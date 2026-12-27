@@ -2,7 +2,7 @@ package tasks
 
 import "github.com/dr-dobermann/gobpm/pkg/model/data"
 
-// WorkerError is a WorkerFunc's rich, self-classifying error (ADR-021 §2.6): a
+// WorkerError is a WorkerFunc's rich, self-classifying error (ADR-021, §2.6): a
 // WorkerTrusted worker returns it to declare its own outcome. Precedence is
 // BpmnErrorCode → Status → technical (Cause). A plain (non-*WorkerError) error is
 // an unclassified technical fault the worker runs through the fallback ErrorMapper.

@@ -143,12 +143,12 @@ func TestUserTaskParkTakeComplete(t *testing.T) {
 	}
 
 	// Completion is strict: an unowned task is completable by nobody, however
-	// eligible the actor (ADR-020 v.2 §2.4.1).
+	// eligible the actor (ADR-020, §2.4.1).
 	require.Error(t, th.Complete(ctx, taskID, alice, output),
 		"an unclaimed task must not be completable")
 
 	// Claiming is refused for an ineligible actor and grants exclusive hold to a
-	// candidate; the task stays parked either way (ADR-020 v.2 §2.5.2).
+	// candidate; the task stays parked either way (ADR-020, §2.5.2).
 	require.Error(t, th.Claim(ctx, taskID, bob))
 	require.NoError(t, th.Claim(ctx, taskID, alice))
 	require.NoError(t, th.Claim(ctx, taskID, alice),
@@ -200,7 +200,7 @@ func TestUserTaskCancelWhileParked(t *testing.T) {
 	taskID := cap.taskID()
 
 	// Hold the task before cancelling it: the process must still win. Ownership is
-	// exclusivity against other ACTORS, never against the process (ADR-020 v.2
+	// exclusivity against other ACTORS, never against the process (ADR-020,
 	// §2.1.1) — "claimed" wrongly suggests a right to finish the work.
 	require.NoError(t, th.Claim(ctx, taskID, utActor{id: "alice"}))
 

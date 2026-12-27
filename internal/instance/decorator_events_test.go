@@ -40,7 +40,7 @@ func sigDefN(t *testing.T, name string) *events.SignalEventDefinition {
 //
 // It must be stable across the activity's passes — a fresh id per pass would
 // produce one subscription per pass, which is the N-subscriptions design
-// ADR-006 §2.9.5 rejects — and distinct per process instance, because a
+// ADR-006, §2.9.5 rejects — and distinct per process instance, because a
 // snapshot clone preserves element ids and two instances of one process would
 // otherwise unregister each other's waits.
 func TestTheDecoratorsIdentityIsTheActivitys(t *testing.T) {
@@ -204,7 +204,7 @@ func TestTheExecutorIsResolvedOncePerStep(t *testing.T) {
 // hold taken for a track — there is no room in that key for an ordinal. With
 // several instances of one activity waiting against one host track, releasing
 // on the first delivery would leave the rest waiting with nothing able to
-// wake a released instance: the sibling-teardown failure ADR-006 §2.9.5
+// wake a released instance: the sibling-teardown failure ADR-006, §2.9.5
 // names, one layer below the hub, where the subscription bookkeeping does not
 // reach.
 //
@@ -253,7 +253,7 @@ func TestTheHoldSpansDefinitions(t *testing.T) {
 	require.False(t, es.anyWaiting())
 }
 
-// TestADeliveryNamesTheInstanceItIsFor (ADR-025 §2.15a): a delivery carries
+// TestADeliveryNamesTheInstanceItIsFor (ADR-025, §2.15a): a delivery carries
 // the ordinal it belongs to, and waits in the DECORATOR's queue until the
 // decorator applies it.
 //
@@ -328,7 +328,7 @@ func TestTheLoopNeverStallsOnADecorator(t *testing.T) {
 		"every one is there for the decorator to apply")
 }
 
-// TestTheDecoratorsDoorbellEmitsToTheLoop (ADR-006 §2.9.5): ProcessEvent runs
+// TestTheDecoratorsDoorbellEmitsToTheLoop (ADR-006, §2.9.5): ProcessEvent runs
 // on the HUB's goroutine and delivers nothing itself — it hands the
 // occurrence to the loop, which owns routing. Same contract
 // track.ProcessEvent already has, which is the point: the decorator
@@ -529,7 +529,7 @@ func TestArmingRegistersTheDecoratorOncePerActivity(t *testing.T) {
 		"the sibling joins — one subscription, two waiters")
 }
 
-// TestAPassTakesItsDeliveryFromTheDecorator (ADR-025 §2.15a): a pass of an
+// TestAPassTakesItsDeliveryFromTheDecorator (ADR-025, §2.15a): a pass of an
 // iterated activity takes the delivery the DECORATOR routed to it.
 //
 // A sequential activity runs ONE pass at a time, so that pass is parked on the

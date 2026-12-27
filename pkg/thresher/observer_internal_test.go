@@ -121,7 +121,7 @@ func TestDeliverReturnsRecoveredValue(t *testing.T) {
 // TestDeliverObservedFirstWarnsThenDebugs: the flood policy (FIX-035 §3.1.D).
 // A broken observer panics on EVERY Fact, so the loud record is bounded to one
 // per subscription — that bound is what keeps the per-event record at Debug,
-// as ADR-022 v.1 §2.4's hot-path corollary requires — while the counter stays
+// as ADR-022, §2.4's hot-path corollary requires — while the counter stays
 // authoritative for how often it actually happened.
 func TestDeliverObservedFirstWarnsThenDebugs(t *testing.T) {
 	const deliveries = 50

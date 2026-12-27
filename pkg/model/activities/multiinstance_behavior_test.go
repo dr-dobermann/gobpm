@@ -45,7 +45,7 @@ func baseMI(
 }
 
 // TestMultiInstanceBehaviorValidation: behavior defaults to All, and each mode
-// requires exactly its own event source (ADR-025 §2.8).
+// requires exactly its own event source (ADR-025, §2.8).
 func TestMultiInstanceBehaviorValidation(t *testing.T) {
 	t.Run("default is All, no event", func(t *testing.T) {
 		mi, err := baseMI(t)

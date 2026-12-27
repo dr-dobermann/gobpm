@@ -1,5 +1,5 @@
 // Package adapters lets a host's own Go struct participate directly as a
-// navigable process value (ADR-011 v.6 §2.9.5, SRD-045): Wrap(&order) returns
+// navigable process value (ADR-011, §2.9.5, SRD-045): Wrap(&order) returns
 // a live data.Record view — wrap, not convert — that every data seam (path
 // walks, SetPath, DiffValues, conditions, mappings) consumes through the
 // ordinary Record/Collection capabilities, with zero engine change.

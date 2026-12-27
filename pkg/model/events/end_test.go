@@ -96,7 +96,7 @@ func TestNewEndEvent(t *testing.T) {
 	t.Run("all triggers end event",
 		func(t *testing.T) {
 			// Cancel and Terminate are excluded: each WINS over co-located
-			// triggers (emit nothing, short-circuit Exec — ADR-028 §2.3,
+			// triggers (emit nothing, short-circuit Exec — ADR-028, §2.3,
 			// SRD-030 FR-3), so they are covered by their own *Wins tests, not
 			// this all-emitting kitchen sink.
 			ee, err := events.NewEndEvent("all triggers end_event",
@@ -212,7 +212,7 @@ func TestEndEventTerminateWins(t *testing.T) {
 	require.Empty(t, flows)
 }
 
-// TestEndEventCancelWins covers the Cancel End Event branch of Exec (ADR-028
+// TestEndEventCancelWins covers the Cancel End Event branch of Exec (ADR-028,
 // §2.3, SRD-061 FR-4): a Cancel trigger aborts the enclosing Transaction and
 // performs NO other end-event behavior — it calls renv.Cancel(), emits NOTHING
 // (the strict mock fails on any EventProducer/PropagateEvent call), and returns

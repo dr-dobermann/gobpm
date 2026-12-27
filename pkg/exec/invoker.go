@@ -42,7 +42,7 @@ func (o *CallOutcome) Type() flow.EventTrigger { return callOutcomeTrigger }
 func (o *CallOutcome) GetItemsList() []*data.ItemDefinition { return nil }
 
 // ProcessInvoker launches a registered process as a CHILD instance on behalf of
-// a Call Activity (ADR-023 v.1 §2.7): the reuse boundary. It is implemented by
+// a Call Activity (ADR-023, §2.7): the reuse boundary. It is implemented by
 // the engine (the thresher) and consumed by the instance loop — never by node
 // code, so a node cannot launch a process outside the loop's call protocol
 // (§4.1). An Instance carries a nil invoker for a library embedder without a
@@ -65,7 +65,7 @@ type ProcessCall struct {
 	// Namespace qualifies Key with the document that declared the callable,
 	// empty for a reference inside the calling document. The invoker hands
 	// the pair to the host's CallableResolver, which answers the registry key
-	// to serve (ADR-023 v.5 §2.7) — so what reaches the registry is the
+	// to serve (ADR-023, §2.7) — so what reaches the registry is the
 	// RESOLVED key, never this one.
 	Namespace        string
 	ParentInstanceID string
@@ -73,7 +73,7 @@ type ProcessCall struct {
 	Inputs           []data.Data
 	// Outputs are the caller's declared output names — what it will read
 	// back from the child. A callee declaring a contract validates them at
-	// launch (ADR-040 §2.4, SRD-093 FR-10); a contract-less callee ignores
+	// launch (ADR-040, §2.4, SRD-093 FR-10); a contract-less callee ignores
 	// them here and serves whatever its root scope holds at completion.
 	Outputs []string
 	Version int
@@ -83,7 +83,7 @@ type ProcessCall struct {
 // The loop starts one watcher goroutine that blocks on Done, then reads Outputs
 // (on normal completion) or Failed (on an abnormal terminal) and resumes the
 // parked caller track. Terminate ends the child when the call's episode dies
-// (the cancel cascade, ADR-023 §2.7).
+// (the cancel cascade, ADR-023, §2.7).
 type ChildProcess interface {
 	// ID returns the child instance id.
 	ID() string
@@ -92,12 +92,12 @@ type ChildProcess interface {
 	// CallableResolver answered, which is not the reference the document
 	// wrote when a namespace qualified it. The caller records it on the call
 	// fact beside the version, so an audit shows which registration actually
-	// ran rather than which one was asked for (ADR-023 v.5 §2.7, §6).
+	// ran rather than which one was asked for (ADR-023, §2.7, §6).
 	Key() string
 
 	// Version returns the RESOLVED 1-based version the call bound — the pinned
 	// version, or the concrete latest-at-launch version for a version-0 call.
-	// The caller records it on the call fact (the audit point, ADR-023 §6).
+	// The caller records it on the call fact (the audit point, ADR-023, §6).
 	Version() int
 
 	// Done is closed when the child reaches a terminal state (Completed or

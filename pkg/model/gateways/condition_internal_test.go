@@ -17,7 +17,7 @@ import (
 // nonBoolEngine returns a STRING for every expression, whatever the expression
 // declares. The built-in engine type-checks its own result, so this is how a
 // third-party engine's contract violation reaches the condition check — the
-// branch data.As guards (ADR-034 v.1 §5, FIX-034 §3.2.3).
+// branch data.As guards (ADR-034, §5, FIX-034 §3.2.3).
 type nonBoolEngine struct{}
 
 func (nonBoolEngine) Type() string        { return "##NonBool" }

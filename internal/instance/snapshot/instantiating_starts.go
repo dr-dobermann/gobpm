@@ -11,7 +11,7 @@ import (
 // message or signal definition that fires it, and the correlation key it declares
 // (nil for a signal, or a name-match-only message). It deliberately carries no
 // engine binding (no *Thresher, no starter id) so it can live on the immutable,
-// engine-agnostic Snapshot (ADR-019 §2.3); the thresher wraps each descriptor into
+// engine-agnostic Snapshot (ADR-019, §2.3); the thresher wraps each descriptor into
 // an instanceStarter at registration.
 type InstantiatingStart struct {
 	StartNode      flow.Node

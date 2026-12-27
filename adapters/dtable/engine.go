@@ -54,7 +54,7 @@ func New(opts ...Option) (*Engine, error) {
 // Register adds the table under its decision name. A nil table and a
 // duplicate name are rejected — programmatic registration is
 // construction-time wiring, where a duplicate is a bug (Deploy, the
-// lifecycle operation, replaces instead — ADR-029 §2.6).
+// lifecycle operation, replaces instead — ADR-029, §2.6).
 func (e *Engine) Register(t *Table) error {
 	if t == nil {
 		return errs.New(

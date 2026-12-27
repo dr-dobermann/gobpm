@@ -76,7 +76,7 @@ type (
 		trans FormalExpression
 		trg   *ItemAwareElement
 		src   []*ItemAwareElement
-		// assigns are the association's from→to mappings (ADR-011 §2.4
+		// assigns are the association's from→to mappings (ADR-011, §2.4
 		// rule 2); mutually exclusive with trans.
 		assigns []*Assignment
 
@@ -117,7 +117,7 @@ func (aCfg *asscConfig) newAssociation() (*Association, error) {
 }
 
 // WithAssignments adds from→to mappings to the Association (BPMN §10.4.2
-// rule 2, ADR-011 §2.4). Mutually exclusive with WithTransformation, which
+// rule 2, ADR-011, §2.4). Mutually exclusive with WithTransformation, which
 // the association's validation enforces.
 func WithAssignments(assigns ...*Assignment) options.Option {
 	f := func(cfg *asscConfig) error {
@@ -219,13 +219,13 @@ func (aCfg *asscConfig) Validate() error {
 			"without transformation or assignments")
 	}
 
-	// ADR-011 §2.4's engine choice: one shape at a time. The standard
+	// ADR-011, §2.4's engine choice: one shape at a time. The standard
 	// numbers the cases without forbidding the combination, but fixes no
 	// order for it, so a mapping whose two halves fight over one target is
 	// refused where it is built.
 	if aCfg.trans != nil && len(aCfg.assigns) != 0 {
 		return fmt.Errorf("association carries a transformation AND " +
-			"assignments; one shape at a time (ADR-011 §2.4)")
+			"assignments; one shape at a time (ADR-011, §2.4)")
 	}
 
 	if aCfg.trg == nil {

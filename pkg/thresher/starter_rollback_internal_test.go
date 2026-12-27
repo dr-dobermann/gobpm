@@ -85,7 +85,7 @@ func TestUnregisterStartersRollsBackOnPartialFailure(t *testing.T) {
 // TestRegisterStartersJoinsRollbackFailure (FIX-022 §4.1.4, A7): when the
 // register fails AND a rollback unsubscribe ALSO fails, the returned error
 // carries BOTH — the rollback failure is joined into the cause, no longer
-// swallowed by a bare _ = discard (ADR-022 v.1 §2.2).
+// swallowed by a bare _ = discard (ADR-022, §2.2).
 func TestRegisterStartersJoinsRollbackFailure(t *testing.T) {
 	th, err := New("starter-reg-rollback-join")
 	require.NoError(t, err)

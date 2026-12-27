@@ -10,7 +10,7 @@ import (
 )
 
 // TestValidateCancelEndPlacement: a Cancel End Event is legal only inside a
-// Transaction (ADR-028 §2.6). A Transaction container passes; a non-Transaction
+// Transaction (ADR-028, §2.6). A Transaction container passes; a non-Transaction
 // container rejects a Cancel End but accepts ordinary ends / starts.
 func TestValidateCancelEndPlacement(t *testing.T) {
 	ced, err := events.NewCancelEventDefinition()

@@ -330,7 +330,7 @@ func TestInvariantViolationFaultsInstance(t *testing.T) {
 }
 
 // T-4: a worker's terminal fault — what the dispatcher delivers when its
-// retries exhaust (ADR-021 §2.7) — raises the incident at the service task.
+// retries exhaust (ADR-021, §2.7) — raises the incident at the service task.
 func TestJobExhaustionRaisesIncident(t *testing.T) {
 	disp := &capDispatcher{}
 	inst, cancel := serviceTaskWorkerInst(t, disp,

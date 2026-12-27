@@ -87,7 +87,7 @@ func buildProcess(engine string, when time.Time) (*process.Process, error) {
 
 // reportTask prints which engine ran the continuation — the zombie
 // engine-1 fires its in-memory copy too (effects are at-least-once,
-// ADR-033 §2.3); only the RECOVERING engine's state survives, because
+// ADR-033, §2.3); only the RECOVERING engine's state survives, because
 // the zombie's checkpoint saves are CAS-fenced.
 func reportTask(engine string) (*activities.ServiceTask, error) {
 	op, err := gooper.New("report",

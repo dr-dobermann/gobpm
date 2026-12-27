@@ -34,7 +34,7 @@ const (
 )
 
 // taskRequest is a Take/Complete operation handed to the instance loop so it runs
-// on the single-writer goroutine (ADR-020 §2.4, SRD-034 §4.1). The caller blocks
+// on the single-writer goroutine (ADR-020, §2.4, SRD-034 §4.1). The caller blocks
 // on reply for the synchronous verdict.
 type taskRequest struct {
 	actor  hi.Actor
@@ -63,13 +63,13 @@ type taskEntry struct {
 	track *track
 	node  flow.Node
 
-	// eligible is the task's triad resolved when it was distributed (ADR-020 v.2
+	// eligible is the task's triad resolved when it was distributed (ADR-020,
 	// §2.7). Write-once and read-only afterwards, so the engine-level registry may
 	// hold the same value without a consistency hazard (SRD-073 FR-5a).
 	eligible interactor.Eligibility
 
 	// ord is the instance of an iterated activity this task belongs to
-	// (ADR-020 §2.12). N instances of one activity share a track, so the
+	// (ADR-020, §2.12). N instances of one activity share a track, so the
 	// track alone cannot say which of them a completion is for — and
 	// delivering to the track would hand it to whichever instance read
 	// first. Zero for a lone activity, which has one execution anyway.
@@ -78,7 +78,7 @@ type taskEntry struct {
 
 // Take authorizes actor against the parked UserTask taskID and, on success,
 // returns its TaskView (renderers + data). On an authorization failure it returns
-// the error and no data — the task stays parked (ADR-020 §2.3). Serviced by the
+// the error and no data — the task stays parked (ADR-020, §2.3). Serviced by the
 // instance loop.
 func (inst *Instance) Take(
 	ctx context.Context,
@@ -96,7 +96,7 @@ func (inst *Instance) Take(
 // Complete authorizes actor, validates outputs against the task's output spec,
 // and — only if both pass — binds the outputs and resumes the parked token. An
 // authorization or validation failure is non-terminal: the task stays parked and
-// waits for the right actor / corrected outputs (ADR-020 §2.4). Serviced by the
+// waits for the right actor / corrected outputs (ADR-020, §2.4). Serviced by the
 // instance loop.
 func (inst *Instance) Complete(
 	ctx context.Context,
@@ -214,7 +214,7 @@ func (ls *loopState) handleTaskRequest(ctx context.Context, req taskRequest) {
 		return
 	}
 
-	// Eligibility was resolved once, at distribution (ADR-020 v.2 §2.7); this is a
+	// Eligibility was resolved once, at distribution (ADR-020, §2.7); this is a
 	// membership test over that frozen snapshot, so it needs no scope access and
 	// cannot disagree with the verdict a claim was granted under.
 	if err := entry.eligible.Authorize(req.taskID, req.actor); err != nil {
@@ -257,7 +257,7 @@ func (ls *loopState) completeTask(
 	}
 
 	// Record WHO performed the work before resuming. It is written here, past every
-	// rejectable stage, so only an accepted completion leaves a record (ADR-020 v.2
+	// rejectable stage, so only an accepted completion leaves a record (ADR-020,
 	// §2.4.2).
 
 	ls.inst.recordCompletedBy(entry.node, req.actor)
@@ -290,7 +290,7 @@ func (ls *loopState) completeTask(
 // deliverCompletion hands an accepted completion to the execution that owns the
 // task, and takes the track out of the parked set only when nothing else does.
 //
-// Both halves matter once an activity can hold N tasks at once (ADR-020 §2.12):
+// Both halves matter once an activity can hold N tasks at once (ADR-020, §2.12):
 //
 //   - delivering on the TRACK's channel would hand the outcome to whichever
 //     instance happened to read first, which is not necessarily the one whose
@@ -346,7 +346,7 @@ func (ls *loopState) deliverCompletion(
 
 // recordCompletedBy notes the completing actor in the instance's performer register,
 // so the record outlives the task and any later node can read who did the work — the
-// approver-is-the-performer's-manager pattern (ADR-020 v.2 §2.4.2).
+// approver-is-the-performer's-manager pattern (ADR-020, §2.4.2).
 //
 // The register is served through the reserved read-only RUNTIME subtree rather than
 // committed into the data plane, because the record is engine-published: a process
@@ -378,7 +378,7 @@ func performerKey(node flow.Node) string {
 // inbox (adoptRestoredTasks). Nil means there was nothing to register.
 //
 // Resolve the triad once, here, and keep the snapshot on the registry entry:
-// every later check reads it instead of re-resolving (ADR-020 v.2 §2.7).
+// every later check reads it instead of re-resolving (ADR-020, §2.7).
 func (ls *loopState) registerTask(
 	ctx context.Context,
 	taskID string,
@@ -471,7 +471,7 @@ func (ls *loopState) addTask(
 }
 
 // adoptRestoredTasks re-registers a restored FAN-OUT's parked-work identities,
-// one per instance that still holds work (ADR-020 §2.12). Runs at loop start,
+// one per instance that still holds work (ADR-020, §2.12). Runs at loop start,
 // on the loop goroutine, before the loop serves its first request.
 //
 // The timing is the whole point. What hydrates a dehydrated instance is
@@ -506,7 +506,7 @@ func (ls *loopState) adoptRestoredTasks(ctx context.Context, initial []*track) {
 			// REGISTERED, not announced. The task is already in the
 			// distributor's inbox — announced when its instance first parked
 			// and never withdrawn, which is the point of a wait that outlives
-			// its instance's residency (ADR-020 §2.1.1). Re-announcing says
+			// its instance's residency (ADR-020, §2.1.1). Re-announcing says
 			// nothing new, and the iterations announce for themselves when
 			// they re-park.
 			//
@@ -605,7 +605,7 @@ func (ls *loopState) recordBornWaiter(ctx context.Context, t *track) {
 	}
 
 	// the same identity rule as a mid-run park: an ITERATED activity's task
-	// belongs to the instance, a lone one to the track (ADR-020 §2.12). A
+	// belongs to the instance, a lone one to the track (ADR-020, §2.12). A
 	// restored execution adopts its recorded id inside, so a rehydrated task
 	// keeps the handle its inbox entry carries.
 	// no executor here: a born-parked waiter is the track's own, and a
@@ -677,7 +677,7 @@ func (inst *Instance) withdrawTask(ctx context.Context, taskID string) {
 
 // buildTaskInfo builds the pre-authorization announcement for a parked UserTask:
 // identity, the roles that may claim it, and the triad resolved to identifier sets
-// (no data). Resolving here is the single resolution point of ADR-020 v.2 §2.7 —
+// (no data). Resolving here is the single resolution point of ADR-020, §2.7 —
 // this runs on the loop goroutine while the instance is still resident, which is
 // the last moment the task's expressions can read process data.
 func (inst *Instance) buildTaskInfo(
@@ -698,7 +698,7 @@ func (inst *Instance) buildTaskInfo(
 
 // resolveEligibility resolves a task's triad over a transient root frame (a
 // data.Source exposing the instance's process variables) with the engine's
-// expression engine — the single resolution point of ADR-020 v.2 §2.7.
+// expression engine — the single resolution point of ADR-020, §2.7.
 //
 // A frame that cannot be opened fails **closed**: it returns an Eligibility that
 // authorizes nobody, never the zero value (which would read as an open task and
@@ -721,13 +721,13 @@ func (inst *Instance) resolveEligibility(
 	defer frame.Discard()
 
 	// AN ITERATION RESOLVES ITS OWN PERFORMER, in the data context it runs in
-	// (ADR-025 §2.15, SRD-090.D FR-10): the element it was seeded with is
+	// (ADR-025, §2.15, SRD-090.D FR-10): the element it was seeded with is
 	// frame-local to it, so without this the expression reads the activity's
 	// scope, where that element is not visible.
 	//
 	// Bound rather than resolved later because eligibility is assessed ONCE,
 	// at the announcement — the verdict is frozen on the registry entry and
-	// every later check reads that snapshot (ADR-020 v.2 §2.7).
+	// every later check reads that snapshot (ADR-020, §2.7).
 	if len(iterLocal) > 0 {
 		if berr := frame.BindLocal(iterLocal...); berr != nil {
 			return inst.denyByResolutionFailure(taskID, node, berr)

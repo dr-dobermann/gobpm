@@ -216,7 +216,7 @@ func TestSrvTaskExec(t *testing.T) {
 		put.Value().Get(context.Background()))
 
 	// the NODE's operation message stays untouched — the run mutated the
-	// per-execution clone only (ADR-010 §2.3).
+	// per-execution clone only (ADR-010, §2.3).
 	require.Equal(t, "",
 		out.Item().Structure().Get(context.Background()))
 

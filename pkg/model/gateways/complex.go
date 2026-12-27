@@ -16,7 +16,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
-// Triple is one disjunct of a ComplexGateway's activation rule (ADR-005 v.3 §2.11):
+// Triple is one disjunct of a ComplexGateway's activation rule (ADR-005, §2.11):
 // the join fires when cond holds (nil = always true), count incoming flows have
 // arrived, and every required incoming flow is among the arrived. The bare threshold
 // "N of M" is a triple with no guard and no required flows.
@@ -185,7 +185,7 @@ func WithActivation(triples ...Triple) ComplexOption {
 	}
 }
 
-// ComplexGateway is a BPMN complex gateway (ADR-005 v.3 §2.11).
+// ComplexGateway is a BPMN complex gateway (ADR-005, §2.11).
 //
 // Diverging, it is the inclusive split (§2.9) — it forks the conditionally-true
 // outgoing subset. Converging, it is an activation-driven synchronizing join: it owns
@@ -302,7 +302,7 @@ func (cg *ComplexGateway) Record(incomingFlowID, arrivingTrackID string) bool {
 	return false
 }
 
-// Recheck is the loop's activation decision (ADR-005 v.3 §2.11): it fires when a
+// Recheck is the loop's activation decision (ADR-005, §2.11): it fires when a
 // triple is satisfied (survivor = last-in), aborts when the rule is unsatisfiable, or
 // waits. It runs after an arrival parks (the firing path) and on every token death
 // (the abort path — a death can only make the rule unsatisfiable, never newly satisfy

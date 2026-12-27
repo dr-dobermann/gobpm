@@ -38,7 +38,7 @@ func WithCheckpointCursor(recVersion, incarnation int64) Option {
 const CorrelationDropClass = "WAKE_CORRELATION_DROP"
 
 // PendingTrigger carries a trigger that accompanies a hydration, turning
-// a cold RE-ENTER into a wake-on-trigger CONTINUATION (ADR-007 v.2 §2.3,
+// a cold RE-ENTER into a wake-on-trigger CONTINUATION (ADR-007, §2.3,
 // SRD-071 FR-4). The single discriminator of Restore's two modes:
 //   - pending == nil — cold restart (SRD-070): the woken wait re-ARMS
 //     (subscriptions re-register, a timer re-arms at its recorded deadline).
@@ -64,12 +64,12 @@ type PendingTrigger struct {
 // recorded scopes reopen and their data recommits, conversation keys
 // and the compensation ledger rebuild, and every recorded live track
 // respawns at its node with RE-ENTER semantics — subscriptions
-// re-register, tasks re-announce, jobs re-enqueue (the ADR-033 §2.3
+// re-register, tasks re-announce, jobs re-enqueue (the ADR-033, §2.3
 // at-least-once effects); a recorded timer re-arms at its RECORDED
 // deadline through the DeadlineHinter seam.
 //
 // A non-nil pending turns the RE-ENTER into a wake-on-trigger CONTINUATION
-// for the named track (ADR-007 v.2 §2.3, SRD-071 FR-4): it fires through
+// for the named track (ADR-007, §2.3, SRD-071 FR-4): it fires through
 // the wait node with the trigger in hand instead of re-arming, while its
 // still-waiting siblings re-arm normally.
 func Restore(
@@ -418,7 +418,7 @@ func (inst *Instance) restoreTracks(
 }
 
 // continuationTrack builds the wake-on-trigger continuation fork for a
-// dehydrated wait (ADR-007 v.2 §2.3, SRD-071 FR-4): a FRESH track re-entering
+// dehydrated wait (ADR-007, §2.3, SRD-071 FR-4): a FRESH track re-entering
 // the recorded wait node with the trigger already loaded in evtCh. It is NOT
 // re-armed — recordBornWaiter skips a woken track — so run() reads the
 // preloaded trigger and fires straight through the node to the outgoing flow.
@@ -477,7 +477,7 @@ func (inst *Instance) continuationTrack(
 	// decorator resumes from zero — re-running instances a restore had
 	// already found complete — and, for a fan-out over human work, every
 	// instance mints a fresh parked-work identity, so the task handles the
-	// distributor is holding name nothing (ADR-020 §2.12).
+	// distributor is holding name nothing (ADR-020, §2.12).
 	//
 	// It is easy to miss here because a continuation is built from the wake
 	// rather than from the record, and everything else it needs travels on

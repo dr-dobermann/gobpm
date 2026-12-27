@@ -11,7 +11,7 @@ linters:
     - depguard
     - dupl
     - errcheck
-    # ADR-034 v.1 §5: an unchecked assertion panics where data.As[T] returns a
+    # ADR-034, §5: an unchecked assertion panics where data.As[T] returns a
     # classified error naming both the held and the wanted type (FIX-034 §1.2).
     - forcetypeassert
     - funlen
@@ -52,9 +52,9 @@ linters:
             - "**/cmd/**/*.go"
           deny:
             - pkg: "github.com/dr-dobermann/gobpm/runtime"
-              desc: "core MUST NOT import runtime (ADR-003 §4.4)"
+              desc: "core MUST NOT import runtime (ADR-003, §4.4)"
             - pkg: "github.com/dr-dobermann/gobpm/adapters"
-              desc: "core MUST NOT import adapters (ADR-003 §4.4)"
+              desc: "core MUST NOT import adapters (ADR-003, §4.4)"
         # Redundant with Go itself — each example is its own module, so the
         # language blocks an internal/ import before depguard is consulted
         # (verified: the probe fails as typecheck, not depguard). Kept because
@@ -64,22 +64,22 @@ linters:
             - "**/examples/**/*.go"
           deny:
             - pkg: "github.com/dr-dobermann/gobpm/internal"
-              desc: "examples demonstrate public API only (ADR-003 §4.4)"
+              desc: "examples demonstrate public API only (ADR-003, §4.4)"
         # An example shows how to embed the LIBRARY. Reaching into runtime/
         # would demonstrate the server, which is a different product with its
-        # own examples (ADR-003 §4.4).
+        # own examples (ADR-003, §4.4).
         #
         # adapters/ is deliberately NOT denied here, though §4.4 as written
         # forbids it: decision-table demonstrates adapters/dtable and
         # script-task demonstrates adapters/lua, and an adapter nobody
-        # demonstrates is an adapter nobody can learn to wire. ADR-003 §4.4
+        # demonstrates is an adapter nobody can learn to wire. ADR-003, §4.4
         # is amended to permit it (SRD-088 FR-6).
         examples-no-runtime:
           files:
             - "**/examples/**/*.go"
           deny:
             - pkg: "github.com/dr-dobermann/gobpm/runtime"
-              desc: "examples demonstrate the embedded library; the server has its own examples (ADR-003 §4.4)"
+              desc: "examples demonstrate the embedded library; the server has its own examples (ADR-003, §4.4)"
         # Everything under pkg/ is a public contract an outside author must be
         # able to implement — a port, its bundled battery, or a model type — so
         # none of it may reach into internal/. That is what lets a battery serve
@@ -99,13 +99,13 @@ linters:
             - "!**/pkg/thresher/*.go"
           deny:
             - pkg: "github.com/dr-dobermann/gobpm/internal"
-              desc: "pkg/ is the public contract surface; it MUST NOT import internal (ADR-003 §4.4). If this is engine wiring rather than a public contract, it belongs in internal/ or in the pkg/thresher facade."
+              desc: "pkg/ is the public contract surface; it MUST NOT import internal (ADR-003, §4.4). If this is engine wiring rather than a public contract, it belongs in internal/ or in the pkg/thresher facade."
         adapters-no-cross-adapter:
           files:
             - "**/adapters/**/*.go"
           deny:
             - pkg: "github.com/dr-dobermann/gobpm/adapters"
-              desc: "adapters MUST NOT import other adapters (ADR-003 §4.4); user composes shared resources at construction time"
+              desc: "adapters MUST NOT import other adapters (ADR-003, §4.4); user composes shared resources at construction time"
         # pkg/convert contains only format-neutral interfaces and the registry.
         # Match direct files only: subpackages such as pkg/convert/bpmn own
         # their serialization implementation.

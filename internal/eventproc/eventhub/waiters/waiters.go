@@ -53,7 +53,7 @@ func CreateWaiter(
 	// — else one occurrence resumes them all (the FIX-004 / SRD-017 rule). A
 	// BROADCAST trigger (signal) MUST NOT: catchers across instances share one
 	// eDef.ID() (no CloneForInstance) so a single throw fans out to all of them
-	// (ADR-006 §2.1, SRD-020). Choose by reach when adding a trigger.
+	// (ADR-006, §2.1, SRD-020). Choose by reach when adding a trigger.
 	switch eDef.Type() {
 	case flow.TriggerTimer:
 		w, err = NewTimeWaiter(eh, ep, eDef, "", rt)
@@ -87,7 +87,7 @@ func CreateWaiter(
 // instance-starter (SRD-015). Like every message waiter it forwards each
 // matching message, but its processor (the instance-starter) never unregisters,
 // so the EventHub retains it across fires until it is explicitly unregistered
-// (ADR-006 v.1 §2.5) — instantiating a process on every matching message. Only
+// (ADR-006, §2.5) — instantiating a process on every matching message. Only
 // message triggers can instantiate a process, so a non-message trigger is
 // rejected.
 func CreatePersistentWaiter(

@@ -15,7 +15,7 @@ import (
 // TestEventHubShutdownDrainsWaiters registers a real timer waiter (a running
 // service goroutine) and verifies Shutdown drains it — returns only after the
 // goroutine exits (no leak; meaningful under -race) — then rejects further
-// registration and is idempotent (SRD-019 FR-6, ADR-006 §2.5).
+// registration and is idempotent (SRD-019 FR-6, ADR-006, §2.5).
 func TestEventHubShutdownDrainsWaiters(t *testing.T) {
 	hub, err := eventhub.New(enginert.Default())
 	require.NoError(t, err)

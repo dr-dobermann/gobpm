@@ -28,12 +28,12 @@ var intermediateThrowTriggers = set.New(
 // IntermediateThrowEvent is a mid-flow throw event: on execution it emits its
 // event definition (publishing a message to the broker, or propagating any
 // other kind internally) and continues. For a message trigger it is the
-// event-shaped peer of a SendTask (ADR-014 v.1).
+// event-shaped peer of a SendTask (ADR-014).
 type IntermediateThrowEvent struct {
 	// linkTarget is the resolved target catch node for a Link throw, set by the
 	// graph wiring (flow.resolveLinkEdges) at snapshot build / per-instance
 	// clone. A Link throw's Exec redirects the token to its outgoing flows
-	// (ADR-006 v.4 §2.8); nil for every non-Link throw.
+	// (ADR-006, §2.8); nil for every non-Link throw.
 	linkTarget flow.Node
 
 	throwEvent
@@ -140,7 +140,7 @@ func (ite *IntermediateThrowEvent) Exec(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
 ) ([]*flow.SequenceFlow, error) {
-	// A Link throw redirects, it does not emit (ADR-006 v.4 §2.8): hand the
+	// A Link throw redirects, it does not emit (ADR-006, §2.8): hand the
 	// token to the paired target catch's outgoing flows (resolved statically by
 	// the graph wiring). No hub event, and the throw has no outgoing flow of
 	// its own — the target catch is bypassed as a pure flow label.

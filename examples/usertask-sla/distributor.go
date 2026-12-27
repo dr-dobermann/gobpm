@@ -56,7 +56,7 @@ func (s *slowOperator) Withdraw(context.Context, string) error { return nil }
 
 // workOn performs the human's side of the protocol after the hold: Take to see
 // the task, Claim for exclusive hold, Complete to release the token. Claiming
-// is required — only the holder may complete (ADR-020 §2.5).
+// is required — only the holder may complete (ADR-020, §2.5).
 func (s *slowOperator) workOn(taskID string) {
 	fmt.Printf("  ⏳ operator received the invoice, will take %s over it\n",
 		s.hold)

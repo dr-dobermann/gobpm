@@ -137,7 +137,7 @@ func TestLaunchRefusesUndeclaredDatum(t *testing.T) {
 	require.ErrorContains(t, err, `declares no input "subttl"`)
 	require.ErrorContains(t, err, "subtotal, discount")
 
-	// The contract-less process takes whatever it is handed (ADR-040 §2.5).
+	// The contract-less process takes whatever it is handed (ADR-040, §2.5).
 	require.NoError(t, data.CreateDefaultStates())
 
 	plain, err := process.New("io-plain", foundation.WithID("io-plain"))
@@ -183,7 +183,7 @@ func TestLaunchTypeChecksInput(t *testing.T) {
 }
 
 // contractedScaleCallee is scaleCallee with the contract declared: input
-// amount (required), output result (required) — the callee side ADR-040
+// amount (required), output result (required) — the callee side ADR-040,
 // §2.4 gives the call boundary. Its Go operation reads amount and returns
 // result = amount*f, committed into the root scope under the output's name.
 func contractedScaleCallee(
@@ -405,7 +405,7 @@ func optionalCaller(
 // TestCallerReadsUnproducedOptionalOutput — SRD-093 FR-9's edge: a callee
 // may declare an OPTIONAL output and never produce it. The caller's output
 // name passes the launch check (it is declared), and at completion it
-// simply does not flow (ADR-040 §2.3): the caller completes with the name
+// simply does not flow (ADR-040, §2.3): the caller completes with the name
 // unbound, no incident. The second case has the callee produce NOTHING —
 // an empty result, which must still be served as the result and never fall
 // through to the child's raw scope.

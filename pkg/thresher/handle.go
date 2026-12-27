@@ -16,13 +16,13 @@ import (
 
 // ErrNotImplemented marks a control operation that is part of the stable handle
 // contract but not yet implemented — Suspend/Resume await the Paused subsystem
-// (ADR-013 §2.3, SRD-019).
+// (ADR-013, §2.3, SRD-019).
 var ErrNotImplemented = errs.New(
 	errs.M("operation reserved, not yet implemented"),
 	errs.C(errorClass, errs.OperationFailed))
 
 // InstanceHandle is a read-only window onto one running process instance
-// (SRD-018, ADR-013 §2.1). It is returned by StartProcess and found by
+// (SRD-018, ADR-013, §2.1). It is returned by StartProcess and found by
 // Thresher.Instance. It wraps the engine's internal instance by reference but
 // exposes only observation — never the instance object itself nor any mutating
 // method, so a host cannot corrupt a running instance.
@@ -141,7 +141,7 @@ func (h *InstanceHandle) ID() string {
 }
 
 // State returns the instance's current lifecycle state from the standard-named,
-// open vocabulary (ADR-013 §2.4); read lock-free. Treat an unknown value
+// open vocabulary (ADR-013, §2.4); read lock-free. Treat an unknown value
 // gracefully — the set grows additively as deferred states land.
 func (h *InstanceHandle) State() InstanceState {
 	return InstanceState(h.current().State().String())
@@ -154,7 +154,7 @@ func (h *InstanceHandle) Data() service.DataReader {
 }
 
 // Outputs returns the instance's declared result — the process's declared
-// outputs, read at its normal completion (ADR-040 §2.3, SRD-093 FR-9). Empty
+// outputs, read at its normal completion (ADR-040, §2.3, SRD-093 FR-9). Empty
 // before completion, after an abnormal end, and for a process that declares
 // no contract; read it after WaitCompletion reports Completed.
 func (h *InstanceHandle) Outputs() []data.Data {
@@ -233,13 +233,13 @@ type IncidentView struct {
 	State      string
 	// Data is the failure-time snapshot: the variables visible from the
 	// failing node's scope at the last raise — what the attempt saw, immune
-	// to later sibling writes (ADR-036 §2.1).
+	// to later sibling writes (ADR-036, §2.1).
 	Data     json.RawMessage
 	Attempts int
 }
 
 // RetryIncident re-enters the incident's failed node now, regardless of the
-// retry policy's remaining budget (ADR-036 §2.6, SRD-079 §3.6).
+// retry policy's remaining budget (ADR-036, §2.6, SRD-079 §3.6).
 func (h *InstanceHandle) RetryIncident(
 	ctx context.Context, incidentID string,
 ) error {
@@ -249,7 +249,7 @@ func (h *InstanceHandle) RetryIncident(
 // ResolveIncident closes the incident as handled outside the engine: the
 // continuation proceeds from the node's outgoing flows with the scope's
 // current data, without re-executing the node — the operator asserts the
-// work's effect exists (ADR-036 §2.6).
+// work's effect exists (ADR-036, §2.6).
 func (h *InstanceHandle) ResolveIncident(
 	ctx context.Context, incidentID string,
 ) error {
@@ -259,7 +259,7 @@ func (h *InstanceHandle) ResolveIncident(
 // DropIncident closes the incident as dead-lettered: the record is retained
 // durably as the dead letter, and the instance never completes normally past
 // it — it waits for the operator's next act, a Cancel or a compensation
-// (ADR-036 §2.5/§2.6).
+// (ADR-036, §2.5 and §2.6).
 func (h *InstanceHandle) DropIncident(
 	ctx context.Context, incidentID string,
 ) error {
@@ -316,7 +316,7 @@ func (h *InstanceHandle) Incidents() []IncidentView {
 // or Terminated) or ctx is done, returning the state observed and the fatal
 // error that stopped the instance (or ctx.Err() on timeout/cancel). It is
 // backed by a terminal signal close — a guaranteed, never-dropped signal
-// (ADR-013 §2.2), unlike the lossy observation stream.
+// (ADR-013, §2.2), unlike the lossy observation stream.
 //
 // A DEHYDRATED instance does not unblock it: releasing the goroutines of an
 // instance waiting on a two-day timer finishes nothing, so the wait continues
@@ -336,7 +336,7 @@ func (h *InstanceHandle) WaitCompletion(
 
 // Cancel requests termination of the instance and blocks until it reaches a
 // terminal state (Completed/Terminated) or ctx is done, returning the observed
-// state (+ ctx.Err() on timeout). Coarse, engine-mediated control (ADR-013 §2.3):
+// state (+ ctx.Err() on timeout). Coarse, engine-mediated control (ADR-013, §2.3):
 // it drives the instance's ctx-cancel cascade, never a back door. Idempotent — a
 // second call, or Cancel of an already-terminal instance, returns the terminal
 // state at once.
@@ -380,26 +380,26 @@ func (h *InstanceHandle) Cancel(ctx context.Context) (InstanceState, error) {
 	return h.WaitCompletion(ctx)
 }
 
-// Suspend is reserved (ADR-013 §2.3): pausing token movement needs the deferred
+// Suspend is reserved (ADR-013, §2.3): pausing token movement needs the deferred
 // Paused subsystem. The method exists so the control contract is stable; it
 // returns ErrNotImplemented until that subsystem lands.
 func (h *InstanceHandle) Suspend(_ context.Context) error {
 	return ErrNotImplemented
 }
 
-// Resume is reserved (ADR-013 §2.3) — the counterpart of Suspend; returns
+// Resume is reserved (ADR-013, §2.3) — the counterpart of Suspend; returns
 // ErrNotImplemented until the Paused subsystem lands.
 func (h *InstanceHandle) Resume(_ context.Context) error {
 	return ErrNotImplemented
 }
 
 // InstanceState is the standard-named, OPEN instance lifecycle vocabulary
-// (ADR-013 §2.4). Consumers must tolerate unknown values: the set grows
+// (ADR-013, §2.4). Consumers must tolerate unknown values: the set grows
 // additively (Failing/Paused/Compensating join as their subsystems land) with
 // no breaking change.
 type InstanceState string
 
-// The instance lifecycle states the runtime exercises today (ADR-001 §4.2).
+// The instance lifecycle states the runtime exercises today (ADR-001, §4.2).
 const (
 	StateCreated     InstanceState = "Created"
 	StateActive      InstanceState = "Active"
@@ -417,7 +417,7 @@ const (
 // TokenState is the standard-named, OPEN projected token-position vocabulary.
 // The engine collapses ended/merged/canceled/failed tracks to Consumed. (The
 // Event-Based gateway routes without minting arm tokens, so there is no Withdrawn
-// state — ADR-005 v.4 §2.12.1.)
+// state — ADR-005, §2.12.1.)
 type TokenState string
 
 // The projected token states (token.go tokenStateFor).

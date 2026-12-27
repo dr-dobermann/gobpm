@@ -1,5 +1,5 @@
 // Package taskstest publishes the WorkerDispatcher conformance suite
-// (ADR-003 §4.2): every dispatcher — the bundled local queue, or an adapter
+// (ADR-003, §4.2): every dispatcher — the bundled local queue, or an adapter
 // over Redis, SQS or a Camunda-style external-task API — proves the same
 // fetch-and-lock contract by calling Conformance from a one-line test.
 //

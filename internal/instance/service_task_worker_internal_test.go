@@ -222,7 +222,7 @@ func TestServiceTaskWorkerCompleteResumesAndBinds(t *testing.T) {
 // TestServiceTaskWorkerFailFaults covers the fault path (SRD-036 FR-6, revised
 // by SRD-079 FR-3): a worker's Fail outcome faults the parked task; the failure
 // now opens an incident at the service task instead of terminating the instance
-// (ADR-036 §2.1), and the incident's cause carries the worker diagnostic.
+// (ADR-036, §2.1), and the incident's cause carries the worker diagnostic.
 func TestServiceTaskWorkerFailFaults(t *testing.T) {
 	disp := &capDispatcher{}
 	inst, cancel := serviceTaskWorkerInst(t, disp,

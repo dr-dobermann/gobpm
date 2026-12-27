@@ -20,7 +20,7 @@ import (
 // BusinessRuleTask is a BPMN business rule task (§13.3.3): on activation it
 // calls the decision named by its decision reference on the configured
 // Business Rule Engine and completes on the call's return, committing the
-// result to process data (ADR-027 v.1). The reference is opaque to the task —
+// result to process data (ADR-027). The reference is opaque to the task —
 // the engine wired at thresher construction resolves it (a registered name
 // for the in-core gorules registry, a DMN decision id/key for an external
 // engine), so the same model runs under whichever engine the embedder chose.
@@ -94,7 +94,7 @@ func (bt *BusinessRuleTask) TaskType() flow.TaskType {
 
 // Exec calls the configured Business Rule Engine with the task's decision
 // reference and commits the returned result rows to process data (the
-// ADR-027 v.1 §2.3 semantics: call, complete, commit). re satisfies the
+// ADR-027, §2.3 semantics: call, complete, commit). re satisfies the
 // narrow service.DataReader structurally (the ServiceTask precedent), so the
 // decision reads exactly what an in-process Go operation reads. An
 // evaluation error fails the task through the ordinary fault path; an empty
@@ -177,7 +177,7 @@ func (bt *BusinessRuleTask) reportDecision(
 }
 
 // commitResult commits the decision result rows to process data through the
-// execution frame with the ADR-027 §2.3 fold: exactly one row with exactly
+// execution frame with the ADR-027, §2.3 fold: exactly one row with exactly
 // one output commits as a scalar named by that output; anything else commits
 // as an array of row-maps named by the decision reference. It returns the
 // committed variable's name for the Evaluated fact.

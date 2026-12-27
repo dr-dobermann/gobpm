@@ -129,7 +129,7 @@ func TestActivityLoopMarkerIsSingle(t *testing.T) {
 
 // TestEventSubProcessRejectsLoop (FR-3a): a triggeredByEvent Sub-Process that
 // carries a loop marker fails validation — an event-instantiated handler has no
-// token-driven activation to iterate (ADR-025 §2.2).
+// token-driven activation to iterate (ADR-025, §2.2).
 func TestEventSubProcessRejectsLoop(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

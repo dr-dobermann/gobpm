@@ -14,10 +14,10 @@ import (
 
 // InclusiveGateway represents a BPMN inclusive (OR) gateway.
 //
-// Diverging, it implements the inclusive **split** (ADR-005 v.2 §2.9): it forks
+// Diverging, it implements the inclusive **split** (ADR-005, §2.9): it forks
 // every outgoing flow whose condition is true. Converging, it is the inclusive
 // **OR-join** (§2.10) — a reachability-based exec.ReachabilityJoin: it owns its
-// per-instance arrival state under its own mutex (ADR-005 §2.4 / ADR-009), and
+// per-instance arrival state under its own mutex (ADR-005, §2.4 / ADR-009), and
 // the instance loop supplies reachability via an exec.FlowChecker, re-checking
 // the join when a token parks at it and on every token death. Completion is
 // count-only on Arrive (every incoming flow marked) or reachability-based on
@@ -58,7 +58,7 @@ func NewInclusiveGateway(opts ...options.Option) (*InclusiveGateway, error) {
 // Gateway is cloned (direction and default flow shared by reference, fresh
 // shell) and the synchronizing-join state (mutex, arrival table, order log,
 // fired flag) starts fresh (ADR-009). Condition evaluation reads variables
-// through the per-execution environment (ADR-010 §2.4).
+// through the per-execution environment (ADR-010, §2.4).
 func (ig *InclusiveGateway) Clone() (flow.Node, error) {
 	return &InclusiveGateway{
 		Gateway: ig.clone(),
@@ -73,7 +73,7 @@ func (ig *InclusiveGateway) Node() flow.Node {
 	return ig
 }
 
-// Exec routes the arriving token through the inclusive split (ADR-005 v.2 §2.9,
+// Exec routes the arriving token through the inclusive split (ADR-005, §2.9,
 // BPMN §13.4.3):
 //
 //   - A converging merge / single outgoing flow is a non-synchronizing

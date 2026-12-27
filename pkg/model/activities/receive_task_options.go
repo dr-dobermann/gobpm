@@ -61,7 +61,7 @@ func (o RcvTaskOption) IsNil() bool {
 
 // WithIterationCorrelation declares how a concurrently-waiting
 // iteration of this ReceiveTask (a parallel leaf Multi-Instance,
-// SRD-086 FR-4) is addressed by an arriving message (ADR-006 v.5
+// SRD-086 FR-4) is addressed by an arriving message (ADR-006,
 // §2.9.3): keyName names a declared process CorrelationKey — its
 // retrieval expressions derive the envelope-side value — and expr,
 // evaluated at registration over the iteration's scope (where the

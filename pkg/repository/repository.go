@@ -1,9 +1,9 @@
 // Package repository defines the Repository extension: the engine's
-// instance-checkpoint port (ADR-033 §2.7 — ONE narrow port among peers,
+// instance-checkpoint port (ADR-033, §2.7 — ONE narrow port among peers,
 // deliberately not the system's persistence facade; other storage-backed
 // modules define their own ports and share the user-owned backend
 // handle). The record carries an opaque, schema-versioned payload, a
-// compare-and-set version and the ownership lease (ADR-033 §2.8), so
+// compare-and-set version and the ownership lease (ADR-033, §2.8), so
 // every adapter implements the cluster-safe contract once. The in-memory
 // default lives in the memrepo sibling subpackage.
 package repository
@@ -25,12 +25,12 @@ const (
 	StatusCompleted
 	// StatusTerminated marks an Instance that was canceled/terminated.
 	StatusTerminated
-	// StatusSuspended marks an operator-suspended Instance (ADR-033 §2.6;
+	// StatusSuspended marks an operator-suspended Instance (ADR-033, §2.6;
 	// reserved by SRD-070, wired by the suspend/resume slice): dehydrated
 	// state that refuses triggers until resume.
 	StatusSuspended
 	// StatusActiveIncidents marks an in-flight Instance with at least one
-	// OPEN incident (ADR-036 §2.5, SRD-079 FR-5) — alive, not terminal, and
+	// OPEN incident (ADR-036, §2.5, SRD-079 FR-5) — alive, not terminal, and
 	// waiting for a retry or an operator. It exists so "what needs me?" is
 	// answerable from the store without loading payloads; recovery treats it
 	// exactly like StatusActive.
@@ -43,7 +43,7 @@ func (s Status) IsTerminal() bool {
 	return s == StatusCompleted || s == StatusTerminated
 }
 
-// Lease is the per-instance ownership claim (ADR-033 §2.8): the engine
+// Lease is the per-instance ownership claim (ADR-033, §2.8): the engine
 // that runs the instance, its incarnation (the fencing token — a
 // reclaimed instance moves to a higher incarnation, and a save carrying
 // a stale one must fail), and the claim's expiry. A zero Lease means
@@ -64,16 +64,16 @@ func (l Lease) Expired(now time.Time) bool {
 // schema-versioned checkpoint payload (the serialization model is the
 // engine's — the storage's job is bytes), the persisted status, the CAS
 // record version, the ownership lease and the two partition keys of
-// ADR-033 v.3 — the creator engine's group and the owning tenant.
+// ADR-033 — the creator engine's group and the owning tenant.
 type InstanceRecord struct {
 	ID      string
 	Payload []byte
-	// Group is the creator engine's group (ADR-033 §2.8) and is never
+	// Group is the creator engine's group (ADR-033, §2.8) and is never
 	// empty: an ungrouped engine forms a single-engine group under its
 	// own engine id — clustering is explicit, never accidental. Stores
 	// MUST reject a record without a group.
 	Group string
-	// Tenant is the owning tenant's id (ADR-033 §2.7). Empty means the
+	// Tenant is the owning tenant's id (ADR-033, §2.7). Empty means the
 	// default tenant; resolution to a concrete registry entry is the
 	// store's concern, the engine stamps "" until the Multi-tenancy ADR
 	// wires real assignment.
@@ -99,7 +99,7 @@ type Repository interface {
 	Delete(ctx context.Context, id string) error
 	// ListInFlight returns the IDs of the CLAIMABLE in-flight instances
 	// of the given engine group: non-terminal, not suspended, and with
-	// no live lease at now — the recovery listing (ADR-033 §2.8
+	// no live lease at now — the recovery listing (ADR-033, §2.8
 	// claim-first semantics, group-scoped: an engine never lists another
 	// group's instances). An empty group MUST fail loud; an unregistered
 	// one lists empty.
@@ -107,7 +107,7 @@ type Repository interface {
 		ctx context.Context, group string, now time.Time,
 	) ([]string, error)
 	// RegisterGroup establishes the engine group in the store's group
-	// registry (ADR-033 §2.8), idempotently — registering an existing
+	// registry (ADR-033, §2.8), idempotently — registering an existing
 	// group is a no-op. An empty group MUST fail loud.
 	RegisterGroup(ctx context.Context, group string) error
 	// GroupExists reports whether the group is established in the

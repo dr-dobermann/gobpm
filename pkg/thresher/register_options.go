@@ -9,7 +9,7 @@ import "github.com/dr-dobermann/gobpm/pkg/errs"
 type registerConfig struct {
 	// manualStart, when set, suppresses auto event/message-driven
 	// instantiation: no instance-starter is registered and the process is
-	// instantiated only via StartProcess (SRD-015 FR-9, ADR-015 §2.2).
+	// instantiated only via StartProcess (SRD-015 FR-9, ADR-015, §2.2).
 	manualStart bool
 }
 

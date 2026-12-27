@@ -61,7 +61,7 @@ type Frame interface {
 	DataStores() datastore.Registry
 
 	// ExpressionEngine returns the engine a data association's transformation
-	// or assignment evaluates through (ADR-011 §2.4, ADR-002). Like
+	// or assignment evaluates through (ADR-011, §2.4, ADR-002). Like
 	// DataStores it is engine-global and shared across instances, and nil
 	// means none is wired for this frame (a transient evaluation frame) — an
 	// association carrying an expression then fails fast rather than
@@ -76,7 +76,7 @@ type Frame interface {
 	RecordDataMovement(engineStore, write bool, name, storeRef string)
 
 	// SetReceived stages the payload item captured from THIS delivery's
-	// fired event definition (ADR-006 v.5 §2.9.1, SRD-085 FR-1): the
+	// fired event definition (ADR-006, §2.9.1, SRD-085 FR-1): the
 	// receiving execution captures at delivery, the frame carries, and a
 	// catch node's UploadData binds from Received — never from node
 	// state, so N concurrent deliveries can never observe each other's

@@ -28,7 +28,7 @@ type correlator struct {
 	// waiting.
 	iterKeys map[string]string
 	// iterKeyNames are the declared keys used at ITERATION granularity
-	// (ADR-006 v.5 §2.9.3): the conversation gate must not associate or
+	// (ADR-006, §2.9.3): the conversation gate must not associate or
 	// mismatch on them — one instance legitimately receives N different
 	// values of such a key, one per iteration.
 	iterKeyNames map[string]struct{}
@@ -254,8 +254,8 @@ func (c *correlator) validateAndAssociate(
 	derived := make(map[string]string, len(keys))
 
 	for _, key := range keys {
-		// an iteration-granular key is not a conversation key (ADR-006
-		// v.5 §2.9.3): N iterations of one instance legitimately hold N
+		// an iteration-granular key is not a conversation key (ADR-006,
+		// §2.9.3): N iterations of one instance legitimately hold N
 		// values of it, so the conversation gate neither associates nor
 		// mismatches on it — the loop's subscription match routes it.
 		if c.isIterationKeyName(key.Name) {
@@ -363,7 +363,7 @@ func (c *correlator) extendNode(
 			}
 
 			if err := adder.AddEventKey(d.ID(), value); err != nil {
-				// Best-effort (ADR-022 v.1 §2.3(2)): AddEventKey no-ops on a
+				// Best-effort (ADR-022, §2.3(2)): AddEventKey no-ops on a
 				// not-yet-parked receiver; a real failure is degradation, logged
 				// with its error and the flow continues.
 				c.inst.Logger().Debug("extend receiver subscription failed",

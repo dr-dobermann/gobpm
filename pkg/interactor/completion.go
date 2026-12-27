@@ -14,7 +14,7 @@ const completionTrigger flow.EventTrigger = "UserTaskCompletion"
 // TaskCompletion is the synthetic event a completed UserTask rides back into the
 // instance loop: it implements flow.EventDefinition, so it flows through the
 // parked track's event channel exactly like a message payload, and it carries
-// the validated outputs the UserTask binds to scope on resume (ADR-020 §2.1). It
+// the validated outputs the UserTask binds to scope on resume (ADR-020, §2.1). It
 // never reaches the EventHub or correlation, so its Type is an internal sentinel
 // and it exposes no ItemDefinitions — the outputs travel via Outputs.
 type TaskCompletion struct {

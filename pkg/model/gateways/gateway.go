@@ -222,7 +222,7 @@ func (g *Gateway) Direction() GDirection {
 // checkCondition evaluates a sequence flow's boolean condition through the
 // engine's ExpressionEngine (reached via the RuntimeEnvironment), so the
 // strategy is swappable. Shared by the Exclusive and Inclusive splits
-// (ADR-005 v.2 §2.8/§2.9). A non-bool condition result is an error.
+// (ADR-005, §2.8 and §2.9). A non-bool condition result is an error.
 func (g *Gateway) checkCondition(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
@@ -250,7 +250,7 @@ func (g *Gateway) checkCondition(
 	}
 
 	// A non-boolean condition is a modeling error, and data.As names both the
-	// held and the wanted type instead of panicking (ADR-034 v.1 §5).
+	// held and the wanted type instead of panicking (ADR-034, §5).
 	val, err := data.As[bool](ctx, res)
 	if err != nil {
 		return false, errs.New(
@@ -264,7 +264,7 @@ func (g *Gateway) checkCondition(
 	return val, nil
 }
 
-// forkTrueSubset routes a diverging token through the Inclusive split rule (ADR-005
+// forkTrueSubset routes a diverging token through the Inclusive split rule (ADR-005,
 // §2.9, BPMN §13.4.3): a converging merge or a single outgoing flow is a
 // non-synchronizing pass-through (returned as-is); otherwise it returns every
 // non-default outgoing flow whose condition is true (the true subset, >=1), the

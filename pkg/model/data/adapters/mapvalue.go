@@ -141,7 +141,7 @@ func (mv *mapValue) snapshot(src reflect.Value) reflect.Value {
 }
 
 // Update replaces the whole map with a value assignable to the map's Go type
-// (the ADR-011 v.7 §2.9.7 replace contract). Anything else is a classified
+// (the ADR-011, §2.9.7 replace contract). Anything else is a classified
 // error.
 func (mv *mapValue) Update(ctx context.Context, value any) error {
 	rv, err := coerce(ctx, "Update", mv.m.Type(), value)
@@ -170,7 +170,7 @@ func (mv *mapValue) Unlock() { mv.mu.Unlock() }
 func (mv *mapValue) Type() string { return mv.typ }
 
 // Clone returns a DETACHED copy over its own storage and mutex: nothing a path
-// can reach is shared with the live map (ADR-011 v.11 §2.9.1).
+// can reach is shared with the live map (ADR-011, §2.9.1).
 func (mv *mapValue) Clone() data.Value {
 	mv.mu.Lock()
 	defer mv.mu.Unlock()

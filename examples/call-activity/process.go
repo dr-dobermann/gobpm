@@ -19,7 +19,7 @@ const calcKey = "tax-calc"
 
 // buildCallee assembles the reusable child: start → tax(reads "subtotal",
 // writes "total" = subtotal + 20%) → end. It is registered once and invoked by
-// any caller — the reuse boundary (ADR-023 §2.7).
+// any caller — the reuse boundary (ADR-023, §2.7).
 func buildCallee() (*process.Process, error) {
 	p, err := process.New("tax-calc", foundation.WithID(calcKey))
 	if err != nil {

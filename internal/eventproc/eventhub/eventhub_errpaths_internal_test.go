@@ -118,7 +118,7 @@ func TestBroadcastSignalProcessError(t *testing.T) {
 // exercised. Reading them to write these tests found two real defects the
 // mechanical sweep could not: errs.D("event_definition_idf", …), a typo naming
 // a key nobody could ever grep for, and errs.D("event_waiter_id", …), a synonym
-// of the canonical waiter_id that ADR-022 v.2 §2.5's one-entity-one-key rule
+// of the canonical waiter_id that ADR-022, §2.5's one-entity-one-key rule
 // forbids. Both are fixed; neither matched a canonical value, so only reading
 // the code could catch them.
 

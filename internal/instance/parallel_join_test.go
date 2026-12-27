@@ -117,7 +117,7 @@ func TestParallelJoinSynchronizes(t *testing.T) {
 // cycle (T0->T1->T0) that makes the lineage tree unbuildable. Convergence must
 // be carried by the absorbed track's own Consumed entry, leaving every ParentID
 // a genuine creation edge, so walking ParentID from any track terminates at the
-// root without revisiting a track (ADR-005 §2.4).
+// root without revisiting a track (ADR-005, §2.4).
 //
 //	start ─> split ─┬─> join ─> end
 //	                └─> ┘
@@ -196,7 +196,7 @@ func TestParallelJoinLineageAcyclic(t *testing.T) {
 
 // TestParallelJoinMixed verifies a mixed gateway (N incoming AND M outgoing):
 // the join half synchronizes, then the surviving track executes and the split
-// half forks on every outgoing flow (ADR-005 §2.7 join -> execute -> fork).
+// half forks on every outgoing flow (ADR-005, §2.7 join -> execute -> fork).
 //
 //	start ─> split ─┬─> mixed ─┬─> end1
 //	                └─> ┘       └─> end2

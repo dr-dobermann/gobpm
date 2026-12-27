@@ -35,7 +35,7 @@ func zeroKind[T any](zero T) xsdKind {
 }
 
 // xsdTypes maps an XML Schema built-in to the Go value an item definition
-// carries for it. SAD-001 §14.1 fixes the FORM — "the 'declare empty, fill
+// carries for it. SAD-001, §14.1 fixes the FORM — "the 'declare empty, fill
 // at runtime' intent is expressed with a typed-zero value" — and this is
 // the type half of it.
 //
@@ -45,7 +45,7 @@ func zeroKind[T any](zero T) xsdKind {
 //
 // Every numeric type is a float64, INCLUDING the integers, and that is not
 // an oversight. The evaluator unifies every Go numeric kind to float64
-// (expression/lite/eval.go:68-96, ADR-032 §2.3) while values.checkValue is
+// (expression/lite/eval.go:68-96, ADR-032, §2.3) while values.checkValue is
 // a strict type assertion with no coercion (values/array.go:402-414) — so
 // an xsd:int item stored as Variable[int] would accept NO expression
 // result at all. It would import cleanly and fail on the first assignment.
@@ -416,7 +416,7 @@ func (it *items) importFor(ref string) (*foundation.Import, bool) {
 //
 // It is reported rather than skipped because it declares a dependency the
 // imported definition does not carry: the file says a schema is needed and
-// the model has no record of it, which is the quiet loss ADR-024 §2.14
+// the model has no record of it, which is the quiet loss ADR-024, §2.14
 // exists to surface. An <import> carries no id of its own, so the report
 // identifies it by the namespace it declares — the thing a reader greps
 // the file for.

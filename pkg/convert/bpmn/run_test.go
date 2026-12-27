@@ -500,7 +500,7 @@ func TestIteratedWaitingLeafPassesThrough(t *testing.T) {
 }
 
 // luaish is a test-local script engine claiming the Lua formats the
-// importer accepts (ADR-024 v.7 §2.11 — a script imports only when its
+// importer accepts (ADR-024, §2.11 — a script imports only when its
 // body is self-contained source, and Lua is that shape).
 //
 // The interpreter itself is `adapters/lua`, a separate module, so a core

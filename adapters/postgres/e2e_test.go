@@ -30,7 +30,7 @@ import (
 // SRD-078 T-3 (FR-7) and T-8 (FR-8): the fencing and the
 // kill-and-resume proofs against real postgres.
 
-// TestZombieFencing — the ADR-033 §2.8 proof (T-3): engine A owns an
+// TestZombieFencing — the ADR-033, §2.8 proof (T-3): engine A owns an
 // instance; its lease lapses; engine B claims under incarnation+1;
 // A's next save — carrying the stale RecVersion — is rejected with
 // ConcurrentUpdate, so a lapsed owner can never overwrite the new
@@ -124,7 +124,7 @@ func (fw *factWatch) saw(k observability.Kind, p observability.Phase) bool {
 
 // timerProc builds start → timer(when) → hit-lane → end with PINNED
 // node ids (cross-engine recovery demands stable element identity —
-// the deployment-parity contract, ADR-033 §2.8).
+// the deployment-parity contract, ADR-033, §2.8).
 func timerProc(
 	t *testing.T, key string, when time.Time, hit *atomic.Bool,
 ) *process.Process {

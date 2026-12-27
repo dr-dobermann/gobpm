@@ -17,7 +17,7 @@ var adHocRejected = map[flow.NodeType]string{
 		"(BPMN §13.3.5 admits only intermediate events)",
 }
 
-// validateAdHocShape enforces the Ad-Hoc containment rule (ADR-035 v.1 §2.8):
+// validateAdHocShape enforces the Ad-Hoc containment rule (ADR-035, §2.8):
 // this slice admits leaf Tasks and plain embedded Sub-Processes, so an inner
 // element the Router could not sensibly select — a gateway, an event, a
 // sequence flow — is rejected by name rather than accepted and ignored.

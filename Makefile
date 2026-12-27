@@ -294,7 +294,7 @@ test_coverage:
 .PHONY: test_coverage
 
 # BPMN_SPEC_SHA is the tree hash of the vendored spec extract the tag is cut
-# against. SAD-001 §14 requires each released version to be pinned to a
+# against. SAD-001, §14 requires each released version to be pinned to a
 # BPMN-spec snapshot "so conformance claims are reproducible" — the extract is
 # vendored and it changes (a §10.3.4.1 erratum was corrected in it), so
 # "v0.11.0 implements the element set" is ambiguous without saying WHICH
@@ -305,7 +305,7 @@ BPMN_SPEC_SHA = $(shell git rev-parse HEAD:docs/bpmn-spec)
 # `tag` cuts the CORE module's tag, which is why VERSION is a bare `vX.Y.Z`.
 #
 # The other modules are tagged by PATH-PREFIXED semver, the convention Go's
-# module resolver requires for a submodule (ADR-003 §4.4, §5):
+# module resolver requires for a submodule (ADR-003, §4.4, §5):
 #
 #	runtime/v0.2.0            → the runtime module
 #	adapters/postgres/v0.1.0  → one adapter module
@@ -593,7 +593,7 @@ examples-module-check:
 	if [ -n "$$missing" ]; then \
 		echo "example directories without a go.mod — these are NEVER run by 'make run-examples':"; \
 		for d in $$missing; do echo "    $$d"; done; \
-		echo "each example is its own module (SAD-001 §9); add a go.mod with:"; \
+		echo "each example is its own module (SAD-001, §9); add a go.mod with:"; \
 		echo "    replace github.com/dr-dobermann/gobpm => ../.."; \
 		exit 1; \
 	fi; \

@@ -10,7 +10,7 @@ import (
 // TestRoleKindAuthorizes pins which levels of BPMN's Performer chain grant human
 // authorization. Only the two human kinds do: a bare ResourceRole or a Performer
 // may name a machine or an organization, which is why BPMN 2.0 introduced
-// HumanPerformer beside the generic role (§10.3.4.1, ADR-020 v.3 §2.5.4).
+// HumanPerformer beside the generic role (§10.3.4.1, ADR-020, §2.5.4).
 func TestRoleKindAuthorizes(t *testing.T) {
 	tests := []struct {
 		kind hinteraction.RoleKind

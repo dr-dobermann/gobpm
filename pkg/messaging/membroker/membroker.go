@@ -2,9 +2,9 @@
 // inbox + correlation router. Undelivered envelopes are buffered in a bounded
 // inbox that drops the oldest and warns once past the cap, so uncorrelated
 // messages cannot grow unbounded (the bounded-in-memory-defaults principle,
-// ADR-002 §4.2).
+// ADR-002, §4.2).
 //
-// Delivery is most-specific (SRD-017, ADR-016 §2.3): a keyed subscription — one
+// Delivery is most-specific (SRD-017, ADR-016, §2.3): a keyed subscription — one
 // whose key-set contains the message's correlation key — is preferred over a
 // wildcard subscription, so a follow-up message routes to the conversation that
 // owns it rather than to the engine-level instance-starter. A subscription's

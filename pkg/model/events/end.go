@@ -150,7 +150,7 @@ func (ee *EndEvent) Exec(
 	re renv.RuntimeEnvironment,
 ) ([]*flow.SequenceFlow, error) {
 	// A Terminate End Event abnormally terminates the whole instance and performs NO
-	// other end-event behavior (BPMN §13.5.6, ADR-006 v.2 §2.2): no definition is
+	// other end-event behavior (BPMN §13.5.6, ADR-006, §2.2): no definition is
 	// emitted, no error is raised. Checked first, so Terminate wins over a co-located
 	// Error trigger (SRD-030 FR-3/§4.4).
 	for _, ed := range ee.definitions {
@@ -162,7 +162,7 @@ func (ee *EndEvent) Exec(
 	}
 
 	// A Cancel End Event aborts the enclosing Transaction Sub-Process and performs
-	// NO other end-event behavior (BPMN §10.7, ADR-028 §2.3): like Terminate it is
+	// NO other end-event behavior (BPMN §10.7, ADR-028, §2.3): like Terminate it is
 	// checked before the emit loop and emits no definition. Model validation
 	// guarantees a Cancel End Event lies only inside a Transaction, so re.Cancel
 	// always resolves to a Transaction to abort.
@@ -176,8 +176,8 @@ func (ee *EndEvent) Exec(
 
 	// An Error End Event ends the process in error (BPMN §10.5.6). In 0.1.0's single
 	// scope there is no enclosing Sub-Process to catch the thrown error, so it
-	// resolves to an instance fault carrying the errorCode (SRD-029 FR-10, ADR-006
-	// v.2 §2.6 engine note). The error definition itself is not propagated through
+	// resolves to an instance fault carrying the errorCode (SRD-029 FR-10, ADR-006,
+	// §2.6 engine note). The error definition itself is not propagated through
 	// the event bus (no catcher); any co-located non-error definitions still emit
 	// before the fault.
 	var errCode string

@@ -102,7 +102,7 @@ func TestTerminatedWhenCancelRacesPendingEvents(t *testing.T) {
 	}
 }
 
-// TestTerminationCascade verifies ADR-001 §7 termination cascade at the runtime
+// TestTerminationCascade verifies ADR-001, §7 termination cascade at the runtime
 // level: cancelling the instance context stops every track and drains its
 // goroutine within a bound, leaving the instance in a terminal state. The BPMN
 // Terminate End Event node that triggers this cascade is owned by the Events

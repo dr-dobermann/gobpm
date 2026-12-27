@@ -122,7 +122,7 @@ func iterationVarsSeen(
 // The three are values of the EXECUTION: N instances can read them at the same
 // moment and each must get its own answer. That is exactly the property that
 // keeps them out of a flat RUNTIME name, where a supplier handed only a name
-// could not say whose ordinal was asked for (ADR-025 §2.9.2) — so it is worth
+// could not say whose ordinal was asked for (ADR-025, §2.9.2) — so it is worth
 // pinning at the surface a model actually reads through, not at the binder.
 func TestIterationVarsAreTheExecutionsOwn(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -171,7 +171,7 @@ func TestIterationVarsAreTheExecutionsOwn(t *testing.T) {
 	}
 }
 
-// TestIterationIDIsDerivedNotMinted (SRD-090.D T-6, ADR-025 §2.9.3): an
+// TestIterationIDIsDerivedNotMinted (SRD-090.D T-6, ADR-025, §2.9.3): an
 // instance's identity is assembled from state that already survives a
 // checkpoint — the enclosing scope path, the activity id, the ordinal — so it
 // is stable with nothing stored for it.
@@ -203,7 +203,7 @@ func TestIterationIDIsDerivedNotMinted(t *testing.T) {
 	require.Contains(t, first, "/p/sub", "and where it runs")
 }
 
-// TestIterationsOutlivesTheActivity (SRD-090.D T-8, ADR-025 §2.9.2): a node
+// TestIterationsOutlivesTheActivity (SRD-090.D T-8, ADR-025, §2.9.2): a node
 // AFTER an iterated activity can still ask what that activity did.
 //
 // This is the question the counts cannot answer at any address. They are bound

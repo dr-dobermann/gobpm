@@ -248,7 +248,7 @@ func (st *ServiceTask) TaskType() flow.TaskType {
 // output sequence flows on success or error on failure.
 //
 // Exec runs the operation on a PER-EXECUTION clone (its message carriers are
-// exec-mutated state — ADR-010 §2.3): the input message is filled from the
+// exec-mutated state — ADR-010, §2.3): the input message is filled from the
 // execution's data resolution, the operation runs, and its result is handed
 // to the frame as node-produced data, which the producer stage copies into
 // the execution's output instance.
@@ -312,7 +312,7 @@ func (st *ServiceTask) commitErr(what string, err error) error {
 // execOperation runs op honoring st.timeout. With no timeout (the default) the
 // operation runs synchronously on the track goroutine. With a positive timeout
 // it runs in a sub-goroutine and execOperation returns as soon as the operation
-// finishes, ctx is canceled, or the timeout elapses (SRD-035, ADR-021 §2.9).
+// finishes, ctx is canceled, or the timeout elapses (SRD-035, ADR-021, §2.9).
 // An operation failure is wrapped; a cancellation returns ctx.Err(); a timeout
 // returns a self-identifying error that faults the task.
 //
@@ -354,7 +354,7 @@ func (st *ServiceTask) execOperation(
 		return nil, ctx.Err()
 
 	case <-timer.C:
-		// Log-and-return of the same failure is forbidden (ADR-022 v.1 §2.1);
+		// Log-and-return of the same failure is forbidden (ADR-022, §2.1);
 		// the timeout is reported once, by the returned error at its fault
 		// boundary. The Warn's unique nuance (the operation goroutine may still
 		// be running) folds into the message and details.
@@ -591,7 +591,7 @@ var (
 )
 
 // Dehydratable reports that a ServiceTask does NOT release the instance's
-// goroutines (ADR-007 v.2 §2.4): an external-worker job is active work in
+// goroutines (ADR-007, §2.4): an external-worker job is active work in
 // flight (ADR-021's fetch-and-lock queue owns it), not a passive wait, and an
 // in-process operation never parks — so the instance stays resident either way.
 func (st *ServiceTask) Dehydratable(context.Context, renv.RuntimeEnvironment) bool {

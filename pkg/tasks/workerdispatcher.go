@@ -1,5 +1,5 @@
 // Package tasks defines the engine's external-worker execution contract: an
-// asynchronous fetch-and-lock job queue (ADR-021 §2.4, SRD-036). The engine
+// asynchronous fetch-and-lock job queue (ADR-021, §2.4, SRD-036). The engine
 // Enqueues a job and parks the ServiceTask; a worker FetchAndLocks it, executes,
 // and reports (Complete/Fail); the report re-enters the instance loop as a
 // WorkerOutcome and resumes the parked track. The in-process default lives in
@@ -99,7 +99,7 @@ type LockedJob struct {
 	WorkerID WorkerID
 }
 
-// WorkerDispatcher is an asynchronous fetch-and-lock job queue (ADR-021 §2.4).
+// WorkerDispatcher is an asynchronous fetch-and-lock job queue (ADR-021, §2.4).
 // Enqueue is engine-facing; FetchAndLock / ExtendLock and the four terminal
 // reports (Complete / ReportBpmnError / ReportStatus / Fail) are worker-facing.
 // The reports mirror the four outcome kinds (SRD-037 §2.6): a worker either
@@ -197,7 +197,7 @@ type ExpressionEngineBinder interface {
 }
 
 // ReporterBinder is an optional dispatcher capability: the engine binds
-// its observable-event sink (ADR-013 v.2 §2.7) at startup so the dispatcher can
+// its observable-event sink (ADR-013, §2.7) at startup so the dispatcher can
 // emit JobState events (enqueue/lock/report/retry/exhaust/reclaim) onto the one
 // engine-wide seam. A third-party dispatcher that does not implement it simply
 // does not emit — the optional-capability pattern.

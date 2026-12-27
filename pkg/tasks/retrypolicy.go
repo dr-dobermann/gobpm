@@ -6,13 +6,13 @@ import (
 )
 
 // RetryPolicy decides whether a technical fault is retried and the backoff
-// before the next attempt (ADR-021 §2.7). attempt is the 1-based number of the
+// before the next attempt (ADR-021, §2.7). attempt is the 1-based number of the
 // attempt that just failed; cause is its technical error.
 type RetryPolicy interface {
 	Retry(attempt int, cause error) (backoff time.Duration, retry bool)
 }
 
-// Default retry knobs (ADR-021 §2.7): 3 attempts total (Camunda's
+// Default retry knobs (ADR-021, §2.7): 3 attempts total (Camunda's
 // defaultNumberOfRetries) with jittered exponential backoff from 500ms, capped.
 const (
 	defaultRetryAttempts = 3
@@ -96,7 +96,7 @@ func (e exponentialBackoff) Retry(attempt int, _ error) (time.Duration, bool) {
 // DefaultRetryPolicy is the engine default when neither a per-service nor an
 // engine-wide RetryPolicy is set: 3 attempts with jittered exponential backoff
 // from 500ms capped at 30s — improving on Camunda's zero-wait default
-// (ADR-021 §2.7).
+// (ADR-021, §2.7).
 func DefaultRetryPolicy() RetryPolicy {
 	return ExponentialBackoff(
 		defaultRetryAttempts, defaultRetryBase, defaultRetryMax, true)

@@ -1,6 +1,6 @@
 package thresher_test
 
-// SRD-079 M6 T-11 — boundaries across an incident (ADR-036 §2.4): an armed
+// SRD-079 M6 T-11 — boundaries across an incident (ADR-036, §2.4): an armed
 // boundary stays armed while the incident is open (an SLA timer keeps ticking
 // against the stuck node), a retry never re-arms it, and an INTERRUPTING fire
 // on the incident's node closes it as overtaken.

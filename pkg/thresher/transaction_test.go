@@ -19,7 +19,7 @@ import (
 // SRD-061 — the Transaction Sub-Process abort end-to-end through the public
 // engine: a Cancel End Event inside a Transaction compensates the completed
 // activities (reverse completion order) and hands control out through the
-// Cancel boundary onto the "cancelled" path (ADR-028 §2.3).
+// Cancel boundary onto the "cancelled" path (ADR-028, §2.3).
 
 // TestTransactionCancelE2E: a booking Transaction reserves a seat and charges a
 // card (both compensable), then a Cancel End aborts it — the charge is refunded

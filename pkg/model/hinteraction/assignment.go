@@ -12,7 +12,7 @@ import (
 // AssignmentSlot identifies which Camunda-style human-task role an Assignment
 // fills. The slot determines which Actor field the resolved set is matched
 // against: Assignee and CandidateUsers match the Actor's UserID; CandidateGroups
-// matches the Actor's Groups (ADR-020 §2.5).
+// matches the Actor's Groups (ADR-020, §2.5).
 type AssignmentSlot int
 
 const (
@@ -49,7 +49,7 @@ func (s AssignmentSlot) String() string {
 // resourceAssignmentExpression, which "MUST return Resource entity related data
 // types, like Users or Groups"). The two forms are mutually exclusive. The
 // standard ResourceRole cannot carry this (no user/group distinction, no static
-// id-list, no slot), so the triad is its own typed structure (ADR-020 §2.5).
+// id-list, no slot), so the triad is its own typed structure (ADR-020, §2.5).
 type Assignment struct {
 	expr   data.FormalExpression
 	static []string
@@ -137,7 +137,7 @@ func (a *Assignment) Resolve(
 // other shape (including nil) yields an empty list.
 //
 // Exported because a ResourceRole's assignment expression resolves by the same
-// rule as a triad member's (ADR-020 v.3 §2.5.4): BPMN says both "MUST return
+// rule as a triad member's (ADR-020, §2.5.4): BPMN says both "MUST return
 // Resource entity related data types, like Users or Groups", so accepting a
 // different set of shapes in one of the two would be a silent inconsistency.
 func Identifiers(raw any) []string {

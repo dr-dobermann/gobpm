@@ -105,7 +105,7 @@ func TestMustResourceRole(t *testing.T) {
 
 // TestRoleConstructorsStampKind checks that every kind-specific constructor
 // produces its own kind, so a declared PotentialOwner cannot be mistaken for a
-// declarative Performer at resolution time (ADR-020 v.3 §2.5.4).
+// declarative Performer at resolution time (ADR-020, §2.5.4).
 func TestRoleConstructorsStampKind(t *testing.T) {
 	tests := []struct {
 		build func() (*hinteraction.ResourceRole, error)
@@ -202,7 +202,7 @@ func TestRoleMustConstructors(t *testing.T) {
 // neither a resourceRef nor an assignment expression resolves to the empty set
 // by construction, so it is refused where it is written. A declarative kind may
 // carry a name alone — there it is a label, not declared authorization that
-// authorizes nobody (ADR-020 v.3 §2.5.4).
+// authorizes nobody (ADR-020, §2.5.4).
 func TestAuthorizingRoleMustNameSomebody(t *testing.T) {
 	tests := []struct {
 		build     func() (*hinteraction.ResourceRole, error)

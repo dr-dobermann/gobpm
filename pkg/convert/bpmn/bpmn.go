@@ -33,7 +33,7 @@ const (
 
 	// The GlobalTask family: a callable declared once at definitions level
 	// and invoked through a callActivity. Each imports as a process of its
-	// own (ADR-024 v.7 §2.13).
+	// own (ADR-024, §2.13).
 	tagGlobalTask             = "globalTask"
 	tagGlobalManualTask       = "globalManualTask"
 	tagGlobalUserTask         = "globalUserTask"
@@ -95,7 +95,7 @@ const (
 	attrCalledElement = "calledElement"
 
 	// tagAdHocSubProcess is entered by a host-supplied Router, so no
-	// document can express it (ADR-035 §2.1).
+	// document can express it (ADR-035, §2.1).
 	tagAdHocSubProcess = "adHocSubProcess"
 
 	// attrForCompensation marks an activity that runs only when
@@ -214,7 +214,7 @@ const (
 	tagEscalation = observability.AttrEscalation
 )
 
-func init() { //nolint:gochecknoinits // SRD-051 §FR-4: blank-import self-registration, the image.RegisterFormat idiom (ADR-024 §2.2)
+func init() { //nolint:gochecknoinits // SRD-051 §FR-4: blank-import self-registration, the image.RegisterFormat idiom (ADR-024, §2.2)
 	convert.RegisterImporterAtInit(convert.BPMN, importer{})
 	convert.RegisterExporterAtInit(convert.BPMN, exporter{})
 }

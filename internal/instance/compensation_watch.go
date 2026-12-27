@@ -13,7 +13,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// The compensation sweep (ADR-026 §2.2/§2.4, SRD-059 FR-5/FR-6/FR-8): a
+// The compensation sweep (ADR-026, §2.2 and §2.4, SRD-059 FR-5/FR-6/FR-8): a
 // Compensation throw resolves DIRECTLY against the completion ledger — never
 // the hub. Targeted (activityRef) or scope-wide (reverse completion order),
 // handlers run SEQUENTIALLY as spawned tracks; a wait-for-completion thrower
@@ -109,7 +109,7 @@ func (ls *loopState) applyCompensate(ctx context.Context, ev trackEvent) {
 
 // collectCompensation consumes the matching ledger entries at path: the one
 // targeted entry (searched through folded children too), or — scope-wide —
-// every entry in REVERSE completion order (ADR-026 §2.4; folded children of a
+// every entry in REVERSE completion order (ADR-026, §2.4; folded children of a
 // swept entry ride with their parent entry and are not separately queued in
 // this landing — recursive default compensation is ADR-026's designed-for).
 func (ls *loopState) collectCompensation(
@@ -217,7 +217,7 @@ func (ls *loopState) runNextCompensation(ctx context.Context, sweep *compSweep) 
 		ht.compScopeSeed = le.snapshot
 	} else {
 		// a boundary-handler activity reads the snapshot through its frame
-		// inputs; its writes commit to the live scope (ADR-026 §2.5).
+		// inputs; its writes commit to the live scope (ADR-026, §2.5).
 		ht.compFrameSeed = le.snapshot
 	}
 
@@ -344,7 +344,7 @@ func (ls *loopState) finishSweep(ctx context.Context, sweep *compSweep) {
 // adoptRestoredSweeps resumes the checkpoint-recorded compensation
 // sweeps (SRD-082 FR-6): the queue rebuilds from the records with the
 // RUNNING entry prepended — its handler re-runs (an effect;
-// at-least-once per ADR-033 §2.3, well-defined over the immutable
+// at-least-once per ADR-033, §2.3, well-defined over the immutable
 // snapshot) — the parked thrower re-registers for the drain's
 // sentinel, and a Transaction-abort sweep re-marks its scope aborting
 // so residual drains keep deferring to finalizeTransaction. Runs on

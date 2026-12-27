@@ -15,7 +15,7 @@ import (
 // matches subscribers by it.
 const messageName = "order placed"
 
-// orderKey builds the CorrelationKey both sides correlate on (ADR-016 v.1
+// orderKey builds the CorrelationKey both sides correlate on (ADR-016,
 // §2.2): a single "orderId" property whose value is the message payload read
 // under itemID. Because the producer and the consumer derive the key from the
 // same payload, the engine routes each order's message to (or instantiates) the

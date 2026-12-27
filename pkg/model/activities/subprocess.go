@@ -17,7 +17,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
-// SubProcess is the embedded Sub-Process (ADR-023 §2.2): an activity in
+// SubProcess is the embedded Sub-Process (ADR-023, §2.2): an activity in
 // its parent's graph AND the container of its own inner graph. Its inner
 // flow is seeded when the host token arrives (the §2.3 validated shapes:
 // a unique None Start Event, or every flow-less inner activity/gateway);
@@ -44,13 +44,13 @@ type SubProcess struct {
 	// FR-3): flow-scope handles to engine-global stores. Not seeded into scope
 	// (their data lives in the engine registry) — kept for containment only.
 	dataStoreRefs map[string]*datastores.DataStoreReference
-	// adHoc marks an Ad-Hoc Sub-Process (BPMN §13.3.5, ADR-035 v.1) and holds
+	// adHoc marks an Ad-Hoc Sub-Process (BPMN §13.3.5, ADR-035) and holds
 	// its routing configuration: nil on every other variant. Its inner
 	// activities carry no fixed order — the Router replaces sequence-flow
 	// succession inside the container. Mutually exclusive with triggered and
 	// tx.
 	adHoc *adHocSpec
-	// tx holds the transaction characteristics (BPMN §10.7, ADR-028 §2.1):
+	// tx holds the transaction characteristics (BPMN §10.7, ADR-028, §2.1):
 	// plain Sub-Process semantics plus the Cancel abort, with the abort method
 	// and coordination protocol the document stated. nil on every other
 	// variant. Immutable configuration shared by clones, like adHoc.
@@ -58,7 +58,7 @@ type SubProcess struct {
 	activity
 	// triggered marks an Event Sub-Process (triggeredByEvent, BPMN §13.5.4):
 	// a scope-armed handler entered by its triggered start, not a token
-	// (ADR-023 v.2 §2.10, SRD-052). A plain (embedded) Sub-Process leaves it
+	// (ADR-023, §2.10, SRD-052). A plain (embedded) Sub-Process leaves it
 	// false and keeps the §2.3 None-start / flow-less shape.
 	triggered bool
 }
@@ -100,13 +100,13 @@ func NewSubProcess(
 		return nil, errs.New(
 			errs.M("NewSubProcess: WithTransaction and WithTriggeredByEvent are "+
 				"mutually exclusive — an Event Sub-Process handler is not a "+
-				"Transaction (ADR-028 §2.6)"),
+				"Transaction (ADR-028, §2.6)"),
 			errs.C(errorClass, errs.InvalidParameter))
 	}
 
 	// The three variants name three different entry contracts — a token, a
 	// trigger, and a Router — so no Sub-Process can be two of them at once
-	// (ADR-035 v.1 §2.1).
+	// (ADR-035, §2.1).
 	if cfg.adHoc != nil && (cfg.triggered || cfg.tx != nil) {
 		return nil, errs.New(
 			errs.M("NewSubProcess: WithAdHoc is mutually exclusive with "+
@@ -164,14 +164,14 @@ func (sp *SubProcess) Artifacts() []artifacts.Artifact {
 
 // IsEventSubProcess reports whether this Sub-Process is an Event Sub-Process
 // (triggeredByEvent) — a scope-armed handler, not a flow-reached activity
-// (ADR-023 v.2 §2.10). The runtime uses it to skip the handler from entry
+// (ADR-023, §2.10). The runtime uses it to skip the handler from entry
 // seeding and arm it instead (SRD-052).
 func (sp *SubProcess) IsEventSubProcess() bool {
 	return sp.triggered
 }
 
 // IsAdHoc reports whether this Sub-Process is an Ad-Hoc Sub-Process (BPMN
-// §13.3.5, ADR-035 v.1) — a container whose inner activities are ordered by a
+// §13.3.5, ADR-035) — a container whose inner activities are ordered by a
 // Router rather than by sequence flows. The runtime uses it to route succession
 // through the Router; validation uses it to apply the ad-hoc containment rules.
 func (sp *SubProcess) IsAdHoc() bool {
@@ -191,7 +191,7 @@ func (sp *SubProcess) AdHoc() AdHocSpec {
 	return sp.adHoc
 }
 
-// Transaction returns the transaction characteristics (ADR-028 §2.1) — the
+// Transaction returns the transaction characteristics (ADR-028, §2.1) — the
 // abort method and the stated protocol — or nil when this Sub-Process is not
 // a Transaction. The runtime binds a Transaction scope to its coordinator by
 // them; execution never reads the protocol.
@@ -200,7 +200,7 @@ func (sp *SubProcess) Transaction() *TransactionCharacteristics {
 }
 
 // IsTransaction reports whether this Sub-Process is a Transaction Sub-Process
-// (BPMN §10.7, ADR-028 §2.1), i.e. whether it carries transaction
+// (BPMN §10.7, ADR-028, §2.1), i.e. whether it carries transaction
 // characteristics. The runtime uses it to resolve a Cancel abort to this
 // scope; the model uses it to gate Cancel End/boundary placement (§2.6).
 func (sp *SubProcess) IsTransaction() bool {
@@ -287,7 +287,7 @@ func (sp *SubProcess) DataStoreReferences() []*datastores.DataStoreReference {
 }
 
 // addDataObject registers a Data Object on the Sub-Process (SRD-063 FR-4). A
-// DataObject is a scope-resident named container (ADR-030 §2.1), so its name
+// DataObject is a scope-resident named container (ADR-030, §2.1), so its name
 // must be unique among the Sub-Process's Data Objects (one scope name-space).
 func (sp *SubProcess) addDataObject(do *dataobjects.DataObject) error {
 	name := do.Name()
@@ -319,7 +319,7 @@ func (sp *SubProcess) Remove(e flow.Element) error {
 	return sp.RemoveElement(e)
 }
 
-// Validate checks the Sub-Process's inner graph — the ADR-023 §2.3 shape
+// Validate checks the Sub-Process's inner graph — the ADR-023, §2.3 shape
 // rules realized at the process-validation seam (the per-node hook of
 // Process.Validate calls it; an enclosing SubProcess recurses into it the
 // same way):
@@ -348,14 +348,14 @@ func (sp *SubProcess) Validate() error {
 	case sp.adHoc != nil:
 		// An ad-hoc container has no entry shape to check: its activities are
 		// deliberately flow-less and there is no start event to reach them
-		// (ADR-035 v.1 §2.8). What it does have is a containment rule.
+		// (ADR-035, §2.8). What it does have is a containment rule.
 		sp.validateAdHocShape(&ee)
 
 	default:
 		sp.validateEmbeddedShape(&ee, noneStarts, triggeredStarts, flowless)
 	}
 
-	// Link pairing (ADR-006 v.4 §2.8, SRD-057 §3.3): this Sub-Process level has
+	// Link pairing (ADR-006, §2.8, SRD-057 §3.3): this Sub-Process level has
 	// its own Link namespace — validated over its own nodes only, so a Link
 	// never pairs across the parent/sub-process boundary.
 	if err := events.ValidateLinkPairing(sp.Nodes()); err != nil {
@@ -368,7 +368,7 @@ func (sp *SubProcess) Validate() error {
 	}
 
 	// An authorizing role cannot name its people through a directory the engine
-	// doesn't have (ADR-020 v.3 §2.5.4, SRD-075 FR-5). Own roles are passed as
+	// doesn't have (ADR-020, §2.5.4, SRD-075 FR-5). Own roles are passed as
 	// nil: this Sub-Process is a node of its parent, which checks them there —
 	// passing them again would report the same role twice.
 	if err := ValidateResourceRoles(sp.Nodes(), nil); err != nil {
@@ -380,7 +380,7 @@ func (sp *SubProcess) Validate() error {
 		ee = append(ee, err)
 	}
 
-	// Transaction shape rules (ADR-028 §2.6/§2.8): a Cancel End Event is legal
+	// Transaction shape rules (ADR-028, §2.6 and §2.8): a Cancel End Event is legal
 	// only directly inside a Transaction (the shared, container-agnostic rule);
 	// a nested Transaction is out of scope.
 	if err := events.ValidateCancelEndPlacement(
@@ -397,7 +397,7 @@ func (sp *SubProcess) Validate() error {
 	return nil
 }
 
-// validateTransactionRules enforces the no-nested-Transaction rule (ADR-028 §2.8):
+// validateTransactionRules enforces the no-nested-Transaction rule (ADR-028, §2.8):
 // a Transaction directly inside a Transaction is out of scope. Checked against
 // this container's DIRECT children; a Transaction inside a plain Sub-Process (or
 // at the top level) is legal.
@@ -409,12 +409,12 @@ func (sp *SubProcess) validateTransactionRules(ee *[]error) {
 	for _, n := range sp.Nodes() {
 		if t, ok := n.(interface{ IsTransaction() bool }); ok && t.IsTransaction() {
 			*ee = append(*ee, sp.shapeErr(
-				"a nested Transaction Sub-Process isn't supported (ADR-028 §2.8)"))
+				"a nested Transaction Sub-Process isn't supported (ADR-028, §2.8)"))
 		}
 	}
 }
 
-// validateEmbeddedShape enforces the embedded Sub-Process entry shape (ADR-023
+// validateEmbeddedShape enforces the embedded Sub-Process entry shape (ADR-023,
 // §2.3, BPMN §13.3.4): a unique None Start Event XOR at least one flow-less
 // inner node; a triggered start is not allowed (it belongs to an event
 // sub-process or a top-level process).
@@ -445,8 +445,8 @@ func (sp *SubProcess) validateEmbeddedShape(
 	}
 }
 
-// validateEventSubShape enforces the Event Sub-Process entry shape (ADR-023
-// v.2 §2.10, BPMN §13.5.4/§10.5.2): exactly one triggered Start Event, no None
+// validateEventSubShape enforces the Event Sub-Process entry shape (ADR-023,
+// §2.10, BPMN §13.5.4/§10.5.2): exactly one triggered Start Event, no None
 // start. Both interrupting and non-interrupting triggered starts are accepted
 // (SRD-052 interrupting + SRD-053 non-interrupting); the only trigger-mode
 // restriction is that an Error start must be interrupting (BPMN §10.5.6).
@@ -474,14 +474,14 @@ func (sp *SubProcess) validateEventSubShape(
 	// not reached by a control-flow token, so it has no token-driven activation
 	// to iterate — loop/multi-instance characteristics are meaningless on it. Its
 	// multiplicity already comes from the trigger (a non-interrupting start fires
-	// repeatedly). Rejected as a well-formedness rule (ADR-025 §2.2; the spec
+	// repeatedly). Rejected as a well-formedness rule (ADR-025, §2.2; the spec
 	// object model places loopCharacteristics on Activity but the event-sub
 	// semantics make it inapplicable).
 	if sp.loopCharacteristics != nil {
 		*ee = append(*ee, sp.shapeErr(
 			"an event sub-process must not carry loop or multi-instance "+
 				"characteristics — it is instantiated by its event trigger, "+
-				"not iterated (ADR-025 §2.2)"))
+				"not iterated (ADR-025, §2.2)"))
 	}
 }
 
@@ -501,7 +501,7 @@ func (sp *SubProcess) classifyEntries(
 		switch {
 		case isEventSubProcess(n):
 			// An inner Event Sub-Process is a scope-armed handler, not an
-			// entry (ADR-023 v.2 §2.10): it is skipped from the entry shape
+			// entry (ADR-023, §2.10): it is skipped from the entry shape
 			// (so it never counts as a flow-less seed and breaks the parent's
 			// §13.3.4 shape) and armed at runtime instead. Its own inner
 			// graph is still validated by the per-node hook below.
@@ -565,7 +565,7 @@ func classifyStart(
 }
 
 // isEventSubProcess reports whether n is an Event Sub-Process (a scope-armed
-// handler, skipped from entry seeding — ADR-023 v.2 §2.10).
+// handler, skipped from entry seeding — ADR-023, §2.10).
 func isEventSubProcess(n flow.Node) bool {
 	h, ok := n.(interface{ IsEventSubProcess() bool })
 

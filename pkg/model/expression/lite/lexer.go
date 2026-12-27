@@ -124,7 +124,7 @@ func isIdentPart(c byte) bool {
 }
 
 // lexNumber scans an integer or decimal literal; every number is float64
-// (the ADR-032 §2.3 numeric unification).
+// (the ADR-032, §2.3 numeric unification).
 func lexNumber(body string, i int) (token, int, error) {
 	j := i
 	for j < len(body) && body[j] >= '0' && body[j] <= '9' {

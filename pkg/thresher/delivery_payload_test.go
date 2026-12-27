@@ -30,7 +30,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/thresher"
 )
 
-// SRD-085 M1 (ADR-006 v.5 §2.9.1/§2.9.2): one signal broadcast wakes
+// SRD-085 M1 (ADR-006, §2.9.1 and §2.9.2): one signal broadcast wakes
 // EVERY parallel-MI iteration waiting at the SHARED catch node — the
 // hub fans out to each iteration's own track processor, and with the
 // node-resident payload slot gone each delivery is captured on its
@@ -111,7 +111,7 @@ func TestParallelMISignalPayloadPerDelivery(t *testing.T) {
 
 	// both iterations must be parked at the shared catch before the
 	// broadcast, or a late registration misses it (subscribe-before-
-	// publish, ADR-006 §2.4).
+	// publish, ADR-006, §2.4).
 	awaitParked(t, h, 2)
 
 	firedSig, err := events.NewSignal("dp-go",
@@ -349,7 +349,7 @@ func TestIterationCorrelatedRouting(t *testing.T) {
 // TestKeylessConcurrentWaitersRefused is SRD-085 T-3: the SECOND
 // keyless subscription for one message definition faults the instance
 // loud — ambiguous delivery is a modeling error, never an arbitrary
-// pick (ADR-006 v.5 §2.9.3).
+// pick (ADR-006, §2.9.3).
 func TestKeylessConcurrentWaitersRefused(t *testing.T) {
 	broker := membroker.New()
 	got := make(chan string, 2)

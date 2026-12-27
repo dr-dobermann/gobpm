@@ -65,7 +65,7 @@ func (ios *InputOutputSpecification) Parameters(
 // each direction no two parameters share a name. Parameters are non-nil by
 // construction (AddParameter rejects nil).
 //
-// With the single-set model (ADR-011 v.2) the input set is the input parameter
+// With the single-set model (ADR-011) the input set is the input parameter
 // list and the output set is the output parameter list — there are no separate
 // sets to cross-check. Input availability and required-output production are
 // runtime concerns, gated when the activity starts and completes, not here.
@@ -115,7 +115,7 @@ func (ios *InputOutputSpecification) AddParameter(
 	// enclosing scope — the very scope an iterated activity publishes its
 	// counts at, so a declaration of one of those names would overwrite the
 	// engine's value and a completionCondition would then stop on a number
-	// the model chose (ADR-025 §2.9.2).
+	// the model chose (ADR-025, §2.9.2).
 	//
 	// Guarded here rather than in NewParameter because the engine builds
 	// parameters through the same constructor to PUBLISH its own values;
@@ -199,14 +199,14 @@ func (ios *InputOutputSpecification) HasParameter(
 }
 
 // InputSet returns the activity's input set — its list of input parameters
-// (ADR-011 v.2: the single InputSet is the input parameter list, no Set type).
+// (ADR-011: the single InputSet is the input parameter list, no Set type).
 // The returned slice is a copy.
 func (ios *InputOutputSpecification) InputSet() []*Parameter {
 	return append([]*Parameter{}, ios.params[Input]...)
 }
 
 // OutputSet returns the activity's output set — its list of output parameters
-// (ADR-011 v.2: the single OutputSet is the output parameter list, no Set type).
+// (ADR-011: the single OutputSet is the output parameter list, no Set type).
 // The returned slice is a copy.
 func (ios *InputOutputSpecification) OutputSet() []*Parameter {
 	return append([]*Parameter{}, ios.params[Output]...)

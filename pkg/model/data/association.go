@@ -62,7 +62,7 @@ type Association struct {
 	sources        map[string]*ItemAwareElement
 	target         *ItemAwareElement
 	// assignments are the from→to mappings of the association's second
-	// expression shape (ADR-011 §2.4); empty unless the association
+	// expression shape (ADR-011, §2.4); empty unless the association
 	// declares them, and never populated together with transformation.
 	assignments  []*Assignment
 	dataStoreRef string
@@ -208,7 +208,7 @@ func (a *Association) HasSourceID(id string) bool {
 
 // Find looks for the source whose ItemDefinition Id equals the name's head and
 // returns it (only when Ready), navigating any structural steps into it
-// (ADR-011 v.6 §2.9.2). A plain name returns the source unchanged.
+// (ADR-011, §2.9.2). A plain name returns the source unchanged.
 func (a *Association) Find(ctx context.Context, name string) (Data, error) {
 	return ResolvePath(ctx, name, func(head string) (Data, error) {
 		src, ok := a.sources[head]

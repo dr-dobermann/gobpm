@@ -82,7 +82,7 @@ func (w *boundaryWatch) TimerDeadlineHint(string) (time.Time, int, bool) {
 // The index, and not the definition's id: ids are minted per model build, so
 // two engines constructing the same process from the same code hold different
 // ones, and a recovering engine would never match a recorded id. Node ids are
-// the operator's contract to pin (ADR-033 §2.8, deployment parity); definition
+// the operator's contract to pin (ADR-033, §2.8, deployment parity); definition
 // ids are not, and keying on them would silently drop the deadline of any
 // model whose author did not hand-pin them. Definition ORDER within a boundary
 // is model order — the same on both engines by construction.
@@ -324,13 +324,13 @@ func (ls *loopState) armOne(
 		// boundary is the same: an escalation is not a hub-published trigger but
 		// climbs the throwing execution's scope chain, resolved at the throw site
 		// by matchEscalationScopeChain (SRD-058 FR-2/FR-5). A Compensation
-		// boundary is not even a live subscription (ADR-006 §2.3) — it becomes
+		// boundary is not even a live subscription (ADR-006, §2.3) — it becomes
 		// ELIGIBLE at the activity's completion, recorded into the completion
 		// ledger and resolved at throw time (SRD-059 FR-3).
 		// A Cancel boundary is the same class: Cancel is a direct-resolution
 		// event, not a hub-published trigger — it is a model-declared
 		// Transaction exit the abort routes to via finalizeTransaction /
-		// cancelBoundaryOn (ADR-028 §2.4, SRD-061 FR-6), never a hub waiter.
+		// cancelBoundaryOn (ADR-028, §2.4, SRD-061 FR-6), never a hub waiter.
 		if d.Type() == flow.TriggerError ||
 			d.Type() == flow.TriggerEscalation ||
 			d.Type() == flow.TriggerCompensation ||
@@ -455,7 +455,7 @@ func (ls *loopState) disarmBoundaries(trackID string) {
 
 		// The hub owns the waiter's lifecycle; a miss (waiter/processor already
 		// gone) is the expected idempotent case, not a fault — best-effort
-		// (ADR-022 v.1 §2.3(2)): log at Debug with its error and move on.
+		// (ADR-022, §2.3(2)): log at Debug with its error and move on.
 		if err := ls.inst.UnregisterEvent(w, w.def.ID()); err != nil {
 			ls.inst.Logger().Debug("boundary watch disarm failed",
 				observability.AttrTrackID, trackID, observability.AttrWaiterID, w.ID(),
@@ -540,7 +540,7 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 			ls.scopeInterrupted[child] = true
 		}
 
-		// a composite host's open child scope dies with it (ADR-023 §2.5):
+		// a composite host's open child scope dies with it (ADR-023, §2.5):
 		// cancel the subtree before the host, so the inner tracks stop and
 		// the scope closes as a unit.
 		ls.cancelHostScope(ev.track)
@@ -548,7 +548,7 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 		ls.interrupt(ev.track)
 
 		// an interrupting fire on an incident-holding node overtakes the
-		// incident — the model made the operator's decision (ADR-036 §2.4).
+		// incident — the model made the operator's decision (ADR-036, §2.4).
 		ls.closeIncidentsOvertaken(ctx, hostID)
 	}
 }
@@ -686,7 +686,7 @@ func (ls *loopState) reportUncaught(t *track) {
 
 // matchErrorScopeChain walks the failing track's enclosing composites,
 // innermost first (§10.5.1/§10.5.7 — the innermost enclosing catcher;
-// ADR-023 §2.6): at each open scope, an Error boundary on the composite
+// ADR-023, §2.6): at each open scope, an Error boundary on the composite
 // host whose errorRef code matches catches — the scope cancels as a unit
 // and the exception flow continues in the HOST's context (the host itself
 // is canceled: the exception routing replaces its continuation). Fired

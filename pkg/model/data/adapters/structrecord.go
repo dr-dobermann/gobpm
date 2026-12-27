@@ -150,7 +150,7 @@ func (r *structRecord) Get(_ context.Context) any {
 // the typed setters (the values.Record contract — so cross-tier whole-value
 // assignment lands, SRD-045 §4.3). Anything else is a classified error.
 //
-// The target of a handle isn't replaced: clones share it (ADR-011 v.11 §2.9.1). The
+// The target of a handle isn't replaced: clones share it (ADR-011, §2.9.1). The
 // field that holds the pointer can be set.
 func (r *structRecord) Update(ctx context.Context, value any) error {
 	if r.handle {
@@ -239,7 +239,7 @@ func (r *structRecord) Unlock() { r.mu.Unlock() }
 func (r *structRecord) Type() string { return r.ta.name }
 
 // Clone returns an independent wrapped copy: nothing a path can reach is shared
-// with the live struct (ADR-011 v.11 §2.9.1). What no path can enter — an
+// with the live struct (ADR-011, §2.9.1). What no path can enter — an
 // unexported or excluded field, an opaque leaf — is copied as Go assigns it.
 func (r *structRecord) Clone() data.Value {
 	if r.handle {

@@ -26,7 +26,7 @@ func count(ss []string, s string) int {
 	return n
 }
 
-// parallelSplit forks all of its outgoing flows (ADR-005 §2.2), activating every
+// parallelSplit forks all of its outgoing flows (ADR-005, §2.2), activating every
 // branch unconditionally — the cleanest way to feed a Complex join in a test.
 func parallelSplit(t *testing.T) *gateways.ParallelGateway {
 	t.Helper()

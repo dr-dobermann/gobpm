@@ -173,7 +173,7 @@ func TestPropagateEvent_BaseErrors(t *testing.T) {
 		require.Contains(t, err.Error(), "eventHub isn't started")
 	})
 
-	t.Run("no waiters found is a no-op (ADR-006 §2.4)", func(t *testing.T) {
+	t.Run("no waiters found is a no-op (ADR-006, §2.4)", func(t *testing.T) {
 		hub, err := eventhub.New(enginert.Default())
 		require.NoError(t, err)
 
@@ -191,7 +191,7 @@ func TestPropagateEvent_BaseErrors(t *testing.T) {
 	})
 }
 
-// TestPropagateNoWaiterIsNoop is the ADR-006 §2.4 regression (SRD-020):
+// TestPropagateNoWaiterIsNoop is the ADR-006, §2.4 regression (SRD-020):
 // PropagateEvent with no catcher is a no-op returning nil — for a signal thrown
 // into the void (broadcast with zero subscribers, BPMN §10.5.1) and for a
 // non-signal trigger with no registered waiter.

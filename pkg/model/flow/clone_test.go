@@ -135,7 +135,7 @@ func TestMustCloneFlow(t *testing.T) {
 
 // errAddFlowSource/Target wrap a real endpoint and force AddFlow to fail, so
 // CloneFlow's error-propagation branches (FIX-022 A9/A10) are exercised — the
-// wiring error is returned, not discarded (ADR-022 v.1 §2.3 logger-less
+// wiring error is returned, not discarded (ADR-022, §2.3 logger-less
 // carve-out: pkg/model propagates rather than logs).
 type errAddFlowSource struct{ flow.SequenceSource }
 

@@ -9,7 +9,7 @@ import (
 )
 
 // The engine's own iteration names, published beside BPMN's `loopCounter`
-// (ADR-025 §2.9.2). They name what the standard has no word for, so they
+// (ADR-025, §2.9.2). They name what the standard has no word for, so they
 // follow the engine's runtime-name convention rather than BPMN's spelling.
 //
 // All three are values of the EXECUTION: they differ per instance of one
@@ -28,7 +28,7 @@ const (
 	// value as `loopCounter`, under the engine's own name.
 	IterationNumber = data.IterationNumberName
 
-	// IterationID is the executing instance's derived identity (ADR-025
+	// IterationID is the executing instance's derived identity (ADR-025,
 	// §2.9.3): the enclosing scope path, the activity id and the ordinal.
 	IterationID = data.IterationIDName
 
@@ -38,7 +38,7 @@ const (
 )
 
 // iterationIDOf derives an instance's identity rather than minting one
-// (ADR-025 §2.9.3). All three components already survive a checkpoint — the
+// (ADR-025, §2.9.3). All three components already survive a checkpoint — the
 // scope path is in the scope table, the activity id is in the graph, the
 // ordinal is in the executor set — so the identity is stable across a
 // restore with nothing stored for it, and a minted id would have added a

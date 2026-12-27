@@ -26,7 +26,7 @@ bin/
 *.bck.yml
 *.bkp
 
-# Go workspace mode — developer-machine state for cross-module dev (ADR-003 §8.4)
+# Go workspace mode — developer-machine state for cross-module dev (ADR-003, §8.4)
 go.work
 go.work.sum
 

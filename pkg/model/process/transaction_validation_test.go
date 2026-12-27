@@ -13,7 +13,7 @@ import (
 
 // TestProcessRejectsTopLevelCancelEnd proves Process.Validate rejects a Cancel End
 // Event at the top level — Cancel is valid only inside a Transaction Sub-Process
-// (BPMN §10.7, ADR-028 §2.6).
+// (BPMN §10.7, ADR-028, §2.6).
 func TestProcessRejectsTopLevelCancelEnd(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

@@ -3,7 +3,7 @@ package renv
 import "context"
 
 // ClusterAware is the optional capability an extension declares to
-// state whether it may back a multi-engine deployment (ADR-002 §8.3,
+// state whether it may back a multi-engine deployment (ADR-002, §8.3,
 // SRD-078 FR-3). The engine and its tooling read the declaration; the
 // runtime-level cluster-mode enforcement stays with the Distribution &
 // Scale work — this is the vocabulary, satisfied structurally (an
@@ -17,7 +17,7 @@ type ClusterAware interface {
 
 // Migrator is the optional capability a storage-backed extension
 // implements to prepare its own objects in the shared, user-owned
-// backend (ADR-033 §2.7 — "each module prepares its own objects",
+// backend (ADR-033, §2.7 — "each module prepares its own objects",
 // SRD-078 FR-3). thresher.Run invokes it on the wired Repository
 // before the engine group is established and recovery runs; an error
 // aborts the start loud — a half-created schema must never look like
@@ -30,7 +30,7 @@ type Migrator interface {
 
 // Starter is the optional capability an adapter implements to learn that the
 // engine is starting, before it accepts any work. The engine detects it by type
-// assertion on each wired seam (ADR-002 v.2 §8.3) — an adapter that does not
+// assertion on each wired seam (ADR-002, §8.3) — an adapter that does not
 // implement it is simply not asked, which is not an error.
 //
 // A returned error ABORTS the start: an extension that cannot start is not a
@@ -53,7 +53,7 @@ type Starter interface {
 //
 // It MUST be idempotent: a second call is a no-op returning nil. The engine
 // stops what it holds, while a host that constructed the adapter (or a server
-// that started it before the engine existed, ADR-004 v.1 §4.3) may stop it too.
+// that started it before the engine existed, ADR-004, §4.3) may stop it too.
 // Idempotency is what makes that overlap safe rather than a double release.
 type Stopper interface {
 	Stop(ctx context.Context) error
@@ -72,7 +72,7 @@ type HealthChecker interface {
 }
 
 // RuntimeAware is the optional capability an adapter implements to receive the
-// engine's resolved services (ADR-002 v.2 §8.3 Pattern C). The engine calls it
+// engine's resolved services (ADR-002, §8.3 Pattern C). The engine calls it
 // once during New, after every option has been applied — an adapter handed a
 // half-built runtime would silently default a dependency to nil.
 //

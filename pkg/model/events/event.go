@@ -217,7 +217,7 @@ func newEvent(
 // value-less property is rejected here (FIX-017). Definitions get per-instance
 // identity where supported (cloneDefsForInstance); triggers are shared by
 // reference; the BaseNode shell is fresh (empty flows, no container). Execution
-// data lives in the per-execution frame, never on the node (ADR-010 §2.4).
+// data lives in the per-execution frame, never on the node (ADR-010, §2.4).
 func (e *Event) clone() (Event, error) {
 	props, err := data.CloneProperties(e.properties)
 	if err != nil {
@@ -294,7 +294,7 @@ type catchEvent struct {
 	// shared by reference across per-instance clones.
 	dataOutputs []*data.Parameter
 	// iterCorr is the declared iteration-correlation pair (SRD-085
-	// FR-3, ADR-006 v.5 §2.9.3): immutable configuration, shared by
+	// FR-3, ADR-006, §2.9.3): immutable configuration, shared by
 	// reference across per-instance clones; nil when the catch declares
 	// none.
 	iterCorr *iterationCorrelation
@@ -326,7 +326,7 @@ func (o CatchOption) IsNil() bool {
 
 // WithIterationCorrelation declares how a concurrently-waiting
 // execution of this catch (a parallel-MI iteration) is addressed by an
-// arriving message (ADR-006 v.5 §2.9.3): keyName names a declared
+// arriving message (ADR-006, §2.9.3): keyName names a declared
 // process CorrelationKey — its retrieval expressions derive the
 // envelope-side value — and expr, evaluated at registration over the
 // registering execution's scope (where the iteration's split item is
@@ -372,7 +372,7 @@ func (ce *catchEvent) IterationCorrelation() (string, data.FormalExpression) {
 // payload does NOT land here: a node is a runtime-immutable definition
 // shared by every execution of its instance (parallel MI iterations
 // included), so the delivery's item is captured by the RECEIVING
-// execution and carried to UploadData in its frame (ADR-006 v.5
+// execution and carried to UploadData in its frame (ADR-006,
 // §2.9.1). Nothing is left to do at this seam.
 func (ce *catchEvent) ProcessEvent(
 	_ context.Context,
@@ -494,7 +494,7 @@ func (ce *catchEvent) UploadData(ctx context.Context, f exec.Frame) error {
 			errs.E(err))
 	}
 
-	// THIS delivery's payload rides the frame (ADR-006 v.5 §2.9.1,
+	// THIS delivery's payload rides the frame (ADR-006, §2.9.1,
 	// SRD-085 FR-1): the receiving execution captured it from the fired
 	// definition and staged it here — never node state, so concurrent
 	// deliveries into sibling executions cannot cross payloads.
@@ -504,7 +504,7 @@ func (ce *catchEvent) UploadData(ctx context.Context, f exec.Frame) error {
 	for _, o := range f.Outputs() {
 		id := o.ItemDefinition().ID()
 
-		// WS-C3 (ADR-014 v.1): a catch event that received a message binds the
+		// WS-C3 (ADR-014): a catch event that received a message binds the
 		// runtime payload into the matching output, overriding the static
 		// value, so it commits to scope and flows through the associations. A
 		// catch with no captured payload keeps the static-output path.
@@ -540,7 +540,7 @@ func (ce *catchEvent) UploadData(ctx context.Context, f exec.Frame) error {
 			// the shared copy path (SRD-094 FR-3): the association is read
 			// for its target name, THIS instance's datum is updated; an
 			// output not Ready — a payload that did not arrive — simply
-			// does not flow (ADR-011 §2.5)
+			// does not flow (ADR-011, §2.5)
 			if err := dataflow.PushOutput(ctx, f, oa, out, ce.owner()); err != nil {
 				ee = append(ee, err)
 			}
@@ -710,7 +710,7 @@ func (te *throwEvent) LoadData(ctx context.Context, f exec.Frame) error {
 	}
 
 	// an input gates the event firing unless it is optional or while-executing
-	// (ADR-011 v.2 §2.2-§2.3); events never wait on data.
+	// (ADR-011, §2.2 and §2.3); events never wait on data.
 	gating := data.RequiredItemIDs(active)
 
 	ee := []error{}
@@ -753,7 +753,7 @@ func (te *throwEvent) LoadData(ctx context.Context, f exec.Frame) error {
 
 // missingRequiredInputs returns an error for each required input (per gating)
 // whose frame instance is not Ready — the start-gate that never waits for data
-// (ADR-011 v.2 §2.3). Optional / while-executing inputs are skipped.
+// (ADR-011, §2.3). Optional / while-executing inputs are skipped.
 func missingRequiredInputs(
 	f exec.Frame,
 	gating map[string]bool,
@@ -785,7 +785,7 @@ func missingRequiredInputs(
 // environment: the frame's input instances (loaded by LoadData) first, then
 // the container scopes.
 // emitDefinition routes one event definition: a message definition is published
-// to the broker (the producer choreography, ADR-014 v.1 §2.2), any other kind
+// to the broker (the producer choreography, ADR-014, §2.2), any other kind
 // propagates through the internal event bus. Shared by EndEvent and
 // IntermediateThrowEvent.
 func (te *throwEvent) emitDefinition(
@@ -807,7 +807,7 @@ func (te *throwEvent) emitDefinition(
 	if eed, ok := ed.(*EscalationEventDefinition); ok {
 		// An escalation is not a broker broadcast: it climbs the throwing
 		// execution's scope chain to the innermost matching catcher (BPMN
-		// §10.5.6, ADR-006 §2.6, SRD-058 FR-1). The runtime resolves it — the
+		// §10.5.6, ADR-006, §2.6, SRD-058 FR-1). The runtime resolves it — the
 		// throwing token continues (Intermediate Throw) or ends normally (End
 		// Event); it is never routed through the event hub.
 		re.Escalate(eed.Escalation().Code())

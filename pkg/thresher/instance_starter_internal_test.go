@@ -614,7 +614,7 @@ func corrWaitProcess(t *testing.T, name, msgName string) *process.Process {
 	require.NoError(t, err)
 
 	// Every id is pinned: recovery resolves the recorded node ids against the
-	// second engine's registration (the ADR-033 §2.8 deployment-parity rule).
+	// second engine's registration (the ADR-033, §2.8 deployment-parity rule).
 	proc, err := process.New(name, foundation.WithID(name))
 	require.NoError(t, err)
 
@@ -660,7 +660,7 @@ func instanceCount(th *Thresher) int {
 	return len(th.instances)
 }
 
-// TestCorrelationDedup is ADR-016 v.1 §2.3 / SRD-015 V6: messages with distinct
+// TestCorrelationDedup is ADR-016, §2.3 / SRD-015 V6: messages with distinct
 // derived keys spawn distinct instances; a repeat of a seen key joins the
 // existing instance (no duplicate).
 //

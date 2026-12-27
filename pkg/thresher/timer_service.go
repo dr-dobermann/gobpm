@@ -259,7 +259,7 @@ func (ts *timerService) run(ctx context.Context) {
 
 // fireDue wakes every instance whose deadline has passed, surrendering a hold
 // only once its wake has actually succeeded: a fired one-shot timer must not
-// fire twice (ADR-033 v.2 §2.5), but a hold is the released instance's ONLY way
+// fire twice (ADR-033, §2.5), but a hold is the released instance's ONLY way
 // back, so it must outlive an attempt that failed (FIX-027 §2.1). A due hold is
 // marked firing for the duration — later scans skip it, so a slow or failing
 // wake is never re-entered — then released on success or deferred on failure.

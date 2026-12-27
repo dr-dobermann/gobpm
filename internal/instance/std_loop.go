@@ -15,7 +15,7 @@ import (
 )
 
 // standardLoop is the runtime capability a Standard-Loop marker exposes
-// (ADR-025 §2.3, BPMN §13.3.6). Recognizing the loop by this capability — not by
+// (ADR-025, §2.3, BPMN §13.3.6). Recognizing the loop by this capability — not by
 // a concrete type — keeps the runtime model-agnostic and naturally excludes a
 // Multi-Instance marker, which does not offer these methods.
 type standardLoop interface {
@@ -24,14 +24,14 @@ type standardLoop interface {
 	LoopMaximum() (int, bool)
 
 	// Result is the declared reading of the passes' results, nil for the
-	// last-wins default (ADR-025 §2.6.1).
+	// last-wins default (ADR-025, §2.6.1).
 	Result() *activities.ResultStrategy
 }
 
 // standardLoopOf reports the node's Standard-Loop characteristics, or nil when
 // the node runs once (no marker, or a Multi-Instance marker). It says nothing
 // about HOW the loop runs: a leaf is the only node a Standard Loop drives in
-// place (ADR-025 §2.2), while a composite's passes are child scopes a
+// place (ADR-025, §2.2), while a composite's passes are child scopes a
 // loopDecorator opens one at a time.
 func standardLoopOf(node flow.Node) standardLoop {
 	lch, ok := node.(interface {
@@ -50,7 +50,7 @@ func standardLoopOf(node flow.Node) standardLoop {
 }
 
 // executeStep runs the current node through the executor that holds its
-// iterations (ADR-025 §2.13): a decorator when the node iterates, a single
+// iterations (ADR-025, §2.13): a decorator when the node iterates, a single
 // executor otherwise. It returns the outgoing flows to follow exactly once,
 // on exit.
 //
@@ -79,7 +79,7 @@ func (t *track) executeStep(
 }
 
 // awaits reports what this track's activity is waiting on right now, asked
-// of the executor that is running it (SRD-090.A FR-8, ADR-025 §2.13).
+// of the executor that is running it (SRD-090.A FR-8, ADR-025, §2.13).
 //
 // It is not a question about the NODE — the loop never learns whether the
 // activity iterates, how many iterations it holds, or what kind they are
@@ -95,7 +95,7 @@ func (t *track) awaits() awaitKind {
 }
 
 // loopDecorator drives a COMPOSITE activity's Standard Loop, holding the
-// executor for the pass currently running (ADR-025 §2.13, BPMN §13.3.6).
+// executor for the pass currently running (ADR-025, §2.13, BPMN §13.3.6).
 // It is the condition-driven sibling of iterDecorator: where a Multi-Instance
 // resolves its iteration count once and gives each iteration its own slice of
 // the input, a Standard Loop runs passes until its loopCondition says stop
@@ -104,7 +104,7 @@ func (t *track) awaits() awaitKind {
 // That difference is the whole reason it is a second type rather than a flag
 // on the first. The two share no state — no cardinality, no collection, no
 // staging, no completionCondition — and the only thing they have in common is
-// what they hold, which is exactly the interface (ADR-025 §2.13).
+// what they hold, which is exactly the interface (ADR-025, §2.13).
 // composite records which realization this activity's passes take — a child
 // scope, or an execution of the node — the same one difference iterDecorator
 // carries, leaking in the same three places and named where each occurs.
@@ -123,7 +123,7 @@ type loopDecorator struct {
 	live atomic.Pointer[execHandle]
 
 	// results assembles the passes' results the way the model declared they
-	// should be read (ADR-025 §2.6.1), nil for the last-wins default.
+	// should be read (ADR-025, §2.6.1), nil for the last-wins default.
 	//
 	// An ENGINE EXTENSION for this shape: BPMN gives a Standard Loop no output
 	// aggregation at all, only a Multi-Instance.
@@ -136,7 +136,7 @@ type loopDecorator struct {
 	lastFlows []*flow.SequenceFlow
 
 	// eventSubs makes the decorator the hub's subscriber for this activity's
-	// waits — see iterDecorator (ADR-006 §2.9.5, SRD-090.B FR-1). A Standard
+	// waits — see iterDecorator (ADR-006, §2.9.5, SRD-090.B FR-1). A Standard
 	// Loop holds one pass at a time, so its waiting set never exceeds one.
 	//
 	// Embedded LAST: it ends in non-pointer fields, so the pointers declared
@@ -212,7 +212,7 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	// the array grows by ordinal as the passes run.
 	d.results = newResultAssembly(d.sl.Result(), 0)
 
-	// one step of the token, however many passes run (ADR-025 §2.13b.1e).
+	// one step of the token, however many passes run (ADR-025, §2.13b.1e).
 	t.updateState(TrackExecutingStep)
 	t.record(TrackExecutingStep)
 	t.updateState(TrackIterating)
@@ -383,7 +383,7 @@ func (d *loopDecorator) exitFlows(
 }
 
 // awaits reports what the pass currently running awaits — a child scope's
-// drain, or nothing between passes. The conjunction ADR-025 §2.13 states
+// drain, or nothing between passes. The conjunction ADR-025, §2.13 states
 // is trivial here: a Standard Loop holds one pass at a time.
 func (d *loopDecorator) awaits() awaitKind {
 	h := d.live.Load()

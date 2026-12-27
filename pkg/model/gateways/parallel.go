@@ -14,7 +14,7 @@ import (
 // ParallelGateway represents a BPMN parallel (AND) gateway. Diverging, it
 // activates every outgoing flow unconditionally (a fork); converging, it
 // synchronizes its incoming flows — it owns its per-instance arrival state and
-// serializes concurrent arrivals with its own mutex (ADR-005 §2.4 / ADR-009).
+// serializes concurrent arrivals with its own mutex (ADR-005, §2.4 / ADR-009).
 type ParallelGateway struct {
 	arrived map[string]string
 	Gateway

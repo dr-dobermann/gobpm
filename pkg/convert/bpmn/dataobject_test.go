@@ -155,7 +155,7 @@ func TestDataObjectInsideASubProcess(t *testing.T) {
 	}
 }
 
-// TestReferencesCollapseToTheirObject is T-11 (FR-4, SAD-001 §14.1 rules
+// TestReferencesCollapseToTheirObject is T-11 (FR-4, SAD-001, §14.1 rules
 // 1 and 3): a reference contributes no element of its own, and every
 // reference to one object collapses to that single object.
 func TestReferencesCollapseToTheirObject(t *testing.T) {

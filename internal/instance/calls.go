@@ -294,7 +294,7 @@ func (ls *loopState) bindCallOutputs(entry *callEntry) error {
 	committed := make([]data.Data, 0, len(outs))
 	for i, d := range outs {
 		// a nil slot is a declared optional output the contracted child never
-		// produced (ADR-040 §2.3): nothing flows, the caller's name stays
+		// produced (ADR-040, §2.3): nothing flows, the caller's name stays
 		// unbound
 		if d == nil {
 			continue
@@ -345,7 +345,7 @@ func (ls *loopState) reportCall(
 
 	// The RESOLVED key, not the reference the document wrote: for a qualified
 	// reference the host's resolver decided which registration this is, and an
-	// audit needs to see the one that ran (ADR-023 v.5 §2.7).
+	// audit needs to see the one that ran (ADR-023, §2.7).
 	//
 	// A child that cannot say — a re-attached one that is not resident yet —
 	// leaves the attribute OUT rather than substituting the reference. The
@@ -355,7 +355,7 @@ func (ls *loopState) reportCall(
 	// trail reading both would conclude two different callables ran. An
 	// absent attribute says "not known at this phase"; a substituted one says
 	// something false. The fact still carries child_instance_id, which
-	// identifies what actually ran (ADR-022 v.3 §2.5).
+	// identifies what actually ran (ADR-022, §2.5).
 	if key := child.Key(); key != "" {
 		details[observability.AttrCalledKey] = key
 	}

@@ -14,11 +14,11 @@ const (
 	errorClass = "SCRIPT"
 
 	// NoneType is the empty Registry's kind: no engine is registered and
-	// every execution fails loud (ADR-031 §2.2).
+	// every execution fails loud (ADR-031, §2.2).
 	NoneType = "##None"
 )
 
-// Registry is the core script-engine router (ADR-031 §2.1): registered
+// Registry is the core script-engine router (ADR-031, §2.1): registered
 // engines' format claims fold into a format→engine map at construction,
 // and the Registry itself is an Engine, so the Script Task talks to one
 // interface regardless of how many interpreters are wired. It is immutable

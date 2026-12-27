@@ -16,7 +16,7 @@ import (
 type dataFinder func(data.Data) bool
 
 // Scope is the per-instance data plane: the container-scope tree and the
-// single authority for persistent process data (ADR-010 §2.2, SRD-007 FR-1).
+// single authority for persistent process data (ADR-010, §2.2, SRD-007 FR-1).
 // Every operation runs atomically under the plane's own mutex — no compound
 // operation spans lock acquisitions, so concurrent tracks cannot interleave
 // inside one logical operation.
@@ -114,7 +114,7 @@ func (p *Scope) GetData(from DataPath, name string) (data.Data, error) {
 }
 
 // SnapshotAt returns value-copies of every scope datum visible from `from`
-// (the walk-up surface), for the compensation completion ledger (ADR-026 §2.5,
+// (the walk-up surface), for the compensation completion ledger (ADR-026, §2.5,
 // SRD-059 FR-4): a handler later reads the world as the completed activity saw
 // it, immune to subsequent scope mutation. Runtime-source variables are not
 // snapshotted — they are engine-owned, not scope state.
@@ -274,7 +274,7 @@ func (p *Scope) OwnData(path DataPath) ([]data.Data, error) {
 
 // GetSource resolves addr at the named source, dispatching addr verbatim to
 // the provider (its own address space). It never traverses the container tree
-// — a source owns its names (ADR-010 v.2 §2.7). An unknown source is an error.
+// — a source owns its names (ADR-010, §2.7). An unknown source is an error.
 // The registry is built at New and never mutated, so no lock is taken.
 func (p *Scope) GetSource(source, addr string) (data.Data, error) {
 	prov, ok := p.sources[source]
@@ -441,9 +441,9 @@ func (p *Scope) dataByIDLocked(from DataPath, id string) (data.Data, error) {
 // Commit atomically stores the batch dd into the open container scope at.
 // The whole batch is validated before anything is applied, and the
 // application happens under one critical section — other plane users observe
-// either none or all of the batch (ADR-010 §2.3). An empty batch is a no-op.
+// either none or all of the batch (ADR-010, §2.3). An empty batch is a no-op.
 //
-// Commit returns the committed changed-path set (ADR-011 v.6 §2.9.4, SRD-044):
+// Commit returns the committed changed-path set (ADR-011, §2.9.4, SRD-044):
 // per committed name, the prior committed value graph is diffed against the
 // incoming one into (path, ChangeType) entries — a first commit of a name is
 // one Value_Added at its root. An unchanged re-commit contributes nothing; the

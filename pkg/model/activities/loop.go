@@ -7,8 +7,8 @@ import (
 )
 
 // LoopCharacteristics marks an activity as iterating — running its inner
-// activity more than once (ADR-025 §2.1). The concrete kind (Standard Loop or,
-// later, Multi-Instance) selects the execution mechanism (ADR-025 §2.2). An
+// activity more than once (ADR-025, §2.1). The concrete kind (Standard Loop or,
+// later, Multi-Instance) selects the execution mechanism (ADR-025, §2.2). An
 // activity carries at most one; the interface is sealed to this package via the
 // unexported marker method.
 type LoopCharacteristics interface {
@@ -24,7 +24,7 @@ type StandardLoopCharacteristics struct {
 	loopMaximum   *int
 
 	// result is the declared reading of the passes' results, nil for the
-	// last-wins default (ADR-025 §2.6.1).
+	// last-wins default (ADR-025, §2.6.1).
 	result *ResultStrategy
 
 	foundation.BaseElement
@@ -134,7 +134,7 @@ func (sl *StandardLoopCharacteristics) LoopMaximum() (int, bool) {
 }
 
 // WithLoopResultArray declares that the passes' results are indexed by pass
-// ORDINAL and published under name at completion (ADR-025 §2.6.1).
+// ORDINAL and published under name at completion (ADR-025, §2.6.1).
 //
 // An engine extension: BPMN gives a Standard Loop no output aggregation at
 // all, only a Multi-Instance.

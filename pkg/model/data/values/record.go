@@ -9,7 +9,7 @@ import (
 )
 
 // Record is the dynamic, engine-assembled record value — the zero-setup tier
-// of ADR-011 v.6 §2.9.5. It is a string-keyed, insertion-ordered, heterogeneous
+// of ADR-011, §2.9.5. It is a string-keyed, insertion-ordered, heterogeneous
 // set of field Values; it implements data.Value and the data.Record capability,
 // so a structural path ("order.items[0].price") navigates into it via Field.
 // It is permissive: SetField adds an unknown field (native-struct-backed records

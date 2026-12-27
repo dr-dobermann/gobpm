@@ -110,7 +110,7 @@ func autoParameters(
 // position and must carry the same item; one past the last item-bearing
 // definition pairs with nothing and is refused — an event's data comes from
 // what triggered it (§10.4.2), a parameter nothing fills is a modeling
-// error said at construction (ADR-040 v.2 §2.7). A nil parameter is refused
+// error said at construction (ADR-040, §2.7). A nil parameter is refused
 // naming its index.
 func pairDeclared(
 	option string, declared, auto []*data.Parameter,
@@ -150,7 +150,7 @@ func pairDeclared(
 
 // WithDataOutputs declares a catch event's data outputs — the parameters
 // the triggering element's payload lands in and its output associations
-// push from (ADR-011 §2.5). They pair with the event's item-bearing
+// push from (ADR-011, §2.5). They pair with the event's item-bearing
 // definitions in order and must carry those definitions' items (p217); a
 // definition left undeclared keeps its auto-declared parameter.
 func WithDataOutputs(params ...*data.Parameter) CatchOption {
@@ -180,7 +180,7 @@ func (o ThrowOption) IsNil() bool {
 
 // WithDataInputs declares a throw event's data inputs — the parameters its
 // input associations fill when it fires and the thrown element is copied
-// from (ADR-011 §2.5). They pair with the event's item-bearing definitions
+// from (ADR-011, §2.5). They pair with the event's item-bearing definitions
 // in order and must carry those definitions' items (p217); a definition
 // left undeclared keeps its auto-declared parameter.
 func WithDataInputs(params ...*data.Parameter) ThrowOption {

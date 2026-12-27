@@ -11,7 +11,7 @@ import (
 )
 
 // TestCancelBoundaryRules: a Cancel boundary is legal only on a Transaction
-// Sub-Process and is always interrupting (ADR-028 §2.4, un-defers ADR-018 §2.7).
+// Sub-Process and is always interrupting (ADR-028, §2.4, un-defers ADR-018, §2.7).
 func TestCancelBoundaryRules(t *testing.T) {
 	newCancel := func() flow.EventDefinition {
 		ced, err := events.NewCancelEventDefinition()

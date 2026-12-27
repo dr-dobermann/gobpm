@@ -122,7 +122,7 @@ var noKeyPart = map[reflect.Kind]bool{
 // KeyPart returns the text of v as a part of a correlation key. It is false if v can't
 // be one: a nil value, a list, a record or a map, or a payload that is nil, a
 // pointer, a raw Go slice or map. An absent payload, such as an unset optional field,
-// thus fails the correlation and doesn't stamp a "<nil>" part (ADR-016 v.1).
+// thus fails the correlation and doesn't stamp a "<nil>" part (ADR-016).
 func KeyPart(ctx context.Context, v data.Value) (string, bool) {
 	if data.IsNil(v) || data.IsComposite(v) {
 		return "", false

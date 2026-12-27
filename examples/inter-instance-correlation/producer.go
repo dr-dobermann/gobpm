@@ -23,7 +23,7 @@ var orders = []string{"ORD-1", "ORD-2"}
 //
 // Started explicitly, it publishes one "order placed" message per order. Each
 // SendTask binds its order property and stamps the correlation key derived from
-// that payload onto the envelope (the producer side of ADR-016 v.1 §2.2).
+// that payload onto the envelope (the producer side of ADR-016, §2.2).
 func newProducer() (*process.Process, error) {
 	props := make([]*data.Property, 0, len(orders))
 	for _, id := range orders {

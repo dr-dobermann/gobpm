@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-// TestADRWorkedExamples covers SRD-067 T-2: the ten ADR-032 §2.3
+// TestADRWorkedExamples covers SRD-067 T-2: the ten ADR-032, §2.3
 // worked-example rows verbatim, over real values kinds (Variables of
 // every payload, an Array, nested Records and a Map).
 func TestADRWorkedExamples(t *testing.T) {

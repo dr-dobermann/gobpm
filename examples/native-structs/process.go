@@ -19,7 +19,7 @@ import (
 )
 
 // Order is the HOST's own type — the engine navigates it live, through the
-// gobpm tags (ADR-011 v.6 §2.9.5): no conversion, no parallel model.
+// gobpm tags (ADR-011, §2.9.5): no conversion, no parallel model.
 type Order struct {
 	ID     string `gobpm:"id"`
 	Secret string `gobpm:"-"`

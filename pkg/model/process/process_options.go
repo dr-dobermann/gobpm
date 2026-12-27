@@ -22,7 +22,7 @@ type processConfig struct {
 	// no uniqueness rule, and lane order is visible in every diagram (SRD-076).
 	laneSets []*lanes.LaneSet
 
-	// ioParams are the declared I/O parameters per direction (ADR-040 §2.1).
+	// ioParams are the declared I/O parameters per direction (ADR-040, §2.1).
 	// Nil until the first WithInputs/WithOutputs: a process that declares
 	// none stays contract-less (§2.5), distinguishable from an empty contract.
 	ioParams map[data.Direction][]*data.Parameter
@@ -46,7 +46,7 @@ func (pc *processConfig) AddIOParameters(
 }
 
 // ioSpec materializes the declared contract, or nil when the process
-// declared no parameter at all (ADR-040 §2.5 — the permissive, contract-less
+// declared no parameter at all (ADR-040, §2.5 — the permissive, contract-less
 // process).
 func (pc *processConfig) ioSpec() (*data.InputOutputSpecification, error) {
 	if pc.ioParams == nil {

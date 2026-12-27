@@ -14,7 +14,7 @@ import (
 )
 
 // CallActivity invokes a separately registered process as a CHILD instance
-// (ADR-023 §2.7): the reuse boundary. The caller's token parks while the
+// (ADR-023, §2.7): the reuse boundary. The caller's token parks while the
 // child runs its own isolated instance; the declared Input/Output
 // parameters are the call contract (§10.4 direct mapping — no data
 // associations), matched by name. The callable resolves through the
@@ -26,7 +26,7 @@ type CallActivity struct {
 	// calledNamespace qualifies calledKey with the document that declared
 	// the callable, empty for a reference inside the calling document. The
 	// pair reaches the engine's CallableResolver at call time; the engine
-	// itself owns no naming convention for it (ADR-023 v.5 §2.7).
+	// itself owns no naming convention for it (ADR-023, §2.7).
 	calledNamespace string
 
 	// outcome stashes the child's completion (set by ProcessEvent on resume,
@@ -66,7 +66,7 @@ func (o CallActivityOption) IsNil() bool {
 // Without it the reference is unqualified and names a registry key directly.
 // With it, the engine's CallableResolver maps the (namespace, key) pair onto a
 // registered key at call time; the default resolver refuses a qualified
-// reference by name rather than guess one (ADR-023 v.5 §2.7).
+// reference by name rather than guess one (ADR-023, §2.7).
 func WithCalledNamespace(ns string) CallActivityOption {
 	return CallActivityOption(func(cfg *callActivityConfig) error {
 		if strings.TrimSpace(ns) == "" {
@@ -103,7 +103,7 @@ func WithCalledVersion(v int) CallActivityOption {
 
 // NewCallActivity creates a Call Activity invoking the registered process
 // named by calledKey. The registry is deliberately NOT consulted here —
-// resolution happens at call time (ADR-023 §2.7), so the callable may be
+// resolution happens at call time (ADR-023, §2.7), so the callable may be
 // registered later or re-versioned.
 func NewCallActivity(
 	name, calledKey string,

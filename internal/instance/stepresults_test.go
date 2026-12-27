@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestTrackEntersProcessStepResults proves the ADR-001 §4.2 results-processing
+// TestTrackEntersProcessStepResults proves the ADR-001, §4.2 results-processing
 // stage is real and observable: after a linear run, the track's raw state
 // history contains TrackProcessStepResults between execution and the terminal
 // state — not just a declared-but-unentered constant (audit 1.6 / FIX-003 D).
@@ -57,5 +57,5 @@ func TestTrackEntersProcessStepResults(t *testing.T) {
 
 	require.True(t, seenExecuting, "track must record the executing stage")
 	require.True(t, seenResults,
-		"track must enter TrackProcessStepResults (ADR-001 §4.2)")
+		"track must enter TrackProcessStepResults (ADR-001, §4.2)")
 }

@@ -51,7 +51,7 @@ func fanOutTrack(t *testing.T) (*loopState, *track, *iterDecorator) {
 	return newLoopState(inst), tr, d
 }
 
-// TestACompletionGoesToTheINSTANCEThatOwnsIt (ADR-020 §2.12, SRD-090.B FR-3):
+// TestACompletionGoesToTheINSTANCEThatOwnsIt (ADR-020, §2.12, SRD-090.B FR-3):
 // N instances of one activity park at once, so a completion names WHICH of
 // them did the work — it is not the track's.
 //

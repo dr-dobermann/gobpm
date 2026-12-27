@@ -221,7 +221,7 @@ func iteratedLongWaitProc(
 // live instance, so the release unwinds through the decorator's pass loop
 // rather than through a single executor, and the restore has to re-enter that
 // decorator at the recorded ordinal rather than at a single open scope. That
-// is the case ADR-007 v.2.1 names — an iterated Sub-Process holding parked
+// is the case ADR-007 names — an iterated Sub-Process holding parked
 // work — so it is the one worth driving end to end.
 func TestDehydratedIteratedSubProcessResumes(t *testing.T) {
 	repo := memrepo.New()

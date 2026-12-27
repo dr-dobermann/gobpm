@@ -8,7 +8,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 )
 
-// In this file is the clone of a host object (ADR-011 v.11 §2.9.1): it shares
+// In this file is the clone of a host object (ADR-011, §2.9.1): it shares
 // nothing with the original that a path can reach. The parts are told apart by
 // classifyType, the same classification that decides where a path can go.
 

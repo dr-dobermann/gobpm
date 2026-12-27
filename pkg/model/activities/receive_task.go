@@ -33,12 +33,12 @@ import (
 // the track parks in TrackWaitForEvent and a MessageWaiter subscribes the
 // broker), and it is an eventproc.EventProcessor that captures the arrived
 // payload on fire; the captured datum is bound into scope on resume by Exec
-// (ADR-014 v.1).
+// (ADR-014).
 type ReceiveTask struct {
 	message *bpmncommon.Message
 	eDef    *events.MessageEventDefinition
 	// iterExpr/iterKeyName are the declared iteration-correlation pair
-	// (SRD-086 FR-4, ADR-006 v.5 §2.9.3) — immutable configuration,
+	// (SRD-086 FR-4, ADR-006, §2.9.3) — immutable configuration,
 	// carried across per-instance clones.
 	iterExpr       data.FormalExpression
 	implementation string
@@ -137,7 +137,7 @@ func (rt *ReceiveTask) Implementation() string {
 }
 
 // Instantiate reports whether the task instantiates the process on receipt
-// (deferred — ADR-014 v.1 §2.7; always false in phase-1).
+// (deferred — ADR-014, §2.7; always false in phase-1).
 func (rt *ReceiveTask) Instantiate() bool {
 	return rt.instantiate
 }
@@ -198,7 +198,7 @@ func (rt *ReceiveTask) EventClass() flow.EventClass {
 // here: a node is a runtime-immutable definition shared by every
 // execution of its instance, so the delivery's item is captured by the
 // RECEIVING execution and read back through the runtime environment
-// (ADR-006 v.5 §2.9.1). Nothing is left to do at this seam.
+// (ADR-006, §2.9.1). Nothing is left to do at this seam.
 func (rt *ReceiveTask) ProcessEvent(
 	_ context.Context,
 	_ flow.EventDefinition,

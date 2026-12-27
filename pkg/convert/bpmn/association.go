@@ -28,7 +28,7 @@ type assocSpec struct {
 	// used marks the association a compensation boundary consumed. That
 	// one document fact already has its model representation — the
 	// handler wiring — so it is NOT additionally carried as an artifact
-	// (ADR-039 §2.4). What nothing consumes is a plain association and
+	// (ADR-039, §2.4). What nothing consumes is a plain association and
 	// becomes one.
 	used bool
 }
@@ -155,7 +155,7 @@ func endFor(
 // boundary consumed as a carried artifact on its declaring container
 // (SRD-092 FR-9). An end naming nothing this import built degrades that
 // one association to a report — the file survives, and the host is told
-// which reference failed (FR-10, ADR-039 §2.6).
+// which reference failed (FR-10, ADR-039, §2.6).
 func buildAssociations(
 	p *parser, asm *assembly, flowByID map[string]*flow.SequenceFlow,
 ) error {
@@ -214,5 +214,5 @@ func assocEndLoss(role, ref string) string {
 		" resolves to no element this import built — an association states " +
 		"a relationship, and one end of this one has no model home, so the " +
 		"association is dropped and the rest of the file imports " +
-		"(ADR-039 §2.6)"
+		"(ADR-039, §2.6)"
 }

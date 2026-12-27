@@ -836,7 +836,7 @@ func TestTwoHostsOneComposite(t *testing.T) {
 // Sub-Process's body runs, its host token reports HOSTING A SCOPE — not
 // EXECUTING, which is what it said before.
 //
-// The correction is the same one ADR-025 §2.13 named one level down and fixed
+// The correction is the same one ADR-025, §2.13 named one level down and fixed
 // only inside the runtime: "parked for a child's drain was, from outside the
 // runner's own stack, indistinguishable from executing". The executor learned
 // the difference (awaitScope); the token kept reporting the old answer.

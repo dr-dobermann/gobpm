@@ -1,5 +1,5 @@
 // Package lite implements the gobpm:lite battery expression language
-// (ADR-032 §2.3, SRD-067): a small, stdlib-only text language over
+// (ADR-032, §2.3, SRD-067): a small, stdlib-only text language over
 // process data — float64 numbers, strings, booleans, times and nil;
 // structural paths through the engine's own resolver; short-circuit
 // booleans; the has/len/time builtins. The engine claims "gobpm:lite" in
@@ -112,7 +112,7 @@ func packResult(
 
 	case float64:
 		// A declared "int" is satisfiable, not a guaranteed mismatch: the
-		// evaluator unifies every numeric to float64 (ADR-032 §2.3), so
+		// evaluator unifies every numeric to float64 (ADR-032, §2.3), so
 		// the declaration asks for an integer VALUE — which an integral
 		// float64 is. Before this arm, any declared-int lite expression
 		// faulted at evaluation while the model's Multi-Instance guard
@@ -170,7 +170,7 @@ func checkedResult(
 }
 
 // Expr mints a TextExpression pre-tagged gobpm:lite — the one-call text
-// expression (ADR-032 §2.3: lite as the default text language in
+// expression (ADR-032, §2.3: lite as the default text language in
 // practice without any registry-level fallback).
 func Expr(
 	body string,

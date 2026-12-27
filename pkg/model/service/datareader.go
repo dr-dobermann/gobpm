@@ -3,8 +3,8 @@ package service
 import "github.com/dr-dobermann/gobpm/pkg/model/data"
 
 // DataReader is the narrow, public, read-only data surface a Go operation
-// receives (ADR-011 v.4 §2.6). It exposes the data plane's addressable reads
-// (ADR-010 v.2 §2.7) and nothing else — no writes, no lifecycle, no events. A
+// receives (ADR-011, §2.6). It exposes the data plane's addressable reads
+// (ADR-010, §2.7) and nothing else — no writes, no lifecycle, no events. A
 // runtime variable is read by its explicit path "RUNTIME/<var>", a process
 // property by its plain name.
 type DataReader interface {

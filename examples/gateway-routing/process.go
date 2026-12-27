@@ -19,7 +19,7 @@ import (
 
 // buildProcess assembles: start → XOR{ amount > 1000 → manager-review |
 // default → auto-approve } → end. The exclusive gateway routes by the "amount"
-// property — data-based branching (ADR-005 §2.8).
+// property — data-based branching (ADR-005, §2.8).
 func buildProcess(amount int, ran *pathSet) (*process.Process, error) {
 	proc, err := process.New("order-routing",
 		data.WithProperties(

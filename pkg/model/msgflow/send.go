@@ -21,8 +21,8 @@ type conversationKeyRecorder interface {
 
 // Send binds msg's item from the execution scope (service.BindInput) and
 // publishes it to the runtime's MessageBroker as an Envelope keyed by the
-// message name (ADR-014 v.1 §2.6). When key is non-nil, Send derives the
-// composite correlation key from the payload (ADR-016 v.1 §2.2) and stamps it
+// message name (ADR-014, §2.6). When key is non-nil, Send derives the
+// composite correlation key from the payload (ADR-016, §2.2) and stamps it
 // onto the Envelope so a keyed consumer can correlate; an underivable key is
 // left empty (name-match only). A message that carries no item is published
 // with a nil payload. Send is the producer choreography shared by SendTask and

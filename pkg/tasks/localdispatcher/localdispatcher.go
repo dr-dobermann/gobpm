@@ -1,5 +1,5 @@
 // Package localdispatcher provides the engine's default WorkerDispatcher
-// (ADR-021 §2.4, SRD-036): an in-memory fetch-and-lock job store with per-job
+// (ADR-021, §2.4, SRD-036): an in-memory fetch-and-lock job store with per-job
 // lock state and a local worker pool. It needs zero extra infrastructure; a
 // durable store (ADR-009) and a remote transport (ADR-004) are alternative
 // implementations of the same tasks.WorkerDispatcher interface.
@@ -37,7 +37,7 @@ var (
 )
 
 // defaultMaxLockDuration caps lock extension by default — generous but finite,
-// a liveness guard against a worker monopolising a job (ADR-021 §2.4).
+// a liveness guard against a worker monopolising a job (ADR-021, §2.4).
 const defaultMaxLockDuration = 5 * time.Minute
 
 // WorkerFunc is a local worker's handler: it processes a locked job and returns
@@ -55,7 +55,7 @@ type jobEntry struct {
 	attempt   int            // executions run so far (retry count = attempt-1)
 }
 
-// Dispatcher is the in-memory fetch-and-lock job store (ADR-021 §2.4).
+// Dispatcher is the in-memory fetch-and-lock job store (ADR-021, §2.4).
 type Dispatcher struct {
 	clk        clock.Clock
 	sink       tasks.JobCompletionSink
@@ -90,7 +90,7 @@ func New(clk clock.Clock, maxLock time.Duration) *Dispatcher {
 		// Observability is visible by default (project policy: accidental silence
 		// is the worse bug); slog.Default() satisfies observability.Logger.
 		logger: slog.Default(),
-		// The single-non-nil-Reporter invariant (ADR-013 v.2 §2.7a): the
+		// The single-non-nil-Reporter invariant (ADR-013, §2.7a): the
 		// dispatcher always holds a Reporter. Default is echo-only; the engine
 		// overrides it with the shared producer via BindReporter at startup.
 		reporter: observability.NewEchoReporter(slog.Default()),
@@ -136,7 +136,7 @@ func (d *Dispatcher) BindLogger(logger observability.Logger) {
 }
 
 // BindReporter installs the engine's shared Reporter at startup
-// (tasks.ReporterBinder, ADR-013 v.2 §3.2), so the dispatcher's JobState facts
+// (tasks.ReporterBinder, ADR-013, §2.7a), so the dispatcher's JobState facts
 // land on the one engine seam (echo + observers). A nil reporter is ignored —
 // the echo-only default set in New is kept (the non-nil-Reporter invariant; a
 // standalone dispatcher still echoes its job lifecycle).
@@ -155,7 +155,7 @@ func (d *Dispatcher) BindReporter(reporter observability.Reporter) {
 // reportFact announces a JobState fact through the dispatcher's Reporter (the
 // seam echoes it at the §2.6 level and fans it out). It reads d.reporter under
 // d.mu, so callers already holding d.mu use reportFactLocked. Job-lifecycle facts
-// are the catalog record — the emitter never also Logger()s them (ADR-013 v.2
+// are the catalog record — the emitter never also Logger()s them (ADR-013,
 // §2.7a). (Distinct from report(), which delivers a completion outcome to the
 // JobCompletionSink.)
 func (d *Dispatcher) reportFact(f observability.Fact) {
@@ -302,7 +302,7 @@ func (d *Dispatcher) lockNext(
 				// reaching here with a holder means the lock expired (the guard
 				// above continued otherwise) — reclaim it for crash recovery. A
 				// worker that missed its deadline is degradation someone should
-				// see, not mere flow tracing (ADR-022 v.1 §2.4): LockReclaimed
+				// see, not mere flow tracing (ADR-022, §2.4): LockReclaimed
 				// echoes at Warn (the level table). Under d.mu → reportFactLocked.
 				d.reportFactLocked(jobFact(observability.PhaseLockReclaimed,
 					map[string]string{
@@ -529,7 +529,7 @@ func (d *Dispatcher) retryOrExhaust(
 	d.mu.Unlock()
 
 	// RetriesExhausted echoes at Warn (the level table) — a job giving up is
-	// degradation an operator should see (ADR-022 v.1 §2.4).
+	// degradation an operator should see (ADR-022, §2.4).
 	d.reportFact(jobFact(observability.PhaseRetriesExhausted, map[string]string{
 		observability.AttrJobID:    string(jobID),
 		observability.AttrTopic:    string(topic),
@@ -676,7 +676,7 @@ func (d *Dispatcher) remove(e *jobEntry) {
 
 // RegisterWorker starts an in-process worker for topic: a goroutine that
 // fetch-and-locks jobs for topic (until ctx is done), runs fn, and reports
-// Complete/Fail. It is the batteries-included local worker (ADR-021 §2.4).
+// Complete/Fail. It is the batteries-included local worker (ADR-021, §2.4).
 func (d *Dispatcher) RegisterWorker(
 	ctx context.Context,
 	topic tasks.Topic,
@@ -724,7 +724,7 @@ func (d *Dispatcher) runWorker(
 		if err != nil {
 			// FetchAndLock returns a non-nil error ONLY on ctx cancellation
 			// (its sole error path) — the worker-pool shutdown signal, an
-			// expected exit with nothing to surface (ADR-022 v.1 §2.3). If a
+			// expected exit with nothing to surface (ADR-022, §2.3). If a
 			// future change adds another error mode here, revisit to log it.
 			return
 		}

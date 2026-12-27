@@ -10,7 +10,7 @@ import (
 // exists only to carry what the report must say (§4.5).
 type dataStoreSpec struct {
 	id string
-	// capacity and isUnlimited ride the report verbatim — ADR-030 §2.6
+	// capacity and isUnlimited ride the report verbatim — ADR-030, §2.6
 	// makes capacity advisory, so importing it would assert an
 	// enforcement the engine does not perform.
 	capacity, isUnlimited string
@@ -71,7 +71,7 @@ func (p *parser) parseDataStore(se xml.StartElement) error {
 
 // reportDataStores names every <dataStore> the document declared as the
 // host obligation it is: gobpm's store is an engine-level infrastructure
-// port supplied through the runtime environment (ADR-030 §2.5), which no
+// port supplied through the runtime environment (ADR-030, §2.5), which no
 // import can create. The report is what tells a host which store ids the
 // file expects to exist (§4.5).
 func (p *parser) reportDataStores() {

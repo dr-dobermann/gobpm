@@ -299,7 +299,7 @@ func TestAssociationToAssociation(t *testing.T) {
 }
 
 // TestAssociationToLane: a lane is model-held (SRD-076), so an
-// association may end on it — ADR-039 §2.6 reserves the report
+// association may end on it — ADR-039, §2.6 reserves the report
 // degradation for what the model does NOT hold (the independent review's
 // finding).
 func TestAssociationToLane(t *testing.T) {
@@ -416,7 +416,7 @@ func TestAssociationDanglingEndIsReported(t *testing.T) {
 
 // TestCompensationAssociationNotDuplicated is SRD-092 T-11: the consumed
 // association becomes the handler wiring and nothing else — one document
-// fact, one model representation (ADR-039 §2.4).
+// fact, one model representation (ADR-039, §2.4).
 func TestCompensationAssociationNotDuplicated(t *testing.T) {
 	res, err := importEventDoc(t,
 		compensationDoc(` isForCompensation="true"`, handlerLink))

@@ -26,7 +26,7 @@ type Container interface {
 }
 
 // ElementsContainer is the embeddable graph-holding core of a Container
-// (ADR-023 §2.2): id-keyed nodes and sequence flows with the Add/Remove
+// (ADR-023, §2.2): id-keyed nodes and sequence flows with the Add/Remove
 // dispatch and the flow-endpoint validation every container level shares.
 // It carries NO element identity of its own — the embedding owner (a
 // Process, a Sub-Process) provides foundation.BaseObject, and together
@@ -199,7 +199,7 @@ func (c *ElementsContainer) Flows() []*SequenceFlow {
 
 // ValidateFlows checks that every sequence flow's source and target are
 // nodes of THIS container — the per-level endpoint-membership rule
-// (ADR-023 §2.2; the Process.Validate loop's container twin).
+// (ADR-023, §2.2; the Process.Validate loop's container twin).
 func (c *ElementsContainer) ValidateFlows() error {
 	ee := []error{}
 
@@ -346,7 +346,7 @@ func WireClonedGraph(
 
 	// 4. resolve Link edges: pair each Link throw source to its same-name catch
 	//    target within this cloned node set and record the resolved target on
-	//    the throw (ADR-006 v.4 §2.8, SRD-057). Confined to this container level
+	//    the throw (ADR-006, §2.8, SRD-057). Confined to this container level
 	//    — the "single Process level" rule — because WireClonedGraph runs per
 	//    level (top-level snapshot and each Sub-Process inner graph).
 	resolveLinkEdges(clonedNodes)

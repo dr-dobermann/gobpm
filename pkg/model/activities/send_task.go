@@ -25,7 +25,7 @@ type SendTask struct {
 }
 
 // NewSendTask builds a SendTask that sends msg to the engine's MessageBroker
-// (ADR-014 v.1). A nil msg is rejected.
+// (ADR-014). A nil msg is rejected.
 func NewSendTask(
 	name string,
 	msg *bpmncommon.Message,
@@ -79,7 +79,7 @@ func NewSendTask(
 }
 
 // CorrelationKey returns the CorrelationKey this SendTask stamps onto its
-// outgoing message, or nil for name-match only (ADR-016 v.1 §2.2).
+// outgoing message, or nil for name-match only (ADR-016, §2.2).
 func (st *SendTask) CorrelationKey() *bpmncommon.CorrelationKey {
 	return st.correlationKey
 }
@@ -131,7 +131,7 @@ func (st *SendTask) TaskType() flow.TaskType {
 	return flow.SendTask
 }
 
-// Exec sends the task's message to the broker (ADR-014 v.1) and completes,
+// Exec sends the task's message to the broker (ADR-014) and completes,
 // returning the task's outgoing sequence flows.
 func (st *SendTask) Exec(
 	ctx context.Context,

@@ -209,7 +209,7 @@ func TestDehydrationEBGWakesWinningArm(t *testing.T) {
 }
 
 // TestDehydrationEBGUnholdableArmStaysResident covers the per-arm holder guard
-// (ADR-007 v.2 §2.4): a gateway is released only when EVERY arm has a holder.
+// (ADR-007, §2.4): a gateway is released only when EVERY arm has a holder.
 // A conditional arm — whose trigger is the instance's own data — can never be
 // held, so the whole gateway stays resident and still races normally.
 func TestDehydrationEBGUnholdableArmStaysResident(t *testing.T) {

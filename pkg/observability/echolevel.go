@@ -2,8 +2,8 @@ package observability
 
 import "log/slog"
 
-// kindLevel is the operator-log echo level per event kind (ADR-013 v.2 §2.6
-// "log echo" column, ADR-022 v.1 §2.4 level semantics): lifecycle milestones
+// kindLevel is the operator-log echo level per event kind (ADR-013, §2.6
+// "log echo" column, ADR-022, §2.4 level semantics): lifecycle milestones
 // echo at Info, flow tracing at Debug. A kind absent from this table is an
 // unclassified/future kind, which echoLevel surfaces loudly at Error.
 var kindLevel = map[Kind]slog.Level{
@@ -55,7 +55,7 @@ type phaseKey struct {
 
 // phaseOverride escalates specific failure/degradation phases above their kind's
 // default: an instance or an uncaught fault surfaces at Error, a job that
-// exhausted its retries or lost its lock at Warn (ADR-013 v.2 §2.6).
+// exhausted its retries or lost its lock at Warn (ADR-013, §2.6).
 var phaseOverride = map[phaseKey]slog.Level{
 	{KindInstanceState, PhaseFailed}:      slog.LevelError,
 	{KindFault, PhaseUncaught}:            slog.LevelError,

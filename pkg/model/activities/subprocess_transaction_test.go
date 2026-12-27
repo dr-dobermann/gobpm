@@ -11,7 +11,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
-// cancelEnd builds a Cancel End Event (ADR-028 §2.6).
+// cancelEnd builds a Cancel End Event (ADR-028, §2.6).
 func cancelEnd(t *testing.T, name string) *events.EndEvent {
 	t.Helper()
 

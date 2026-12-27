@@ -140,7 +140,7 @@ var paramOwners = map[string]bool{
 	// document could ever hand data to a callable. gobpm reads "Tasks" as
 	// the activities that do work — a Call Activity among them — because
 	// that is the reading under which both sentences mean something
-	// (ADR-024 v.7 §2.13; supersedes SRD-089.G §4.7a's containment reading).
+	// (ADR-024, §2.13; supersedes SRD-089.G §4.7a's containment reading).
 	tagCallActivity:     true,
 	tagTask:             true,
 	tagManualTask:       true,
@@ -230,7 +230,7 @@ func buildIOParams(
 
 	// Fixed order, not a map range: option order is behaviorally inert
 	// today (each option touches only its own direction's list), but
-	// deterministic enumeration is the house rule (ADR-011 §2.9) — the
+	// deterministic enumeration is the house rule (ADR-011, §2.9) — the
 	// one order stable across runs is the one a debugger can rely on.
 	opts := make([]options.Option, 0, len(byDir))
 	for _, dir := range []data.Direction{data.Input, data.Output} {
@@ -257,7 +257,7 @@ type itemResolver func(
 // an ACTIVITY addresses a direction's parameters by item-definition id
 // (the association match, the readiness gate, the load loop), so two
 // parameters over one item are one parameter declared twice; a PROCESS
-// addresses its contract by name (ADR-040 §2.4), and two inputs typed by
+// addresses its contract by name (ADR-040, §2.4), and two inputs typed by
 // the same item are simply two inputs.
 func buildParamSpecs(
 	specs []paramSpec, dedupByItem bool, resolve itemResolver,
@@ -388,7 +388,7 @@ func assocPartnerSpec(
 }
 
 // dataSpecFor finds a data element's parse spec by id, following a
-// <dataObjectReference> to its object — SAD-001 §14.1 rule 2, applied at
+// <dataObjectReference> to its object — SAD-001, §14.1 rule 2, applied at
 // the spec level. One hop only: a reference's target is validated to be
 // a data object when the elements build, so a deeper chain never wires.
 func dataSpecFor(asm *assembly, id string) *dataSpec {
@@ -556,7 +556,7 @@ func (p *parser) parseParamSpec(
 }
 
 // parseIOSet reads one <inputSet> or <outputSet>: the single set the
-// engine models per direction (ADR-011 §2.2). A second one refuses as
+// engine models per direction (ADR-011, §2.2). A second one refuses as
 // the standing non-goal it is (§4.4).
 func (p *parser) parseIOSet(
 	io *ioSpec, dir data.Direction, se xml.StartElement,
@@ -575,7 +575,7 @@ func (p *parser) parseIOSet(
 		return errs.New(
 			errs.M("bpmn: a second <%s> is more input/output modes than this "+
 				"engine models: an activity has ONE set per direction, its "+
-				"parameter list (ADR-011 §2.2) — model genuine alternative "+
+				"parameter list (ADR-011, §2.2) — model genuine alternative "+
 				"modes with gateways or boundary events", se.Name.Local),
 			errs.C(errorClass, errs.InvalidObject))
 	}

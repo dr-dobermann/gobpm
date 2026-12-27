@@ -199,7 +199,7 @@ func authorizeTask() (*activities.ServiceTask, error) {
 // bodyValue returns a rule Path that reads the worker response body's value.
 // bodyPath extracts a value from the worker's response body by a structural
 // path ("body.warehouse.zone") — the output mapping reaches INTO the structured
-// body through the same resolver conditions and expressions use (ADR-011 v.6
+// body through the same resolver conditions and expressions use (ADR-011,
 // §2.9.2).
 func bodyPath(path string) data.FormalExpression {
 	return goexpr.Must(nil,

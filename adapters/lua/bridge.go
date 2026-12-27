@@ -11,7 +11,7 @@ import (
 // toLua bridges a Go value (what data.Value.Get yields) into a Lua value.
 // bool, integers, floats and strings map directly; string-keyed maps and
 // slices recurse into tables. Anything else is a loud error — never a
-// silent nil (ADR-031 §2.4). path and depth say where v is, so a map that contains
+// silent nil (ADR-031, §2.4). path and depth say where v is, so a map that contains
 // itself ends in an error.
 func toLua(l *glua.LState, path string, depth int, v any) (glua.LValue, error) {
 	if err := data.CheckDepth(path, depth); err != nil {

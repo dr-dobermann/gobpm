@@ -11,7 +11,7 @@ import (
 )
 
 // scopeOp is the operation a scopeRequest asks the single-writer loop to
-// perform for an off-loop iteration decorator (ADR-025 §2.13). scopeOpen
+// perform for an off-loop iteration decorator (ADR-025, §2.13). scopeOpen
 // serves EVERY iteration that is a child scope — a serial pass and one of N
 // fanned out alike, which is what let the group barrier's four ops (fan out,
 // re-arm, complete, re-attach) retire: a decorator that holds its iterations
@@ -119,7 +119,7 @@ type scopeRequest struct {
 	// one bool and puts the knowledge where it already lives.
 	iterating bool
 	// persist marks this open as an observable lifecycle transition, so the
-	// loop takes a checkpoint once the scope is up (ADR-033 §2.2).
+	// loop takes a checkpoint once the scope is up (ADR-033, §2.2).
 	//
 	// Only the WHOLE activity's open is one: a plain composite entering its
 	// body is a token's step, while a decorator's per-pass open is interior
@@ -229,7 +229,7 @@ func (ls *loopState) handleScopeRequest(ctx context.Context, req scopeRequest) {
 
 		req.reply <- scopeReply{}
 
-		// the post IS the observable transition (ADR-033 §2.2): a whole
+		// the post IS the observable transition (ADR-033, §2.2): a whole
 		// iteration is ONE step execution emitting no track events, so
 		// without this the position never persists (SRD-086 FR-5). That
 		// covers the activation post too — a fan-out that has decided
@@ -310,7 +310,7 @@ func (ls *loopState) reattachScope(
 //   - a compensation event-sub handler's ledger snapshot (SRD-059 FR-4).
 //     Reads inside the handler resolve child-first, so the snapshot shadows
 //     the live parent data and the handler's own writes die with the scope
-//     (an ADR-026 §2.5 engine note). It rides the HOST, which is why the
+//     (an ADR-026, §2.5 engine note). It rides the HOST, which is why the
 //     executor-driven open reaches it without the request naming it.
 //   - the composite's SubProcess-level Data Objects (SRD-063 FR-4).
 //   - this iteration's per-pass data, published at its OWN scope so a
@@ -412,7 +412,7 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 	//
 	// Recording the scope's owner (Schema 7) does not remove this: the
 	// collision is between two LIVE scopes, not two readings of one name
-	// (ADR-025 §2.9.3a).
+	// (ADR-025, §2.9.3a).
 	if entry, open := ls.scopes[child]; open {
 		entry.queue = append(entry.queue, req)
 

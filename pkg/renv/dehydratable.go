@@ -2,7 +2,7 @@ package renv
 
 import "context"
 
-// Dehydratable is an optional wait-node capability (ADR-007 v.2 §2.4,
+// Dehydratable is an optional wait-node capability (ADR-007, §2.4,
 // SRD-071): a wait node declares whether parking here should release the
 // instance's goroutines (dehydration) — a node that does not implement it is
 // non-dehydratable and keeps the instance resident. The decision is the

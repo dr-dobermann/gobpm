@@ -142,7 +142,7 @@ func TestDataCrossingParallelFork(t *testing.T) {
 
 // TestFrameDiscardOnFailure is SRD-007 V4: a failing node execution leaves
 // ZERO trace in the container scope — the frame is discarded uncommitted
-// (ADR-010 §2.3).
+// (ADR-010, §2.3).
 func TestFrameDiscardOnFailure(t *testing.T) {
 	_ = data.CreateDefaultStates()
 

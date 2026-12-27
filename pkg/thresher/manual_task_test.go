@@ -14,7 +14,7 @@ import (
 )
 
 // TestManualTaskPassThrough verifies a ManualTask flows straight through to
-// completion — it parks nothing and waits for nothing (ADR-020 §2.10).
+// completion — it parks nothing and waits for nothing (ADR-020, §2.10).
 func TestManualTaskPassThrough(t *testing.T) {
 	proc, err := process.New("mt-e2e")
 	require.NoError(t, err)

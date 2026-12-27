@@ -14,7 +14,7 @@ import (
 // lane referencing a node from another process would execute perfectly and
 // export garbage, and registration is the only moment that error is visible.
 // The same argument the value-less item-aware element and the directory-mode
-// resource role already rest on (SAD-001 §14.1).
+// resource role already rest on (SAD-001, §14.1).
 //
 // Nested lane sets are checked against the SAME node set: a child lane set
 // partitions its container, not a sub-container.

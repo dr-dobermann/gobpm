@@ -4,7 +4,7 @@
 // Two instances of a "watcher" process each park on an intermediate catch of
 // the signal "order-canceled"; a single "canceller" instance throws it once,
 // and BOTH watchers resume — a signal has no correlation, it broadcasts to all
-// catchers in reach (ADR-006 §2.1).
+// catchers in reach (ADR-006, §2.1).
 //
 // The process build lives in process.go; this file is the engine wiring + run.
 package main

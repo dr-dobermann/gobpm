@@ -7,7 +7,7 @@ import (
 )
 
 // HitPolicy decides how multiple matching rules resolve into the decision
-// result (ADR-029 §2.4 — the DMN table-notation names).
+// result (ADR-029, §2.4 — the DMN table-notation names).
 type HitPolicy string
 
 const (
@@ -27,7 +27,7 @@ const (
 	Collect HitPolicy = "COLLECT"
 )
 
-// Table is the data declaration of one decision (ADR-029 §2.3): a name (the
+// Table is the data declaration of one decision (ADR-029, §2.3): a name (the
 // decision reference it answers to), a hit policy, and an ordered rule
 // list. It carries no evaluation logic of its own.
 type Table struct {

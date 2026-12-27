@@ -331,7 +331,7 @@ func (tw *timeWaiter) Service(ctx context.Context) error {
 // The wait is driven by tw.rt.Clock().After, NOT time.NewTicker / time.After,
 // and the channel is re-armed at the top of every loop iteration. This exists
 // for test determinism (FIX-012): the runtime Clock is an injectable
-// abstraction (ADR-004 v.1 — "tests inject fake"), and routing the wait
+// abstraction (ADR-004 — "tests inject fake"), and routing the wait
 // through it lets a test substitute a clocktest.Clock and drive the timer with
 // Advance() instead of really sleeping for tw.duration. With the default syscl
 // Clock, After(d) is time.After(d), so production wall-clock behavior is
@@ -348,7 +348,7 @@ func (tw *timeWaiter) Service(ctx context.Context) error {
 // errTimerCompleted is the internal control-flow signal processTimerEvent
 // returns when a one-shot or cycle-exhausted timer terminates normally — a
 // package sentinel so runTimerService can errors.Is-discriminate it from a
-// real delivery/hub fault (ADR-022 v.1 §2.3). It is never surfaced to callers.
+// real delivery/hub fault (ADR-022, §2.3). It is never surfaced to callers.
 // (The deeper error-as-control-flow refactor is FIX-022 §8.3 backlog.)
 var errTimerCompleted = errors.New("timer completed")
 
@@ -376,8 +376,8 @@ func (tw *timeWaiter) runTimerService(ctx context.Context) {
 			if err := tw.processTimerEvent(ctx); err != nil {
 				// errTimerCompleted is the normal one-shot / exhausted
 				// termination — silent. Any other error is a real delivery or
-				// hub-report fault at this goroutine top; log it (ADR-022 v.1
-				// §2.3/§2.4).
+				// hub-report fault at this goroutine top; log it (ADR-022,
+				// §2.3 and §2.4).
 				if !errors.Is(err, errTimerCompleted) {
 					tw.rt.Logger().Error("timer waiter delivery failed",
 						observability.AttrWaiterID, tw.id, observability.AttrError, err.Error())
@@ -431,11 +431,11 @@ func (tw *timeWaiter) processTimerEvent(ctx context.Context) error {
 		tw.state = eventproc.WSEnded
 		tw.m.Unlock()
 
-		// Terminal: report the fire; the EventHub (sole remover, ADR-006 v.2
+		// Terminal: report the fire; the EventHub (sole remover, ADR-006,
 		// §2.5) removes the waiter. WaiterFired errors only on hub-state
 		// divergence (this waiter absent from the registry it registered into) —
 		// fail-fast: propagate it as a real fault so runTimerService logs it at
-		// Error (ADR-022 v.1 §2.3). On the normal path return the completion
+		// Error (ADR-022, §2.3). On the normal path return the completion
 		// sentinel, which runTimerService recognizes and drops silently.
 		if err := tw.hub.WaiterFired(eDef.ID()); err != nil {
 			return err
@@ -489,7 +489,7 @@ func (tw *timeWaiter) State() eventproc.EventWaiterState {
 
 // Done returns a channel closed when the service goroutine has exited; nil until
 // Service starts it (a registered waiter is always serviced first). EventHub.
-// Shutdown waits on it to drain goroutines (ADR-006 v.1 §2.5).
+// Shutdown waits on it to drain goroutines (ADR-006, §2.5).
 func (tw *timeWaiter) Done() <-chan struct{} {
 	return tw.done
 }

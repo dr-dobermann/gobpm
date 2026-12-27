@@ -1,4 +1,4 @@
-// Command data-change demonstrates commit-diff change detection (ADR-011 v.6
+// Command data-change demonstrates commit-diff change detection (ADR-011,
 // §2.9.4, SRD-044): each node's frame commit is diffed against the prior
 // committed value, and an observer receives one DataChange fact per changed
 // path — a whole-value first commit is ONE Value_Added at its root, a nested

@@ -1,5 +1,5 @@
 // Package expressiontest publishes the ExpressionEngine conformance suite
-// (ADR-003 §4.2): every engine — the Go-native default, lite, or a FEEL/JUEL
+// (ADR-003, §4.2): every engine — the Go-native default, lite, or a FEEL/JUEL
 // adapter — proves the same contract by calling Conformance from a one-line
 // test.
 //

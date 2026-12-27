@@ -165,7 +165,7 @@ func newIntExpression(s exprSpec, docLang string) (data.FormalExpression, error)
 
 // newValueExpression mints an expression whose result is a VALUE of no
 // declared type — a data association's transformation, or an assignment's
-// from (§10.4.2 rules 1 and 2, ADR-011 §2.4). Unlike a condition or a loop
+// from (§10.4.2 rules 1 and 2, ADR-011, §2.4). Unlike a condition or a loop
 // cardinality it constrains nothing: what the expression must produce is
 // decided by the target it is copied into, not by the association.
 func newValueExpression(
@@ -180,7 +180,7 @@ func newValueExpression(
 }
 
 // toPath resolves an <assignment>'s <to> body to the data path the model
-// writes at, and to the head naming what it writes INTO (ADR-011 §2.4,
+// writes at, and to the head naming what it writes INTO (ADR-011, §2.4,
 // SRD-097 FR-8).
 //
 // The standard defines to as an Expression yielding "any element in
@@ -214,7 +214,7 @@ func toPath(body string) (path, head string, err error) {
 	if err != nil {
 		return "", "", errs.New(
 			errs.M("<to> %q isn't a data path; an assignment writes at a "+
-				"path (ADR-011 §2.4) — compute the value in <from> instead",
+				"path (ADR-011, §2.4) — compute the value in <from> instead",
 				body),
 			errs.C(errorClass, errs.InvalidParameter),
 			errs.E(err))

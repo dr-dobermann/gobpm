@@ -78,7 +78,7 @@ func TestIOSpecificationParses(t *testing.T) {
 }
 
 // TestIOSetFlagsParameters covers FR-2's import half: the ref lists
-// become per-parameter flags (ADR-011 §2.2's within-set distinctions).
+// become per-parameter flags (ADR-011, §2.2's within-set distinctions).
 func TestIOSetFlagsParameters(t *testing.T) {
 	io, _, err := ioFrag(t,
 		`<bpmn:dataInput id="din1" name="a"/>
@@ -105,7 +105,7 @@ func TestIOSetFlagsParameters(t *testing.T) {
 }
 
 // TestSecondSetIsRefused is FR-2's standing half: one set per direction
-// is the model (ADR-011 §2.2), more is the §2.8 non-goal.
+// is the model (ADR-011, §2.2), more is the §2.8 non-goal.
 func TestSecondSetIsRefused(t *testing.T) {
 	_, _, err := ioFrag(t,
 		`<bpmn:inputSet id="is1"/>
@@ -494,7 +494,7 @@ func TestProcessIOSpecWithoutItems(t *testing.T) {
 }
 
 // TestProcessEmptyIOSpecIsStrict — SRD-093 T-22: an explicit
-// <ioSpecification> declaring nothing is a strict EMPTY contract (ADR-040
+// <ioSpecification> declaring nothing is a strict EMPTY contract (ADR-040,
 // §2.1 — no data required to start, none promised), not the contract-less
 // process an absent element leaves.
 func TestProcessEmptyIOSpecIsStrict(t *testing.T) {

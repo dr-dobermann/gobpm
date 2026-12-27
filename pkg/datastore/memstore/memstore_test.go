@@ -72,7 +72,7 @@ func TestInMemoryDataStore(t *testing.T) {
 			require.False(t, s.IsUnlimited())
 
 			require.NoError(t, s.Put(ctx, "a", datum(t, 1)))
-			// exceeds the nominal capacity — accepted, not rejected (ADR-030 §2.6).
+			// exceeds the nominal capacity — accepted, not rejected (ADR-030, §2.6).
 			require.NoError(t, s.Put(ctx, "b", datum(t, 2)))
 		})
 

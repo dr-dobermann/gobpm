@@ -3,7 +3,7 @@ package instance
 import "sync"
 
 // performers records who actually completed each of the instance's human tasks —
-// BPMN's actualOwner outliving the task it belonged to (ADR-020 v.2 §2.4.2).
+// BPMN's actualOwner outliving the task it belonged to (ADR-020, §2.4.2).
 //
 // It is engine-published, so it is served through the reserved read-only RUNTIME
 // subtree rather than committed into the data plane: a process must be able to READ

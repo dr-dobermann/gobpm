@@ -9,14 +9,14 @@ import (
 
 // boundaryTriggers are the event triggers a boundary event may carry
 // (SRD-029 FR-2). Timer/Message/Signal/Conditional/Escalation may be
-// interrupting or non-interrupting (Conditional decided in ADR-006 v.3 §2.7 — a
+// interrupting or non-interrupting (Conditional decided in ADR-006, §2.7 — a
 // non-interrupting one may re-fire on a fresh false→true edge; Escalation is
-// non-interrupting-capable per ADR-018 v.1, landed in SRD-058); Error is
+// non-interrupting-capable per ADR-018, landed in SRD-058); Error is
 // always interrupting (BPMN §10.5.6). Compensation (ADR-026, SRD-059) is
 // built ONLY through NewCompensationBoundaryEvent — it needs its handler link,
 // and cancelActivity does not apply to it. Cancel is allowed ONLY on a
-// Transaction Sub-Process and always interrupting (ADR-028 §2.4, un-defers
-// ADR-018 v.1 §2.7 narrowly). Multiple stays deferred.
+// Transaction Sub-Process and always interrupting (ADR-028, §2.4, un-defers
+// ADR-018, §2.7 narrowly). Multiple stays deferred.
 var boundaryTriggers = set.New[flow.EventTrigger](
 	flow.TriggerTimer,
 	flow.TriggerMessage,
@@ -44,14 +44,14 @@ type boundaryHost interface {
 // activity executes: an interrupting boundary (cancelActivity) terminates the
 // guarded activity and routes a token onto its outgoing (exception) flow; a
 // non-interrupting one spawns a parallel token while the activity runs on
-// (ADR-018 v.1 §2.2-§2.3). It is one type parameterized by its trigger
+// (ADR-018, §2.2 and §2.3). It is one type parameterized by its trigger
 // definition — the trigger behavior lives in the EventDefinition, not in a
 // type hierarchy (SRD-029 §4.1).
 type BoundaryEvent struct {
 	attachedTo flow.ActivityNode
 	// compensationHandler is the isForCompensation activity a Compensation
 	// boundary routes to — the typed realization of the spec's Association
-	// link (ADR-026 §2.3, SRD-059 FR-2). Nil for every other trigger.
+	// link (ADR-026, §2.3, SRD-059 FR-2). Nil for every other trigger.
 	compensationHandler flow.ActivityNode
 	catchEvent
 	cancelActivity bool
@@ -102,7 +102,7 @@ func NewBoundaryEvent(
 	}
 
 	// A Cancel boundary is legal ONLY on a Transaction Sub-Process and is always
-	// interrupting (ADR-028 §2.4, BPMN §10.7 / event-handling: Cancel "only on
+	// interrupting (ADR-028, §2.4, BPMN §10.7 / event-handling: Cancel "only on
 	// Transaction Sub-Process", cancelActivity "always true").
 	if def.Type() == flow.TriggerCancel {
 		if !cancelActivity {
@@ -118,14 +118,14 @@ func NewBoundaryEvent(
 			return nil,
 				errs.New(
 					errs.M("NewBoundaryEvent: a Cancel boundary attaches only to "+
-						"a Transaction Sub-Process (ADR-028 §2.4)"),
+						"a Transaction Sub-Process (ADR-028, §2.4)"),
 					errs.C(errorClass, errs.InvalidParameter))
 		}
 	}
 
 	// A Compensation boundary needs its handler link and takes no
 	// cancelActivity choice — it is built only through the dedicated
-	// constructor (ADR-026 §2.3, SRD-059 FR-2).
+	// constructor (ADR-026, §2.3, SRD-059 FR-2).
 	if def.Type() == flow.TriggerCompensation {
 		return nil,
 			errs.New(
@@ -160,7 +160,7 @@ type compensable interface {
 }
 
 // NewCompensationBoundaryEvent builds a Compensation boundary on host routing
-// to handler — the typed link realizing the spec's Association (ADR-026 §2.3,
+// to handler — the typed link realizing the spec's Association (ADR-026, §2.3,
 // SRD-059 FR-2). It validates every parameter: a non-nil host, definition and
 // handler, and the handler must be marked isForCompensation (it lives outside
 // the normal flow and runs only when compensation is thrown). cancelActivity
@@ -234,7 +234,7 @@ func (b *BoundaryEvent) CompensationHandler() flow.ActivityNode {
 
 // BoundTo attaches the boundary event to host, enforcing multiplicity: at most
 // one interrupting handler per Event Declaration on a given activity
-// (ADR-018 v.1 §2.5). Non-interrupting handlers are unbounded. Implements
+// (ADR-018, §2.5). Non-interrupting handlers are unbounded. Implements
 // flow.BoundaryEvent.
 func (b *BoundaryEvent) BoundTo(host flow.ActivityNode) error {
 	if host == nil {

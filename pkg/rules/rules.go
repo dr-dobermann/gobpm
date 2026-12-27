@@ -1,4 +1,4 @@
-// Package rules defines the Business Rule Engine seam (ADR-027 v.1 §2.1):
+// Package rules defines the Business Rule Engine seam (ADR-027, §2.1):
 // a pluggable engine service that evaluates a named decision against the
 // process-data read surface. The engine is infrastructure, not a spec-modeled
 // artifact — the standard leaves the rule-engine binding open — so the seam
@@ -43,7 +43,7 @@ type Engine interface {
 }
 
 // Deployer is the ingestion half of the minimal two-operation rule-engine
-// component contract (deploy + evaluate — ADR-027 v.1 §2.1): it validates an
+// component contract (deploy + evaluate — ADR-027, §2.1): it validates an
 // external decision definition and caches its executable form for later
 // Evaluate calls. Engines that ingest external artifacts (a DMN adapter, the
 // table-driven engine) implement it beside the Engine seam; the Business

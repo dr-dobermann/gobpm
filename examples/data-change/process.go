@@ -17,7 +17,7 @@ import (
 
 // receiptTask builds an in-process task whose operation returns receipt={sum}
 // — committing it at the task's activity boundary is exactly what the
-// commit-diff observes (ADR-011 v.6 §2.9.4).
+// commit-diff observes (ADR-011, §2.9.4).
 func receiptTask(name string, sum int) (*activities.ServiceTask, error) {
 	op, err := gooper.New(name,
 		func(_ context.Context, _ service.DataReader,

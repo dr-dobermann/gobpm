@@ -81,7 +81,7 @@ func TestDehydrationUserTaskWake(t *testing.T) {
 				data.ReadyDataState)),
 	}
 
-	// Claim before completing — strict completion (ADR-020 v.2 §2.4.1). Note the
+	// Claim before completing — strict completion (ADR-020, §2.4.1). Note the
 	// instance is ALREADY hydrated here, by the Take above; the no-hydration
 	// property of a claim is asserted in TestDehydrationUserTaskCompleteWithoutTake,
 	// where the instance is still released.
@@ -133,7 +133,7 @@ func TestDehydrationUserTaskCompleteWithoutTake(t *testing.T) {
 
 	// Claiming a RELEASED instance's task must not wake it: ownership lives beside
 	// the task, not inside the instance, so the operation is a registry mutation
-	// (ADR-020 v.2 §2.1.1, SRD-073 NFR-2). This is the property that justifies
+	// (ADR-020, §2.1.1, SRD-073 NFR-2). This is the property that justifies
 	// serving ownership at the engine level at all.
 	require.NoError(t, th.Claim(context.Background(), taskID,
 		utActor{id: "operator"}))
@@ -173,7 +173,7 @@ func TestDehydrationUnknownTaskIsLoud(t *testing.T) {
 //
 // The natural flow for a task offered to several candidates is claim → open the
 // form → submit: claiming first is what stops two candidates working it in
-// parallel (ADR-020 §2.4.1). Across a dehydration that flow used to fail. Waking
+// parallel (ADR-020, §2.4.1). Across a dehydration that flow used to fail. Waking
 // the instance re-parks the wait and re-announces the task under its recorded id
 // (§2.1), and the announcement overwrote the whole engine-level record — so the
 // Take that opened the form silently discarded the claim, the holder's own

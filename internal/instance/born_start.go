@@ -33,8 +33,8 @@ func noFlush() error { return nil }
 // contract binds it after this — so the seed stages a placeholder under the
 // input's name for the copy to land in, then hands it to the contract as
 // delivered data: the value the message filled binds through the
-// declaration exactly as a host-supplied one, type check included (ADR-040
-// v.2 §2.7). A Data Store target is not written here: the store is
+// declaration exactly as a host-supplied one, type check included (ADR-040,
+// §2.7). A Data Store target is not written here: the store is
 // engine-global and the contract may still refuse the launch, so its writes
 // are deferred to the returned flush, which the caller runs once the
 // contract accepted. A start with no association changes nothing.

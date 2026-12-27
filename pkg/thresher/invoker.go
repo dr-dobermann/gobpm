@@ -16,7 +16,7 @@ import (
 )
 
 // InvokeProcess launches a registered process as a CHILD instance on behalf of a
-// Call Activity (ADR-023 v.1 §2.7, SRD-050 FR-4). It resolves the callable
+// Call Activity (ADR-023, §2.7, SRD-050 FR-4). It resolves the callable
 // (version 0 = latest-at-launch, else the pinned 1-based version), builds the
 // child through the launchInstance path with the call's inputs seeded into its
 // root scope and the call linkage stamped on its facts, runs it, and returns a
@@ -77,7 +77,7 @@ func (t *Thresher) InvokeProcess(
 
 	// The callee's contract is fixed the moment its version is (ADR-019
 	// latest-at-launch), so this is where the caller's declared outputs are
-	// checked against it (ADR-040 §2.4, SRD-093 FR-10); the inputs are
+	// checked against it (ADR-040, §2.4, SRD-093 FR-10); the inputs are
 	// checked by the child's own construction below.
 	if err := checkCallOutputs(s, call); err != nil {
 		return nil, err
@@ -124,7 +124,7 @@ func (t *Thresher) InvokeProcess(
 }
 
 // checkCallOutputs refuses a call whose caller declares an output the callee's
-// contract does not (ADR-040 §2.4, SRD-093 FR-10). A contract-less callee
+// contract does not (ADR-040, §2.4, SRD-093 FR-10). A contract-less callee
 // declares nothing to check against and serves what its scope holds.
 func checkCallOutputs(s *snapshot.Snapshot, call exec.ProcessCall) error {
 	if s.IOSpec == nil {
@@ -159,7 +159,7 @@ func checkCallOutputs(s *snapshot.Snapshot, call exec.ProcessCall) error {
 // child's collected result, in the caller's order. Every requested name
 // passed checkCallOutputs at launch, so a name the result lacks is a
 // declared OPTIONAL output the child never produced: it simply does not
-// flow (ADR-040 §2.3) — its slot is nil, and the caller binds nothing
+// flow (ADR-040, §2.3) — its slot is nil, and the caller binds nothing
 // under it.
 func outputsFromResult(result []data.Data, names []string) []data.Data {
 	byName := make(map[string]data.Data, len(result))
@@ -219,7 +219,7 @@ func (c *childProcess) Failed() error {
 func (c *childProcess) Outputs(names []string) ([]data.Data, error) {
 	// A contracted child serves its collected result — the values read at
 	// its completion (SRD-093 FR-9); a contract-less one serves whatever
-	// its root scope holds, as it always has (ADR-040 §2.5). The result is
+	// its root scope holds, as it always has (ADR-040, §2.5). The result is
 	// nil only for a contract-less child: a contracted one that produced
 	// nothing holds an EMPTY result, and must not fall through to its raw
 	// scope — that is the boundary.
@@ -247,7 +247,7 @@ func (c *childProcess) Outputs(names []string) ([]data.Data, error) {
 	return out, nil
 }
 
-// Terminate ends the child (the cancel cascade, ADR-023 §2.7). Idempotent — the
+// Terminate ends the child (the cancel cascade, ADR-023, §2.7). Idempotent — the
 // instance's Cancel is idempotent.
 func (c *childProcess) Terminate() { c.inst.Cancel() }
 
@@ -259,7 +259,7 @@ func (c *childProcess) Terminate() { c.inst.Cancel() }
 // down) — an already-settled handle built from the record; an
 // in-flight record — a lazy handle over the engine's settled registry,
 // resolved when recovery claims the child. No record at all is loud:
-// a recorded call names recorded state (ADR-033 v.4 §2.10).
+// a recorded call names recorded state (ADR-033, §2.10).
 func (t *Thresher) reattachChild(childID string) (exec.ChildProcess, error) {
 	if inst, err := t.instanceByID(childID); err == nil {
 		return &childProcess{

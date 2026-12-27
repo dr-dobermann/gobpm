@@ -1072,7 +1072,7 @@ func TestImportInvalidFixtures(t *testing.T) {
 }
 
 // TestSectionFor covers the actionable BPMN spec pins required by
-// SRD-051 §FR-3 / SAD-001 §5.
+// SRD-051 §FR-3 / SAD-001, §5.
 func TestSectionFor(t *testing.T) {
 	tests := map[string]string{
 		"sendTask":               "§13.3.3",

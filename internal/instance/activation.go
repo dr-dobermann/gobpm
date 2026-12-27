@@ -10,7 +10,7 @@ import (
 )
 
 // guardEval returns an exec.GuardEval that evaluates a Complex gateway's data guard
-// (ADR-005 v.3 §2.11 / SRD-023) against the instance's process-level data. The
+// (ADR-005, §2.11 / SRD-023) against the instance's process-level data. The
 // activation decision happens at a point with no per-node execution frame (a track's
 // Activate before it executes, or the loop's death-recheck), so the guard reads a
 // fresh frame opened at the root scope — the same live, frame-free read the observe
@@ -65,8 +65,8 @@ func (inst *Instance) announceCreated() {
 // goroutine (recheckJoin), so it stays the single writer of lastErr.
 func (inst *Instance) fail(err error) {
 	// The whole instance is faulting — an actionable failure that affected
-	// engine state (ADR-022 v.1 §2.4 canonical Error). This is the single fault
-	// boundary; every fault path routes here (ADR-022 §2.3). The operator-log
+	// engine state (ADR-022, §2.4 canonical Error). This is the single fault
+	// boundary; every fault path routes here (ADR-022, §2.3). The operator-log
 	// record is now the producer's echo of this InstanceState/Failed event (it
 	// echoes at Error and carries the same instance_id + error), not a separate
 	// Logger().Error call — one producer, two channels (SRD-041 FR-4). Failed is

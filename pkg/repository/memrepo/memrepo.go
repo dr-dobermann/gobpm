@@ -2,7 +2,7 @@
 // in-memory store. Active instances are retained unconditionally (their count
 // is real load); terminal records (Completed/Terminated, kept for lookup) are
 // capped, evicting the oldest and warning once past the cap so they cannot grow
-// unbounded (the bounded-in-memory-defaults principle, ADR-002 §4.2).
+// unbounded (the bounded-in-memory-defaults principle, ADR-002, §4.2).
 package memrepo
 
 import (
@@ -157,7 +157,7 @@ func (r *Repo) Delete(_ context.Context, id string) error {
 
 // ListInFlight returns the IDs of the CLAIMABLE in-flight instances of
 // the given engine group — Active with no live lease at now — sorted
-// for determinism (the ADR-033 §2.8 group-scoped recovery listing;
+// for determinism (the ADR-033, §2.8 group-scoped recovery listing;
 // Suspended records refuse triggers and never list).
 func (r *Repo) ListInFlight(
 	_ context.Context,

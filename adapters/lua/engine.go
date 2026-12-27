@@ -1,4 +1,4 @@
-// Package lua is the batteries Script Engine (ADR-031 §2.4): Lua via the
+// Package lua is the batteries Script Engine (ADR-031, §2.4): Lua via the
 // pure-Go gopher-lua VM — no cgo, static builds intact. Each execution
 // runs on a fresh, context-bound, sandboxed LState (base/table/string/math
 // only; the load family removed; io/os never loaded; print is the one

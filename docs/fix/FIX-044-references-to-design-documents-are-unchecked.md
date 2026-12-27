@@ -208,13 +208,16 @@ By hand:
 | `pkg/model/events/start.go`, `waiters/timer.go` | a slash after a line break | `and` |
 | `pkg/observability/fact.go` | `ADR-010/011` | `ADR-010 and ADR-011` |
 | `internal/instance/result_assembly_test.go` | `ADR-025 §2.6 as extended by §2.6.1` | `ADR-025, §2.6 and §2.6.1` |
+| `pkg/exec/waitholders.go`, `WaitHolders` | `the ADR §2.4 safety` | `the ADR-007, §2.4 safety` |
 
-The last two are not reported by `refcheck`: it reads `ADR-010` and `§2.6` and
-takes the rest for an explanation. They were found by a search of our own. It joins
-the lines of a comment, reads a reference by rules 3 and 4 of §3.2, and lists it if
-one of these follows: a slash and a digit, or a `§` within the next 22 characters
-with no semicolon, closing bracket or capital letter before it. A capital letter
-begins the name of another source, such as `BPMN`.
+The last three are not reported by `refcheck`: it reads `ADR-010` and `§2.6` and
+takes the rest for an explanation, and an `ADR` without a number is no identifier.
+They were found by a search of our own. It joins the lines of a comment, reads a
+reference by rules 3 and 4 of §3.2, and lists it if one of these follows: a slash
+and a digit, or a `§` within the next 22 characters with no semicolon, closing
+bracket or capital letter before it. A capital letter begins the name of another
+source, such as `BPMN`. It also lists `ADR` or `SAD` without a number before a
+`§`.
 
 #### §3.3.3 `scripts/refcheck.sh` — new file
 

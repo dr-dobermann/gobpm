@@ -30,7 +30,7 @@ func (t *Thresher) recoverInstances(ctx context.Context) {
 		return
 	}
 
-	// recovery affinity (ADR-033 v.5 §2.10, SRD-087 FR-1): a child is
+	// recovery affinity (ADR-033, §2.10, SRD-087 FR-1): a child is
 	// never revived on its own — recovery reaches it only through its
 	// caller's claim, so two engines of one group can never split a
 	// pair between them.
@@ -88,7 +88,7 @@ func (t *Thresher) recoveryRoots(
 }
 
 // finishOrphanedChild completes an interrupted cancel cascade
-// (SRD-087 FR-6, ADR-033 v.5 §2.10): a parent completes only after its
+// (SRD-087 FR-6, ADR-033, §2.10): a parent completes only after its
 // call returns and a terminating parent terminates its children, so a
 // TERMINAL caller with a live child means the cascade did not finish
 // before the crash. The child's record is written terminal and
@@ -151,7 +151,7 @@ func (t *Thresher) finishOrphanedChild(
 }
 
 // claimRecord loads one record and takes it under a HIGHER incarnation
-// — the fencing token every later save carries (ADR-033 §2.8). claimed
+// — the fencing token every later save carries (ADR-033, §2.8). claimed
 // is false without an error when the record is legitimately not ours to
 // recover: another engine holds a live lease, or won the CAS race.
 func (t *Thresher) claimRecord(
@@ -237,7 +237,7 @@ func (t *Thresher) recoverOne(
 
 	// a recovered CHILD whose caller record vanished fails loud — a
 	// call is recorded state on both ends, and a child must never run
-	// orphaned (ADR-033 v.4 §2.10, SRD-082 FR-7).
+	// orphaned (ADR-033, §2.10, SRD-082 FR-7).
 	if doc.ParentID != "" {
 		_, ok, perr := repo.Load(ctx, doc.ParentID)
 		if perr != nil {
@@ -362,7 +362,7 @@ func (t *Thresher) recoverCallTree(
 		if !rec.Lease.Expired(now) && rec.Lease.Owner != t.id {
 			return recoveryErr("the awaited child "+strconv.Quote(childID)+
 				" is live on engine "+strconv.Quote(rec.Lease.Owner)+
-				" — a call tree recovers as a unit (ADR-033 §2.10)", nil)
+				" — a call tree recovers as a unit (ADR-033, §2.10)", nil)
 		}
 
 		claimed, err := t.recoverOne(ctx, childID, seen)
@@ -379,7 +379,7 @@ func (t *Thresher) recoverCallTree(
 		if !claimed {
 			return recoveryErr("the awaited child "+strconv.Quote(childID)+
 				" was claimed by another engine mid-sweep — a call tree "+
-				"recovers as a unit (ADR-033 §2.10)", nil)
+				"recovers as a unit (ADR-033, §2.10)", nil)
 		}
 	}
 
@@ -388,7 +388,7 @@ func (t *Thresher) recoverCallTree(
 
 // ensureGroup establishes — or, under WithExistingEngineGroup, asserts
 // — the engine's group in the repository's registry at startup
-// (SRD-078 FR-2, ADR-033 v.3 §2.8).
+// (SRD-078 FR-2, ADR-033, §2.8).
 func (t *Thresher) ensureGroup(ctx context.Context) error {
 	repo := t.cfg.Repository()
 

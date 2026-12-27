@@ -3,7 +3,7 @@ package thresher
 import "github.com/dr-dobermann/gobpm/internal/instance/snapshot"
 
 // ProcessRegistration is the receipt for one registered version of a process
-// definition (ADR-019 §2.2). RegisterProcess returns it; it names the
+// definition (ADR-019, §2.2). RegisterProcess returns it; it names the
 // (key, version) that StartProcess and UnregisterProcess address. It is
 // read-only — it exposes identity, never the engine-internal snapshot or
 // starters it wraps — mirroring InstanceHandle.

@@ -18,7 +18,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
 )
 
-// buildProcess assembles the OR diamond (ADR-005 §2.9/§2.10):
+// buildProcess assembles the OR diamond (ADR-005, §2.9 and §2.10):
 //
 //	start → OR-split ─┬ >1000 → manager-review ┐
 //	                  ├ >500  → fraud-check     ┼→ OR-join → finalize → end

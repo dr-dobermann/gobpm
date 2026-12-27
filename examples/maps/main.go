@@ -1,4 +1,4 @@
-// Command maps demonstrates the map value kind (ADR-011 v.7 §2.9.7, SRD-047):
+// Command maps demonstrates the map value kind (ADR-011, §2.9.7, SRD-047):
 // a data-keyed dictionary beside record and list. It shows the dynamic
 // values.Map and a wrapped native map[string]V navigating by the ["key"] path
 // step, then runs a process whose committed rates map surfaces per-entry

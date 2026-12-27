@@ -1,7 +1,7 @@
 // Package memstore provides the engine's default DataStore: a non-durable,
-// in-memory, concurrency-safe store of item-aware data by name (ADR-030 §2.5).
+// in-memory, concurrency-safe store of item-aware data by name (ADR-030, §2.5).
 // Capacity is advisory — a Put past a nominal capacity is not rejected
-// (ADR-030 §2.6); a durable adapter may enforce it.
+// (ADR-030, §2.6); a durable adapter may enforce it.
 package memstore
 
 import (
@@ -28,7 +28,7 @@ type Store struct {
 // Option configures a Store.
 type Option func(*Store)
 
-// WithCapacity sets the store's nominal capacity (advisory, ADR-030 §2.6);
+// WithCapacity sets the store's nominal capacity (advisory, ADR-030, §2.6);
 // n <= 0 leaves it Unlimited.
 func WithCapacity(n int) Option {
 	return func(s *Store) {
@@ -74,7 +74,7 @@ func (s *Store) Get(_ context.Context, name string) (data.Data, bool, error) {
 }
 
 // Put stores (or replaces) d under name. Capacity is advisory — a Put past the
-// nominal capacity is accepted, not rejected (ADR-030 §2.6).
+// nominal capacity is accepted, not rejected (ADR-030, §2.6).
 func (s *Store) Put(_ context.Context, name string, d data.Data) error {
 	if name == "" {
 		return errs.New(
@@ -96,7 +96,7 @@ func (s *Store) Put(_ context.Context, name string, d data.Data) error {
 	return nil
 }
 
-// Capacity reports the store's nominal capacity (advisory, ADR-030 §2.6).
+// Capacity reports the store's nominal capacity (advisory, ADR-030, §2.6).
 func (s *Store) Capacity() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

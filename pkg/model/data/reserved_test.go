@@ -16,7 +16,7 @@ import (
 //
 // This is what protects the iteration counts, which stay on the writable data
 // plane because a completionCondition and a composite instance's body both
-// read them by walk-up (ADR-025 §2.9.2). Without the refusal a declared output
+// read them by walk-up (ADR-025, §2.9.2). Without the refusal a declared output
 // named numberOfCompletedInstances commits to the very scope the engine binds
 // the count at, and the condition then stops on a number the model chose —
 // silently, and with the wrong answer surfacing far from its cause. A located

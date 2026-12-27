@@ -311,7 +311,7 @@ func (fa *failingAdder) askedCount() int {
 }
 
 // TestExtendReceiversDescendsDespiteAdderFailure: a failing AddEventKey
-// is DEGRADATION, not a fault (ADR-022 v.1 §2.3(2)) — the walk reaches
+// is DEGRADATION, not a fault (ADR-022, §2.3(2)) — the walk reaches
 // the message receiver NESTED inside the composite body and reports no
 // error to the caller.
 //

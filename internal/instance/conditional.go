@@ -12,7 +12,7 @@ import (
 )
 
 // condWatch is one armed conditional subscription, loop-owned (SRD-048 FR-8,
-// ADR-006 v.3 §2.7): track is the parked catch/EBG track and node its event
+// ADR-006, §2.7): track is the parked catch/EBG track and node its event
 // node. deps are the condition's declared read paths, extracted once at arm
 // (data.DependencyLister; nil = may read anything → re-evaluate on every
 // non-empty commit). last is the edge state: the normative false→true rule
@@ -58,7 +58,7 @@ func conditionalDefs(
 
 // condDeps extracts the declared dependency paths of a conditional
 // definition's condition (data.DependencyLister), or nil when the expression
-// declares nothing — the always-re-evaluate fallback (ADR-006 v.3 §2.7).
+// declares nothing — the always-re-evaluate fallback (ADR-006, §2.7).
 func condDeps(def *events.ConditionalEventDefinition) []string {
 	if dl, ok := def.Condition().(data.DependencyLister); ok {
 		return dl.Dependencies()
@@ -112,7 +112,7 @@ func (t *track) signalDataCommit(node flow.Node, changes []data.Change) {
 // armConditionals arms every conditional definition the parked track carries
 // (SRD-048 FR-8/FR-9): each becomes a condWatch appended in declaration order,
 // then arm-time evaluated — a condition already true fires immediately
-// (ADR-006 v.3 §2.7), which flips the track out of waiting and tears its
+// (ADR-006, §2.7), which flips the track out of waiting and tears its
 // entries down, so arming stops there. The subscribed node is read from the
 // loop-owned position view, never from the track cross-goroutine. Runs on the
 // loop goroutine.
@@ -208,7 +208,7 @@ func (ls *loopState) armCondBoundary(
 }
 
 // armCondScopeHandler arms one Conditional-start Event Sub-Process handler
-// (SRD-052 FR-9): the conditional START ADR-006 v.3 deferred to here. It joins
+// (SRD-052 FR-9): the conditional START ADR-006 deferred to here. It joins
 // the conditional registry like a boundary and is arm-time evaluated — an
 // already-true condition fires the handler immediately. Runs on the loop
 // goroutine.
@@ -265,7 +265,7 @@ func (ls *loopState) clearCondScopeHandlers(path scope.DataPath) {
 
 // sweepConditionals re-evaluates the armed conditionals against one committed
 // change set — the uniform per-subscription rule with the false→true edge
-// (SRD-048 FR-11, ADR-006 v.3 §2.7). One commit, one sweep: every due
+// (SRD-048 FR-11, ADR-006, §2.7). One commit, one sweep: every due
 // subscription is evaluated against the current committed scope and its edge
 // state advanced; the resulting fires apply in arming order, and a disarming
 // fire (a delivered catch flips its track, tearing its entries down) voids
@@ -297,7 +297,7 @@ func (ls *loopState) sweepConditionals(ctx context.Context, changes []data.Chang
 	for _, w := range fires {
 		if !ls.condArmed(w) {
 			// a disarming fire earlier in this sweep tore this entry down —
-			// the delivery is void (ADR-006 v.3 §2.7 multi-fire ordering).
+			// the delivery is void (ADR-006, §2.7 multi-fire ordering).
 			ls.inst.report(observability.Fact{
 				Kind:     observability.KindEventFlow,
 				Phase:    observability.PhaseDropped,

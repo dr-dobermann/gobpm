@@ -19,7 +19,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/tasks"
 )
 
-// incidentState enumerates an incident's lifecycle (ADR-036 §2.1): it opens on
+// incidentState enumerates an incident's lifecycle (ADR-036, §2.1): it opens on
 // a raise, may hold a scheduled retry, and closes exactly once — resolved by an
 // operator, dead-lettered on give-up, or overtaken by an interrupting boundary
 // that canceled its node.
@@ -34,11 +34,11 @@ const (
 	// exists and execution continued past the node.
 	incidentResolved
 	// incidentDeadLettered is closed on give-up; the record is the durable
-	// dead letter (ADR-036 §2.5).
+	// dead letter (ADR-036, §2.5).
 	incidentDeadLettered
 	// incidentOvertaken is closed by an interrupting boundary firing on the
 	// incident's node — the model canceled the host and made the operator's
-	// decision (ADR-036 §2.4).
+	// decision (ADR-036, §2.4).
 	incidentOvertaken
 )
 
@@ -68,7 +68,7 @@ func (s incidentState) open() bool {
 }
 
 // incident is the durable record of a failure the model did not handle
-// (ADR-036 §2.1, SRD-079 §3.1). The failing track ends (TrackIncident); the
+// (ADR-036, §2.1, SRD-079 §3.1). The failing track ends (TrackIncident); the
 // incident carries everything a future attempt needs: the node, the scope
 // binding, the lineage, the cause and the attempt history. Mutated only on the
 // loop goroutine.
@@ -91,7 +91,7 @@ type incident struct {
 	// nodeByID after a restore. Nodes inside a sub-process are NOT in the
 	// snapshot's top-level Nodes map, so the id alone is not enough.
 	node flow.Node
-	// data is the failure-time snapshot (ADR-036 §2.1): the variables visible
+	// data is the failure-time snapshot (ADR-036, §2.1): the variables visible
 	// from the incident's scope at the last raise, so the operator sees what
 	// the attempt saw, immune to later sibling writes. Refreshed per raise.
 	data     json.RawMessage
@@ -222,7 +222,7 @@ func causeClassOf(err error) string {
 // isInvariantFailure reports whether the failure denies the engine's own state
 // (errs.BrokenInvariant). Such a failure keeps the fatal path: an incident
 // asserts "the world outside misbehaved, the engine's state is sound", and
-// retrying against corrupt state compounds it (ADR-036 §2.1).
+// retrying against corrupt state compounds it (ADR-036, §2.1).
 func isInvariantFailure(err error) bool {
 	// walk the whole wrap chain: a task layer wraps the original failure in
 	// its own ApplicationError, and errors.As would stop at that outer one.
@@ -238,7 +238,7 @@ func isInvariantFailure(err error) bool {
 
 // isModeledErrorEnd reports whether the failure is an Error End Event's own
 // throw — the model's explicit verdict, not a defect. It keeps the fatal path
-// (ADR-036 §2.1): the extract's end-events clause says an Error End Event fails
+// (ADR-036, §2.1): the extract's end-events clause says an Error End Event fails
 // the instance, and turning the author's modeled outcome into an operator
 // ticket would invert its intent.
 func isModeledErrorEnd(t *track) bool {
@@ -251,10 +251,10 @@ func isModeledErrorEnd(t *track) bool {
 	return errors.As(t.lastErr, &be)
 }
 
-// raiseIncident turns a failed track into an incident (ADR-036 §2.2, SRD-079
+// raiseIncident turns a failed track into an incident (ADR-036, §2.2, SRD-079
 // §3.2): the track ends in TrackIncident, and the instance-level record opens —
 // or, for a repeated failure of the same node+scope, re-arms with the new cause.
-// The raise is the failure's single handling point (ADR-022 §2.1), so the one
+// The raise is the failure's single handling point (ADR-022, §2.1), so the one
 // Error log record lives here. Called only from the loop goroutine.
 func (ls *loopState) raiseIncident(ctx context.Context, t *track) {
 	step := t.currentStep()
@@ -376,7 +376,7 @@ func (inst *Instance) incidentRecords() []checkpoint.IncidentRecord {
 
 // restoreIncidents rebuilds the incident table from a checkpoint document
 // (SRD-079 FR-5). An unknown state name is a corrupt document — loud and
-// per-instance, per ADR-033 §2.5.
+// per-instance, per ADR-033, §2.5.
 func (inst *Instance) restoreIncidents(doc *checkpoint.Document) error {
 	for i := range doc.Incidents {
 		rec := &doc.Incidents[i]
@@ -420,7 +420,7 @@ func (inst *Instance) restoreIncidents(doc *checkpoint.Document) error {
 	return nil
 }
 
-// IncidentOp enumerates the operator's incident operations (ADR-036 §2.6,
+// IncidentOp enumerates the operator's incident operations (ADR-036, §2.6,
 // SRD-079 §3.6), submitted through SubmitIncidentOp and applied on the loop.
 type IncidentOp uint8
 
@@ -520,7 +520,7 @@ func (ls *loopState) handleIncidentRequest(
 	req.resp <- err
 }
 
-// resolveIncident closes the incident as handled outside the engine (ADR-036
+// resolveIncident closes the incident as handled outside the engine (ADR-036,
 // §2.6): the continuation spawns from the node's OUTGOING flows — the node is
 // deemed complete with the scope's current data, never re-executed. The
 // spawned continuation's own live count stands in for the incident's scope
@@ -572,7 +572,7 @@ func (ls *loopState) resolveIncident(
 	return nil
 }
 
-// dropIncident closes the incident as dead-lettered (ADR-036 §2.5/§2.6). The
+// dropIncident closes the incident as dead-lettered (ADR-036, §2.5 and §2.6). The
 // scope pin is deliberately KEPT: the node's token died unconsumed, so the
 // process must never settle Completed past a dead letter — the instance stays
 // alive (parked, Active) until the operator's next act, a Cancel or a
@@ -585,7 +585,7 @@ func (ls *loopState) dropIncident(inc *incident) {
 }
 
 // closeIncidentsOvertaken closes the open incident of a host an interrupting
-// boundary just canceled (ADR-036 §2.4, FR-9): the model made the operator's
+// boundary just canceled (ADR-036, §2.4, FR-9): the model made the operator's
 // decision. The pin releases — the boundary's exception-flow track, spawned in
 // the same scope, stands in. Loop goroutine only.
 func (ls *loopState) closeIncidentsOvertaken(
@@ -828,7 +828,7 @@ func (ls *loopState) applyDueIncidentRetries(ctx context.Context) {
 	ls.rearmIncidentRetryTimer()
 }
 
-// retryIncident is the respawn (ADR-036 §2.2/§2.3, SRD-079 §3.4): a fresh
+// retryIncident is the respawn (ADR-036, §2.2 and §2.3, SRD-079 §3.4): a fresh
 // track re-enters the failed node, bound by the incident RECORD — scope path,
 // segment, lineage — so it works identically after a restore, where the failed
 // track object no longer exists. The armed boundary watches transfer to the
@@ -950,7 +950,7 @@ func (ls *loopState) closeIncidentsOnProgress(t *track) {
 	ls.rearmIncidentRetryTimer()
 }
 
-// snapshotIncidentScope captures the failure-time data snapshot (ADR-036
+// snapshotIncidentScope captures the failure-time data snapshot (ADR-036,
 // §2.1): value-copies of every variable visible from the failing node's scope
 // (SnapshotAt — the same walk-up surface the compensation ledger freezes),
 // encoded with the checkpoint's scope codec. A capture failure must not mask

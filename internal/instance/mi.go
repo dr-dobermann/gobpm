@@ -18,8 +18,8 @@ import (
 )
 
 // multiInstance is the runtime capability a Multi-Instance marker exposes
-// (ADR-025 §2.4–§2.9, BPMN §13.3.7). Recognizing it by capability — not by a
-// concrete type — keeps the runtime model-agnostic and, because the method set
+// (ADR-025, §2.4, §2.5, §2.6, §2.7, §2.8 and §2.9, BPMN §13.3.7).
+// Recognizing it by capability — not by a concrete type — keeps the runtime model-agnostic and, because the method set
 // differs from standardLoop, makes the two detectors mutually exclusive.
 type multiInstance interface {
 	IsSequential() bool
@@ -35,7 +35,7 @@ type multiInstance interface {
 	ComplexBehavior() []*activities.ComplexBehaviorDefinition
 
 	// Result is the declared reading of the iterations' results, nil for the
-	// last-wins default (ADR-025 §2.6.1).
+	// last-wins default (ADR-025, §2.6.1).
 	Result() *activities.ResultStrategy
 }
 
@@ -63,7 +63,7 @@ func multiInstanceOf(node flow.Node) multiInstance {
 // output staging collection assembled across iterations (nil when the activity
 // assembles no output), the output ref/item names, and the running count of
 // completed iterations. Owned by the host RUNNER goroutine (the decorator drives
-// it off the loop, ADR-025 v.2 §2.12), with ONE deliberate cross-goroutine field:
+// it off the loop, ADR-025, §2.12), with ONE deliberate cross-goroutine field:
 // `staging` receives a per-pass `SetAt` from the loop (captureSequentialOutput /
 // the beforeClose capture, which must read the child scope before it closes) —
 // fenced by the scopeDone-on-evtCh edge and safe because MI is sequential (one
@@ -136,7 +136,7 @@ func (ls *loopState) captureSequentialOutput(
 }
 
 // iterationResult is what an iteration's output is collected as: the payload of a
-// scalar, and a clone of a record, a list or a map (ADR-011 v.11 §2.9.8). A
+// scalar, and a clone of a record, a list or a map (ADR-011, §2.9.8). A
 // composite value stays navigable that way, and the checkpoint can store it.
 func iterationResult(ctx context.Context, v data.Value) any {
 	if data.IsComposite(v) {
@@ -205,7 +205,7 @@ func (it miIterator) publishOutput(host *track) error {
 // engine actually returns. A bare `.(int)` assertion served while every
 // caller minted a goexpr — but the lite evaluator, the language every
 // IMPORTED expression carries, unifies all numerics to float64
-// (ADR-032 §2.3), so a BPMN loopCardinality could never activate. An
+// (ADR-032, §2.3), so a BPMN loopCardinality could never activate. An
 // integral float64 is a count; a fractional one is not.
 func cardinalityCount(v any) (int, bool) {
 	switch n := v.(type) {
@@ -478,7 +478,7 @@ func fansOut(node flow.Node) bool {
 }
 
 // drivesOwnIteration reports whether a looped composite drives its OWN iteration
-// off the loop (the iteration decorator, ADR-025 v.2 §2.12): a Standard-Loop
+// off the loop (the iteration decorator, ADR-025, §2.12): a Standard-Loop
 // composite (a loopDecorator) or ANY Multi-Instance composite — sequential
 // (await-each) or parallel (fan-out-then-await-all), both an iterDecorator.
 // A plain (non-looped) composite does NOT — it parks for the loop-driven scope
@@ -501,7 +501,7 @@ func drivesOwnIteration(node flow.Node) bool {
 // defines the attribute as what is CURRENTLY ACTIVE and caps it at 1 for a
 // sequential activity, while also requiring the three counts to sum to n —
 // clauses a sequential activity cannot satisfy at once, since its
-// not-yet-started iterations belong to no category (ADR-025 §2.9).
+// not-yet-started iterations belong to no category (ADR-025, §2.9).
 //
 // A PARALLEL caller passes `n − completed − terminated`: every iteration
 // exists from activation, so what is outstanding is what is running and both

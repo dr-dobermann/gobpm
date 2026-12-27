@@ -9,7 +9,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/expression"
 )
 
-// Fault is a worker's raw (unclassified) terminal fault (ADR-021 §2.6, SRD-037).
+// Fault is a worker's raw (unclassified) terminal fault (ADR-021, §2.6, SRD-037).
 // Code is a protocol/domain status (an HTTP status once a remote transport
 // exists, ADR-004); Body is the response payload; Cause is the diagnostic Go
 // error. The engine ErrorMapper classifies {Code, Body}; an all-empty Fault
@@ -61,7 +61,7 @@ type Rule struct {
 
 // ErrorMapper classifies a raw worker Fault into a MappedOutcome. The declarative
 // RuleMapper covers the common cases; a custom implementation covers imperative
-// ones the rule list can't express (ADR-021 §2.6). It is evaluated at resume with
+// ones the rule list can't express (ADR-021, §2.6). It is evaluated at resume with
 // the execution's expression engine (SRD-037 §4.1).
 type ErrorMapper interface {
 	Classify(ctx context.Context, ee expression.Engine, f Fault) (MappedOutcome, error)
@@ -144,7 +144,7 @@ func faultDatumErr(name string, err error) error {
 
 // Find resolves "code" (the fault code as a string datum) and "body" (the fault
 // body item); any other head is an ObjectNotFound error. A structural name
-// ("body.items[0].price") navigates into the resolved head (ADR-011 v.6
+// ("body.items[0].price") navigates into the resolved head (ADR-011,
 // §2.9.2); a plain name returns the head datum unchanged.
 func (s *faultSource) Find(ctx context.Context, name string) (data.Data, error) {
 	return data.ResolvePath(ctx, name, func(head string) (data.Data, error) {

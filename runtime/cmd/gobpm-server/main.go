@@ -6,7 +6,7 @@
 //
 // Subsequent SRDs will fill in Phase 1 startup (Logger wiring),
 // configuration loading, engine construction, HTTP / gRPC listeners,
-// and so on — per ADR-004 §4.3.
+// and so on — per ADR-004, §4.3.
 package main
 
 import (

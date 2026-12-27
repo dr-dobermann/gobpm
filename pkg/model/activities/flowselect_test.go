@@ -247,7 +247,7 @@ func TestSetDefaultFlowHardening(t *testing.T) {
 // nonBoolEngine is an expression.Engine that returns a STRING for every
 // expression, whatever the expression declares. The built-in engine type-checks
 // its result, so this is how a third-party engine's contract violation reaches
-// the condition check — the branch data.As guards (ADR-034 v.1 §5).
+// the condition check — the branch data.As guards (ADR-034, §5).
 type nonBoolEngine struct{}
 
 func (nonBoolEngine) Type() string        { return "##NonBool" }
