@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dr-dobermann/gobpm/internal/enginert"
+	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
@@ -257,6 +258,82 @@ func TestFailedArmKeepsNoHold(t *testing.T) {
 
 	require.Zero(t, holders.subCount())
 	require.NotEmpty(t, holders.released)
+}
+
+// armingProducer remembers whether an event has been registered.
+type armingProducer struct {
+	recordingProducer
+	armed atomic.Bool
+}
+
+func (p *armingProducer) RegisterEvent(
+	ep eventproc.EventProcessor, d flow.EventDefinition,
+) error {
+	p.armed.Store(true)
+
+	return p.recordingProducer.RegisterEvent(ep, d)
+}
+
+// TestAForkFollowsTheArm (FIX-047 T-9): the other branches start after this one has
+// armed its wait, so it misses no signal that they throw. The move announces them,
+// and they are owed even if the wait can't be armed.
+func TestAForkFollowsTheArm(t *testing.T) {
+	for _, regErr := range []error{nil, errRegRejected} {
+		ep := &armingProducer{recordingProducer: recordingProducer{regErr: regErr}}
+		inst, host, bnd, exc, _ := guardedHostInstance(t, ep, nil)
+		inst.state.Store(uint32(Active))
+
+		tr := bareTrack(t, inst, bnd)
+		failed := make(chan error, 1)
+
+		go func() {
+			failed <- tr.advance([]successor{{node: host}, {node: exc}})
+		}()
+
+		ev := <-inst.events
+		require.Equal(t, evMoved, ev.kind)
+		require.True(t, ev.forks)
+		require.False(t, ep.armed.Load())
+
+		for ev.kind != evFork {
+			ev = <-inst.events
+		}
+
+		require.True(t, ep.armed.Load())
+		require.Len(t, ev.succs, 1)
+		require.Equal(t, exc, ev.succs[0].node)
+
+		if err := <-failed; regErr != nil {
+			require.ErrorIs(t, err, regErr)
+		} else {
+			require.NoError(t, err)
+		}
+	}
+}
+
+// TestAForkInProgressIsNotRecorded (FIX-047 T-6): between the move and the fork the
+// loop knows one branch only, so it neither writes a record nor leaves memory. An
+// interrupted track owes no branches.
+func TestAForkInProgressIsNotRecorded(t *testing.T) {
+	for _, interrupted := range []bool{false, true} {
+		inst, tr, ls := userTaskArmed(t)
+		inst.waitHeld = held
+		node := tr.currentStep().node
+
+		ls.apply(t.Context(),
+			trackEvent{kind: evMoved, track: tr, node: node, forks: true})
+
+		ls.maybeCheckpoint(t.Context(), evWaiting)
+		ls.maybeDehydrate(t.Context())
+		require.Zero(t, inst.cpRecVersion)
+		require.False(t, ls.dehydrating)
+
+		tr.interrupted = interrupted
+
+		ls.apply(t.Context(), trackEvent{kind: evFork, track: tr})
+		ls.maybeCheckpoint(t.Context(), evFork)
+		require.EqualValues(t, 1, inst.cpRecVersion, "the save that waited")
+	}
 }
 
 // incidentReader reads the list of incidents from inside the report of a fact.

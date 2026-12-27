@@ -114,6 +114,14 @@ type loopState struct {
 	// checkpoint capture (SRD-082 FR-2), keyed by host track id.
 	// Loop-owned; dropped when the host track ends.
 	iter map[string]*iterMirror
+
+	// answered are the adopted tasks that were completed before their iteration
+	// came to them again (onTaskWaiting).
+	answered map[string]struct{}
+	// forking holds the tracks that have moved and still owe the event of their
+	// fork. A record written now would lose the other branches at a restart, and a
+	// release would leave them without a goroutine, so both wait for the event.
+	forking map[string]struct{}
 	// conds is the loop-owned armed-conditional registry (SRD-048 FR-8): a SLICE,
 	// because arming order is the multi-fire contract (fires from one commit apply
 	// in arming order — ADR-006, §2.7). Armed by evWaiting / recordBornWaiter,
@@ -136,6 +144,10 @@ type loopState struct {
 	// every parked track has been released (SRD-071 FR-2): the loop tail then
 	// parks the instance (Dehydrated) instead of settling it Completed/Terminated.
 	dehydrating bool
+
+	// saveDue asks for a checkpoint after any event: a track was born on a waiting
+	// node, which sends no event of its own, or a checkpoint has waited for a fork.
+	saveDue bool
 }
 
 // newLoopState builds the loop's empty registry state over its instance.
@@ -154,6 +166,8 @@ func newLoopState(inst *Instance) *loopState {
 		scopeInterrupted: map[scope.DataPath]bool{},
 		scopes:           map[scope.DataPath]*scopeEntry{},
 		iter:             map[string]*iterMirror{},
+		answered:         map[string]struct{}{},
+		forking:          map[string]struct{}{},
 		ledgers:          map[scope.DataPath][]*ledgerEntry{},
 		sweeps:           map[string]*sweepRun{},
 	}
@@ -301,6 +315,9 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 			// loop goroutine so authorization/validation, scope access, and the
 			// resume all stay single-writer (SRD-034 §4.1).
 			ls.handleTaskRequest(ctx, req)
+			// it may start an activity of an ad-hoc sub-process that waits from
+			// its birth
+			ls.saveIfDue(ctx)
 
 		case req := <-inst.jobReq:
 			// A worker's terminal report (Complete/Fail) for a parked ServiceTask.
@@ -429,7 +446,12 @@ var continuations = set.New(
 // settled adjusts an event that a track sent before it noticed that it was
 // interrupted, and reports whether the event still counts. Work it would begin is
 // dropped, and a failure is only its end: nobody is left to catch it.
-func settled(ev trackEvent) (trackEvent, bool) {
+func (ls *loopState) settled(ev trackEvent) (trackEvent, bool) {
+	// an interrupted track doesn't fork, but it owes no branches either
+	if ev.kind == evFork {
+		delete(ls.forking, ev.track.ID())
+	}
+
 	if ev.track == nil || !ev.track.interrupted {
 		return ev, true
 	}
@@ -600,7 +622,7 @@ func (ls *loopState) drop() {
 // apply applies one track→loop event to the loop-owned state on the loop
 // goroutine. Called only by loop().
 func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
-	ev, ok := settled(ev)
+	ev, ok := ls.settled(ev)
 	if !ok {
 		return
 	}
@@ -610,6 +632,8 @@ func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 		ls.spawnForks(ctx, ev)
 
 	case evMoved:
+		// the position belongs to the activity that the track has left
+		delete(ls.iter, ev.track.ID())
 		ls.applyMoved(ctx, ev)
 
 	case evEnded:
@@ -727,6 +751,10 @@ func (ls *loopState) applyMoved(ctx context.Context, ev trackEvent) {
 	// a retry attempt moving past its incident's node closed the
 	// incident — the retry succeeded (SRD-079 §3.4).
 	ls.closeIncidentsOnProgress(ev.track)
+
+	if ev.forks {
+		ls.forking[ev.track.ID()] = struct{}{}
+	}
 }
 
 // applyScopeAbort dispatches the scope-local end-event resolutions: a scoped
@@ -1460,7 +1488,7 @@ func (ls *loopState) dehydrateTrack(t *track) {
 func (ls *loopState) maybeDehydrate(ctx context.Context) {
 	inst := ls.inst
 	if inst.cpOwner == "" || ls.dehydrating || ls.stopping ||
-		inst.pinnedResident() {
+		len(ls.forking) > 0 || inst.pinnedResident() {
 		return
 	}
 

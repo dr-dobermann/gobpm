@@ -78,17 +78,24 @@ var liveTrackStates = map[trackState]bool{
 }
 
 // maybeCheckpoint captures and saves the instance's document after an
-// applied transition (SRD-070 FR-4). Persistence never faults
+// applied transition (SRD-070 FR-4), or after one that gave birth to a waiting
+// track, whose task or job is known outside from then on. Persistence never faults
 // execution: an unsupported in-flight construct, an uncodable payload
 // or a failed save degrade to the CheckpointDeferred fact at Warn and
 // the instance runs on volatile until the next transition retries.
 func (ls *loopState) maybeCheckpoint(ctx context.Context, kind trackEventKind) {
-	inst := ls.inst
-	if inst.cpOwner == "" || !checkpointTransitions[kind] {
-		return
+	if checkpointTransitions[kind] {
+		ls.saveDue = true
 	}
 
-	ls.checkpointNow(ctx)
+	ls.saveIfDue(ctx)
+}
+
+// saveIfDue writes the checkpoint that an event has asked for.
+func (ls *loopState) saveIfDue(ctx context.Context) {
+	if ls.saveDue {
+		ls.checkpointNow(ctx)
+	}
 }
 
 // checkpointNow builds and saves the document unconditionally (the
@@ -96,6 +103,12 @@ func (ls *loopState) maybeCheckpoint(ctx context.Context, kind trackEventKind) {
 func (ls *loopState) checkpointNow(ctx context.Context) {
 	inst := ls.inst
 	if inst.cpOwner == "" {
+		return
+	}
+
+	// a record between a move and its fork would know one branch of them
+	ls.saveDue = len(ls.forking) > 0
+	if ls.saveDue {
 		return
 	}
 
@@ -495,12 +508,29 @@ func trackRecord(
 		}
 	}
 
+	if passesInTurn(t.steps[len(t.steps)-1].node) {
+		rec.Pass = &withTaskIDs(ls, t, []checkpoint.IterationEntry{
+			{Ordinal: t.loopCounter, State: iterationRunning},
+		})[0]
+	}
+
+	// Read after the pass: a result of a later pass is replaced when that pass
+	// runs again, a missing one is never made up for.
+	results, err := t.results.Load().record(ctx, t.ID())
+	if err != nil {
+		return checkpoint.TrackRecord{}, false, err
+	}
+
+	rec.Results = results
+
 	// the own-iteration position (SRD-082 FR-2): the mirror exists
 	// exactly while the host's iteration is in flight (dropped on the
 	// host's end), whatever step-state the host shows between passes.
 	// The mirror is loop-owned and staging is loop-written, so both
 	// reads are loop-serialized.
-	if mirror != nil {
+	rec.Iteration = t.iterRecord
+
+	if mirror != nil && mirror.node == t.steps[len(t.steps)-1].node {
 		if err := recordIteration(ctx, ls, &rec, t, mirror); err != nil {
 			return checkpoint.TrackRecord{}, false, err
 		}

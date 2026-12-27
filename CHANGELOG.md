@@ -128,6 +128,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An engine that starts after the deadline of a released timer recovers the
   instance** (#405). The last save before an instance left memory lost the
   deadline: a passed one made the recovery fail, and a duration started anew.
+- **A fork straight into waiting tasks** (#405). Two flows from one node into human
+  or external-worker tasks stopped the loop of the instance for good, and a record
+  written in the middle of any fork lost its other branches at a restart.
+- **A worker's job is enqueued again after a restart** (#405), under its recorded
+  id. Before, the instance waited for it for ever. A dispatcher of your own that
+  refuses a known id should wrap the new `tasks.ErrDuplicateJob`: the engine takes
+  it for a job that is queued already.
+- **An iterated worker task has one job for each pass** (#405). It had one more at the
+  start, and a report on that one completed a pass that nobody had worked on. A
+  looped task also goes on with its pass after a restart instead of the first one.
+- **An iterated activity keeps what it has got when its instance leaves memory or
+  the engine restarts** (#405). A human task with a loop or a sequential
+  Multi-Instance could not be completed any more; a declared result array or map
+  lost the entries of the first iterations; a second restart ran completed passes
+  again.
+- **Two human tasks in a row have two ids** (#405). They shared one, so a repeated
+  completion of the first completed the second.
 - **A finished instance stays finished** (#405). An incident operation, or a
   `Cancel` that came while the instance was finishing, rebuilt it from its final
   record. The operation is now refused with `errs.InvalidState`.

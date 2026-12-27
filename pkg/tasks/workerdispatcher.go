@@ -9,6 +9,7 @@ package tasks
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -33,6 +34,11 @@ type (
 	// WorkerID identifies the worker holding a job's lock.
 	WorkerID string
 )
+
+// ErrDuplicateJob says that the queue has a job with this ID already. After a
+// restart the engine enqueues the jobs in flight again, and a queue that has
+// outlived it answers so (ADR-033, §2.5). The job is then where it belongs.
+var ErrDuplicateJob = errors.New("a job with this ID is already queued")
 
 // errorClass tags errors raised by the tasks package (ErrorMapper, options).
 const errorClass = "TASKS"
@@ -107,7 +113,8 @@ type LockedJob struct {
 // engine ErrorMapper classifies.
 type WorkerDispatcher interface {
 	// Enqueue adds a job to the queue (non-blocking); the engine then parks the
-	// ServiceTask.
+	// ServiceTask. A queue that has a job with this ID keeps the one it has, and
+	// returns nil or an error that wraps ErrDuplicateJob.
 	Enqueue(ctx context.Context, job Job) error
 
 	// FetchAndLock returns and locks (for lockDuration, to workerID) the next

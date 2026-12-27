@@ -171,7 +171,7 @@ arming code re-registers whatever the wait needs. Per wait kind:
 |---|---|
 | **Timer** | re-arms at the **recorded** deadline — a Duration never restarts; an **overdue deadline fires once, immediately** (missed cycle repetitions collapse into one catch-up firing) |
 | **Human task** | re-announced to the distributor under its **recorded task id** — a reference a human or UI is holding survives the restart |
-| **Worker job** | re-enqueued to the dispatcher |
+| **Worker job** | re-enqueued to the dispatcher under its **recorded job id** — the worker's idempotency key; a queue that outlived the engine keeps the job it has |
 | **Message / signal** | the subscription re-registers; messages that arrived while down were never accepted — the sender's retry redelivers (correlation dedups) |
 | **Conditional** | re-arming re-runs the initial evaluation — a condition that turned true during the downtime fires right away |
 

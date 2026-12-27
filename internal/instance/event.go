@@ -48,6 +48,7 @@ type trackEvent struct {
 	// "instance 0" names it correctly.
 	ord      int
 	compWait bool
+	forks    bool
 	kind     trackEventKind
 }
 
@@ -124,7 +125,8 @@ func (k trackEventKind) String() string {
 }
 
 const (
-	// evFork: build one new track per extra active outgoing flow.
+	// evFork: build one new track per extra active outgoing flow (ev.succs). It
+	// follows the evMoved of the same step.
 	evFork trackEventKind = iota
 	// evEnded: a track's run() has returned.
 	evEnded
@@ -159,6 +161,7 @@ const (
 	// evMoved: a track advanced onto a new node (ev.node carries it). The loop sets its own
 	// position view (position[track] = node) so reachability and joins read the loop-owned
 	// map instead of the track's currentStep cross-goroutine (ADR-017 Rule 2, SRD-028 FR-1/FR-2).
+	// ev.forks says that the token has forked too, and that the evFork is still to come.
 	evMoved
 	// evBoundary: an interrupting boundary event fired over its guarded activity (ev.node is the
 	// boundary, ev.track the guarded host). Emitted by a boundaryWatch off the hub goroutine; the

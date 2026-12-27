@@ -382,7 +382,7 @@ func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		return d.exitFlows(ctx)
 	}
 
-	d.results = newResultAssembly(d.mi.Result(), n)
+	d.results = d.t.openResults(d.mi.Result(), n)
 
 	if !d.mi.IsSequential() {
 		return d.runParallel(ctx, it, n)

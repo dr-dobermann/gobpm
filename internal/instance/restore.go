@@ -484,6 +484,10 @@ func (inst *Instance) continuationTrack(
 	// the trigger.
 	t.iterSeed = rec.Iteration
 
+	if err := t.restoreIteration(node, rec); err != nil {
+		return nil, err
+	}
+
 	// NOT t.taskID. That is the track's SINGLE slot, and humanTaskIdentity
 	// hands it to adoptTaskID for every ordinal — so seeding it here would
 	// make all N instances of a fan-out adopt ONE identity, which is the
@@ -576,6 +580,10 @@ func restoredTrack(
 		t.timerDeadline = rec.Timer.Deadline
 		t.timerCycles = rec.Timer.CyclesLeft
 		t.timerHinted = true
+	}
+
+	if err := t.restoreIteration(node, rec); err != nil {
+		return nil, err
 	}
 
 	// a recorded own-iteration position: the decorator resumes at the

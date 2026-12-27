@@ -3,12 +3,16 @@ package instance
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sync"
 
+	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
+	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
@@ -129,8 +133,25 @@ func (a *resultAssembly) keyed(
 			errs.D(observability.AttrDataName, a.strategy.Name()))
 	}
 
+	return a.put(ord, key, v)
+}
+
+// put files the result of iteration ord under key.
+func (a *resultAssembly) put(ord int, key string, v any) error {
 	a.m.Lock()
 	defer a.m.Unlock()
+
+	// An iteration that a restart runs again replaces what it gave before, and
+	// that isn't a second iteration under the same key.
+	maps.DeleteFunc(a.keyedBy, func(old string, by int) bool {
+		if by != ord {
+			return false
+		}
+
+		delete(a.byKey, old)
+
+		return true
+	})
 
 	if had, taken := a.keyedBy[key]; taken && a.strategy.ErrorOnKeyRewrite() {
 		// declared as a modeling error — a fan-out over participants who must
@@ -180,4 +201,159 @@ func (a *resultAssembly) publish(host *track) error {
 
 	return host.instance.sc.bindValueAt(
 		host.scopePath, a.strategy.Name(), m)
+}
+
+// openResults gives the running activity the assembly of its declared result. A
+// restored activity has one already, with the results of the iterations that were
+// done.
+func (t *track) openResults(
+	r *activities.ResultStrategy, n int,
+) *resultAssembly {
+	if a := t.results.Load(); a != nil {
+		return a
+	}
+
+	a := newResultAssembly(r, n)
+	t.results.Store(a)
+
+	return a
+}
+
+// record gives the assembled part of the result for the checkpoint.
+func (a *resultAssembly) record(
+	ctx context.Context, owner string,
+) (*checkpoint.ResultRecord, error) {
+	if a == nil {
+		return nil, nil
+	}
+
+	a.m.Lock()
+	defer a.m.Unlock()
+
+	var (
+		v   data.Value = a.byOrdinal
+		err error
+	)
+
+	if a.byOrdinal == nil {
+		if v, err = values.NewMap(a.byKey); err != nil {
+			return nil, fmt.Errorf("the %q result didn't assemble: %w",
+				a.strategy.Name(), err)
+		}
+	}
+
+	raw, err := checkpoint.EncodeValue(ctx, "track "+owner, v)
+	if err != nil {
+		return nil, err
+	}
+
+	return &checkpoint.ResultRecord{
+		Ordinals: maps.Clone(a.keyedBy),
+		Values:   raw,
+	}, nil
+}
+
+// restore takes the recorded part of the result back.
+func (a *resultAssembly) restore(
+	ctx context.Context, rec *checkpoint.ResultRecord,
+) error {
+	if a.byOrdinal != nil {
+		return seedStaging(ctx, a.byOrdinal, rec.Values)
+	}
+
+	v, err := checkpoint.DecodeValue(ctx, rec.Values)
+	if err != nil {
+		return err
+	}
+
+	m, ok := v.(data.Map)
+	if !ok {
+		return errs.New(
+			errs.M("the recorded result %q isn't a map", a.strategy.Name()),
+			errs.C(errorClass, errs.InvalidState))
+	}
+
+	for _, key := range m.Keys() {
+		el, err := m.Entry(ctx, key)
+		if err != nil {
+			return err
+		}
+
+		// the codec wraps scalars, as in seedStaging
+		if v, ok := el.(data.Value); ok {
+			el = iterationResult(ctx, v)
+		}
+
+		a.byKey[key] = el
+	}
+
+	maps.Copy(a.keyedBy, rec.Ordinals)
+
+	return nil
+}
+
+// passesInTurn reports whether node is a task that is executed several times, one
+// pass after another.
+func passesInTurn(node flow.Node) bool {
+	_, composite := node.(scopeHost)
+
+	return !composite && drivesOwnIteration(node) && !fansOut(node)
+}
+
+// declaredResultOf returns the result that an iterated activity declares, if any.
+func declaredResultOf(node flow.Node) *activities.ResultStrategy {
+	if sl := standardLoopOf(node); sl != nil {
+		return sl.Result()
+	}
+
+	if mi := multiInstanceOf(node); mi != nil {
+		return mi.Result()
+	}
+
+	return nil
+}
+
+// restoreIteration gives a restored track the running pass of its task and the
+// results of the iterations that are done.
+func (t *track) restoreIteration(
+	node flow.Node, rec *checkpoint.TrackRecord,
+) error {
+	t.iterRecord = rec.Iteration
+
+	if passesInTurn(node) {
+		t.loopCounter = 0
+	}
+
+	// a pass that the position already counts as done isn't running
+	if p := rec.Pass; p != nil &&
+		(rec.Iteration == nil || p.Ordinal >= rec.Iteration.Completed) {
+		t.passSeed = p
+		t.loopCounter = p.Ordinal
+		t.rememberTaskID(p.Ordinal, p.TaskID)
+	}
+
+	if rec.Results == nil {
+		return nil
+	}
+
+	a := newResultAssembly(declaredResultOf(node), 0)
+	if a == nil {
+		return errs.New(
+			errs.M("the record has a result of %q, which declares none",
+				node.Name()),
+			errs.C(errorClass, errs.InvalidState),
+			errs.D(observability.AttrTrackID, rec.ID))
+	}
+
+	if err := a.restore(context.Background(), rec.Results); err != nil {
+		return errs.New(
+			errs.M("couldn't restore the result of %q", node.Name()),
+			errs.C(errorClass, errs.OperationFailed),
+			errs.D(observability.AttrTrackID, rec.ID),
+			errs.E(err))
+	}
+
+	t.results.Store(a)
+
+	return nil
 }

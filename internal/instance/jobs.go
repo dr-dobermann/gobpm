@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"errors"
 
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/tasks"
@@ -142,12 +143,19 @@ func (inst *Instance) enqueueJob(
 
 	topic, _ := ew.WorkerTopic()
 
-	return inst.WorkerDispatcher().Enqueue(ctx, tasks.Job{
+	err = inst.WorkerDispatcher().Enqueue(ctx, tasks.Job{
 		ID:     jobID,
 		Topic:  topic,
 		Input:  input,
 		Policy: inst.resolveWorkerPolicy(ew),
 	})
+
+	// a queue that has outlived the engine still has the job
+	if errors.Is(err, tasks.ErrDuplicateJob) {
+		return nil
+	}
+
+	return err
 }
 
 // resolveWorkerPolicy resolves the enqueued job's outcome policy two-level

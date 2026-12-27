@@ -26,7 +26,8 @@ seam, the registration call, a minimal implementation, and how the engine drives
 ```go
 type WorkerDispatcher interface {
     // Enqueue adds a job to the queue (non-blocking); the engine then parks the
-    // ServiceTask.
+    // ServiceTask. A queue that has a job with this ID keeps the one it has, and
+    // returns nil or an error that wraps ErrDuplicateJob.
     Enqueue(ctx context.Context, job Job) error
 
     // FetchAndLock returns and locks (for lockDuration, to workerID) the next
@@ -59,7 +60,7 @@ One method is **engine-facing** and the rest are **worker-facing**:
 
 | Method | Who calls it | Role |
 |---|---|---|
-| `Enqueue` | the engine | queue a parked task's job. Non-blocking. |
+| `Enqueue` | the engine | queue a parked task's job. Non-blocking. After a restart the engine enqueues a job in flight again **under the same id**: a durable queue that still has it keeps it as it is, lock included. |
 | `FetchAndLock` | a worker | pull + lock the next jobs for its topics; block until one appears. |
 | `ExtendLock` | a worker | renew a held lock while still working (heartbeat). |
 | `Complete` | a worker | success — `output` is the operation's result item (nil if none). |

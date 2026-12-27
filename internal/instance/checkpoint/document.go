@@ -251,6 +251,18 @@ type TrackRecord struct {
 	// TrackRecords a parallel leaf rode — because a leaf instance is no
 	// longer a track and opens no scope of its own.
 	Iteration *IterationRecord `json:"iteration,omitempty"`
+
+	// Pass is the running pass of a task whose passes follow one another. For a
+	// looped task it is also the pass to go on with. LoopCounter can't tell that:
+	// a record of an earlier engine may have there the last pass of the looped
+	// Sub-Process that the token has left.
+	Pass *IterationEntry `json:"pass,omitempty"`
+
+	// Results are the declared results of the iterations that are done
+	// (ADR-025, §2.6.1). They are published at the end of the activity, so
+	// until then only the record keeps them.
+	Results *ResultRecord `json:"results,omitempty"`
+
 	// AdHocActivity names the inner activity this track was routed to
 	// inside an Ad-Hoc container (Schema 5, SRD-083 FR-2) — the
 	// track-table half of the AdHocRecord: restore rebuilds the
@@ -262,6 +274,14 @@ type TrackRecord struct {
 	MsgDefIDs []string `json:"msg_def_ids,omitempty"`
 
 	LoopCounter int `json:"loop_counter,omitempty"`
+}
+
+// ResultRecord is a declared array or map that is being assembled.
+type ResultRecord struct {
+	// Ordinals names the iteration that produced the entry of a map.
+	Ordinals map[string]int `json:"ordinals,omitempty"`
+
+	Values json.RawMessage `json:"values"`
 }
 
 // CallRecord is one in-flight Call Activity (Schema 4, SRD-082 FR-1):

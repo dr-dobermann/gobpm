@@ -26,7 +26,7 @@ import (
 var (
 	ErrEmptyJobID      = errors.New("localdispatcher: an empty job ID isn't allowed")
 	ErrEmptyTopic      = errors.New("localdispatcher: an empty job topic isn't allowed")
-	ErrDuplicateJob    = errors.New("localdispatcher: a job with this ID is already queued")
+	ErrDuplicateJob    = fmt.Errorf("localdispatcher: %w", tasks.ErrDuplicateJob)
 	ErrJobNotFound     = errors.New("localdispatcher: no job with this ID")
 	ErrNotLockHolder   = errors.New("localdispatcher: worker isn't the job's lock holder")
 	ErrLockExpired     = errors.New("localdispatcher: the job's lock has expired")

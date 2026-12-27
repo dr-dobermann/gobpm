@@ -10,6 +10,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	hi "github.com/dr-dobermann/gobpm/pkg/model/hinteraction"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
+	"github.com/dr-dobermann/gobpm/pkg/tasks"
 )
 
 // distributorTimeout bounds every TaskDistributor call (Distribute/Withdraw): it
@@ -74,6 +75,10 @@ type taskEntry struct {
 	// delivering to the track would hand it to whichever instance read
 	// first. Zero for a lone activity, which has one execution anyway.
 	ord int
+
+	// adopted says that the task comes from the record and its iteration hasn't
+	// come to it again.
+	adopted bool
 }
 
 // Take authorizes actor against the parked UserTask taskID and, on success,
@@ -268,6 +273,11 @@ func (ls *loopState) completeTask(
 	// loop is the sole sender and it is parked-and-undelivered (SRD-027). The track
 	// wakes, ProcessEvent binds the outputs, Exec advances.
 	delete(ls.tasks, req.taskID)
+
+	if entry.adopted {
+		ls.answered[req.taskID] = struct{}{}
+	}
+
 	ls.deliverCompletion(
 		entry, interactor.NewTaskCompletion(req.outputs), req.actor.UserID())
 
@@ -315,6 +325,10 @@ func (ls *loopState) deliverCompletion(
 	// activity waits forever for an approval nobody can give again. It is the
 	// ordinary case rather than a rare one, because a restored fan-out is
 	// rebuilt by the very action being applied to it.
+	if sub == nil && drivesOwnIteration(entry.node) {
+		entry.track.recordIterationOwner(entry.node, entry.ord, owner)
+	}
+
 	if sub == nil && fansOut(entry.node) {
 		entry.track.holdCompletion(entry.ord, completion)
 
@@ -422,16 +436,18 @@ func (ls *loopState) adoptTask(
 	frozen := tr.seededEligibility(ord)
 	if frozen == nil {
 		ls.registerTask(ctx, taskID, tr, node, ord, nil)
-
-		return
+	} else {
+		ls.tasks[taskID] = taskEntry{
+			track:    tr,
+			node:     node,
+			ord:      ord,
+			eligible: thawEligibility(frozen),
+		}
 	}
 
-	ls.tasks[taskID] = taskEntry{
-		track:    tr,
-		node:     node,
-		ord:      ord,
-		eligible: thawEligibility(frozen),
-	}
+	entry := ls.tasks[taskID]
+	entry.adopted = true
+	ls.tasks[taskID] = entry
 }
 
 // addTask records a parked UserTask in the loop-owned registry and announces it
@@ -537,6 +553,22 @@ func (ls *loopState) recordBornWaiter(ctx context.Context, t *track) {
 		return
 	}
 
+	ls.saveDue = true
+
+	node := t.currentStep().node
+
+	// a track born parked ON an external-worker task: onJobWaiting registers it,
+	// and only once the job is enqueued, so it goes before the common part.
+	if ew, ok := node.(tasks.ExternalWorker); ok {
+		if _, isWorker := ew.WorkerTopic(); isWorker {
+			ls.onJobWaiting(ctx, trackEvent{
+				track: t, node: node, taskID: t.taskID,
+			})
+
+			return
+		}
+	}
+
 	ls.waiting[t.ID()] = struct{}{}
 
 	for _, id := range t.msgDefIDs {
@@ -556,7 +588,6 @@ func (ls *loopState) recordBornWaiter(ctx context.Context, t *track) {
 	// through the ordinary roundtrip. Nothing is owed here, and this guard
 	// never fires for it because recordBornWaiter returns early on a track
 	// that is not parked.
-	node := t.currentStep().node
 
 	// a track born parked ON a Call Activity (a fork straight onto one, or an
 	// initial node that is one) launches its child from the spawn path — the
@@ -621,6 +652,14 @@ func (ls *loopState) recordBornWaiter(ctx context.Context, t *track) {
 // Complete can deliver to it. Runs on the loop goroutine (SRD-034).
 func (ls *loopState) onTaskWaiting(ctx context.Context, ev trackEvent) {
 	if ls.stopping {
+		return
+	}
+
+	// A restored iteration comes to its task again, and by then the task may be
+	// done: the action that brought the instance back is served first.
+	if _, done := ls.answered[ev.taskID]; done {
+		delete(ls.answered, ev.taskID)
+
 		return
 	}
 
