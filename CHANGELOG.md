@@ -167,6 +167,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Multi-Instance could not be completed any more; a declared result array or map
   lost the entries of the first iterations; a second restart ran completed passes
   again.
+- **An instance leaves memory again after an action on its task** (#405). After `Take`
+  it stayed there until its next event, and so did a parallel Multi-Instance after an
+  answer. An event just after the answer to a looped task could end the instance's work
+  for good, and an action in the moment of the last save went on from an older record.
 - **Two human tasks in a row have two ids** (#405). They shared one, so a repeated
   completion of the first completed the second.
 - **A finished instance stays finished** (#405). An incident operation, or a

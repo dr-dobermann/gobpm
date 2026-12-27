@@ -31,6 +31,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
 	"github.com/dr-dobermann/gobpm/pkg/repository/memrepo"
 	"github.com/dr-dobermann/gobpm/pkg/tasks"
@@ -889,12 +890,11 @@ func TestAnIteratedHumanTaskKeepsWhatItHasGot(t *testing.T) {
 						open = 3 - i
 					}
 
-					// A parallel activity stays in memory after its first answer.
 					require.Eventually(t, func() bool {
 						rec, ok, err := repo.Load(context.Background(), h.ID())
 
 						return err == nil && ok && len(asked()) == open &&
-							(thresher.LoopEnded(h) || tc.parallel && i > 0) &&
+							thresher.LoopEnded(h) &&
 							(i == 0 || tc.want == nil || bytes.Contains(
 								rec.Payload, fmt.Appendf(nil, "a%d", i-1)))
 					}, 5*time.Second, time.Millisecond)
@@ -1254,4 +1254,80 @@ func TestTwoSequentialWorkerTasksInARow(t *testing.T) {
 	st, err := h.WaitCompletion(shortCtx(t))
 	require.NoError(t, err)
 	require.Equal(t, thresher.StateCompleted, st)
+}
+
+// An instance that came back for an action leaves memory again when the action is
+// done, whether it has changed anything or not.
+func TestAnInstanceLeavesMemoryAfterAnAction(t *testing.T) {
+	p := rowProc(t, "after-action", humanNode(t, "aa-first"), humanNode(t, "aa-next"))
+	dist := &annCollector{}
+	th := forkEngine(t, "engine-1", memrepo.New(), clocktest.New(dehydrationEpoch),
+		dist, localdispatcher.New(nil, 0), p)
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+
+	parked := func() bool { return thresher.LoopEnded(h) }
+
+	require.Eventually(t, parked, 5*time.Second, time.Millisecond)
+
+	first := dist.taskIDs()[0]
+	operator := utActor{id: "operator"}
+
+	require.NoError(t, th.Claim(shortCtx(t), first, operator))
+
+	for range 20 {
+		_, err = th.Take(shortCtx(t), first, operator)
+		require.NoError(t, err)
+		require.Eventually(t, parked, 5*time.Second, time.Millisecond)
+	}
+
+	completeTask(t, th, first)
+	require.Eventually(t, parked, 5*time.Second, time.Millisecond)
+	require.Equal(t, thresher.StateDehydrated, h.State())
+}
+
+// An action that comes between the state Dehydrated and the last save waits for the
+// save: the record before it is not the one to go on from.
+func TestAnActionWaitsForTheLastSave(t *testing.T) {
+	repo := &slowLastSave{
+		Repository: memrepo.New(),
+		reached:    make(chan struct{}), goOn: make(chan struct{}),
+	}
+	p := rowProc(t, "action-save", humanNode(t, "as-human"))
+	dist := &annCollector{}
+	th := forkEngine(t, "engine-1", repo, clocktest.New(dehydrationEpoch), dist,
+		localdispatcher.New(nil, 0), p)
+	fw := &factWatch{}
+	t.Cleanup(th.Observe(fw).Cancel)
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+
+	<-repo.reached
+	require.Equal(t, thresher.StateDehydrated, h.State())
+
+	id := dist.taskIDs()[0]
+	operator := utActor{id: "operator"}
+	require.NoError(t, th.Claim(shortCtx(t), id, operator))
+
+	taken := make(chan error, 1)
+
+	go func() {
+		_, err := th.Take(shortCtx(t), id, operator)
+		taken <- err
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	require.Empty(t, taken, "the action waits for the save")
+	close(repo.goOn)
+	require.NoError(t, <-taken)
+
+	completeTask(t, th, id)
+
+	st, err := h.WaitCompletion(shortCtx(t))
+	require.NoError(t, err)
+	require.Equal(t, thresher.StateCompleted, st)
+	require.False(t, fw.saw(observability.KindInstanceState,
+		observability.PhaseDetached))
 }

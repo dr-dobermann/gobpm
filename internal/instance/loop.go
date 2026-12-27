@@ -332,6 +332,9 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 			ls.maybeCheckpoint(ctx, ev.kind)
 			ls.maybeDehydrate(ctx)
 
+		case <-inst.idle:
+			ls.maybeDehydrate(ctx)
+
 		case req := <-inst.taskReq:
 			// A human acting on a parked UserTask (Take/Complete). Serviced on the
 			// loop goroutine so authorization/validation, scope access, and the

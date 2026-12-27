@@ -698,9 +698,10 @@ func (t *Thresher) hydrateForTask(instanceID string) error {
 
 	// The wake we waited for may already have made it resident. Pin that
 	// instead of rebuilding it again — the pin must exist on EVERY path out of
-	// here, because the caller unpins unconditionally.
+	// here, because the caller unpins unconditionally. An instance that is still
+	// saving itself isn't rebuilt from the record before that save.
 	if inst, err := t.instanceByID(instanceID); err == nil &&
-		inst.State() != instance.Dehydrated {
+		!t.awaitParked(instanceID) {
 		inst.PinResident()
 
 		return nil

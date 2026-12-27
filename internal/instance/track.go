@@ -978,12 +978,9 @@ func (t *track) iterationsBusy() bool {
 		return false
 	}
 
-	d, iterated := h.e.(*iterDecorator)
-	if !iterated {
-		return false
-	}
+	sub := h.e.subscriber()
 
-	return d.busyIterations()
+	return sub != nil && sub.busy()
 }
 
 // holdCompletion keeps a completion for an iterated activity that is not

@@ -45,7 +45,10 @@ type Instance struct {
 	// triggers brings what the holders of the engine have received for this instance.
 	// A loop that is releasing its tracks doesn't read it: nothing waits here any
 	// more, and the trigger has to wake the instance from its record.
-	triggers    chan trackEvent
+	triggers chan trackEvent
+	// idle asks the loop to look again whether the instance can leave memory: what
+	// kept it there has ended without an event.
+	idle        chan struct{}
 	taskReq     chan taskRequest
 	jobReq      chan jobRequest
 	callReq     chan callRequest
@@ -270,10 +273,21 @@ func (inst *Instance) PinResident() {
 	inst.dehydrationPins.Add(1)
 }
 
-// UnpinResident releases one PinResident. The instance may then release its
-// goroutines again at the next idle moment.
+// UnpinResident releases one PinResident. After the last one the instance releases
+// its goroutines if it is idle.
 func (inst *Instance) UnpinResident() {
-	inst.dehydrationPins.Add(-1)
+	if inst.dehydrationPins.Add(-1) == 0 {
+		inst.recheckIdle()
+	}
+}
+
+// recheckIdle makes the loop look whether the instance is idle. One request that
+// waits is enough, and an instance whose loop has ended needs none.
+func (inst *Instance) recheckIdle() {
+	select {
+	case inst.idle <- struct{}{}:
+	default:
+	}
 }
 
 // ResidentPins reports how many interactions are currently holding the instance
@@ -574,6 +588,7 @@ func New(
 		pendingCancel:       cfg.pendingCancel,
 		events:              make(chan trackEvent),
 		triggers:            make(chan trackEvent),
+		idle:                make(chan struct{}, 1),
 		taskReq:             make(chan taskRequest),
 		jobReq:              make(chan jobRequest),
 		callReq:             make(chan callRequest),
@@ -605,8 +620,7 @@ func New(
 	// The correlator back-pointer refers to the same heap object New returns —
 	// inst escapes via &inst below (the instanceScope loader takes it the same way).
 	inst.corr = correlator{inst: &inst, keys: map[string]string{}}
-	inst.performers = newPerformers()
-	inst.iterations = newIterations()
+	inst.performers, inst.iterations = newPerformers(), newIterations()
 	inst.iterationOwners = newIterationOwners()
 
 	if err := inst.sc.load(

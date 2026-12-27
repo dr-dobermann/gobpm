@@ -506,13 +506,11 @@ func (d *iterDecorator) refuseIfParked(i int) error {
 // awaits reports what the decorator's live iteration awaits — the conjunction
 // is trivial while at most one iteration runs (ADR-025, §2.13's
 // releasability rule takes its general form when parallel iterations arrive).
-// busyIterations reports whether any iteration of a fanned-out activity is
-// executing rather than parked (ADR-025, §2.13b.1e, from the residency side).
-func (d *iterDecorator) busyIterations() bool {
-	// THE DECORATOR ANSWERS FOR ITS INSTANCES, because it is the one
-	// executing them (ADR-025, §2.15a). Busy means a delivery is queued or
-	// being applied; a released track cannot be taken away underneath it.
-	return d.busy()
+// delivered ends the work of one iteration. The others may only wait now, and no
+// event says so to the loop.
+func (d *iterDecorator) delivered() {
+	d.eventSubs.delivered()
+	d.t.instance.recheckIdle()
 }
 
 func (d *iterDecorator) awaits() awaitKind {
@@ -597,6 +595,7 @@ func (d *iterDecorator) completeIteration(
 	}
 
 	d.delivering()
+	d.unpark()
 	d.t.offerToPass(def)
 }
 
@@ -1195,6 +1194,11 @@ func (d *iterDecorator) applyDelivery(
 
 	if err := d.applyOne(ctx, it, b, step, e, dlv); err != nil {
 		return false, err
+	}
+
+	// the track ran this iteration's node, and now it waits for the others again
+	if b.err == nil && d.anyWaiting() {
+		d.t.updateState(TrackWaitForEvent)
 	}
 
 	return true, nil

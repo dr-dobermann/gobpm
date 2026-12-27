@@ -100,6 +100,20 @@ Found by the test of §1.8. A sequential Multi-Instance or a looped Sub-Process 
 is restored in its second pass, and leaves memory once more before this pass is done,
 is recorded in its first pass. A person has to answer again what was answered.
 
+### §1.10 An instance stays in memory after an action, or leaves it while it works
+
+Found by a test of §1.9 that failed once in about two hundred runs. An instance that
+came back for an action on a task stays in memory if its next wait comes before the
+action has returned. After `Take` alone it stays always, and so does a parallel
+Multi-Instance after an answer. The opposite happens to an iterated task that runs one
+pass at a time: an event that comes just after the answer makes the instance leave
+memory with no wait at all, and it never ends.
+
+### §1.11 An action rebuilds an instance that is still saving itself
+
+Found by the stress run of §1.10. An action that comes between the state `Dehydrated`
+and the last save goes on from the record before that save.
+
 ---
 
 ## §2 Root Cause Analysis
@@ -130,6 +144,14 @@ is recorded in its first pass. A person has to answer again what was answered.
   restored loop creates anew with the first report of the activity. Until then the
   record has none. The mirror also outlives its activity: the next one on the same
   track takes it over.
+- **§2.10** An action pins the instance in memory, and the loop looks whether it is
+  idle only after an event. Neither the end of the pin nor the end of an iteration is
+  one. The track of a parallel Multi-Instance also keeps the state of the step that it
+  has run, though it waits again. A sequential pass that has got its completion stays
+  in the set of the waiting ones (`capParked`), and `loopDecorator` doesn't count the
+  completion as being on its way.
+- **§2.11** `hydrateForTask` looks at the state of the instance, and not at the end of
+  its loop as a trigger does.
 - **Not caught**, because the tests of parallel branches put a gateway or an
   automatic step before the task, or drive the first branch only, and no test
   restarts an engine with a job in flight.
@@ -181,6 +203,14 @@ done the job could not recognise it. The recorded one is used.
   task of a pass is adopted from the record as those of a parallel Multi-Instance
   are. If it is completed before its iteration waits again, it isn't announced a
   second time.
+- **`internal/instance/instance.go`, `loop.go`, `activity_exec.go`.** The loop has a
+  channel `idle`: the last `UnpinResident` and the end of an iteration ask it to look
+  again. After an iteration the track waits again if others do.
+- **`internal/instance/decorator_events.go`, `std_loop.go`, `track.go`.** A completion
+  ends the wait of its pass, and every iterated activity counts it until the pass has
+  taken it.
+- **`pkg/thresher/tasks.go`.** An action waits for the end of the loop
+  (`awaitParked`).
 - **Documents.** ADR-033 v.6 §2.5: a recovered job is enqueued again under its id.
   `docs/guides/operating/persistence.md`, `external-workers.md` and
   `docs/guides/extending/worker-dispatcher.md`: the same id. `CHANGELOG.md`.
@@ -208,8 +238,11 @@ done the job could not recognise it. The recorded one is used.
 | T-14 | two iterated activities in a row: human tasks, worker tasks, Sub-Processes; two restarts before each answer, one before the last, none | each answer is asked for once; each activity publishes its own result |
 | T-15 | a recorded result that doesn't fit the activity; a result that can't be recorded; a record of an earlier engine | an error; an error; the loop begins with its first pass |
 
-T-1 (the first two kinds), T-3, T-4, T-6 to T-8, T-10, T-13 (but for the parallel
-Multi-Instance in memory) and T-14 fail before the change. T-9
+| T-16 | `Take`, again and again, and an answer that is followed by another task | the instance leaves memory after each |
+| T-17 | an action during the last save | it waits; the instance isn't `Detached` and completes |
+
+T-1 (the first two kinds), T-3, T-4, T-6 to T-8, T-10, T-13, T-14, T-16 and T-17
+fail before the change. T-9
 and T-11 guard this change itself. The gate is that of
 FIX-045 §4.3.
 
@@ -230,8 +263,6 @@ T-1 has a row for each waiting kind.
   It has no pass of a looped task either, so such a loop begins again.
 - A value that the checkpoint can't encode in a declared result makes the save fail,
   as it does for any other data of the instance.
-- After an answer a parallel Multi-Instance stays in memory until the next event of
-  its instance. This was so before.
 - Rollback: revert the commit.
 
 ---

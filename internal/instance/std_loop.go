@@ -271,6 +271,8 @@ func (d *loopDecorator) completeIteration(
 	ord int, def flow.EventDefinition, owner string,
 ) {
 	d.t.recordIterationOwner(d.step.node, ord, owner)
+	d.delivering()
+	d.unpark()
 	d.t.offerToPass(def)
 }
 
