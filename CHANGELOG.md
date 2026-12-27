@@ -163,6 +163,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An instance is released although some of its work was canceled early** (#406). A wait
+  that was canceled right after the instance had come back to memory seemed to go on, and
+  the instance stayed in memory.
 - **An instance whose parallel Sub-Process waits leaves memory** (#406). A
   parallel Multi-Instance Sub-Process with human tasks, timers, messages or signals in
   its body kept its instance in memory until the last of them. It is released now when

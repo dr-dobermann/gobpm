@@ -447,6 +447,29 @@ func TestAnEndThatIsNotAppliedKeepsTheInstance(t *testing.T) {
 	require.True(t, ls.dehydrating, "released once the end is applied")
 }
 
+// FIX-049 T-20: a waiting track that is stopped before its goroutine first runs is
+// canceled as any other. While it seemed to wait, the instance was never released.
+func TestATrackStoppedBeforeItRunsDoesNotWait(t *testing.T) {
+	inst, waiting, ls := userTaskArmed(t)
+	inst.waitHeld = held
+
+	stopped, err := newTrack(waiting.currentStep().node, inst, nil)
+	require.NoError(t, err)
+
+	inst.tracks[stopped.ID()] = stopped
+	ls.active++
+	stopped.updateState(TrackWaitForEvent)
+
+	stopped.stop()
+	ls.interrupt(stopped)
+	stopped.run(t.Context())
+	require.True(t, stopped.inState(TrackCanceled))
+
+	ls.apply(t.Context(), trackEvent{kind: trackEndKind(stopped), track: stopped})
+	ls.maybeDehydrate(t.Context())
+	require.True(t, ls.dehydrating)
+}
+
 // FIX-049 T-6: only the announced task of the dropped track itself is taken back.
 func TestADroppedTrackTakesItsOwnTaskBack(t *testing.T) {
 	for name, c := range map[string]struct {

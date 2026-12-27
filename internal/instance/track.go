@@ -1927,7 +1927,9 @@ func (t *track) applyTrigger(
 func (t *track) run(
 	ctx context.Context,
 ) {
-	if t.stopIt.Load() || !t.inState(TrackReady, TrackWaitForEvent) {
+	// A stop that came before this goroutine started is seen below, as any other: the
+	// track must end canceled, or it would seem to wait for ever.
+	if !t.inState(TrackReady, TrackWaitForEvent) {
 		return
 	}
 
