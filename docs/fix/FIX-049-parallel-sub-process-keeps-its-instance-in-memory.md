@@ -1,0 +1,308 @@
+# FIX-049 «An instance with a parallel Sub-Process never leaves memory, and one that does may repeat or lose work»
+
+**Type:** FIX (one-shot; not rewritten after landing).
+**Status:** Draft.
+**Date:** 2026-12-27.
+**Author:** Ruslan Gabitov.
+**Branch:** `fix/subprocess-tasks-release`.
+**Paired doc:** FIX-050 (the same branch: results that are kept in a shared node).
+**Upstream:** ADR-025 v.5.1 §2.13; ADR-007 v.2.3 §2.2, §2.4; ADR-006 v.6 §2.9.3;
+ADR-020 v.4 §2.12.
+
+**Grounded in (internal artifacts):**
+- `internal/instance/activity_exec.go`: `iterDecorator.awaits`, `runParallel`,
+  `awaitParallel`; `scope_exec.go`: `scopeExec.awaits`, `awaitDrain`.
+- `internal/instance/loop.go`: `dehydratableParked`, `spawn`.
+- `internal/instance/mi.go`: `seedStaging`; `correlation.go`: `validateAndAssociate`,
+  `markIterationKeyName`, `deriveNamed`; `track.go`: `holdSubscription`.
+- `pkg/thresher/subscription_holder.go`: `HoldSubscription`, `ProcessEvent`.
+
+"To release an instance" means here: it leaves memory while it waits (ADR-007 v.2.3 §2.2,
+*Dehydrated*).
+
+---
+
+## §1 Symptoms
+
+Each was reproduced by a throwaway test. §1.2 to §1.5 also happen on master without a
+parallel Sub-Process, or after a restart. §1.6 appears only when §1.1 is repaired.
+
+### §1.1 The instance is never released (#406)
+
+A parallel Multi-Instance Sub-Process with a human task in its body, a repository, three
+iterations. All three wait, and the state stays `Active`. The sequential one is released.
+Nothing is lost; the instance costs its goroutines for days.
+
+### §1.2 The body of a Sub-Process runs twice
+
+A fork into a human task and a plain Sub-Process with one automatic step. The Sub-Process
+ends while the task waits. Sometimes the instance is released just then, and after the
+answer to the task the Sub-Process runs again: its step has run 2 times and not 1. All
+three race series on master showed it.
+
+### §1.3 A task stays in the inbox after its activity was cancelled
+
+An interrupting boundary fires over a Sub-Process, or over a parallel one, whose instance
+has been released. The process goes on through the boundary. The human tasks of the body
+are never withdrawn, and people see tasks that nobody can complete.
+
+### §1.4 The results of a parallel Sub-Process become an incident after a restart
+
+A parallel Multi-Instance Sub-Process with an output collection. An engine restart
+between two of its completions:
+
+```
+set index 2 is out of range (len: 1)
+```
+
+### §1.5 A message for the second iteration is lost
+
+A Multi-Instance Sub-Process, one iteration at a time, waits for a message with an
+iteration correlation: the first iteration for `a`, the second for `b`. The instance is
+released in each wait. The message `a` comes and is taken. The message `b` comes and is
+dropped, and the instance waits for ever: 25 runs of 25 on master. The log says
+
+```
+Correlation Mismatched correlation_key=iterKey
+a wake trigger belongs to another conversation
+```
+
+### §1.6 A message wakes an iteration that waits for another one
+
+The same with a parallel Multi-Instance, once §1.1 is repaired. Both iterations wait, the
+message `b` comes, and the iteration of `a` goes on with it: 18 runs of 40.
+
+### §1.7 One message serves two iterations with the same key
+
+Two parallel iterations wait with the same value `b`. On master, with a repository, one
+message `b` completes both: 15 runs of 15. Without a repository it completes one, and the
+other waits for the next message. Found by the external review of this document.
+
+---
+
+## §2 Root Cause Analysis
+
+- **§2.1** (§1.1) `iterDecorator.awaits` answers for the iterations that run at once from
+  `fanned`, and `runParallel` puts only leaf executors there. For a composite activity
+  the list is empty, the answer is `awaitNothing`, and `dehydratableParked` keeps the
+  instance. ADR-025 v.5.1 §2.13 decides the opposite for just this example.
+  `awaitParallel` doesn't know the release either: it takes `errDehydrated` of an
+  iteration for a failure.
+- **§2.2** (§1.2) A track sets `TrackEnded` itself and then sends `evEnded`. Between the
+  two `dehydratableParked` skips it as ended, though the loop hasn't applied its end: the
+  scope of the Sub-Process is still open in the record, and its host is recorded as
+  waiting. ADR-007 v.2.3 §2.2 allows a release only when no internal synchronization is
+  outstanding.
+- **§2.3** (§1.3) `spawn` drops a restored track that was interrupted before its turn. It
+  releases the holds of the track and doesn't withdraw its task, because for a new track
+  there is none. A restored one was announced before the release.
+- **§2.4** (§1.4) `seedStaging` writes the recorded results back by their ordinal into an
+  array that is still empty. The staging of a parallel activity is sized once, by
+  `presizedStaging`, when it starts, and not when it is restored.
+- **§2.5** (§1.5) A key that is used for iterations must not be taken for a key of the
+  conversation. The correlator learns its name when a track arms such a wait
+  (`markIterationKeyName`). `Restore` checks the message that woke the instance before
+  any track has armed, so the value `a` becomes a key of the conversation, is recorded,
+  and refuses `b`.
+- **§2.6** (§1.6) All iterations wait for one event definition, so the hub has one waiter
+  with a holder per iteration. It gives a message to every holder. An instance in memory
+  picks the one iteration by its key (`resolveMsgSub`); a holder has no key and wakes its
+  own track. The first of them wins. ADR-006 v.6 §2.9.3 asks for exactly one
+  subscription.
+- **§2.7** (§1.7) The same delivery to every holder. Each holder hands the message to the
+  instance, and the instance picks a waiting iteration for each of them anew.
+- **Not caught**, because the tests of a release have one waiting place, or stop the
+  engine instead of releasing the instance; and the tests of the iteration correlation
+  use an activity that kept its instance in memory.
+
+---
+
+## §3 Solution
+
+### §3.1 Alternatives considered
+
+For the answer of a parallel composite activity (§1.1):
+
+| Alternative | Pros | Cons | Decision |
+|---|---|---|---|
+| A. The loop looks at the scopes of the activity and decides itself | the loop owns the scopes | a second rule beside `awaits`, which every executor answers (ADR-025 v.5.1 §2.13) | rejected |
+| B. The decorator asks all its executors | one contract for leaves and composites | an iteration that has ended needs a mark until the barrier has counted it | chosen |
+
+For a message and its iteration (§1.6):
+
+| Alternative | Pros | Cons | Decision |
+|---|---|---|---|
+| A. Subscribe each holder with its own key only | no new data | they share one waiter, so each still gets every message: no run changed | rejected |
+| B. The rebuilt instance finds the track by the key | the holder stays simple | the engine claims and rebuilds the instance for every holder, and releases the holds of the wrong track | rejected |
+| C. The holder gets the key and the value of its iteration and compares; of several that match, the one with the lowest ordinal takes the message | one holder answers; no rebuild for the others | `exec.WaitHolders.HoldSubscription` gets a parameter | chosen |
+
+For iterations with equal values (§1.7):
+
+| Alternative | Pros | Cons | Decision |
+|---|---|---|---|
+| A. The message goes to the iteration with the lowest ordinal | the order of ADR-006 v.6 §2.9.5, the same after a restart; two rows of data with the same value are no error | which of the equal ones gets it is the choice of the engine | chosen |
+| A'. To the one that has waited longest | what an instance in memory does today | a restart doesn't know the order | rejected |
+| B. The second iteration with the same value is refused | nothing is picked | the data decide whether the instance fails, and the model can't prevent it | rejected |
+
+For the name of an iteration key (§1.5): recording the names would leave the existing
+records without them. The model has them, so they are read from there.
+
+### §3.2 Changes by file
+
+- **`internal/instance/activity_exec.go`.** `fanned` holds every executor that runs at
+  once. For a composite activity `awaits` answers `awaitScope` if each iteration waits
+  for its scope or has been counted by the barrier, and at least one waits. Otherwise the
+  answer is `awaitNothing`. An iteration that the record shows as
+  completed gets no executor at a restore, so it is not asked, and the barrier counts it
+  from the start. `awaitParallel` treats `errDehydrated` as it does
+  `errStopped` when the track is released. An iteration is marked as counted after
+  `parallelBarrier.took` has recorded its result and before `delivered` asks the loop to
+  look again. Between its end and this mark the answer is `awaitNothing`, so no release
+  can lose the result.
+- **`internal/instance/scope_exec.go`.** `awaits` answers `awaitNothing` when the drain
+  of the scope is closed: the wait is over, though its goroutine hasn't gone on.
+- **`internal/instance/loop.go`.** The loop counts the tracks whose end it hasn't applied
+  (`active`); one that is already `TrackEnded` is among them until its `evEnded` is
+  handled. `dehydratableParked` releases only if each of them is found waiting. The
+  missing event is on its way, and the loop looks again after it.
+  `spawn` withdraws the tasks of a restored track that it drops: its own, and those of
+  its iterations.
+- **`internal/instance/tasks.go`.** The withdrawal of those tasks.
+- **`internal/instance/mi.go`.** `seedStaging` makes room before it writes by ordinal:
+  for a parallel activity one place for each iteration, completed or not, and the places
+  without a result stay empty; for a sequential one a place for each recorded result, so
+  the collection gets no trailing `nil`.
+- **`internal/instance/snapshot/snapshot.go`, `correlation.go`, `instance.go`.** The
+  snapshot lists the names of the iteration keys of its nodes, those inside a container
+  included. The correlator has them from the start, and `markIterationKeyName` goes away.
+  A value that an earlier engine has recorded under such a name stays in the
+  record, because it can't be told from the one that the instance was started with. The
+  check of a message passes over it by its name and goes on with the other keys. That is
+  what the check does today once an iteration has waited: a key that has a value for each
+  iteration says nothing about the conversation (ADR-006 v.6 §2.9.3). Now it holds from the
+  start of the instance.
+- **`pkg/exec/waitholders.go`, `internal/instance/track.go`, `boundary_watch.go`.**
+  `HoldSubscription` gets the iteration of the wait: the declared `CorrelationKey`, the
+  value, which may be an empty string, and the ordinals of all iterations that the catch
+  runs in, the outermost first and its own last if the catch itself is iterated. It is
+  `nil` for a catch that declares no key, and for a boundary. It is data and no function,
+  because a function would keep the released instance in memory.
+- **`pkg/thresher/subscription_holder.go`.** A holder with an iteration key derives the
+  key from the message and wakes its instance only if the values are equal. A message
+  from which the key can't be derived is for none of them, as it is for an instance in
+  memory. A message that is not for this holder is noted at Debug.
+  Of the holders of one catch in one instance, one gets the message: the one with the
+  lowest ordinals among those that match and are held when it arrives. The choice is made
+  once for a message. The next message chooses anew, also among iterations that have come
+  back to the catch. It can't choose a wait that the one before has ended: the waiter of a
+  definition hands over one message after another; a wake gives up the hold before it
+  returns; and an instance in memory chooses itself, in `resolveMsgSub`, which follows the
+  same order and passes over an iteration that has its message.
+  The conversation keys of a holder only widen its subscription at the broker. They refuse
+  no message, so an old value among them does no harm.
+  After a restart a message may arrive while the iterations are still being held again. It
+  chooses among those that are: for the sender equal ones are the same, and waiting for all
+  would hold up the message for one that may never come back.
+  The holders of a boundary are outside this rule. Two tokens of one iteration at the same
+  catch have the same ordinals; which of them is served isn't promised.
+- **Documents.** `CHANGELOG.md`; `docs/guides/extending/dehydratable-waits.md` and
+  `docs/guides/operating/persistence.md` where they show the signature and say what leaves
+  memory.
+- **`docs/design/ADR-006-events-and-subscriptions.md` §2.9.3** and its Russian twin: which
+  of several iterations with equal values gets a message. The section is silent on it. The
+  other behaviours are decided in the sections named above.
+
+---
+
+## §4 Verification
+
+### §4.1 Regression tests
+
+| # | Case | Assertion |
+|---|---|---|
+| T-1 | a parallel Sub-Process with a human task, three iterations, one answer at a time | released before each answer; each iteration runs once; the instance completes |
+| T-2 | the same with a timer, a message, a signal, and with a parallel Sub-Process inside a parallel one | released; one signal serves every iteration; it completes |
+| T-3 | one iteration works, or waits for a condition, while the others wait | not released; released when the last one waits too |
+| T-4 | one iteration has ended and isn't counted yet | not released |
+| T-5 | §1.2: a plain Sub-Process beside a human task; the end of its track isn't applied yet | not released; its step runs once |
+| T-6 | §1.3: a boundary over a plain, a sequential and a parallel Sub-Process, over an iterated human task in the body, of a released instance | every open task is withdrawn; an answer to it is refused |
+| T-7 | a non-interrupting boundary over the Sub-Process; separately, an interrupting one over the task of one iteration, inside the body | every open task can be completed; the task of that iteration is withdrawn, and those of the others can be completed |
+| T-8 | §1.4: an output collection; the instance is released, or the engine restarts, between the completions, in any order | the collection has every result at its ordinal |
+| T-9 | a sequential Multi-Instance that ends early by its completion condition after a release | the collection has the results so far and nothing behind them |
+| T-10 | a completion condition of a parallel Sub-Process that comes true after a release | the other tasks are withdrawn; the instance goes on |
+| T-11 | §1.5: a sequential Multi-Instance with an iteration correlation, released before each message | each message reaches its iteration |
+| T-12 | §1.6: a parallel one; `b` before `a`, both at once, `b` twice | each iteration gets its own message once |
+| T-16 | §1.7: two iterations with the same value, with a repository and without, and after a restart when both are held again; one message, then another, also at once; the same in nested parallel activities, at the ordinals 0/1 and 1/0 | the first message completes the iteration with the lower ordinals, 0/1 before 1/0; the second the other |
+| T-13 | an engine starts with a record that has an iteration key among the conversation keys, as an earlier engine writes it; `b` comes through the broker | the message is taken; a message with a foreign value of another, true conversation key is still refused |
+| T-14 | a message whose key can't be derived | nobody is woken; a later message with the key is taken |
+| T-15 | an engine restart while a parallel Sub-Process is released, and a second one | the rest of the iterations complete; no completed one runs again |
+
+T-1, T-2, T-5, T-6, T-8, T-11 to T-13 and T-16 fail before the change. T-3, T-4, T-7, T-9, T-10,
+T-14 and T-15 guard the change itself.
+
+`TestIterationCorrelatedRouting` and `TestIterationRoutingKillAndResume` wait for tracks
+in memory; they get to know the release. The fixtures of
+`TestIteratedHostReleasesWithItsBody` and
+`TestAnUnheldBoundaryOnTheHostKeepsTheInstanceResident` don't count their tracks as
+active and are corrected.
+
+### §4.2 The race detector
+
+The tests of `internal/instance` and `pkg/thresher` run 15 times with `-race` before the
+audit; T-1, T-5 and T-12 run 500 times on each of one, two, three and four processors.
+
+### §4.3 The gate
+
+`make ci` with PostgreSQL; `make lock-sweep`, because the withdrawal calls the
+distributor of the host.
+
+---
+
+## §5 Prevention
+
+T-2 has a row for each kind of wait that has a holder. The rule "the number of active
+tracks equals the number of the waiting ones" doesn't depend on the kind of the activity,
+so a new one can't bring §1.2 back.
+
+---
+
+## §6 Regressions and side effects
+
+- An instance with a parallel Sub-Process is now released: the host sees `Dehydrated`
+  where it saw `Active`, and the store gets a record for each release.
+- **Public API:** `exec.WaitHolders.HoldSubscription` has a new parameter. Only somebody
+  who implements the interface is concerned.
+- A task that is withdrawn now reaches `Withdraw` of the distributor, where before
+  nothing came.
+- The record keeps its form. An engine of the earlier version can read it.
+- Rollback: revert the commits.
+
+Not changed:
+
+- a parallel Sub-Process with an external-worker task keeps its instance in memory: a job
+  in flight is active work (ADR-007 v.2.3 §2.4);
+- a message for an iteration that has already gone on is dropped, by a holder as by an
+  instance in memory;
+- a Receive Task keeps its instance in memory (#412);
+- a message boundary inside the body of a parallel activity fires in every iteration with
+  one message, released or not: 10 runs of 10 on master. A boundary can't declare an
+  iteration correlation, so the repair needs a decision of its own.
+
+---
+
+## §7 Related
+
+#406; FIX-050; FIX-047 §1.7 to §1.10 (the release of iterated tasks); FIX-046 (boundaries
+of a released instance); SRD-085 (the iteration correlation); #411, #412, #415.
+
+---
+
+## §8 Implementation summary
+
+Filled after landing.
+
+---
+
+## §9 Open questions
+
+None.

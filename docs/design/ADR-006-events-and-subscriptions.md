@@ -608,6 +608,12 @@ identical subscriptions delivery is genuinely ambiguous, and a loud
 modeling error beats an arbitrary pick (the uncaught-events posture —
 nothing routes silently).
 
+Iterations may derive equal values, because the values come from data. Each
+message then serves the one with the lowest ordinal among those that wait when
+it arrives, the ordinals of an outer activity first. This is the order of
+§2.9.5, and a restart does not change it. It is no
+refusal: the model cannot prevent equal data.
+
 #### 2.9.5 For an iterated node, the subscriber is the decorator (v.6).
 
 §2.9.1–
