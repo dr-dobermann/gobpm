@@ -536,6 +536,9 @@ func TestAStartBringsAnAbandonedConversationBack(t *testing.T) {
 				r.Lease.Owner, r.Lease.Expiry = "engine-9", th.cfg.Clock().Now()
 				r.Lease.Incarnation++
 
+				// too short a wait to leave memory
+				editDoc(t, r, func(d *checkpoint.Document) { d.Tracks[0].Timer = nil })
+
 				if broken {
 					r.Payload = []byte("{")
 				}
@@ -545,17 +548,69 @@ func TestAStartBringsAnAbandonedConversationBack(t *testing.T) {
 			fw := &failureWatch{}
 			t.Cleanup(th.Observe(fw).Cancel)
 
-			th.freeEndedKey(t.Context(), "k")
+			delivery, delivered := context.WithCancel(t.Context())
+			th.freeEndedKey(delivery, "k")
+			delivered()
 			require.Equal(t, !broken, th.hasInstance("i-kb"))
 
 			if broken {
 				require.Eventually(t, func() bool { return fw.failed("i-kb") },
 					5*time.Second, time.Millisecond)
+			} else {
+				inst, err = th.instanceByID("i-kb")
+				require.NoError(t, err)
+				require.Never(t, func() bool { return loopEnded(inst) },
+					50*time.Millisecond, time.Millisecond, "it outlives the delivery")
 			}
 
 			require.False(t, th.reserveKeyLocked("k"), "the conversation keeps its key")
 		})
 	}
+}
+
+// The last step of a lost instance may go on here after the lease has run out.
+func TestALostInstanceIsNotClaimedWhileItRuns(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-lr")
+	defer cancel()
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	p := blockingTaskProcess(t, "p-lr", entered, release)
+	_, err := th.RegisterProcess(p)
+	require.NoError(t, err)
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+
+	<-entered
+
+	id := h.ID()
+	th.bindKeyLocked("k", id)
+
+	inst := h.current()
+	inst.GiveUp(errors.New("it can't go on"))
+	require.Eventually(t, func() bool { return h.State() == StateDetached },
+		5*time.Second, time.Millisecond)
+	require.False(t, loopEnded(inst))
+
+	claimed := claimedElsewhere(t, th, id)
+
+	fw := &failureWatch{}
+	t.Cleanup(th.Observe(fw).Cancel)
+
+	require.NoError(t, th.recoverListed(t.Context(), id))
+	th.freeEndedKey(t.Context(), "k")
+
+	_, err = th.claimInstance(t.Context(), id, claimToRecover, nil)
+	require.ErrorContains(t, err, "still runs it")
+	require.Equal(t, claimed, leaseOf(t, th, id).Incarnation)
+	require.Never(t, func() bool { return fw.failed(id) },
+		50*time.Millisecond, 5*time.Millisecond, "that is no failure")
+
+	close(release)
+	leavesMemory(t, th, id)
+
+	_, err = th.claimInstance(t.Context(), id, claimToRecover, nil)
+	require.NoError(t, err, "the step has ended")
 }
 
 // A start asks the store before it joins an instance that is out of memory.

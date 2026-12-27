@@ -361,7 +361,7 @@ that the answer is an error.
   caller that is gone is an error. Both are what recovery does now. `Cancel` alone
   claims the child of a finished caller, because it ends the child itself.
 - **Recovery** doesn't claim a valid lease of its own engine id either. The
-  listing doesn't return such an instance, but `recoverCallTree` can meet one as
+  listing doesn't return such an instance, but `recoverTree` can meet one as
   a child. It belongs to the previous run of the engine, and the second listing
   finds it.
 - **The incarnation** in the record is raised by one with every claim.
@@ -445,10 +445,13 @@ that the answer is an error.
   waits has no other occasion to save it (`renewLease`).
 - **An outdated copy doesn't keep an instance away.** This engine has it out of memory,
   and another one has claimed it since: the second listing and a caller that comes back
-  claim it like one that this engine doesn't have (`recoverOutdated`, `checkHeldChild`).
+  claim it like one that this engine doesn't have (`recoverListed`, `checkHeldChild`).
 - **A correlation key stays with its conversation.** A start with the key joins an
   instance that goes on elsewhere, and asks the store whether it does (`freeEndedKey`).
   If the engine that took it over has crashed, the start brings it back.
+- **A lost instance isn't claimed while its last step still runs here** (`claimInstance`),
+  or the engine would have two of it. A later request, or another
+  engine, finds it.
 - **A discarded instance withdraws its messages as well.** The instance is subscribed to
   them, and not the track (`Discard`).
 - **A record of an earlier engine keeps the task of its running pass** in a sequential
@@ -517,6 +520,7 @@ unless a row says otherwise. T-20 to T-29 are about one engine. The test sets th
 | T-29 | the store fails to take a checkpoint of an instance that only waits | the next renewal writes it; if that fails too, the lease is renewed alone |
 | T-30 | another engine has claimed an instance that is out of memory here, and has left it; the same for a called instance | the listing, or the recovery of the caller, claims it again |
 | T-31 | a start with the key of an instance that has gone on elsewhere, and of one that has ended there, and of one that a crashed engine has left | it joins; it starts a new instance; it joins, and the instance comes back |
+| T-32 | the last step of a lost instance goes on here after the lease has run out | nothing claims the instance here |
 
 T-1, T-3 to T-6 and T-20 to T-28 fail before the change. The tests of
 `claimForWake` in `wake_internal_test.go` and
@@ -585,6 +589,8 @@ one group are safe only as far as the older one is.
 | `57b838e7` | milestone 3: the claim by the record, whole call trees |
 | `c1bf32cb` | milestone 4: renewal, release, the second listing, `WaitCompletion` |
 | `87d8d406` | the end-to-end tests of PostgreSQL |
+| `061c1af8` | what the audit of the code against the documents found |
+| `bb4d8a59`, `fbbc4f5c` | what the review of the branch found: §3.3.6 |
 
 ### §8.2 Empirical findings against the draft
 

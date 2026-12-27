@@ -114,13 +114,19 @@ const claimAttempts = 3
 // run. A record that changes meanwhile is read again, and decides anew.
 //
 // Each claim raises the incarnation, the token that every later save carries.
+//
+// An instance whose loop still runs here isn't claimed, a lost one neither: its last step
+// may go on after the loss, and there would be two of it on this engine.
 func (t *Thresher) claimInstance(
 	ctx context.Context,
 	instanceID string,
 	purpose claimPurpose,
 	wait *instance.PendingTrigger,
 ) (*claim, error) {
-	var err error
+	inst, err := t.instanceByID(instanceID)
+	if err == nil && !loopEnded(inst) {
+		return nil, claimErr("this engine still runs it", nil)
+	}
 
 	for range claimAttempts {
 		var c *claim

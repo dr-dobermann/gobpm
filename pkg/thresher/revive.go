@@ -188,11 +188,6 @@ func (t *Thresher) checkHeldChild(
 		return false, err
 	}
 
-	if !loopEnded(inst) {
-		return false, claimErr("the called instance "+strconv.Quote(id)+
-			" was taken over, and this engine still runs it", nil)
-	}
-
 	return true, nil
 }
 

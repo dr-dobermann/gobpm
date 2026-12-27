@@ -1447,8 +1447,14 @@ func (t *Thresher) freeEndedKey(ctx context.Context, nsKey string) {
 		return // it waits here
 	}
 
+	// it runs longer than the delivery of the message that starts it
+	engCtx, running := t.engineContext()
+	if !running {
+		return
+	}
+
 	// a valid lease refuses the claim
-	if err := t.recoverListed(ctx, inst.ID()); err != nil {
+	if err := t.recoverListed(engCtx, inst.ID()); err != nil {
 		t.reportRecoveryFailure(inst.ID(), err)
 	}
 }

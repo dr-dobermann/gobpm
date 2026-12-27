@@ -52,8 +52,18 @@ func (t *Thresher) recoverLater(ctx context.Context, due <-chan time.Time) {
 // its caller's recovery brings it, so that two engines can't split a call tree (ADR-033,
 // §2.10). It is ended here if its caller has finished.
 func (t *Thresher) recoverListed(ctx context.Context, id string) error {
-	if t.hasInstance(id) {
-		return t.recoverOutdated(ctx, id)
+	if inst, err := t.instanceByID(id); err == nil {
+		if !loopEnded(inst) {
+			return nil // it runs here, or its last step does after a loss
+		}
+
+		if t.hasInstance(id) {
+			if inst.ParentID() != "" {
+				return nil // its caller brings it back
+			}
+
+			return t.recoverTree(ctx, id) // if it is outdated
+		}
 	}
 
 	rec, err := t.claimableRecord(ctx, id, claimToRecover)
@@ -73,20 +83,9 @@ func (t *Thresher) recoverListed(ctx context.Context, id string) error {
 	return t.finishOrphanedChild(ctx, rec, doc)
 }
 
-// recoverOutdated brings an instance back that this engine has out of memory, if another
-// engine has run it since: the waits that this one holds may be over, and then nothing
-// here would ever wake it.
-func (t *Thresher) recoverOutdated(ctx context.Context, id string) error {
-	inst, err := t.instanceByID(id)
-	if err != nil || inst.ParentID() != "" || !loopEnded(inst) {
-		return nil //nolint:nilerr // an instance that has just been dropped is no failure
-	}
-
-	return t.recoverTree(ctx, id)
-}
-
-// outdated reports whether another engine has claimed the instance since this one ran it.
-// The caller has the wake latch.
+// outdated reports whether another engine has claimed the instance since this one ran it:
+// the waits that are held here may be over then, and nothing would ever wake it. The
+// caller has the wake latch.
 func (t *Thresher) outdated(ctx context.Context, inst *instance.Instance) bool {
 	if !loopEnded(inst) {
 		return false
