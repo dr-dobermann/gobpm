@@ -1,4 +1,4 @@
-# ADR-022 — Error Propagation and Logging Policy
+# ADR-022: Error Propagation and Logging Policy
 
 | Field | Value |
 |---|---|

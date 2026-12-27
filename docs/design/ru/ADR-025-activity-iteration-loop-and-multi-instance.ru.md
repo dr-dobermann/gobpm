@@ -1,4 +1,4 @@
-# ADR-025 — Итерация активности: Standard Loop и Multi-Instance
+# ADR-025: Итерация активности: Standard Loop и Multi-Instance
 
 | Поле | Значение |
 |---|---|

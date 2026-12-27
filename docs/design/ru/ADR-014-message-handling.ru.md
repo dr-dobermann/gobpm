@@ -1,4 +1,4 @@
-# ADR-014 — Обработка сообщений (SendTask / ReceiveTask, message events, брокер и producer/consumer-шов)
+# ADR-014: Обработка сообщений (SendTask / ReceiveTask, message events, брокер и producer/consumer-шов)
 
 | Поле | Значение |
 |---|---|

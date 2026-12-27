@@ -1,4 +1,4 @@
-# ADR-012 — Execution layering (the model implements public contracts, not internal types)
+# ADR-012: Execution layering (the model implements public contracts, not internal types)
 
 | Field | Value |
 |---|---|

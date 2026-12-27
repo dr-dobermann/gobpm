@@ -1,4 +1,4 @@
-# ADR-029 — The Decision Table engine: a pluggable adapter with functor rules
+# ADR-029: The Decision Table engine: a pluggable adapter with functor rules
 
 | Field | Value |
 |---|---|

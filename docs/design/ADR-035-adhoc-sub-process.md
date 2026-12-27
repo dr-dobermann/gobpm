@@ -1,4 +1,4 @@
-# ADR-035 — Ad-Hoc Sub-Process
+# ADR-035: Ad-Hoc Sub-Process
 
 | Field | Value |
 |---|---|

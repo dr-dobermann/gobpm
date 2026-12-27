@@ -1,4 +1,4 @@
-# ADR-023 — Sub-Process & Call Activity Execution Model (nested scopes)
+# ADR-023: Sub-Process & Call Activity Execution Model (nested scopes)
 
 | Field | Value |
 |---|---|

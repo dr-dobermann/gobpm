@@ -1,4 +1,4 @@
-# ADR-007 — In-Memory Long Waits: dehydration & wake-on-trigger
+# ADR-007: In-Memory Long Waits: dehydration & wake-on-trigger
 
 | Field | Value |
 |---|---|

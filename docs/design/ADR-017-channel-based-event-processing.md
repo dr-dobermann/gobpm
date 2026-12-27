@@ -1,4 +1,4 @@
-# ADR-017 — Channel-based event processing (single-writer execution model)
+# ADR-017: Channel-based event processing (single-writer execution model)
 
 | Field | Value |
 |---|---|

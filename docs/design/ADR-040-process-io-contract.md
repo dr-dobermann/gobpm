@@ -1,4 +1,4 @@
-# ADR-040 — Process I/O: the callable's declared contract
+# ADR-040: Process I/O: the callable's declared contract
 
 | Field | Value |
 |---|---|

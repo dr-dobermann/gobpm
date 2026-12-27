@@ -1,4 +1,4 @@
-# ADR-010 — Process Data Model
+# ADR-010: Process Data Model
 
 | Field | Value |
 |---|---|

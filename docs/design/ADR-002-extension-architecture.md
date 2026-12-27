@@ -1,4 +1,4 @@
-# ADR-002 — Extension Architecture
+# ADR-002: Extension Architecture
 
 | Field | Value |
 |---|---|

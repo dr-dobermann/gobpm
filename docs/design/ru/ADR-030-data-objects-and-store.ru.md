@@ -1,4 +1,4 @@
-# ADR-030 — BPMN-элементы данных: интеграция Data Object со scope + порт Data Store
+# ADR-030: BPMN-элементы данных: интеграция Data Object со scope + порт Data Store
 
 | Поле | Значение |
 |---|---|

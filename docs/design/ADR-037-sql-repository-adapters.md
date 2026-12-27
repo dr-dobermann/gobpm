@@ -1,4 +1,4 @@
-# ADR-037 — SQL Repository adapters
+# ADR-037: SQL Repository adapters
 
 | Field | Value |
 |---|---|

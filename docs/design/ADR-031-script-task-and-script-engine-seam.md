@@ -1,4 +1,4 @@
-# ADR-031 — The Script Task and the pluggable Script Engine seam
+# ADR-031: The Script Task and the pluggable Script Engine seam
 
 | Field | Value |
 |---|---|

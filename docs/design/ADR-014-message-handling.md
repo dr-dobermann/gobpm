@@ -1,4 +1,4 @@
-# ADR-014 — Message handling (SendTask / ReceiveTask, message events, the broker & the producer/consumer seam)
+# ADR-014: Message handling (SendTask / ReceiveTask, message events, the broker & the producer/consumer seam)
 
 | Field | Value |
 |---|---|

@@ -1,4 +1,4 @@
-# ADR-028 — Transaction Sub-Process: ACID-подобный abort через Cancel
+# ADR-028: Transaction Sub-Process: ACID-подобный abort через Cancel
 
 | Поле | Значение |
 |---|---|

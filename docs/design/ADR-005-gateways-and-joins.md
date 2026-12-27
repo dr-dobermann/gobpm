@@ -1,4 +1,4 @@
-# ADR-005 — Gateways & Joins
+# ADR-005: Gateways & Joins
 
 | Field   | Value                                                     |
 | ------- | --------------------------------------------------------- |
@@ -587,7 +587,7 @@ exactly a re-arm, which needs a loop to deliver a second wave of tokens, so it i
 engine-wide loop deferral (§4) that applies identically to Parallel and OR — not a
 Complex-shaped gap.
 
-### §2.12 Event-Based gateway (deferred choice)
+### 2.12 Event-Based gateway (deferred choice)
 
 The Event-Based gateway is a **deferred choice** (WCP-16): a pass-through on its
 incoming side that, instead of evaluating data conditions, **waits for one of several
@@ -600,7 +600,7 @@ configurations exist — `eventGatewayType` **Exclusive** (default) and **Parall
 **Exclusive** choice may sit **mid-flow** or **at process start**; **Parallel** is
 **start-only** — an instantiation construct (§2.12.3), used with `instantiate=true`.
 
-#### §2.12.1 The gate is the subscriber and the router (the core mechanic)
+#### 2.12.1 The gate is the subscriber and the router (the core mechanic)
 
 The whole gateway reduces to one idea: **the gate itself owns the wait.** When the
 gate activates, *it* subscribes to **every arm's** event — the gate is the single
@@ -646,7 +646,7 @@ receive a token; the gate simply **drops their subscriptions**.
 > to be visible in the instance history, that is a node-level "armed-but-not-taken"
 > record, decided by the observability slice — never a token.
 
-#### §2.12.2 Exclusive (default) — first event wins
+#### 2.12.2 Exclusive (default) — first event wins
 
 The first arm to fire is the choice: the gate emits **one** token onto that arm's path
 and drops every other subscription. Because the gate is a single subscriber feeding the
@@ -656,7 +656,7 @@ later finds its subscription already gone (the same single-writer discipline as 
 synchronizing joins, §2.4/§2.10/§2.11). One token in, one token out; the alternatives
 were never tokens.
 
-#### §2.12.3 Parallel — an instantiation construct (start-only)
+#### 2.12.3 Parallel — an instantiation construct (start-only)
 
 Per the spec the **Parallel** configuration exists **only at process start**: every
 `eventGatewayType=Parallel` mention is tied to instantiation
@@ -675,7 +675,7 @@ expected to be triggered before the Process can normally complete"; §13.2: a "P
 instance completes only if all Events that succeed a Parallel Event-Based Gateway have
 occurred"). No arm is held back waiting for its siblings.
 
-#### §2.12.4 At process start — the instantiating gate
+#### 2.12.4 At process start — the instantiating gate
 
 When the gate has no incoming flow and `instantiate=true`, it is an **instantiator**:
 the subscriber is the gate **at the definition level** (engine-owned, the same shape as
@@ -698,7 +698,7 @@ The instantiation axis changes only **who owns the subscription** (engine vs in-
 token) and adds correlation for Parallel-start; the §2.12.1 routing — subscribe-all,
 fire-routes-to-winner — is identical.
 
-#### §2.12.5 Validation (registration-time)
+#### 2.12.5 Validation (registration-time)
 
 The gate's well-formedness is structural and knowable once flows are linked, so it is
 checked at registration (the per-node validation hook §2.11 introduced). A malformed
@@ -737,7 +737,7 @@ gate is rejected before a snapshot is built:
 > message-vs-message pairing is rejected. This ban guards a real ambiguity, so — unlike a
 > gratuitous restriction — it is enforced, not parametrized.
 
-#### §2.12.6 Why this is one mechanic, not four
+#### 2.12.6 Why this is one mechanic, not four
 
 The configurations are **one** algorithm — *subscribe all arms; on a fire, route the
 event into the winner and emit on its path* — with two orthogonal knobs (Parallel being
@@ -754,7 +754,7 @@ rule (§2.11) moved to the **event** side: a policy over *which events fired* de
 *which arm flows open* — which is why richer policies (N-of-M, guarded) would slot into
 the same router should the standard ever need them.
 
-#### §2.12.7 Scope
+#### 2.12.7 Scope
 
 The decided model above is complete. Implementation is sliced by dependency readiness
 (carried by the accompanying SRD):

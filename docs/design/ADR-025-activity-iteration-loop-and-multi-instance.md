@@ -1,4 +1,4 @@
-# ADR-025 — Activity Iteration: Standard Loop & Multi-Instance
+# ADR-025: Activity Iteration: Standard Loop & Multi-Instance
 
 | Field | Value |
 |---|---|

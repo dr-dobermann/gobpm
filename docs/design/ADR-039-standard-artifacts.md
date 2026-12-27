@@ -1,4 +1,4 @@
-# ADR-039 — Standard artifacts: Association, Group and Text Annotation as model-only carriers
+# ADR-039: Standard artifacts: Association, Group and Text Annotation as model-only carriers
 
 | Field | Value |
 |---|---|
