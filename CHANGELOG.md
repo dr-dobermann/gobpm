@@ -161,6 +161,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A task inside a Sub-Process gets its own data** (#406). An external-worker task
+  there couldn't take an input from its Sub-Process, and an assignee computed from such
+  data matched nobody. All jobs of one task shared one input, and Send Tasks that ran in
+  parallel sometimes sent the data of another iteration.
 - **A timer that fires while its wait is being withdrawn does no harm** (#406). The
   withdrawal sometimes failed because the timer had just ended by itself, and the step
   got an incident.

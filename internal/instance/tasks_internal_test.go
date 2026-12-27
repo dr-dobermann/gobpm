@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dr-dobermann/gobpm/internal/enginert"
+	"github.com/dr-dobermann/gobpm/pkg/interactor"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/stretchr/testify/require"
@@ -179,4 +180,24 @@ func TestStartedAtSurvivesRestore(t *testing.T) {
 		require.True(t, inst.startTime.Equal(began),
 			"a corrupt stamp must not zero the clock")
 	})
+}
+
+// An assignment that can't be resolved, because the scope of the task isn't there or the
+// item of the iteration can't be bound, authorizes nobody.
+func TestAnAssignmentWithoutItsDataAuthorizesNobody(t *testing.T) {
+	inst, _ := lineInstance(t, enginert.Default(), flakyOp(t, 0))
+
+	ut, err := activities.NewUserTask("ask",
+		activities.WithOutput("result", "string", true),
+		activities.WithoutParams())
+	require.NoError(t, err)
+
+	ctx := context.Background()
+
+	require.Equal(t, interactor.DeniedEligibility(),
+		inst.resolveEligibility(ctx, "t", ut, "/nowhere", nil))
+	require.Equal(t, interactor.DeniedEligibility(),
+		inst.resolveEligibility(ctx, "t", ut, inst.sc.root, []data.Data{nil}))
+	require.NotEqual(t, interactor.DeniedEligibility(),
+		inst.resolveEligibility(ctx, "t", ut, inst.sc.root, nil))
 }

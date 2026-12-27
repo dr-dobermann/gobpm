@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/interactor"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
@@ -425,7 +426,7 @@ func (ls *loopState) registerTask(
 		return nil // not a human task — nothing to register
 	}
 
-	info := ls.inst.buildTaskInfo(ctx, taskID, node, iterLocal)
+	info := ls.inst.buildTaskInfo(ctx, taskID, node, tr.scopePath, iterLocal)
 
 	ls.tasks[taskID] = taskEntry{
 		track:    tr,
@@ -743,6 +744,7 @@ func (inst *Instance) buildTaskInfo(
 	ctx context.Context,
 	taskID string,
 	node flow.Node,
+	at scope.DataPath,
 	iterLocal []data.Data,
 ) interactor.TaskInfo {
 	ht, _ := node.(interactor.HumanTask)
@@ -750,14 +752,15 @@ func (inst *Instance) buildTaskInfo(
 	return interactor.TaskInfo{
 		TaskRef:  inst.taskRef(taskID, node),
 		Roles:    ht.Roles(),
-		Eligible: inst.resolveEligibility(ctx, taskID, node, iterLocal),
+		Eligible: inst.resolveEligibility(ctx, taskID, node, at, iterLocal),
 		Priority: ht.TaskPriority(),
 	}
 }
 
-// resolveEligibility resolves a task's triad over a transient root frame (a
-// data.Source exposing the instance's process variables) with the engine's
-// expression engine — the single resolution point of ADR-020, §2.7.
+// resolveEligibility resolves a task's triad over a transient frame in the scope at,
+// where the task runs (a data.Source: the data of its Sub-Process, then of the ones
+// around it, then of the process), with the engine's expression engine — the single
+// resolution point of ADR-020, §2.7.
 //
 // A frame that cannot be opened fails **closed**: it returns an Eligibility that
 // authorizes nobody, never the zero value (which would read as an open task and
@@ -768,11 +771,12 @@ func (inst *Instance) resolveEligibility(
 	ctx context.Context,
 	taskID string,
 	node flow.Node,
+	at scope.DataPath,
 	iterLocal []data.Data,
 ) interactor.Eligibility {
 	ht, _ := node.(interactor.HumanTask)
 
-	frame, err := inst.sc.openFrame("task-eligibility", ht.ID())
+	frame, err := inst.sc.openFrameAt("task-eligibility", ht.ID(), at)
 	if err != nil {
 		return inst.denyByResolutionFailure(taskID, node, err)
 	}
