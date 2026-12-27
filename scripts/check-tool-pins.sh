@@ -89,6 +89,12 @@ for entry in "${tools[@]}"; do
 		exit 1
 	fi
 	echo "- \`$name\`: \`$cur\` → \`$new\`" >>"$notes"
+	# The script belongs to the release, and this bump changes only the pin.
+	if [ "$name" = refcheck ]; then
+		echo "  - **By hand:** take \`scripts/refcheck.sh\` over from" \
+			"\`$new\`, with the differences that its header names. Until then" \
+			"\`TestRefcheckScriptMatchesPin\` fails." >>"$notes"
+	fi
 	changed=1
 done
 

@@ -142,10 +142,19 @@ The rule goes to `CLAUDE.md`, in a section of its own; other places refer to it.
    source always names its source: `ADR-006, §2.1, BPMN §10.5.1`.
 
 Rules 1 and 2 are about the documents and their twins, rules 3 to 6 about
-references in files that are not Markdown. In Markdown a reference keeps the
-version of its target, as `CLAUDE.md` already says for documents, and `refcheck`
-does not read it. The identifiers of an SRD or a FIX are not read either and stay
-as they are: these documents do not change after they land.
+references in files that are not Markdown; `refcheck` does not read Markdown. There
+a SAD, an ADR and a guide name no version either. An SRD or a FIX names the version
+of the SAD or the ADR it was written against, as a part of the record, and has no
+version of its own (owner).
+
+**Code refers to the reason, not to the landing** (owner). A comment says why the
+code is as it is and refers to the SAD or the ADR that decides it. An SRD or a FIX
+tells how one change was made, and the code shows that itself, so new and changed
+code does not refer to one. If no SAD or ADR gives the reason, either it is missing
+there and is added first, or the reason is local and the comment states it in words.
+A test may name the requirement or the defect it proves. The present references to an
+SRD or a FIX stay for now and are not checked: 1298 comments in 218 files, without
+the tests, name nothing else, and each needs a decision of its own.
 
 References to BPMN, such as `BPMN §10.5.1`, stay in the code and are not checked
 either: the step covers the project's own contracts in `docs/design`, and BPMN 2.0
@@ -263,6 +272,10 @@ has changed or not. The base serves only to find the sections that have changed.
   tested in their own repository and are not repeated.
 - `internal/lintcfg/toolpins_test.go`: `TestRefcheckScriptMatchesPin` compares the
   version in the header of the script with `REFCHECK_VERSION`.
+  `TestRefcheckScriptIsTheRelease` compares the whole script with the one of the
+  release in the module cache, where `make tools` puts it: only the header and the
+  line `code=` may differ. Without it the tests of the other repository would say
+  nothing about this copy. It is skipped if the release is not in the cache.
 
 The first is skipped, with a hint to `make tools`, if `refcheck` is not in `PATH`,
 as `run_examples_test.go` does without `timeout`. The gate loses nothing by it:
@@ -277,7 +290,11 @@ as `run_examples_test.go` does without `timeout`. The gate loses nothing by it:
   advice for macOS in `CLAUDE.md`, `README.md` and `README.ru.md` becomes
   `brew install coreutils bash git`.
 - `CONTRIBUTING.md`: `make ref-check` in the list of the checks.
-- `CHANGELOG.md`, `[Unreleased]`, *Changed*: error texts that name an ADR have a
+- `CONTRIBUTING.md` also names the base and where the rules of a reference stand.
+- `docs/backlog.md`: the form of a reference in the entry about versions.
+- `scripts/check-tool-pins.sh`: the PR of the bot says that the script has to be
+  taken over by hand.
+- `CHANGELOG.md`, `[Unreleased]`, *Added*: the step. *Changed*: error texts that name an ADR have a
   comma before the section and no version.
 
 ## §4 Verification
@@ -300,7 +317,8 @@ as `run_examples_test.go` does without `timeout`. The gate loses nothing by it:
 | The base does not exist | code 2 |
 
 `TestRefcheckScriptMatchesPin` fails if the header is missing, names another
-version or stands there twice.
+version or stands there twice. `TestRefcheckScriptIsTheRelease` fails if any other
+line of the script is changed.
 
 `TestPinBotCoversEveryPin` and `make workflow-check` exist already; they fail if
 the table or the workflow misses the new tool or step.

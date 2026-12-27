@@ -56,7 +56,7 @@ the engine has. Before the booking runs, the example registers a second copy
 whose Transaction names `method="##Store"` and prints what registration
 answers: *no transaction coordinator is registered for 1 transaction(s):
 "booking" (method "##Store") — this engine coordinates compensate only
-(ADR-028 §2.7); model the undo as compensation handlers*. The model carries
+(ADR-028, §2.7); model the undo as compensation handlers*. The model carries
 any method a document names; it is `RegisterProcess` that refuses one nothing
 can perform, while the caller still holds an error and nothing has run.
 

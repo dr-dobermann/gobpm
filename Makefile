@@ -376,7 +376,7 @@ link-check:
 	linkcheck -root .
 .PHONY: link-check
 
-# Reference gate (FIX-044): a reference from code to a SAD or an ADR must name a
+# Reference gate: a reference from code to a SAD or an ADR must name a
 # section that exists. The step also shows the code that refers to a section
 # changed since COVER_BASE, and passes: whether the code still fits is for the
 # author to check. scripts/refcheck.sh comes from the refcheck release that
@@ -612,8 +612,9 @@ examples-module-check:
 	fi; \
 	echo "example-module check: all $(words $(EXAMPLE_DIRS)) example directories are modules"
 
-# The twelve core steps, in the order the REQUIRED CI job runs them. The
-# workflow runs each as its own job step, so the list exists in two places;
+# The twelve core steps, in the order a local run takes them. The REQUIRED CI
+# job runs the same steps in an order of its own, each as a step of the
+# workflow, so the list exists in two places;
 # workflow-check below compares them rather than leaving the comment to assert
 # it.
 CI_CORE_STEPS = workflow-check mock-check link-check ref-check \

@@ -126,7 +126,7 @@ type Document struct {
 	// (ADR-036, §2.5), so closing never removes it.
 	Incidents []IncidentRecord `json:"incidents,omitempty"`
 	// Calls are the in-flight Call Activities (Schema 4, SRD-082 FR-1,
-	// ADR-033, §2.1 item 7): the awaited child instance, the call
+	// ADR-033, §2.1, item 7): the awaited child instance, the call
 	// node and the parked caller track. The child is its own record —
 	// this is the parent's half of the symmetric link (§2.10).
 	Calls []CallRecord `json:"calls,omitempty"`

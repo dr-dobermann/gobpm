@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `make vuln-core` every Monday against master's real `go.mod` files, without
   relying on GitHub's dependency graph (which a failed Dependabot graph
   update had just left a version behind).
+- **A check of the references from code to the design documents.** `make ref-check`,
+  a new step of the required gate, fails on a reference to a section of a SAD or an
+  ADR that does not exist, and shows the code that refers to a changed one. It needs
+  bash 4.4 or newer and a git with PCRE. (#403)
 
 ### Changed
 

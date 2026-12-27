@@ -123,7 +123,7 @@ func (ls *loopState) recordLeafCompletion(ev trackEvent, departed flow.Node) {
 // every shape the off-loop decorators drive), so such an activity cannot be
 // compensated at all — a later throw finds nothing to address, silently.
 //
-// This used to cite "the ADR-025, §2.10 deferral", and that deferral no
+// This used to rest on a deferral in ADR-025, §2.10, and that deferral no
 // longer exists: §2.10 was refreshed in v.3 and hands MI compensation to
 // ADR-026, which states the per-instance rule, while §2.10 supplies the
 // ordinal addressability it consumes. Both halves are decided and neither

@@ -146,7 +146,7 @@ it, and passes: **read those places and correct the code or the reference before
 the PR**, because nothing else will. `scripts/refcheck.sh` is the script of the
 same release with the differences its header names; the weekly pin bump does not
 touch it, so `TestRefcheckScriptMatchesPin` fails that PR until the script is
-taken over too.
+taken over too; `TestRefcheckScriptIsTheRelease` fails on any other difference.
 
 The **example-module check** (`make examples-module-check`) fails when a directory
 under `examples/` has no `go.mod`. `EXAMPLE_MODULES` is derived from
@@ -403,14 +403,16 @@ standard-grounded" project rules. `/doc-review` flags an un-pinned standard-clai
   *should* work and are expected to outlive many landings, so they are
   versioned: `v.1`, `v.2`, … A version bump is what records a **change of
   contract** on an already-`Accepted` document, and the `Document History` row
-  explains what changed and why. Cross-doc references pin the version they were
-  written against (`ADR-020 v.2`, `SAD-001 v.1 §11`).
+  explains what changed and why. A change of one updates what refers to it in the
+  same PR, so a SAD, an ADR, a guide and code name no version: `ADR-020, §2.4`.
 
 - **SRD / FIX — one-shot documents.** They describe a single landing: what is
   built now, how it is tested, when it is done. They are **not** versioned and
   are **not** retro-edited after acceptance — an Accepted SRD/FIX is a
   historical snapshot of the decision at that moment, and later work gets its
-  own document rather than rewriting an old one.
+  own document rather than rewriting an old one. A reference to one has no version,
+  because it has none; its own references to a SAD or an ADR name the version it was
+  written against (`ADR-020 v.2 §2.4`), as a part of the record.
 
 **A document that is still `Draft` is simply edited.** No version bump per
 change, no `Document History` row per correction. Drafts churn — that is what a
@@ -473,10 +475,17 @@ Two carve-outs, because the rot argument does not apply to them:
 ## Design docs — references from code
 
 Code names a SAD or an ADR as `ADR-006, §2.9.3`: the identifier, a comma, the
-place. `make ref-check` reads these references in every file that is not Markdown.
+place. `make ref-check` reads these references in every file outside `docs/design`
+that is not Markdown and that git does not ignore.
 
-- **No version.** The code follows the document as it is now. In Markdown a
-  reference keeps the version of its target.
+- **Name the reason, not the landing.** A comment says why the code is as it is and
+  refers to the SAD or the ADR that decides it. An SRD or a FIX tells how one change
+  was made, and the code shows that itself, so new and changed code does not refer
+  to one. If no SAD or ADR gives the reason, either it is missing there and is added
+  first, or the reason is local and the comment states it in words.
+- **Tests are the exception:** a test may name the requirement or the defect it
+  proves, `SRD-090.D T-13`.
+- **No version.** The code follows the document as it is now.
 - **An item of a numbered list** is named after its section:
   `ADR-033, §2.1, item 3`. The list stands directly in the section; an item inside
   an item cannot be named.

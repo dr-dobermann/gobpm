@@ -1,8 +1,11 @@
 package lintcfg
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -547,6 +550,59 @@ func TestRefcheckScriptMatchesPin(t *testing.T) {
 	require.Empty(t, refcheckProblem(string(mk), string(script)),
 		"take over scripts/refcheck.sh of the pinned refcheck release and put "+
 			"the local differences that its header names in again")
+}
+
+// The local differences of scripts/refcheck.sh from its release: the header
+// and the files that are searched.
+const (
+	refcheckShebang = "#!/usr/bin/env bash\n"
+	refcheckHeader  = "# This is scripts/refcheck.sh of refcheck %s\n" +
+		"# (github.com/dr-dobermann/refcheck) with one difference: the variable code\n" +
+		"# does not leave out *_test.go, since the tests here refer to real documents.\n" +
+		"#\n"
+
+	refcheckReleaseCode = "# The tests of the utility are full of invented identifiers.\n" +
+		"code=(. \":!$docs\" ':!*.md' ':!*_test.go')\n"
+	refcheckLocalCode = "code=(. \":!$docs\" ':!*.md')\n"
+)
+
+// TestRefcheckScriptIsTheRelease compares scripts/refcheck.sh with the script of
+// the release its header names. What the script reports is tested only in the
+// repository of refcheck, and those tests say something about the copy here only
+// if the local differences are all there is.
+func TestRefcheckScriptIsTheRelease(t *testing.T) {
+	local, err := os.ReadFile(
+		filepath.Join(repoRoot(t), "scripts", "refcheck.sh"))
+	require.NoError(t, err)
+
+	header := refcheckScriptHeader.FindStringSubmatch(string(local))
+	require.NotNil(t, header, "the script does not name its release")
+
+	cache, err := exec.Command("go", "env", "GOMODCACHE").Output()
+	require.NoError(t, err)
+
+	release, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(cache)),
+		"github.com", "dr-dobermann", "refcheck@"+header[1],
+		"scripts", "refcheck.sh"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skipf("refcheck %s is not in the module cache: run `make tools`",
+			header[1])
+	}
+
+	require.NoError(t, err)
+
+	want := string(release)
+	for _, diff := range [][2]string{
+		{refcheckShebang, refcheckShebang + fmt.Sprintf(refcheckHeader, header[1])},
+		{refcheckReleaseCode, refcheckLocalCode},
+	} {
+		require.Equal(t, 1, strings.Count(want, diff[0]),
+			"the release has no place for a local difference: %s", diff[0])
+		want = strings.Replace(want, diff[0], diff[1], 1)
+	}
+
+	require.Equal(t, want, string(local),
+		"scripts/refcheck.sh differs from the release in more than its header says")
 }
 
 // dispatchProblems checks a bot workflow's comment-stripped lines for what

@@ -264,7 +264,7 @@ func TestADuplicateResultKeyOverwritesUnlessDeclaredAFault(t *testing.T) {
 }
 
 // TestADeclaredResultIsInvisibleUntilCompletion (SRD-090.D T-13, ADR-025, §2.6
-// and §2.6.1): the assembled collection publishes ONCE, at activity
+// and §2.6.1, which extends it): the assembled collection publishes ONCE, at activity
 // completion, never incrementally.
 //
 // The barrier is what lets a concurrent activity read the name at all: a
