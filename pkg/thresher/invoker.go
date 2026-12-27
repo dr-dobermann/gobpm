@@ -273,7 +273,7 @@ func (t *Thresher) terminateChild(childID string) {
 		// A stopping engine takes the child down with itself, or leaves its
 		// record to recovery, which finishes the cascade (ADR-033, §2.10).
 		if _, err := h.Cancel(ctx); err != nil && ctx.Err() == nil &&
-			!instanceTerminal(h.current().State()) {
+			!instanceOver(h.current().State()) {
 			t.reportChildCancelFailure(h, err)
 		}
 	}()

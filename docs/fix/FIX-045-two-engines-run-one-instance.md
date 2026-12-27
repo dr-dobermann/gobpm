@@ -261,8 +261,8 @@ one, the owner.
   runs here.
 
 **`pkg/observability`:** the phase `Detached` of `KindInstanceState`, with the
-details `engine` (this one) and `owner` (the present one, empty if none). The
-facts `Recovered` and `Hydrated` get `previous_owner` if the claim took an
+details `engine_id` (this one) and `owner_engine_id` (the present one, empty if none).
+The facts `Recovered` and `Hydrated` get `prev_owner_engine_id` if the claim took an
 expired lease of another engine.
 
 ### §3.3 Changes by file
@@ -319,6 +319,16 @@ expired lease of another engine.
 - `loopPreflight` ends a restored instance without tracks the same way; today it
   sets `Completed` and leaves without a checkpoint and without closing
   `settled`.
+- A restored instance that can't take over what its record holds (`adoptRestored`,
+  `spawnInitial`) becomes `Detached` with the cause, instead of `Terminated`, and
+  its lease is given back when the last step that has begun has ended. Today it
+  ends for this engine, and its record stays leased and not finished. A `Cancel`
+  or an incident operation that came with the rebuild gets the cause as its
+  answer; today it waits until its context ends.
+- The completion of a human task saves the instance first: the task leaves the
+  distributor with it, and the task of a lost instance belongs to the new owner.
+  If this save, or the one after an incident operation or an activation in an
+  ad-hoc sub-process, finds the loss, the caller gets `errs.NotOwner`.
 
 #### §3.3.3 `pkg/thresher/claim.go` — new file
 
@@ -407,6 +417,7 @@ an error.
 - `docs/guides/extending/repository.md`: who writes the lease and when.
 - `docs/guides/reference/engine-options.md`: `WithLeaseTTL`,
   `WithWakeRetryBackoff`.
+- ADR-022 v.6 §2.5: the keys `engine_id` and `owner_engine_id`.
 - `CHANGELOG.md`: Added, Changed (the order of the last save and the report),
   Fixed.
 - The comments of the code that refers to ADR-033 §2.8 and §2.10, as listed by

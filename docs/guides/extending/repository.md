@@ -158,8 +158,12 @@ the instance loop `Save`s a consistent-cut document after each
 observable transition (renewing its lease), a terminal outcome flips
 the status, and a starting engine `ListInFlight`s + claims (CAS,
 incarnation+1) + `Load`s + restores. A save from an engine whose lease
-was reclaimed fails with `ConcurrentUpdate` — the zombie sees a
-`CheckpointDeferred` warning and never corrupts the new owner's state.
+was reclaimed fails with `ConcurrentUpdate`. The engine then `Load`s the
+record: if another incarnation stands there, or none, the instance is
+`Detached` here; if its own does, an earlier save had arrived and only its
+answer was lost, so the engine takes the version and saves again. That is
+why the class of the error matters: any other error is a store that can't be
+reached, and the instance runs on with a `CheckpointDeferred` warning.
 
 The same port is what makes **dehydration** possible: an instance idle on held
 waits releases its goroutines and is rebuilt from its checkpoint when a trigger

@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.5 |
-| Date | 2026-07-31 |
+| Status | Draft |
+| Version | v.6 |
+| Date | 2026-12-27 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-002 v.2](ADR-002-extension-architecture.md) (the observability extensions and the visible-by-default posture), [SAD-001 v.1.1](SAD-001-vision-and-architecture.md) (library-first: the embedder owns the process, the engine owes it diagnosability) |
 | Siblings | [ADR-013 v.2](ADR-013-instance-observability.md) (the host observation stream — a separate channel from operator logs) |
@@ -157,6 +157,7 @@ registration is required:
 | Domain | Canonical keys |
 |---|---|
 | Instance / flow | `instance_id`, `track_id`, `prev_track_id`, `node_id`, `node_name`, `process_id`, `process_name`, `start_node_id`, `scope_path`, `data_path`, `flow_id` |
+| Engine | `engine_id` (the engine an event comes from), `owner_engine_id` (the engine that owns the instance, empty if none does; [ADR-033](ADR-033-persistence-and-state.md) §2.8) |
 | Definition lineage | `version`, `parent_instance_id`, `child_instance_id`, `call_activity_node_id`, `called_key`, `called_namespace`, `called_version` |
 | Human / worker tasks | `task_id`, `job_id`, `worker_id`, `topic`, `user_id`, `from_user_id`, `to_user_id` |
 | Events / waiters | `event_definition_id`, `event_definition_type`, `event_processor_id`, `waiter_id`, `signal`, `message_name`, `escalation`, `link_name`, `arm_id`, `requester_id` |
@@ -345,6 +346,7 @@ None.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
+| v.6 | 2026-12-27 | Ruslan Gabitov | **Draft.** `engine_id` and `owner_engine_id` join the canonical keys under a new Engine row. Several engines can share a store, and the fact `Detached` names two of them: the one that has lost an instance and the one that has it now ([ADR-033](ADR-033-persistence-and-state.md) §2.8). Motivated by #405. |
 | v.5 | 2026-11-07 | Ruslan Gabitov | `prev_track_id` joins the Instance / flow canonical keys. An incident retry hands the incident from the failed track to a new one, and its fact named only the failed one, under the unregistered key `prev_track`; it now carries the new track as `track_id` and the failed one as `prev_track_id` — a pair, like `from_user_id` / `to_user_id`, because a hand-over has two subjects. The same sweep moved a call-recovery fact's `caller` to `parent_instance_id`, the key every other fact of a child instance already used; that needs no bump, since the key was registered. Outgoing pins unchanged from v.4. |
 | v.4 | 2026-11-05 | Ruslan Gabitov | `incident_id` joins the canonical keys under a new Incidents row: it names which incident a fact or log record is about, so by §2.5 it should have been registered when incidents landed ([ADR-036 v.2](ADR-036-incidents-and-fault-tolerance.md)). It was not, and it lived in code as a bare string literal — the gate missed it, because the literal check only knows keys that already have a constant. `action` (what happened to an incident: raised, retried, resolved) and `reason` (why an instance or task reached its state) join the descriptive list; each now has an `Attr*` constant too, so the call sites that retyped them reach one spelling. Found when golangci-lint v2.15's goconst flagged the repeated literals. Outgoing pins are left at the versions this contract was written against (SAD-001 v.1.1, ADR-002 v.2, ADR-013 v.2): the change adds keys and touches nothing they govern. |
 | v.3 | 2026-08-28 | Ruslan Gabitov | `called_namespace` joins the Definition-lineage canonical keys. A Call Activity's reference is a key optionally qualified by the namespace of the document that declared the callable ([ADR-023 v.5](ADR-023-sub-process-and-call-activity.md) §2.7), so the pair is what names the callable — and a fact carrying only half of it names something else. It is present on a call fact only when the reference was qualified: an absent attribute then reads as "unqualified", a fact about the file, rather than as a dropped value. |

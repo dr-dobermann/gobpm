@@ -1,0 +1,207 @@
+package instance
+
+import (
+	"context"
+	"errors"
+
+	"github.com/dr-dobermann/gobpm/pkg/errs"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
+	"github.com/dr-dobermann/gobpm/pkg/repository"
+	"github.com/dr-dobermann/gobpm/pkg/set"
+)
+
+// saveResult is what an attempt to write the record of the instance has come to.
+type saveResult int
+
+const (
+	// saveDone: the record holds what was to be written.
+	saveDone saveResult = iota
+	// saveUndecided: it doesn't, and the next save decides.
+	saveUndecided
+	// saveLost: the instance doesn't belong to this engine any more.
+	saveLost
+)
+
+// saveRecord writes the record of the instance. If the store refuses it, somebody has
+// changed the record, and what stands there now decides (ADR-033, §2.8). An earlier
+// save of this engine may be the one who did: it arrived, and only its answer was
+// lost. Then the version is taken over and the save repeated, once.
+//
+// Loop goroutine only: the loop is the only writer of the record on this engine.
+func (inst *Instance) saveRecord(
+	ctx context.Context, rec repository.InstanceRecord,
+) saveResult {
+	repo := inst.Repository()
+
+	rec.RecVersion = inst.cpRecVersion
+
+	err := repo.Save(ctx, rec)
+	if refused(err) {
+		stored, found, loadErr := repo.Load(ctx, rec.ID)
+
+		switch {
+		case loadErr != nil:
+			err = errors.Join(err, loadErr)
+
+		case !found || stored.Lease.Incarnation != inst.cpIncarnation:
+			inst.newOwner = stored.Lease.Owner
+
+			return saveLost
+
+		case stored.Status.IsTerminal():
+			return saveDone
+
+		default:
+			inst.cpRecVersion = stored.RecVersion
+			rec.RecVersion = stored.RecVersion
+			err = repo.Save(ctx, rec)
+		}
+	}
+
+	if err != nil {
+		inst.reportCheckpointDeferred("save: " + err.Error())
+
+		return saveUndecided
+	}
+
+	inst.cpRecVersion++
+
+	return saveDone
+}
+
+// refused reports whether the store has rejected a save because the record has
+// changed.
+func refused(err error) bool {
+	var ae *errs.ApplicationError
+
+	return errors.As(err, &ae) && ae.HasClass(errs.ConcurrentUpdate)
+}
+
+// giveBack releases the lease of an instance that this engine has claimed and can't
+// run, so that another one may try. If the store fails, the lease runs out by itself.
+func (inst *Instance) giveBack(ctx context.Context) {
+	if inst.cpOwner == "" {
+		return
+	}
+
+	repo := inst.Repository()
+
+	rec, found, err := repo.Load(ctx, inst.ID())
+	if err == nil && (!found || rec.Status.IsTerminal() ||
+		rec.Lease.Incarnation != inst.cpIncarnation) {
+		return
+	}
+
+	if err == nil {
+		rec.Lease = repository.Lease{Incarnation: rec.Lease.Incarnation}
+		err = repo.Save(ctx, rec)
+	}
+
+	if err != nil {
+		inst.Logger().Warn("couldn't give the instance back",
+			observability.AttrInstanceID, inst.ID(),
+			observability.AttrError, err.Error())
+	}
+}
+
+// Lost is closed when the instance stops belonging to this engine.
+func (inst *Instance) Lost() <-chan struct{} {
+	return inst.lost
+}
+
+// LossErr is the error for whoever deals with an instance that this engine has lost,
+// and nil if it hasn't. It has the class errs.NotOwner and names the present owner, if
+// there is one.
+func (inst *Instance) LossErr() error {
+	if inst.State() != Detached {
+		return nil
+	}
+
+	opts := []errs.Option{
+		errs.M("instance %q doesn't belong to this engine any more", inst.ID()),
+		errs.C(errorClass, errs.NotOwner),
+		errs.D(observability.AttrInstanceID, inst.ID()),
+		errs.D(observability.AttrOwnerEngineID, inst.newOwner),
+	}
+
+	// what this engine couldn't take over, if it gave the instance back itself
+	if err := inst.LastErr(); err != nil {
+		opts = append(opts, errs.E(err))
+	}
+
+	return errs.New(opts...)
+}
+
+// markLost tells everybody who waits for the instance that it is over for this
+// engine.
+func (inst *Instance) markLost() {
+	inst.setStateDetailed(Detached, map[string]string{
+		observability.AttrEngineID:      inst.cpOwner,
+		observability.AttrOwnerEngineID: inst.newOwner,
+	})
+	close(inst.lost)
+}
+
+// detach drops an instance that doesn't belong to this engine any more (ADR-033,
+// §2.8). It is alive in the store, so its steps are canceled and its waits given up,
+// and nothing else happens to it: its human tasks stay with the distributor, its
+// called instances run on, no error is handled, and no result is reported. The loop
+// goes on until the last step has ended.
+func (ls *loopState) detach() {
+	if ls.detached {
+		return
+	}
+
+	ls.detached = true
+	ls.inst.markLost()
+
+	if !ls.stopping {
+		ls.stopping = true
+		ls.stopTracks()
+	}
+
+	ls.forget()
+
+	for id := range ls.inst.tracks {
+		ls.withdrawHolds(id)
+	}
+}
+
+// withdrawHolds takes every hold of a track back, whatever else waits on it.
+func (ls *loopState) withdrawHolds(trackID string) {
+	if wh := ls.inst.waitHolders; wh != nil {
+		wh.ReleaseWaits(ls.inst.ID(), trackID)
+	}
+}
+
+// abandon drops an instance that can't take over what its record holds. The lease goes
+// back when the last step has ended. The request that came with the rebuild gets the
+// reason.
+func (ls *loopState) abandon(err error) {
+	inst := ls.inst
+
+	inst.fail(err)
+
+	ls.abandoned = true
+	ls.detach()
+
+	if req := inst.pendingIncidentOp; req != nil {
+		req.resp <- err
+	}
+
+	if req := inst.pendingCancel; req != nil && req.resp != nil {
+		req.resp <- err
+	}
+}
+
+// trackEnds are the events by which a track reports that its goroutine has returned.
+var trackEnds = set.New(evEnded, evAwaiting, evFailed, evDehydrated)
+
+// applyDetached counts the tracks of a detached instance out. Everything else that
+// they report is dropped. A wait that a step took after the loss goes with it.
+func (ls *loopState) applyDetached(ev trackEvent) {
+	if trackEnds.Has(ev.kind) {
+		ls.active--
+		ls.withdrawHolds(ev.track.ID())
+	}
+}

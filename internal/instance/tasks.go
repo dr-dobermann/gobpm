@@ -198,8 +198,17 @@ func (ls *loopState) handleTaskRequest(ctx context.Context, req taskRequest) {
 	// serviced before the task registry lookup below.
 	switch req.kind {
 	case reqActivateAdHoc:
-		req.reply <- taskReply{
-			err: ls.activateAdHoc(ctx, req.nodeID, req.taskID)}
+		err := ls.activateAdHoc(ctx, req.nodeID, req.taskID)
+
+		// it may start an activity that waits from its birth, and the save may find
+		// that another engine has the instance
+		ls.saveIfDue(ctx)
+
+		if lost := ls.inst.LossErr(); lost != nil {
+			err = lost
+		}
+
+		req.reply <- taskReply{err: err}
 
 		return
 
@@ -257,6 +266,17 @@ func (ls *loopState) completeTask(
 
 	if err := ht.ValidateOutputs(req.outputs); err != nil {
 		req.reply <- taskReply{err: err} // non-terminal — task stays parked
+
+		return
+	}
+
+	// The task leaves the inbox with its completion. If another engine has the
+	// instance, the task there is its own, so the save tells whose it is first
+	// (ADR-033, §2.8).
+	ls.checkpointNow(ctx)
+
+	if lost := ls.inst.LossErr(); lost != nil {
+		req.reply <- taskReply{err: lost}
 
 		return
 	}

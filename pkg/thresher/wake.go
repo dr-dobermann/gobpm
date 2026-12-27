@@ -105,8 +105,8 @@ func (t *Thresher) wakeInstanceAttempt(
 	// instance from its checkpoint — the trigger is never lost to that race
 	// (SRD-071 NFR-1).
 	if inst, err := t.instanceByID(instanceID); err == nil {
-		if instanceTerminal(inst.State()) {
-			t.cfg.logger.Debug("a trigger came for a finished instance",
+		if instanceOver(inst.State()) {
+			t.cfg.logger.Debug("a trigger came for an instance that is over",
 				observability.AttrInstanceID, instanceID,
 				"trigger", wakeTriggerLabel(pending))
 
@@ -174,14 +174,15 @@ func (t *Thresher) awaitParked(instanceID string) bool {
 	}
 
 	if loopEnded(inst) {
-		return !instanceTerminal(inst.State())
+		return !instanceOver(inst.State())
 	}
 
 	if inst.State() != instance.Dehydrated {
 		return false
 	}
 
-	return t.awaitWake(inst.Done())
+	// the last save may have found that another engine has the instance
+	return t.awaitWake(inst.Done()) && !instanceOver(inst.State())
 }
 
 // retryWake delivers the trigger again from the top, a bounded number of times.

@@ -98,6 +98,11 @@ type Instance struct {
 	// rebuild, so a caller waiting on it waits across dehydration cycles.
 	// nil for an instance nobody is waiting on.
 	settled chan struct{}
+	// lost is closed when the instance stops belonging to this engine (ADR-033,
+	// §2.8). newOwner is the engine that has it then, empty if none does. It is
+	// written before the state becomes Detached, and read after.
+	lost     chan struct{}
+	newOwner string
 	// parentInstanceID/callNodeID are the call linkage (SRD-050): when set,
 	// report stamps them on every fact so a child instance's trace stitches
 	// back to its caller's Call Activity node. Empty for a top-level instance.
@@ -579,6 +584,7 @@ func New(
 		waitHolders:         cfg.waitHolders,
 		settled:             cfg.settled,
 		loopDone:            make(chan struct{}),
+		lost:                make(chan struct{}),
 		parentEventProducer: ep,
 		td:                  td,
 		parentInstanceID:    cfg.parentInstanceID,

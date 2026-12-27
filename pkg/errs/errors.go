@@ -52,6 +52,9 @@ const (
 	// changed under the writer (SRD-070 FR-5) — the fencing vocabulary the
 	// multi-engine locking checks match on (ADR-033, §2.8).
 	ConcurrentUpdate = "CONCURRENT_UPDATE"
+	// NotOwner says that another engine runs the instance or has finished it
+	// (ADR-033, §2.8). The outcome is in the store.
+	NotOwner = "NOT_OWNER"
 
 	// ConditionFailed represents a condition failure error code.
 	ConditionFailed = "CONDITION_FAILED"

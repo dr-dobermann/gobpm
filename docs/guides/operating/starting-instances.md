@@ -146,6 +146,7 @@ grows additively as new subsystems land:
 | `StateTerminating` | tearing down after a cancel / terminate-end. |
 | `StateTerminated` | stopped before normal completion (terminal). |
 | `StateDehydrated` | idle with **no goroutines**, waiting on held waits (not terminal — a trigger rebuilds it). |
+| `StateDetached` | another engine of the group runs the instance or has finished it, or its record is gone: it is over for **this** engine only. |
 
 ## See also
 

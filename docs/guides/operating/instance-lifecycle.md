@@ -28,6 +28,7 @@ additively as deferred subsystems land):
 | `StateTerminating` | termination requested (e.g. a Terminate End Event, or `Cancel`); the ctx-cancel cascade is unwinding in-flight work. |
 | `StateTerminated` | the instance stopped abnormally — a terminal state. |
 | `StateDehydrated` | the instance is waiting with **no goroutines** — it released them while every track was parked on a held, dehydratable wait, and its checkpoint is the wake source. **Not terminal**: a trigger rebuilds it and it returns to `StateActive`. |
+| `StateDetached` | another engine of the group runs the instance or has finished it, or its record is gone: it is over for **this** engine only. |
 
 The two **terminal** states are `StateCompleted` and `StateTerminated`; both
 `WaitCompletion` and `Cancel` block until the instance settles into one of them.
@@ -36,6 +37,20 @@ goroutines has not finished anything, so `WaitCompletion` keeps blocking across
 as many dehydration/hydration cycles as the instance goes through. A handle
 taken before a release keeps speaking for the instance after it is rebuilt.
 State is read lock-free.
+
+`StateDetached` is not terminal either, but this engine has nothing more to do for
+the instance. It appears only where several engines share a store: an engine that
+couldn't reach the store for longer than its lease finds out, at its next save, that
+another one has taken the instance over. It cancels the steps it runs, reports no end,
+and withdraws nothing that the new owner needs, such as a human task or a called
+instance. `WaitCompletion`, `Cancel`, the incident operations and the actions on a task
+of the instance return an error of the class `errs.NotOwner`, whose detail `owner_engine_id` names
+the engine that has it now. The outcome is in the store. `Forget` accepts a detached
+instance, and `StageSettled` lists it.
+
+An engine also detaches an instance that it has claimed and can't bring back from the
+record. It gives the lease back, so that another engine may try, and the error holds the
+cause.
 
 > The vocabulary is intentionally open: `Failing` / `Paused` / `Compensating`
 > join as their subsystems land, with no breaking change. Switch on the states

@@ -90,7 +90,7 @@ func (t *Thresher) rebuildForOp(
 	// The rebuild that this call waited for may have brought the instance back,
 	// and a second one would run two loops over one state. Or the instance has run
 	// to its end since, and a rebuild would overwrite its final record.
-	if inst := h.current(); !loopEnded(inst) || instanceTerminal(inst.State()) {
+	if inst := h.current(); !loopEnded(inst) || instanceOver(inst.State()) {
 		return errResident
 	}
 

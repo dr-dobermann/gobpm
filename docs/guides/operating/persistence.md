@@ -186,9 +186,11 @@ re-enqueued job, a re-fired functor) — the receiving seams absorb this
 (correlation dedup, job-lock reclaim, idempotent announce). *State*
 cannot be duplicated: every save is **CAS-checked** (record version)
 and **fenced** (lease incarnation), so a zombie engine that wakes up
-after its instances were reclaimed can still run its in-memory copies,
-but its saves are rejected — visible as `CheckpointDeferred` warnings
-on the zombie, never as corrupted state.
+after its instances were reclaimed runs its in-memory copies only until
+its next save. That save is rejected, and the copy stops: its state is
+`Detached`, with a fact at Warn that names the new owner, and the state
+in the store is never corrupted. See
+[Instance lifecycle](instance-lifecycle.md) for what a host sees.
 
 ## Sharing one store between engines
 

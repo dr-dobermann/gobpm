@@ -144,6 +144,10 @@ type loopState struct {
 	// every parked track has been released (SRD-071 FR-2): the loop tail then
 	// parks the instance (Dehydrated) instead of settling it Completed/Terminated.
 	dehydrating bool
+	// detached says that the instance is lost: the loop only waits for its steps to
+	// end. abandoned says besides that this engine has to give the lease back.
+	detached  bool
+	abandoned bool
 
 	// saveDue asks for a checkpoint after any event: a track was born on a waiting
 	// node, which sends no event of its own, or a checkpoint has waited for a fork.
@@ -202,11 +206,7 @@ func (inst *Instance) adoptRestored(
 	}
 
 	if err != nil {
-		// fail() is phase-only; the loop is exiting without running, so
-		// the lifecycle must land terminal too — a stuck Active instance
-		// would look healthy forever (SRD-082 NFR-2).
-		inst.fail(err)
-		inst.setState(Terminated)
+		ls.abandon(err)
 
 		return false
 	}
@@ -226,8 +226,7 @@ func (inst *Instance) spawnInitial(
 	}
 
 	if err := ls.adoptRestoredIncidents(ctx); err != nil {
-		inst.fail(err)
-		inst.setState(Terminated)
+		ls.abandon(err)
 
 		return false
 	}
@@ -237,8 +236,7 @@ func (inst *Instance) spawnInitial(
 	inst.firedArm = nil
 
 	if err := ls.adoptRestoredSweeps(ctx); err != nil {
-		inst.fail(err)
-		inst.setState(Terminated)
+		ls.abandon(err)
 
 		return false
 	}
@@ -253,7 +251,9 @@ func (inst *Instance) spawnInitial(
 
 // start brings the loop to its first event: what the checkpoint holds is adopted, the
 // tracks run, the handlers of the process are armed, and the request that came with a
-// rebuild is applied. False means that there is nothing to run.
+// rebuild is applied. False means that there is nothing to run. An instance that can't
+// take over what its record holds is abandoned, and the loop only waits for the steps
+// that have begun.
 func (inst *Instance) start(
 	ctx context.Context, ls *loopState, initial []*track,
 ) bool {
@@ -261,7 +261,7 @@ func (inst *Instance) start(
 	// one adopts nothing and proceeds.
 	if !inst.adoptRestored(ctx, ls, initial) ||
 		!inst.spawnInitial(ctx, ls, initial) {
-		return false
+		return true
 	}
 
 	// arm the process's top-level Event Sub-Process handlers at the instance
@@ -270,7 +270,7 @@ func (inst *Instance) start(
 
 	ls.applyPendingOps(ctx)
 
-	return ls.loopPreflight()
+	return ls.loopPreflight(ctx)
 }
 
 // loop is the single owner of the Instance's lifecycle state (the tracks
@@ -337,9 +337,6 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 			// loop goroutine so authorization/validation, scope access, and the
 			// resume all stay single-writer (SRD-034 §4.1).
 			ls.handleTaskRequest(ctx, req)
-			// it may start an activity of an ad-hoc sub-process that waits from
-			// its birth
-			ls.saveIfDue(ctx)
 
 		case req := <-inst.jobReq:
 			// A worker's terminal report (Complete/Fail) for a parked ServiceTask.
@@ -387,6 +384,14 @@ func (ls *loopState) triggers() <-chan trackEvent {
 func (ls *loopState) exitLoop(ctx context.Context) {
 	inst := ls.inst
 
+	if ls.detached {
+		if ls.abandoned {
+			inst.giveBack(context.WithoutCancel(ctx))
+		}
+
+		return
+	}
+
 	// Dehydration exit (SRD-071 FR-2): the loop released every goroutine while
 	// idle — the instance is not finishing, it is parking. Set Dehydrated —
 	// which emits the KindInstanceState/Dehydrated fact at Info (FR-10, the
@@ -404,6 +409,15 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 	if ls.parkOnIncidents(ctx) {
 		return
 	}
+
+	ls.finish(ctx)
+}
+
+// finish brings the instance to its end. The record comes first and the report after
+// it, so nobody is told of an end that the store doesn't know. If the record belongs to
+// another engine, the instance hasn't finished here at all (ADR-033, §2.8).
+func (ls *loopState) finish(ctx context.Context) {
+	inst := ls.inst
 
 	// the main flow is done — disarm any still-armed Event Sub-Process handlers
 	// (a normal completion never runs drop, so root-scope handlers are torn
@@ -426,19 +440,25 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 		}
 	}
 
-	inst.settleFinalState(ls.stopping)
+	final := Completed
+	if ls.stopping {
+		final = Terminated
+	}
+
+	// WithoutCancel: a Terminate arrives BY canceling ctx, and the terminal
+	// record is the one write that must not be lost to that cancellation.
+	if ls.writeCheckpoint(context.WithoutCancel(ctx), final) == saveLost {
+		ls.detach()
+
+		return
+	}
+
+	inst.setState(final)
 
 	// The instance is genuinely FINISHED — release anyone waiting on
-	// completion. The dehydration exit above deliberately skips this: a
-	// released instance has not finished, it has merely stopped occupying
-	// goroutines (SRD-071).
+	// completion. A released instance doesn't come here: it has not finished,
+	// it has merely stopped occupying goroutines (ADR-007, §2.1).
 	inst.markSettled()
-
-	// The terminal checkpoint (SRD-070 FR-4): the record flips to its
-	// terminal status. WithoutCancel: a Terminate arrives BY canceling
-	// ctx, and the terminal record is the one write that must not be
-	// lost to that cancellation.
-	ls.checkpointNow(context.WithoutCancel(ctx))
 }
 
 // interrupt ends one track from outside: an interrupting event, or the cancel of
@@ -595,7 +615,12 @@ func (ls *loopState) stopAll() {
 
 	ls.stopping = true
 	ls.inst.setState(Terminating)
+	ls.stopTracks()
+	ls.drop()
+}
 
+// stopTracks ends every track. A step that ignores the cancellation runs to its end.
+func (ls *loopState) stopTracks() {
 	for _, t := range ls.inst.tracks {
 		// withdraw any engine-level holds this wait registered (SRD-071 FR-3):
 		// the instance is finishing, so neither its deadlines nor its
@@ -617,8 +642,6 @@ func (ls *loopState) stopAll() {
 		// between-node path, t.cancel() the running one, the closed channel the parked one.
 		close(t.evtCh)
 	}
-
-	ls.drop()
 }
 
 // drop tears down the loop-owned maps when the instance stops (stopAll):
@@ -629,15 +652,7 @@ func (ls *loopState) stopAll() {
 // is dropped — a terminating instance's jobs are no longer resumable, the enqueued
 // jobs left for the dispatcher to expire (SRD-036).
 func (ls *loopState) drop() {
-	clear(ls.waiting)
-	clear(ls.msgIdx)
-	ls.conds = nil
-	clear(ls.scopes)
-	clear(ls.scopeInterrupted)
-	clear(ls.position)
-	clear(ls.parked)
 	ls.withdrawAllTasks()
-	clear(ls.jobs)
 	// terminate every in-flight Call Activity's child before dropping the
 	// registry: a child instance runs under the engine's context (not the
 	// parent's), so a terminating parent does NOT auto-cancel it — the cascade
@@ -645,6 +660,23 @@ func (ls *loopState) drop() {
 	for _, entry := range ls.calls {
 		entry.child.Terminate()
 	}
+
+	ls.forget()
+}
+
+// forget clears what the loop knows of the running instance, and gives up what the
+// engine watches for it.
+func (ls *loopState) forget() {
+	clear(ls.waiting)
+	clear(ls.msgIdx)
+	ls.conds = nil
+	ls.retryC = nil
+	clear(ls.scopes)
+	clear(ls.scopeInterrupted)
+	clear(ls.position)
+	clear(ls.parked)
+	clear(ls.tasks)
+	clear(ls.jobs)
 	clear(ls.calls)
 	// a boundary over an open incident has no running track to report its end
 	for id := range ls.watchers {
@@ -658,6 +690,17 @@ func (ls *loopState) drop() {
 // apply applies one track→loop event to the loop-owned state on the loop
 // goroutine. Called only by loop().
 func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
+	if ls.detached {
+		ls.applyDetached(ev)
+
+		return
+	}
+
+	ls.applyOwned(ctx, ev)
+}
+
+// applyOwned is apply for an instance that this engine has.
+func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 	ev, ok := ls.settled(ev)
 	if !ok {
 		return
@@ -1160,7 +1203,7 @@ func (ls *loopState) drainCancel(done <-chan struct{}) <-chan struct{} {
 // operator-waiting one parks again without settling, and only a truly empty
 // instance completes. It also arms the incident-retry timer (a restored
 // deadline may already be due). Reports whether the loop should run.
-func (ls *loopState) loopPreflight() bool {
+func (ls *loopState) loopPreflight(ctx context.Context) bool {
 	ls.rearmIncidentRetryTimer()
 
 	// A cancel that came with the rebuild must reach the settling exit: an
@@ -1171,7 +1214,7 @@ func (ls *loopState) loopPreflight() bool {
 	}
 
 	if ls.inst.openIncidents() == 0 && ls.inst.deadLetters() == 0 {
-		ls.inst.setState(Completed)
+		ls.finish(ctx)
 
 		return false
 	}

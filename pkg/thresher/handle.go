@@ -22,18 +22,25 @@ var ErrNotImplemented = errs.New(
 	errs.M("operation reserved, not yet implemented"),
 	errs.C(errorClass, errs.OperationFailed))
 
+// residence is one stay of an instance in memory. moved is closed when the instance
+// comes back as another object.
+type residence struct {
+	inst  *instance.Instance
+	moved chan struct{}
+}
+
 // InstanceHandle is a read-only window onto one running process instance
 // (SRD-018, ADR-013, §2.1). It is returned by StartProcess and found by
 // Thresher.Instance. It wraps the engine's internal instance by reference but
 // exposes only observation — never the instance object itself nor any mutating
 // method, so a host cannot corrupt a running instance.
 type InstanceHandle struct {
-	// inst is the instance object the handle currently speaks for. It is
+	// at is the instance object the handle currently speaks for. It is
 	// SWAPPED when the engine rebuilds a dehydrated instance (SRD-071): an
 	// instance's identity outlives its object, so a handle that captured the
 	// first object would answer "Dehydrated" forever while the real instance
 	// ran on and finished.
-	inst atomic.Pointer[instance.Instance]
+	at atomic.Pointer[residence]
 	// settled is the terminal signal, owned per instance ID and shared with
 	// every rebuild — closed only when the instance genuinely finishes, never
 	// when it merely releases its goroutines.
@@ -124,13 +131,22 @@ func (h *InstanceHandle) reattachObservers() {
 
 // current returns the instance object the handle speaks for right now.
 func (h *InstanceHandle) current() *instance.Instance {
-	return h.inst.Load()
+	at := h.at.Load()
+	if at == nil {
+		return nil
+	}
+
+	return at.inst
 }
 
 // adopt points the handle at a rebuilt instance (the wake path), so callers
 // holding it follow the instance across a dehydration cycle.
 func (h *InstanceHandle) adopt(inst *instance.Instance) {
-	h.inst.Store(inst)
+	before := h.at.Swap(&residence{inst: inst, moved: make(chan struct{})})
+	if before != nil {
+		close(before.moved)
+	}
+
 	h.parentID = inst.ParentID()
 	h.callNodeID = inst.CallNodeID()
 	h.processID = inst.ProcessID()
@@ -280,7 +296,11 @@ func (h *InstanceHandle) submitIncidentOp(
 		var delivered bool
 
 		inst := h.current()
-		if instanceTerminal(inst.State()) {
+		if lost := inst.LossErr(); lost != nil {
+			return lost
+		}
+
+		if instanceOver(inst.State()) {
 			return errs.New(
 				errs.M("incident op: instance %q has finished", h.ID()),
 				errs.C(errorClass, errs.InvalidState))
@@ -341,16 +361,39 @@ func (h *InstanceHandle) Incidents() []IncidentView {
 // A DEHYDRATED instance does not unblock it: releasing the goroutines of an
 // instance waiting on a two-day timer finishes nothing, so the wait continues
 // across as many dehydration/hydration cycles as the instance goes through
-// (SRD-071).
+// (ADR-007, §2.4).
+//
+// If another engine has taken the instance over, WaitCompletion returns StateDetached
+// and an error of the class errs.NotOwner, which names that engine (ADR-033, §2.8).
+// The instance is over here only, and its outcome is in the store.
 func (h *InstanceHandle) WaitCompletion(
 	ctx context.Context,
 ) (InstanceState, error) {
-	select {
-	case <-h.settled:
-		return h.State(), h.current().LastErr()
+	if ctx == nil {
+		return h.State(), errs.New(
+			errs.M("WaitCompletion: ctx is nil"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
 
-	case <-ctx.Done():
-		return h.State(), ctx.Err()
+	for {
+		at := h.at.Load()
+
+		select {
+		case <-h.settled:
+			return h.State(), h.current().LastErr()
+
+		case <-at.inst.Lost():
+			// it may have come back as another object since
+			if h.at.Load() == at {
+				return StateDetached, at.inst.LossErr()
+			}
+
+		case <-at.moved:
+			// the instance came back as another object, which may be lost too
+
+		case <-ctx.Done():
+			return h.State(), ctx.Err()
+		}
 	}
 }
 
@@ -363,7 +406,8 @@ func (h *InstanceHandle) WaitCompletion(
 //
 // An instance that has left memory has no loop to observe a cancellation, so the
 // request rides a rebuild, like an incident operation. That needs a repository:
-// without one there is nothing to rebuild from, and the error says so.
+// without one there is nothing to rebuild from, and the error says so. An instance that
+// another engine has is not canceled: the error has the class errs.NotOwner.
 func (h *InstanceHandle) Cancel(ctx context.Context) (InstanceState, error) {
 	if ctx == nil {
 		return h.State(), errs.New(
@@ -387,11 +431,13 @@ func (h *InstanceHandle) Cancel(ctx context.Context) (InstanceState, error) {
 		// change in between.
 		select {
 		case <-inst.Done():
+		case <-inst.Lost():
+			// a step may run on after the loss, and nobody has to wait for it
 		case <-ctx.Done():
 			return h.State(), ctx.Err()
 		}
 
-		if instanceTerminal(inst.State()) || h.th == nil {
+		if instanceOver(inst.State()) || h.th == nil {
 			err = nil // the cancel has landed, whatever an earlier pass met
 
 			break
@@ -446,6 +492,10 @@ const (
 	// a trigger rebuilds it and it returns to Active, so treat it exactly as
 	// you would a running instance that happens to be idle.
 	StateDehydrated InstanceState = "Dehydrated"
+	// StateDetached: another engine of the group runs the instance or has finished
+	// it, or its record is gone (ADR-033, §2.8). It is over for this engine only: it
+	// may still be running elsewhere, and the store has its outcome.
+	StateDetached InstanceState = "Detached"
 )
 
 // TokenState is the standard-named, OPEN projected token-position vocabulary.

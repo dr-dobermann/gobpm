@@ -57,6 +57,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   while it writes: a concurrent `Get` may see some fields new and others old.
 - **`Variable.Type` takes the lock of the variable**, as `Get` does. Don't call it
   while you hold that lock.
+- **An engine that has lost an instance stops it.** If another engine has taken the
+  instance over, the first save finds out: the steps are canceled, and the state is the
+  new `StateDetached`, with a fact `Detached`. `WaitCompletion`, `Cancel` and the
+  operations on incidents and tasks return an error of the new class `errs.NotOwner`.
+  Before, the engine ran the process on, and could report an end that the store
+  never saw. (#405)
+- **An instance that ends is saved before its end is reported**, so `WaitCompletion`
+  returns after the last save. (#405)
+- **An instance that can't be brought back from its record is `Detached`, not
+  `Terminated`**, and its lease is given back, so another engine may try. (#405)
 - **`exec.WaitHolders` has a new method, `MoveWaits`.** Your own implementation
   needs it.
 - **An instance with an armed Event Sub-Process or a repeating timer boundary stays in

@@ -225,7 +225,7 @@ func (t *Thresher) keyOwnerLiveLocked(owner string) bool {
 		return false
 	}
 
-	return !instanceTerminal(reg.inst.State())
+	return !instanceOver(reg.inst.State())
 }
 
 // bindKeyLocked names the instance that owns a reservation, once its launch has
@@ -343,7 +343,7 @@ func (t *Thresher) forgetLocked(
 				errs.C(errorClass, errs.ObjectNotFound))
 		}
 
-		if st := reg.inst.State(); !instanceTerminal(st) {
+		if st := reg.inst.State(); !instanceOver(st) {
 			return nil, errs.New(
 				errs.M("instance %q is still live (%s); cancel it before forgetting",
 					id, st.String()),

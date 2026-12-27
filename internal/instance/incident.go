@@ -483,6 +483,12 @@ func (ls *loopState) handleIncidentRequest(
 	ctx context.Context,
 	req incidentRequest,
 ) {
+	if err := ls.inst.LossErr(); err != nil {
+		req.resp <- err
+
+		return
+	}
+
 	inc, ok := ls.inst.incidents[req.id]
 	if !ok {
 		req.resp <- errs.New(
@@ -516,6 +522,11 @@ func (ls *loopState) handleIncidentRequest(
 	ls.inst.refreshIncidentsSnap()
 	ls.rearmIncidentRetryTimer()
 	ls.maybeCheckpoint(ctx, evIncident)
+
+	// the save may have found that the operation belongs to another engine
+	if lost := ls.inst.LossErr(); lost != nil {
+		err = lost
+	}
 
 	req.resp <- err
 }

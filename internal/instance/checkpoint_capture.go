@@ -102,7 +102,7 @@ func (ls *loopState) saveIfDue(ctx context.Context) {
 // activation and terminal writes call it directly).
 func (ls *loopState) checkpointNow(ctx context.Context) {
 	inst := ls.inst
-	if inst.cpOwner == "" {
+	if inst.cpOwner == "" || ls.detached {
 		return
 	}
 
@@ -112,43 +112,49 @@ func (ls *loopState) checkpointNow(ctx context.Context) {
 		return
 	}
 
+	if ls.writeCheckpoint(ctx, inst.State()) == saveLost {
+		ls.detach()
+	}
+}
+
+// writeCheckpoint builds the document of an instance in the state st and saves it. An
+// instance without checkpointing has nothing to save.
+func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
+	inst := ls.inst
+	if inst.cpOwner == "" {
+		return saveDone
+	}
+
 	doc, deferReason := ls.captureDocument(ctx)
 	if deferReason != "" {
 		inst.reportCheckpointDeferred(deferReason)
 
-		return
+		return saveUndecided
 	}
+
+	doc.Status = st.String()
 
 	payload, err := doc.Marshal()
 	if err != nil {
 		inst.reportCheckpointDeferred("marshal: " + err.Error())
 
-		return
+		return saveUndecided
 	}
 
-	rec := repository.InstanceRecord{
+	return inst.saveRecord(ctx, repository.InstanceRecord{
 		ID:      inst.ID(),
-		Status:  persistedStatusOf(inst),
+		Status:  persistedStatusOf(inst, st),
 		Payload: payload,
 		// The partition keys (SRD-078 FR-1/FR-2): the engine's group;
 		// the tenant stays the default ("") until the Multi-tenancy ADR
 		// wires real assignment.
-		Group:      inst.cpGroup,
-		RecVersion: inst.cpRecVersion,
+		Group: inst.cpGroup,
 		Lease: repository.Lease{
 			Owner:       inst.cpOwner,
 			Incarnation: inst.cpIncarnation,
 			Expiry:      inst.now().Add(inst.cpTTL),
 		},
-	}
-
-	if err := inst.Repository().Save(ctx, rec); err != nil {
-		inst.reportCheckpointDeferred("save: " + err.Error())
-
-		return
-	}
-
-	inst.cpRecVersion++
+	})
 }
 
 // captureDocument builds the Schema-1 document from the loop-confined
@@ -653,8 +659,8 @@ func persistedStatus(s State) repository.Status {
 // store without loading payloads. The runtime State vocabulary is untouched —
 // the condition is a predicate, not a state (SRD-079 §4.2). Loop goroutine
 // only (it reads the loop-owned incident set).
-func persistedStatusOf(inst *Instance) repository.Status {
-	st := persistedStatus(inst.State())
+func persistedStatusOf(inst *Instance, state State) repository.Status {
+	st := persistedStatus(state)
 	if st == repository.StatusActive && inst.openIncidents() > 0 {
 		return repository.StatusActiveIncidents
 	}

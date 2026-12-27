@@ -176,6 +176,12 @@ const (
 	PhaseDehydrated Phase = "Dehydrated" // InstanceState
 	PhaseHydrated   Phase = "Hydrated"
 
+	// PhaseDetached: this engine doesn't run the instance any more, because the
+	// record belongs to another engine or is gone (ADR-033, §2.8). It has not
+	// ended: AttrOwnerEngineID names the engine that has it now, AttrEngineID the
+	// one that reports. Echoed at Warn.
+	PhaseDetached Phase = "Detached" // InstanceState
+
 	// An Ad-Hoc Sub-Process routing decision (ADR-035, §2.2, SRD-074 FR-12):
 	// PhaseOffered names the candidate set one Router answer produced,
 	// PhaseActivated the candidate that started and who selected it. The
@@ -311,6 +317,11 @@ const (
 	// it: an observer is a host-supplied value the engine assigns no id, so
 	// there is nothing more specific to report it by.
 	AttrObserverType = "observer_type"
+
+	// AttrEngineID is the engine that a fact comes from, AttrOwnerEngineID the one
+	// that owns the instance, empty if none does (ADR-033, §2.8).
+	AttrEngineID      = "engine_id"
+	AttrOwnerEngineID = "owner_engine_id"
 
 	// AttrIncidentID names the incident a fact or log record is about
 	// (ADR-036). AttrAction says what happened to it — raised, retried,

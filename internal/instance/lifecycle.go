@@ -34,6 +34,10 @@ const (
 	// terminal — a trigger hydrates it back to Active; its checkpoint is the
 	// hydration source.
 	Dehydrated
+	// Detached is an instance that this engine doesn't run any more, because its
+	// record belongs to another one or is gone (ADR-033, §2.8). It is over here
+	// and nowhere else.
+	Detached
 )
 
 // String returns the human-readable name of the instance state.
@@ -45,6 +49,7 @@ func (s State) String() string {
 		"Terminating",
 		"Terminated",
 		"Dehydrated",
+		"Detached",
 	}[s]
 }
 
@@ -146,18 +151,6 @@ func (inst *Instance) Cancel() {
 // hit stopAll's stopping guard.
 func (inst *Instance) Terminate() {
 	inst.emit(trackEvent{kind: evTerminate})
-}
-
-// settleFinalState sets the instance's terminal state when loop() exits: Terminated
-// if a stop/terminate drove the exit, else Completed (all tracks ended normally).
-func (inst *Instance) settleFinalState(stopping bool) {
-	if stopping {
-		inst.setState(Terminated)
-
-		return
-	}
-
-	inst.setState(Completed)
 }
 
 // startedAtRFC3339 renders the instance's original start time for the checkpoint,

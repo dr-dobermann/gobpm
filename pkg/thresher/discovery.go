@@ -3,6 +3,7 @@ package thresher
 import (
 	"github.com/dr-dobermann/gobpm/internal/instance"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
+	"github.com/dr-dobermann/gobpm/pkg/set"
 )
 
 // InstanceKind is the root/child axis of an InstanceQuery (SRD-084).
@@ -34,8 +35,8 @@ const (
 	// StageRunning matches the non-terminal instances
 	// (Created/Active/Terminating).
 	StageRunning
-	// StageSettled matches the terminal instances
-	// (Completed/Terminated) — the ones Forget can release.
+	// StageSettled matches the instances that are over for this engine
+	// (Completed/Terminated/Detached) — the ones Forget can release.
 	StageSettled
 
 	stageEnd // the validation bound, not a value
@@ -53,9 +54,14 @@ type InstanceQuery struct {
 	Stage     InstanceStage
 }
 
-// instanceTerminal reports whether an instance lifecycle state is terminal.
-func instanceTerminal(s instance.State) bool {
-	return s == instance.Completed || s == instance.Terminated
+// overStates are the states of an instance that this engine has nothing more to do
+// for: it has finished, or it belongs to another engine.
+var overStates = set.New(
+	instance.Completed, instance.Terminated, instance.Detached)
+
+// instanceOver reports whether the instance is over for this engine.
+func instanceOver(s instance.State) bool {
+	return overStates.Has(s)
 }
 
 // Instances returns the ids of tracked instances matching the query
@@ -106,12 +112,12 @@ func (q InstanceQuery) matches(inst *instance.Instance) bool {
 		return false
 	}
 
-	terminal := instanceTerminal(inst.State())
-	if q.Stage == StageRunning && terminal {
+	over := instanceOver(inst.State())
+	if q.Stage == StageRunning && over {
 		return false
 	}
 
-	if q.Stage == StageSettled && !terminal {
+	if q.Stage == StageSettled && !over {
 		return false
 	}
 
@@ -126,9 +132,10 @@ func (q InstanceQuery) matches(inst *instance.Instance) bool {
 	return true
 }
 
-// Forget releases the listed terminal instances from the engine's tracking
-// (SRD-019), so a long-running engine doesn't accumulate finished instances.
-// All-or-nothing: every id is validated first (known AND terminal); on any
+// Forget releases the listed instances from the engine's tracking (SRD-019), so a
+// long-running engine doesn't accumulate those that are over: the finished ones and
+// the detached ones, which another engine has.
+// All-or-nothing: every id is validated first (known AND over); on any
 // unknown or still-live id none are removed and an error naming it is returned.
 // Forget over an InstanceQuery{Stage: StageSettled} listing sweeps all
 // finished instances.

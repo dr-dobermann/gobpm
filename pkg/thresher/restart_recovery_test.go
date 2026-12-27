@@ -213,7 +213,7 @@ func bootEngine(
 // the Active record + an expiring lease — no terminal write); engine-2
 // over the same repository claims after the lease lapses, restores at
 // the RECORDED deadline and completes; the zombie engine-1's late saves
-// are CAS-fenced into CheckpointDeferred.
+// are CAS-fenced, and detach its copy.
 func TestRestartRecoveryTimer(t *testing.T) {
 	repo := memrepo.New()
 	deadline := time.Now().Add(700 * time.Millisecond)
@@ -262,12 +262,12 @@ func TestRestartRecoveryTimer(t *testing.T) {
 		"the completed record must belong to the recovering engine")
 
 	// T-7: the zombie engine-1 also fires (its own memory copy) but its
-	// saves are fenced — the degradation fact, never a state overwrite.
+	// saves are fenced: it gives the instance up and never overwrites a state.
 	require.Eventually(t, func() bool {
 		return fw1.saw(observability.KindInstanceState,
-			observability.PhaseCheckpointDeferred)
+			observability.PhaseDetached)
 	}, 3*time.Second, 10*time.Millisecond,
-		"the zombie's late save must be fenced into CheckpointDeferred")
+		"the zombie's late save must detach its instance")
 }
 
 // pinnedLane is laneTask with a PINNED node id (stable element identity

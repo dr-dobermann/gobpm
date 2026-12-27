@@ -435,6 +435,13 @@ func (t *Thresher) setOwner(
 		return errUnknownTask(taskID)
 	}
 
+	// who holds a task of a lost instance is for the engine that has it to decide
+	if reg, ok := t.instances[rec.instanceID]; ok {
+		if err := reg.inst.LossErr(); err != nil {
+			return err
+		}
+	}
+
 	if err := admit(taskID, rec); err != nil {
 		return err
 	}
@@ -591,6 +598,11 @@ func (t *Thresher) onTaskInstance(
 		err = action(inst)
 
 		inst.UnpinResident()
+
+		// a lost instance has given its tasks up, and that isn't the reason to tell
+		if lost := inst.LossErr(); err != nil && lost != nil {
+			return lost
+		}
 
 		if !retryAfterHydration(err) {
 			return err
