@@ -64,14 +64,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Before, the engine ran the process on, and could report an end that the store
   never saw. (#405)
 - **An instance that ends is saved before its end is reported**, so `WaitCompletion`
-  returns after the last save. (#405)
+  returns after the last save. If the store fails, the save is repeated while the lease
+  is valid. An end that could not be saved comes with an error of the new class
+  `errs.NotSaved`: another engine may repeat the last steps of the instance. (#405)
+- **The engines of a group must share one message broker.** A message may reach an engine
+  that doesn't run the instance it is for; the engine then publishes it again. (#405)
+- **A `MessageBroker` has two more promises to keep**: `Unsubscribe` leaves in the channel
+  what is there, and puts nothing there after it has returned. Check your own broker.
+  (#405)
 - **An instance that can't be brought back from its record is `Detached`, not
   `Terminated`**, and its lease is given back, so another engine may try. (#405)
 - **An engine looks at the record before it brings an instance back.** A timer, a
   message, a signal, a task action, an operation on an incident and `Cancel` claim an
   instance only if no other engine holds it, it isn't finished, and the wait is still in
-  its record. While another engine holds it, a timer is tried again later and the others
-  are refused; an action on a task or an incident and `Cancel` then return
+  its record. While another engine holds it, a timer is tried again later, a message goes
+  back to the broker, and the others are refused; an action on a task or an incident and `Cancel` then return
   `errs.NotOwner`. If the instance or the wait is over, the engine gives the wait up. A
   called instance stays with the engine that has its caller. (#405)
 - **An engine renews its leases.** An instance in memory keeps its lease through a step of
@@ -193,6 +200,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for good, and an action in the moment of the last save went on from an older record.
 - **Two human tasks in a row have two ids** (#405). They shared one, so a repeated
   completion of the first completed the second.
+- **A message that a wait has taken and not used is not lost** (#405). A second message
+  in the channel of a wait that ended was dropped, though the broker would have kept it
+  a moment later. It is published again.
 - **A finished instance stays finished** (#405). An incident operation, or a
   `Cancel` that came while the instance was finishing, rebuilt it from its final
   record. The operation is now refused with `errs.InvalidState`.

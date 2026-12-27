@@ -164,7 +164,9 @@ record: if another incarnation stands there, or none, the instance is
 `Detached` here; if its own does, an earlier save had arrived and only its
 answer was lost, so the engine takes the version and saves again. That is
 why the class of the error matters: any other error is a store that can't be
-reached, and the instance runs on with a `CheckpointDeferred` warning.
+reached, and the instance runs on with a `CheckpointDeferred` warning. The last
+save, which writes the end, is repeated while the lease is valid, so your store
+gets several saves of the same record in a row if it fails.
 
 The same port is what makes **dehydration** possible: an instance idle on held
 waits releases its goroutines and is rebuilt from its checkpoint when a trigger

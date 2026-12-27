@@ -172,7 +172,7 @@ arming code re-registers whatever the wait needs. Per wait kind:
 | **Timer** | re-arms at the **recorded** deadline — a Duration never restarts; an **overdue deadline fires once, immediately** (missed cycle repetitions collapse into one catch-up firing) |
 | **Human task** | re-announced to the distributor under its **recorded task id** — a reference a human or UI is holding survives the restart |
 | **Worker job** | re-enqueued to the dispatcher under its **recorded job id** — the worker's idempotency key; a queue that outlived the engine keeps the job it has |
-| **Message / signal** | the subscription re-registers; messages that arrived while down were never accepted — the sender's retry redelivers (correlation dedups) |
+| **Message / signal** | the subscription re-registers. A message that arrived meanwhile waits at the broker, if the broker outlives the engine; the default one is in memory and does not. A signal reaches only those who wait for it at that moment |
 | **Conditional** | re-arming re-runs the initial evaluation — a condition that turned true during the downtime fires right away |
 
 Recovery failures are **per-instance and loud** (an operator-visible
@@ -183,7 +183,9 @@ announces itself with the `InstanceState/Recovered` fact at Info.
 
 A crash window can duplicate an *effect* (a re-announced task, a
 re-enqueued job, a re-fired functor) — the receiving seams absorb this
-(correlation dedup, job-lock reclaim, idempotent announce). *State*
+(job-lock reclaim, idempotent announce). A message that is sent twice is
+two messages: correlation names the conversation, not the message, so put
+an id into the payload if the receiver has to tell them apart. *State*
 cannot be duplicated: every save is **CAS-checked** (record version)
 and **fenced** (lease incarnation), so a zombie engine that wakes up
 after its instances were reclaimed runs its in-memory copies only until
@@ -191,6 +193,14 @@ its next save. That save is rejected, and the copy stops: its state is
 `Detached`, with a fact at Warn that names the new owner, and the state
 in the store is never corrupted. See
 [Instance lifecycle](instance-lifecycle.md) for what a host sees.
+
+The **end** of an instance is reported after it is saved. If the store fails
+at that moment, the engine repeats the save until it arrives or the lease
+runs out; `WaitCompletion` returns only then. An end that could not be saved
+comes with an error of the class `errs.NotSaved`: the work is done here, but
+the record still says that the instance runs, so an engine of the group will
+claim it and repeat its last steps. A stop of the engine ends the attempts
+at once.
 
 ## Sharing one store between engines
 
@@ -202,6 +212,10 @@ Several engines MAY share one repository (ADR-033 §2.8). The rules:
   expiry); only its owner runs it, and renews the lease every third of
   its window for as long as the instance is in memory, also during a step
   that takes hours;
+- the engines of a group **share one message broker**
+  ([Custom message broker](../extending/message-broker.md)), because any of
+  them may have the instance that a message is for. The default broker lives
+  in one process and is not enough;
 - an instance that **leaves memory gives its lease back**: any engine of
   the group that has a reason to wake it may claim it at once;
 - a crashed engine's instances become claimable when the lease lapses
@@ -332,8 +346,11 @@ With several engines, more than one may hold the waits of the same
 instance, because a starting engine takes over what nobody owns. The one
 that gets the trigger first claims the instance and runs it. The others look
 at the record before they wake anything. While its lease is valid, a timer is
-tried again later, and a message or a signal is dropped with a warning that names
-the owner. When the wait is over, they give their holds up. `WaitCompletion` on such an
+tried again later, and a signal is dropped with a warning that names the owner. A
+message goes back to the broker: the engine gives its subscription up and publishes the
+message again, so the broker hands it to the owner. That is one more reason why the
+engines of a group share one broker. When the wait is over, they give their holds up.
+`WaitCompletion` on such an
 engine looks at the record once in a lease window, and returns an error of
 the class `errs.NotOwner` when another engine has the instance.
 
