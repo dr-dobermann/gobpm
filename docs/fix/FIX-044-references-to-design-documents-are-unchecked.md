@@ -1,7 +1,7 @@
 # FIX-044 «Nothing checks the references from code to design documents»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-27.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/design-references`.
