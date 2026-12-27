@@ -248,12 +248,12 @@ type track struct {
 	evtCh       chan flow.EventDefinition
 	taskID      string
 	scopePath   scope.DataPath
-	// receivedItem is THIS delivery's captured payload (ADR-006,
-	// §2.9.1, SRD-085 FR-1): deliver() captures it from the fired
-	// definition on the track's own goroutine, the next node upload
-	// stages it into the execution frame and clears it. Track-goroutine
-	// owned — never read off-goroutine.
-	receivedItem *data.ItemDefinition
+	// delivery is what THIS track has received (ADR-006, §2.9.1):
+	// deliver() keeps the fired definition on the track's own goroutine, and
+	// the pass that waited for it, or the arm of the gate that did, takes it
+	// into its execution frame and clears it. Track-goroutine owned — never
+	// read off-goroutine.
+	delivery flow.EventDefinition
 
 	// adHocActivity names the inner activity this track was routed to inside an
 	// Ad-Hoc scope, empty for every other track (SRD-074 §3.4). Set pre-spawn on
@@ -1743,7 +1743,7 @@ var errRedispatch = errors.New("the delivery moved this token")
 // running its node N times waits N times rather than once.
 func (t *track) parkForDelivery(
 	ctx context.Context, step *stepInfo, e *nodeExec,
-) (*data.ItemDefinition, error) {
+) (flow.EventDefinition, error) {
 	// AN INSTANCE OF A FAN-OUT DOES NOT WAIT HERE. Its wait is the
 	// DECORATOR's, which holds every instance's and applies their
 	// completions serially on its own goroutine (ADR-025, §2.15a) — by the
@@ -1757,8 +1757,10 @@ func (t *track) parkForDelivery(
 		return nil, nil
 	}
 
+	// The arm of an Event-Based Gateway doesn't wait: the gate did, and what it
+	// received is the arm's (advanceToArm). Any other node has nothing here.
 	if !t.inState(TrackWaitForEvent) {
-		return nil, nil
+		return t.takeDelivery(), nil
 	}
 
 	if !t.awaitTrigger(ctx, t.evtCh, e) {
@@ -1784,7 +1786,7 @@ func (t *track) parkForDelivery(
 		return nil, errRedispatch
 	}
 
-	// THE PAYLOAD IS THIS INSTANCE'S, and leaves the track with the unit
+	// THE DELIVERY IS THIS EXECUTION'S, and leaves the track with the unit
 	// that received it (ADR-006, §2.9.1: the receiving execution captures the
 	// item into its own frame).
 	//
@@ -1794,10 +1796,16 @@ func (t *track) parkForDelivery(
 	// before binding it, off its own goroutine, on a field whose own comment
 	// says it is track-goroutine owned. Taking it here puts it on the unit's
 	// stack, where it belongs to exactly one execution by construction.
-	item := t.receivedItem
-	t.receivedItem = nil
+	return t.takeDelivery(), nil
+}
 
-	return item, nil
+// takeDelivery hands over what the track has received and empties its slot.
+// Track goroutine only.
+func (t *track) takeDelivery() flow.EventDefinition {
+	delivery := t.delivery
+	t.delivery = nil
+
+	return delivery
 }
 
 // awaitTrigger parks the track on its event channel until a trigger arrives, the
@@ -1824,7 +1832,7 @@ func (t *track) awaitTrigger(
 		// as errStopped, and the track goroutine records the cause when the
 		// decorator returns.
 		//
-		// The same reasoning as receivedItem above, on the other terminal
+		// The same reasoning as delivery above, on the other terminal
 		// path; updateState is mutex-guarded and idempotent, so it stays.
 		if !concurrent {
 			t.lastErr = ctx.Err()
@@ -2173,15 +2181,15 @@ func (t *track) executeNodeAs(
 	// Ahead of the frame open, because the delivery's payload is captured
 	// INTO that frame (ADR-006, §2.9.1): the receiving execution binds its own
 	// item, so it must have received it by the time the frame exists.
-	received, err := t.parkForDelivery(ctx, step, ai.exec)
+	delivery, err := t.parkForDelivery(ctx, step, ai.exec)
 	if err != nil {
 		return nil, err
 	}
 
 	// a fan-out's instance arrives with its payload already in hand: the
 	// decorator took the delivery and is applying it (ADR-025, §2.15a).
-	if received != nil {
-		ai.received = received
+	if delivery != nil {
+		ai.delivery = delivery
 	}
 
 	ne, ok := step.node.(exec.NodeExecutor)
@@ -2210,8 +2218,9 @@ func (t *track) executeNodeAs(
 	// per execution — before falling back to the track's single slot. A
 	// ReceiveTask produces its output from it, so binding it later starved
 	// the node that needed it (SRD-090.B M5a).
-	if ai.received != nil {
-		f.SetReceived(ai.received)
+	if ai.delivery != nil {
+		f.SetDelivery(ai.delivery)
+		f.SetReceived(msgflow.CaptureItem(ai.delivery))
 	}
 	defer f.Discard()
 
@@ -2290,10 +2299,10 @@ type activityIteration struct {
 	// collection-driven Multi-Instance, its split input item. Bound
 	// frame-local, so a sibling cannot overwrite it and it never reaches the
 	// shared container scope (SRD-090.A FR-4).
-	// received is the payload THIS execution's delivery carried, taken off
+	// delivery is what THIS execution has received, taken off
 	// the track by parkForDelivery and bound into this instance's own frame
 	// (ADR-006, §2.9.1, SRD-090.B M5a). nil for a node that did not wait.
-	received *data.ItemDefinition
+	delivery flow.EventDefinition
 
 	local []data.Data
 }
@@ -2407,18 +2416,6 @@ func (t *track) finalizeNodeExecution(
 
 	if t.stepTransitionsVisible() {
 		t.updateState(TrackProcessStepResults)
-	}
-
-	// stage the delivery's payload for the catch node's binding
-	// (SRD-085 FR-1). It arrives on the instance rather than the track now
-	// (parkForDelivery), so N concurrent instances of one activity each bind
-	// their own; the track field survives only for the paths that stage an
-	// item without parking — an Event-Based Gateway's winning arm, whose
-	// upload is this call on the ARM's step.
-	if ai.received == nil && (ai.exec == nil || !ai.exec.concurrent) &&
-		t.receivedItem != nil {
-		f.SetReceived(t.receivedItem)
-		t.receivedItem = nil
 	}
 
 	if err := t.uploadOutgoingData(ctx, step.node, f); err != nil {
@@ -2723,22 +2720,21 @@ func (t *track) deliver(
 			errs.C(errorClass, errs.TypeCastingError))
 	}
 
-	// THIS delivery's payload is captured by the receiving execution —
-	// never by the shared node (ADR-006, §2.9.1, SRD-085 FR-1). The
-	// node's ProcessEvent stays a notification seam.
-	//
-	// A CONCURRENT instance takes it on ITSELF. The track's slot is one
-	// field shared by N instances of the same activity, each delivered to on
-	// its own goroutine: two of them writing it is a data race, and one
-	// taking the other's payload binds an approval to the wrong instance.
-	if e != nil && e.concurrent {
-		e.received = msgflow.CaptureItem(eDef)
-	} else {
-		t.receivedItem = msgflow.CaptureItem(eDef)
-	}
-
+	// The node only accepts or refuses the definition; a refused one replaces nothing.
 	if err := ep.ProcessEvent(ctx, eDef); err != nil {
 		return err
+	}
+
+	// THIS delivery is kept by the receiving execution — never by the shared
+	// node (ADR-006, §2.9.1).
+	//
+	// A CONCURRENT iteration takes it on ITSELF: the track's slot is one field
+	// shared by the N iterations of one activity, and one taking the other's
+	// delivery binds an approval to the wrong iteration.
+	if e != nil && e.concurrent {
+		e.delivery = eDef
+	} else {
+		t.delivery = eDef
 	}
 
 	// A wait held by an engine-level holder rather than a hub waiter (SRD-071

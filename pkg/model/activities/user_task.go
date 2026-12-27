@@ -52,11 +52,6 @@ type UserTask struct {
 	candidateUsers  *hi.Assignment
 	candidateGroups *hi.Assignment
 
-	// completedOutputs holds the outputs a completion delivered (set by
-	// ProcessEvent on the track goroutine, read by Exec on the same goroutine
-	// right after). Runtime-only — nil until completion, not copied on Clone.
-	completedOutputs []data.Data
-
 	task
 
 	// taskPriority is BPMN's Table 10.14 instance attribute. The standard gives
@@ -231,9 +226,8 @@ func (ut *UserTask) TaskType() flow.TaskType {
 
 // ----------------------exec.NodeExecutor interface --------------------------
 
-// Exec binds the outputs a completed UserTask delivered — stored by ProcessEvent
-// when the completion event reached the parked track — into the execution frame,
-// then advances onto the outgoing flow(s). A UserTask is a wait node: it parked
+// Exec binds the outputs of the completion that was delivered to this execution
+// (ADR-006, §2.9.1) into the execution frame, then advances onto the outgoing flow(s). A UserTask is a wait node: it parked
 // (checkNodeType marks it a human task), was announced to the TaskDistributor,
 // and resumed only on an authorized, validated Complete (ADR-020, §2.1, §2.4). So
 // Exec is reached exactly once, after acceptance; it never blocks.
@@ -241,8 +235,13 @@ func (ut *UserTask) Exec(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
 ) ([]*flow.SequenceFlow, error) {
-	if len(ut.completedOutputs) > 0 {
-		if err := re.Put(ut.completedOutputs...); err != nil {
+	tc, delivered, err := deliveryOf[*interactor.TaskCompletion](ut, re, userTaskDelivery)
+	if err != nil {
+		return nil, err
+	}
+
+	if delivered && len(tc.Outputs()) > 0 {
+		if err := re.Put(tc.Outputs()...); err != nil {
 			return nil,
 				errs.New(
 					errs.M("user task completion output binding failed"),
@@ -257,26 +256,17 @@ func (ut *UserTask) Exec(
 
 // ------------------ eventproc.EventProcessor interface ----------------------
 
-// ProcessEvent receives the synthetic completion event the instance loop delivers
-// to the parked track and stores its outputs for Exec to bind. It runs on the
-// track goroutine (via deliver); the outputs were already authorized and
-// validated by the loop (ADR-020, §2.4), so it only records them.
+// ProcessEvent accepts the synthetic completion event the instance loop delivers to
+// the parked track, and refuses any other. The receiving execution keeps it for Exec
+// (ADR-006, §2.9.1); the outputs were already authorized and validated by the loop
+// (ADR-020, §2.4).
 func (ut *UserTask) ProcessEvent(
 	_ context.Context,
 	eDef flow.EventDefinition,
 ) error {
-	tc, ok := eDef.(*interactor.TaskCompletion)
-	if !ok {
-		return errs.New(
-			errs.M("user task %q expects a task-completion event", ut.ID()),
-			errs.C(errorClass, errs.TypeCastingError),
-			errs.D(observability.AttrTaskID, ut.ID()),
-			errs.D(observability.AttrEventDefinitionType, string(eDef.Type())))
-	}
+	_, err := deliveredAs[*interactor.TaskCompletion](ut, eDef, userTaskDelivery)
 
-	ut.completedOutputs = tc.Outputs()
-
-	return nil
+	return err
 }
 
 // ----------------------------------------------------------------------------

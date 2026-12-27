@@ -118,7 +118,7 @@ func TestUserTaskClone(t *testing.T) {
 	// the clone carries no inherited exec state.
 	mrenv := mockrenv.NewMockRuntimeEnvironment(t)
 
-	flows, err := clone.Exec(context.Background(), mrenv)
+	flows, err := clone.Exec(context.Background(), withDelivery(mrenv, nil))
 	require.NoError(t, err)
 	require.Empty(t, flows)
 }

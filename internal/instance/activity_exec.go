@@ -119,13 +119,13 @@ type nodeExec struct {
 	// iteration's own — see activityIteration.capture.
 	capture func(f *scope.Frame) error
 
-	// received is THIS delivery's payload, taken here rather than on the
+	// delivery is what THIS iteration has received, taken here rather than on the
 	// track for the same reason `local` is: the track's slot is one field
 	// shared by N iterations delivered to on N goroutines (see track.deliver).
 	//
 	// Written and read by this iteration's own goroutine — the delivery it
 	// woke on and the binding that follows — so it needs no lock.
-	received *data.ItemDefinition
+	delivery flow.EventDefinition
 
 	// local is this iteration's own data, bound frame-local so a concurrent
 	// sibling cannot overwrite it (SRD-090.A FR-4). nil for the single
@@ -1217,8 +1217,8 @@ func (d *iterDecorator) applyOne(
 	t := d.t
 
 	// the node is handed the delivery and then run for THIS iteration, with
-	// nothing in between — which is what makes the buffer it keeps for the
-	// completion safe (activities.UserTask.completedOutputs).
+	// nothing in between. What was delivered is kept by the iteration and never by
+	// the node (ADR-006, §2.9.1).
 	d.delivering()
 	defer d.delivered()
 
@@ -1236,10 +1236,10 @@ func (d *iterDecorator) applyOne(
 		exec:     e,
 		local:    e.local,
 		capture:  e.capture,
-		received: e.received,
+		delivery: e.delivery,
 	})
 
-	e.received = nil
+	e.delivery = nil
 
 	// its wait is over and its node has run: the iteration is neither parked
 	// nor executing from here (see track.iterationsBusy).

@@ -52,8 +52,8 @@ func TestServiceTaskWorkerExecBindsCompletedOutput(t *testing.T) {
 
 	output := data.MustItemDefinition(values.NewVariable("res"),
 		foundation.WithID("res"))
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerComplete("job-1", completeData(t, output))))
+	eDef := tasks.NewWorkerComplete("job-1", completeData(t, output))
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	var put data.Data
 
@@ -65,7 +65,7 @@ func TestServiceTaskWorkerExecBindsCompletedOutput(t *testing.T) {
 		return nil
 	})
 
-	flows, err := st.Exec(context.Background(), re)
+	flows, err := st.Exec(context.Background(), withDelivery(re, eDef))
 	require.NoError(t, err)
 	require.Empty(t, flows)
 	require.Equal(t, "res", put.ItemDefinition().ID())
@@ -78,11 +78,11 @@ func TestServiceTaskWorkerExecBindsCompletedOutput(t *testing.T) {
 func TestServiceTaskWorkerExecFaultsOnCause(t *testing.T) {
 	st := workerTask(t)
 
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerFault("job-1", tasks.Fault{Cause: errors.New("boom")})))
+	eDef := tasks.NewWorkerFault("job-1", tasks.Fault{Cause: errors.New("boom")})
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	re := mockrenv.NewMockRuntimeEnvironment(t) // no ErrorMapper / Put expected
-	_, err := st.Exec(context.Background(), re)
+	_, err := st.Exec(context.Background(), withDelivery(re, eDef))
 	require.ErrorContains(t, err, "worker reported a technical fault")
 }
 
@@ -91,11 +91,11 @@ func TestServiceTaskWorkerExecFaultsOnCause(t *testing.T) {
 func TestServiceTaskWorkerExecNoOutputAdvances(t *testing.T) {
 	st := workerTask(t)
 
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerComplete("job-1", nil)))
+	eDef := tasks.NewWorkerComplete("job-1", nil)
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	re := mockrenv.NewMockRuntimeEnvironment(t) // no Put expected
-	flows, err := st.Exec(context.Background(), re)
+	flows, err := st.Exec(context.Background(), withDelivery(re, eDef))
 	require.NoError(t, err)
 	require.Empty(t, flows)
 }
@@ -107,13 +107,13 @@ func TestServiceTaskWorkerExecPutError(t *testing.T) {
 
 	output := data.MustItemDefinition(values.NewVariable("res"),
 		foundation.WithID("res"))
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerComplete("job-1", completeData(t, output))))
+	eDef := tasks.NewWorkerComplete("job-1", completeData(t, output))
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	re := mockrenv.NewMockRuntimeEnvironment(t)
 	re.EXPECT().Put(mock.Anything).Return(fmt.Errorf("commit failed"))
 
-	_, err := st.Exec(context.Background(), re)
+	_, err := st.Exec(context.Background(), withDelivery(re, eDef))
 	require.ErrorContains(t, err, "couldn't commit worker result")
 }
 
@@ -238,11 +238,11 @@ func workerTaskOpts(
 func TestServiceTaskWorkerExecRaisesBpmnError(t *testing.T) {
 	st := workerTask(t)
 
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerBpmnError("job-1", "ResourceConflict", "already exists")))
+	eDef := tasks.NewWorkerBpmnError("job-1", "ResourceConflict", "already exists")
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	re := mockrenv.NewMockRuntimeEnvironment(t)
-	_, err := st.Exec(context.Background(), re)
+	_, err := st.Exec(context.Background(), withDelivery(re, eDef))
 
 	var be *events.BpmnError
 	require.True(t, errors.As(err, &be))
@@ -254,8 +254,8 @@ func TestServiceTaskWorkerExecRaisesBpmnError(t *testing.T) {
 func TestServiceTaskWorkerExecWritesStatus(t *testing.T) {
 	st := workerTaskOpts(t, activities.WithStatus("orderStatus", false))
 
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerStatus("job-1", values.NewVariable("NOT_FOUND"))))
+	eDef := tasks.NewWorkerStatus("job-1", values.NewVariable("NOT_FOUND"))
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	var put data.Data
 
@@ -268,7 +268,7 @@ func TestServiceTaskWorkerExecWritesStatus(t *testing.T) {
 		return nil
 	})
 
-	flows, err := st.Exec(context.Background(), re)
+	flows, err := st.Exec(context.Background(), withDelivery(re, eDef))
 	require.NoError(t, err)
 	require.Empty(t, flows)
 	require.Equal(t, "orderStatus", put.Name())
@@ -279,8 +279,8 @@ func TestServiceTaskWorkerExecWritesStatus(t *testing.T) {
 func TestServiceTaskWorkerStatusOverwriteCollision(t *testing.T) {
 	st := workerTaskOpts(t, activities.WithStatus("s", false))
 
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerStatus("job-1", values.NewVariable("X"))))
+	eDef := tasks.NewWorkerStatus("job-1", values.NewVariable("X"))
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	re := mockrenv.NewMockRuntimeEnvironment(t)
 	re.EXPECT().Find(mock.Anything, "s").Return(
@@ -288,7 +288,7 @@ func TestServiceTaskWorkerStatusOverwriteCollision(t *testing.T) {
 			data.MustItemDefinition(values.NewVariable("old")),
 			data.ReadyDataState)), nil) // exists → collision
 
-	_, err := st.Exec(context.Background(), re)
+	_, err := st.Exec(context.Background(), withDelivery(re, eDef))
 	require.ErrorContains(t, err, "already exists")
 }
 
@@ -297,13 +297,13 @@ func TestServiceTaskWorkerStatusOverwriteCollision(t *testing.T) {
 func TestServiceTaskWorkerStatusOverwriteTrue(t *testing.T) {
 	st := workerTaskOpts(t, activities.WithStatus("s", true))
 
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerStatus("job-1", values.NewVariable("X"))))
+	eDef := tasks.NewWorkerStatus("job-1", values.NewVariable("X"))
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	re := mockrenv.NewMockRuntimeEnvironment(t)
 	re.EXPECT().Put(mock.Anything).Return(nil) // no Find (overwrite skips the guard)
 
-	_, err := st.Exec(context.Background(), re)
+	_, err := st.Exec(context.Background(), withDelivery(re, eDef))
 	require.NoError(t, err)
 }
 
@@ -312,11 +312,11 @@ func TestServiceTaskWorkerStatusOverwriteTrue(t *testing.T) {
 func TestServiceTaskWorkerStatusWithoutWithStatusFaults(t *testing.T) {
 	st := workerTask(t) // no WithStatus
 
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerStatus("job-1", values.NewVariable("X"))))
+	eDef := tasks.NewWorkerStatus("job-1", values.NewVariable("X"))
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	re := mockrenv.NewMockRuntimeEnvironment(t)
-	_, err := st.Exec(context.Background(), re)
+	_, err := st.Exec(context.Background(), withDelivery(re, eDef))
 	require.ErrorContains(t, err, "needs WithStatus")
 }
 
@@ -402,11 +402,11 @@ func TestClassificationOptionsRejectNonWorker(t *testing.T) {
 func TestServiceTaskWorkerBpmnErrorEmptyCodeFaults(t *testing.T) {
 	st := workerTask(t)
 
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerBpmnError("job-1", "", "no code")))
+	eDef := tasks.NewWorkerBpmnError("job-1", "", "no code")
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	re := mockrenv.NewMockRuntimeEnvironment(t)
-	_, err := st.Exec(context.Background(), re)
+	_, err := st.Exec(context.Background(), withDelivery(re, eDef))
 	require.ErrorContains(t, err, "invalid business-error code")
 }
 
@@ -415,13 +415,13 @@ func TestServiceTaskWorkerBpmnErrorEmptyCodeFaults(t *testing.T) {
 func TestServiceTaskWorkerStatusPutError(t *testing.T) {
 	st := workerTaskOpts(t, activities.WithStatus("s", true))
 
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerStatus("job-1", values.NewVariable("X"))))
+	eDef := tasks.NewWorkerStatus("job-1", values.NewVariable("X"))
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	re := mockrenv.NewMockRuntimeEnvironment(t)
 	re.EXPECT().Put(mock.Anything).Return(fmt.Errorf("boom"))
 
-	_, err := st.Exec(context.Background(), re)
+	_, err := st.Exec(context.Background(), withDelivery(re, eDef))
 	require.ErrorContains(t, err, "couldn't write status variable")
 }
 
@@ -485,12 +485,12 @@ func TestWorkerClassificationBeatsMapper(t *testing.T) {
 		activities.WithErrorMapper(mapper), activities.WithStatus("s", false))
 
 	// the worker self-classifies a Business Error → the mapper is bypassed.
-	require.NoError(t, st.ProcessEvent(context.Background(),
-		tasks.NewWorkerBpmnError("job-1", "Conflict", "dup")))
+	eDef := tasks.NewWorkerBpmnError("job-1", "Conflict", "dup")
+	require.NoError(t, st.ProcessEvent(context.Background(), eDef))
 
 	// no ExpressionEngine / Put expected — the mapper never runs.
 	re := mockrenv.NewMockRuntimeEnvironment(t)
-	_, err = st.Exec(context.Background(), re)
+	_, err = st.Exec(context.Background(), withDelivery(re, eDef))
 
 	var be *events.BpmnError
 	require.True(t, errors.As(err, &be))

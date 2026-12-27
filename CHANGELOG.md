@@ -161,6 +161,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Results that arrive together stay with their iterations** (#406). In a parallel
+  Sub-Process, one iteration could get the answer to a human task, the report of a
+  worker or the failure of a called process that belonged to another one.
 - **A retried step closes its incident** (#406). If the retry was caught by an Error
   boundary, or the step had no outgoing flow, the incident stayed open and the instance
   never completed. A boundary that interrupted a retry inside a Sub-Process ended the

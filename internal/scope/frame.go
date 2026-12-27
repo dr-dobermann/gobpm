@@ -8,6 +8,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/expression"
+	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
 // frameState tracks the frame lifecycle: open → committed | discarded.
@@ -40,7 +41,9 @@ type Frame struct {
 	// execution at delivery and bound by a catch node's UploadData
 	// (ADR-006, §2.9.1, SRD-085 FR-1) — per-frame, so concurrent
 	// deliveries can never observe each other's payloads.
-	received  *data.ItemDefinition
+	received *data.ItemDefinition
+	// delivery is what this execution has received, the item included.
+	delivery  flow.EventDefinition
 	at        DataPath
 	trackID   string
 	nodeID    string
@@ -55,6 +58,14 @@ func (f *Frame) SetReceived(item *data.ItemDefinition) { f.received = item }
 // Received returns the delivery payload staged on the frame, nil when
 // this execution carries none.
 func (f *Frame) Received() *data.ItemDefinition { return f.received }
+
+// SetDelivery stages the definition that was delivered to this execution
+// (ADR-006, §2.9.1); nil clears.
+func (f *Frame) SetDelivery(eDef flow.EventDefinition) { f.delivery = eDef }
+
+// Delivery returns the definition staged on the frame, nil when nothing was
+// delivered to this execution.
+func (f *Frame) Delivery() flow.EventDefinition { return f.delivery }
 
 // DataMovement records one value moving through a task's data associations for
 // observability (SRD-063 / SRD-068): the reroute notes each Data Object or Data

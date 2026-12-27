@@ -99,6 +99,7 @@ and the reverse. That was not seen, only the race.
   | its own type | binds the outputs | applies the outcome | fails if the outcome does |
   | none | goes on without outputs | an error | goes on |
   | a foreign type | an error | an error | an error |
+  | a `nil` pointer of its own type | an error | an error | an error |
   | the environment can't carry one | an error | an error | an error |
 
   Without a delivery the first and the last behave as now. The Service Task would
@@ -148,6 +149,9 @@ implement `ProcessEvent`.
 - Who runs `Exec` of a User Task, a Call Activity or a Service Task of a worker with an
   environment of their own has to provide `Delivery`. In the repository only unit tests do
   it. A Service Task without a worker doesn't ask for it.
+- A Call Activity refuses a foreign definition with `TypeCastingError`, as the other two do,
+  and no longer with `InvalidParameter`. The error of a User Task names it by `node_id`, not
+  by `task_id`.
 - No public signature changes; `Delivery` is new.
 - Rollback: revert the commits.
 
