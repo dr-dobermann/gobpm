@@ -112,7 +112,7 @@ can never corrupt a running run. The methods you reach for most:
 | Method | What it gives you |
 |---|---|
 | `ID() string` | the instance id (matches the `instance_id` in the log). |
-| `WaitCompletion(ctx) (InstanceState, error)` | block until terminal (`Completed`/`Terminated`) or `ctx` done. |
+| `WaitCompletion(ctx) (InstanceState, error)` | block until terminal (`Completed`/`Terminated`), until another engine has the instance (an `errs.NotOwner` error, mostly with `Detached`), or `ctx` done. |
 | `State() InstanceState` | the current lifecycle state, sampled now. |
 | `Cancel(ctx) (InstanceState, error)` | request termination of the instance. |
 
@@ -146,6 +146,7 @@ grows additively as new subsystems land:
 | `StateTerminating` | tearing down after a cancel / terminate-end. |
 | `StateTerminated` | stopped before normal completion (terminal). |
 | `StateDehydrated` | idle with **no goroutines**, waiting on held waits (not terminal — a trigger rebuilds it). |
+| `StateDetached` | another engine of the group runs the instance or has finished it, or its record is gone: it is over for **this** engine only. |
 
 ## See also
 

@@ -19,7 +19,7 @@ deliver, resume — and the two public contracts a node implements to take part
 Everything a *node* needs lives in one small package, `pkg/eventproc`. A node
 that catches an event implements `EventProcessor`; the thing it registers on is
 an `EventProducer`. The hub, the waiters, and their goroutines are internal
-(ADR-012 v.1) — you never construct them.
+(ADR-012) — you never construct them.
 
 | Interface | Package | You implement it when… | Members |
 |---|---|---|---|

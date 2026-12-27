@@ -74,6 +74,7 @@ var phaseOverride = map[phaseKey]slog.Level{
 	// A deferred checkpoint means durability is OFF while the instance
 	// runs — operator-relevant degradation (SRD-070 FR-4/FR-8).
 	{KindInstanceState, PhaseCheckpointDeferred}: slog.LevelWarn,
+	{KindInstanceState, PhaseDetached}:           slog.LevelWarn,
 	// A script-execution failure — same posture (SRD-064 FR-5).
 	{KindScript, PhaseFailed}: slog.LevelWarn,
 	// Same rule for a compensation throw that resolved to nothing (SRD-059

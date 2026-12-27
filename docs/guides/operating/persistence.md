@@ -171,8 +171,8 @@ arming code re-registers whatever the wait needs. Per wait kind:
 |---|---|
 | **Timer** | re-arms at the **recorded** deadline — a Duration never restarts; an **overdue deadline fires once, immediately** (missed cycle repetitions collapse into one catch-up firing) |
 | **Human task** | re-announced to the distributor under its **recorded task id** — a reference a human or UI is holding survives the restart |
-| **Worker job** | re-enqueued to the dispatcher |
-| **Message / signal** | the subscription re-registers; messages that arrived while down were never accepted — the sender's retry redelivers (correlation dedups) |
+| **Worker job** | re-enqueued to the dispatcher under its **recorded job id** — the worker's idempotency key; a queue that outlived the engine keeps the job it has |
+| **Message / signal** | the subscription re-registers. A message that arrived meanwhile waits at the broker, if the broker outlives the engine; the default one is in memory and does not. A signal reaches only those who wait for it at that moment |
 | **Conditional** | re-arming re-runs the initial evaluation — a condition that turned true during the downtime fires right away |
 
 Recovery failures are **per-instance and loud** (an operator-visible
@@ -183,12 +183,25 @@ announces itself with the `InstanceState/Recovered` fact at Info.
 
 A crash window can duplicate an *effect* (a re-announced task, a
 re-enqueued job, a re-fired functor) — the receiving seams absorb this
-(correlation dedup, job-lock reclaim, idempotent announce). *State*
+(job-lock reclaim, idempotent announce). A message that is sent twice is
+two messages: correlation names the conversation, not the message, so put
+an id into the payload if the receiver has to tell them apart. *State*
 cannot be duplicated: every save is **CAS-checked** (record version)
 and **fenced** (lease incarnation), so a zombie engine that wakes up
-after its instances were reclaimed can still run its in-memory copies,
-but its saves are rejected — visible as `CheckpointDeferred` warnings
-on the zombie, never as corrupted state.
+after its instances were reclaimed runs its in-memory copies only until
+its next save. That save is rejected, and the copy stops: its state is
+`Detached`, with a fact at Warn that names the new owner, and the state
+in the store is never corrupted. See
+[Instance lifecycle](instance-lifecycle.md) for what a host sees.
+
+The **end** of an instance is reported after it is saved. If the store fails
+at that moment, the engine repeats the save until it arrives or the lease
+runs out; `WaitCompletion` returns only then. An end that could not be saved
+comes with an error of the class `errs.NotSaved`: the work is done here, but
+the record still says that the instance runs, so an engine of the group will
+claim it and repeat its last steps. The same error comes without the wait if
+the engine is being stopped, or if the instance has a value that can't be
+serialized.
 
 ## Sharing one store between engines
 
@@ -197,10 +210,20 @@ Several engines MAY share one repository (ADR-033 §2.8). The rules:
 - engines that should recover each other share an **engine group**
   (`WithEngineGroup`, above); groups never cross-list;
 - an instance is **owned by a lease** (engine id + incarnation +
-  expiry); only its owner runs it;
+  expiry); only its owner runs it, and renews the lease every third of
+  its window for as long as the instance is in memory, also during a step
+  that takes hours;
+- the engines of a group **share one message broker**
+  ([Custom message broker](../extending/message-broker.md)), because any of
+  them may have the instance that a message is for. The default broker lives
+  in one process and is not enough;
+- an instance that **leaves memory gives its lease back**: any engine of
+  the group that has a reason to wake it may claim it at once;
 - a crashed engine's instances become claimable when the lease lapses
   (`WithLeaseTTL` tunes how fast) — no coordinator, the store's CAS is
-  the only synchronization primitive;
+  the only synchronization primitive. An engine lists the claimable
+  records when it starts and **once more one lease window later**, so one
+  that is restarted right after its crash gets its own instances back;
 - **deployment parity is the operator's contract**: an engine can only
   recover instances whose pinned process version it has registered, and
   the definitions must carry **stable element ids** —
@@ -288,19 +311,22 @@ from, so nothing ever releases). What releases today:
   guarding it is held — the same per-arm rule an Event-Based Gateway
   applies to its arms.
 
-  When the boundary's deadline arrives, the rebuilt instance re-arms it
-  at its **recorded** deadline. Since that moment has already passed, it
-  does not wait again: the token forks at the boundary event with the
+  A message, a signal or a passed deadline then brings the instance back,
+  and the boundary fires: the token forks at the boundary event with the
   guarded track as its parent — interrupting cancels that parent (the
   task is withdrawn), non-interrupting leaves it running — exactly as a
-  resident boundary fires. Boundary kinds that resolve directly rather
+  resident boundary fires. A deadline is recorded when the boundary is
+  armed, and so is the fact that it has fired: a restart neither moves it
+  nor repeats it. A boundary with a repeating timer keeps the instance
+  resident. Boundary kinds that resolve directly rather
   than waiting (Error, Escalation, Compensation, Cancel) arm nothing and
   cost no residency.
 - **Everything else** — resident. An **external-worker** task never
   releases (a job in flight is active work, not a passive wait); a
   **conditional** catch never releases — its trigger is the instance's
   own data, so there would be nothing external to wake it, and the same
-  applies to a conditional *boundary*. An instance releases only when
+  applies to a conditional *boundary* and to an armed **Event
+  Sub-Process** of any kind. An instance releases only when
   *every* live track qualifies, so one resident wait keeps the whole
   instance in memory. No wait is ever released without something that
   can wake it — a trigger is never lost.
@@ -311,16 +337,23 @@ blocking across as many dehydration cycles as the instance goes through,
 and a handle taken before a release keeps speaking for the instance after
 it is rebuilt.
 
-A dehydrated instance has no loop to renew its lease, so the lease
-lapses; that is deliberate and harmless on a single engine (the
-in-memory holder owns the wake), and after a crash it is exactly what
-lets restart recovery reclaim the instance. That fallback is for a
-crashed engine only — a running one never loses a wake source: if a wake
-fails (say the pinned process version is not registered on this engine),
-the hold is **kept and retried**, so the instance recovers by itself once
-the cause clears. A second engine claiming a
-lapsed-lease dehydrated instance is multi-node coordination — a later
-slice.
+A dehydrated instance has no loop to renew its lease, so its last
+checkpoint gives the lease back. On one engine nothing changes: the holder
+in memory owns the wake. If a wake fails (say the pinned process version is
+not registered on this engine), the hold is **kept and retried**, so the
+instance recovers by itself once the cause clears.
+
+With several engines, more than one may hold the waits of the same
+instance, because a starting engine takes over what nobody owns. The one
+that gets the trigger first claims the instance and runs it. The others look
+at the record before they wake anything. While its lease is valid, a timer is
+tried again later, and a signal is dropped with a warning that names the owner. A
+message goes back to the broker: the engine gives its subscription up and publishes the
+message again, so the broker hands it to the owner. That is one more reason why the
+engines of a group share one broker. When the wait is over, they give their holds up.
+`WaitCompletion` on such an
+engine looks at the record once in a lease window, and returns an error of
+the class `errs.NotOwner` when another engine has the instance.
 
 ## Composite constructs restore at their position
 

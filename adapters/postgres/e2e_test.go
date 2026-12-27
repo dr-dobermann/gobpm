@@ -184,10 +184,37 @@ func timerProc(
 	return p
 }
 
+// link is the connection of one engine to the shared store. An engine that is cut off
+// can't renew its leases, as after a crash.
+type link struct {
+	*postgres.Repo
+	cut atomic.Bool
+}
+
+var errCut = errors.New("the engine has crashed")
+
+func (l *link) Save(ctx context.Context, rec repository.InstanceRecord) error {
+	if l.cut.Load() {
+		return errCut
+	}
+
+	return l.Repo.Save(ctx, rec)
+}
+
+func (l *link) Load(
+	ctx context.Context, id string,
+) (repository.InstanceRecord, bool, error) {
+	if l.cut.Load() {
+		return repository.InstanceRecord{}, false, errCut
+	}
+
+	return l.Repo.Load(ctx, id)
+}
+
 // bootEngine runs an engine over the shared store in the given group,
 // with the process registered BEFORE Run (deployment parity).
 func bootEngine(
-	t *testing.T, name, group string, repo *postgres.Repo,
+	t *testing.T, name, group string, repo repository.Repository,
 	ttl time.Duration, p *process.Process,
 ) (*thresher.Thresher, *factWatch, context.CancelFunc) {
 	t.Helper()
@@ -213,23 +240,25 @@ func bootEngine(
 }
 
 // TestKillAndResume — the FR-8 e2e over real postgres: engine A parks
-// on a timer and is ABANDONED (the "kill" is abandonment: the Active
-// record and its expiring lease stay behind); engine B over the same
+// on a timer and is cut off from the database (the Active record and its
+// expiring lease stay behind); engine B over the same
 // database and group recovers, the timer fires at the RECORDED
 // deadline, the instance completes under B's lease.
 func TestKillAndResume(t *testing.T) {
 	repo := newRepo(t)
+	toStore := &link{Repo: repo}
 	ctx := context.Background()
 
-	deadline := time.Now().Add(1200 * time.Millisecond)
+	// far enough for the renewals to be seen first
+	deadline := time.Now().Add(3 * time.Second)
 
 	var hitA, hitB atomic.Bool
 
 	p1 := timerProc(t, "pg-e2e", deadline, &hitA)
 
-	thA, _, cancelA := bootEngine(t, "engine-a", "g", repo,
+	thA, _, cancelA := bootEngine(t, "engine-a", "g", toStore,
 		80*time.Millisecond, p1)
-	defer cancelA() // teardown only; the "kill" is abandonment
+	defer cancelA() // teardown only
 
 	h, err := thA.StartLatest(p1.ID())
 	require.NoError(t, err)
@@ -245,9 +274,20 @@ func TestKillAndResume(t *testing.T) {
 	}, 3*time.Second, 10*time.Millisecond,
 		"engine A must checkpoint the parked instance")
 
+	parked, ok, err := repo.Load(ctx, instID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Eventually(t, func() bool {
+		rec, ok, _ := repo.Load(ctx, instID)
+
+		return ok && rec.Lease.Expiry.After(parked.Lease.Expiry)
+	}, 3*time.Second, 5*time.Millisecond, "a working engine renews its lease")
+
+	toStore.cut.Store(true)
 	time.Sleep(120 * time.Millisecond) // A's lease lapses
 
-	p2 := timerProc(t, "pg-e2e", deadline, &hitB)
+	// if B evaluated the expression again, nothing would fire here
+	p2 := timerProc(t, "pg-e2e", deadline.Add(time.Hour), &hitB)
 
 	_, fwB, cancelB := bootEngine(t, "engine-b", "g", repo,
 		time.Minute, p2)
@@ -260,7 +300,7 @@ func TestKillAndResume(t *testing.T) {
 		"engine B must claim and recover the abandoned instance")
 
 	require.Eventually(t, func() bool { return hitB.Load() },
-		3*time.Second, 10*time.Millisecond,
+		6*time.Second, 10*time.Millisecond,
 		"the restored timer must fire at the recorded deadline on B")
 
 	require.Eventually(t, func() bool {
@@ -277,6 +317,7 @@ func TestKillAndResume(t *testing.T) {
 // abandoned instance.
 func TestOtherGroupRecoversNothing(t *testing.T) {
 	repo := newRepo(t)
+	toStore := &link{Repo: repo}
 	ctx := context.Background()
 
 	deadline := time.Now().Add(time.Hour)
@@ -285,7 +326,7 @@ func TestOtherGroupRecoversNothing(t *testing.T) {
 
 	p1 := timerProc(t, "pg-e2e-fg", deadline, &hitA)
 
-	thA, _, cancelA := bootEngine(t, "engine-a", "g", repo,
+	thA, _, cancelA := bootEngine(t, "engine-a", "g", toStore,
 		80*time.Millisecond, p1)
 	defer cancelA()
 
@@ -300,6 +341,7 @@ func TestOtherGroupRecoversNothing(t *testing.T) {
 		return ok && rec.Status == repository.StatusActive
 	}, 3*time.Second, 10*time.Millisecond)
 
+	toStore.cut.Store(true)
 	time.Sleep(120 * time.Millisecond) // the lease lapses
 
 	p2 := timerProc(t, "pg-e2e-fg", deadline, &hitH)

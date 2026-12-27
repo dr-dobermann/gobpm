@@ -26,7 +26,7 @@ import (
 var (
 	ErrEmptyJobID      = errors.New("localdispatcher: an empty job ID isn't allowed")
 	ErrEmptyTopic      = errors.New("localdispatcher: an empty job topic isn't allowed")
-	ErrDuplicateJob    = errors.New("localdispatcher: a job with this ID is already queued")
+	ErrDuplicateJob    = fmt.Errorf("localdispatcher: %w", tasks.ErrDuplicateJob)
 	ErrJobNotFound     = errors.New("localdispatcher: no job with this ID")
 	ErrNotLockHolder   = errors.New("localdispatcher: worker isn't the job's lock holder")
 	ErrLockExpired     = errors.New("localdispatcher: the job's lock has expired")
@@ -241,7 +241,6 @@ func (d *Dispatcher) FetchAndLock(
 		d.mu.Lock()
 		lj, gate, ok := d.lockNext(workerID, topics, lockDuration)
 		wake := d.wake
-		now := d.clk.Now()
 		d.mu.Unlock()
 
 		if ok {
@@ -258,7 +257,7 @@ func (d *Dispatcher) FetchAndLock(
 		// the nearest one (a nil timer channel never fires — the wake-only case).
 		var timer <-chan time.Time
 		if !gate.IsZero() {
-			timer = d.clk.After(gate.Sub(now))
+			timer = clock.At(d.clk, gate)
 		}
 
 		select {

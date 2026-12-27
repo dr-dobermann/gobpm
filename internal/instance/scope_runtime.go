@@ -958,7 +958,9 @@ func underScope(p, path scope.DataPath) bool {
 // its fate (resume for a scoped Terminate, cancellation for an
 // interrupting boundary, the exception flow for an error catch). Runs on
 // the loop goroutine.
-func (ls *loopState) cancelScope(path scope.DataPath, phase observability.Phase) {
+func (ls *loopState) cancelScope(
+	ctx context.Context, path scope.DataPath, phase observability.Phase,
+) {
 	if _, ok := ls.scopes[path]; !ok {
 		return // already closed/canceled — a late signal is benign.
 	}
@@ -1022,6 +1024,12 @@ func (ls *loopState) cancelScope(path scope.DataPath, phase observability.Phase)
 		// (SRD-074 §3.6).
 		ls.reportAdHocSettled(entry, observability.PhaseCanceled)
 	}
+
+	// the failed steps of the scope are canceled with it, and nobody is asked about
+	// them any more (ADR-036, §2.4). Their pins went with the scope.
+	ls.overtakeIncidents(ctx, func(inc *incident) bool {
+		return underScope(inc.scopePath, path)
+	})
 }
 
 // terminateScope realizes the scoped Terminate End Event (§13.5.6, SRD-049
@@ -1035,7 +1043,7 @@ func (ls *loopState) terminateScope(ctx context.Context, path scope.DataPath) {
 		return
 	}
 
-	ls.cancelScope(path, observability.PhaseTerminated)
+	ls.cancelScope(ctx, path, observability.PhaseTerminated)
 	ls.releaseScopeHost(ctx, path, entry)
 }
 

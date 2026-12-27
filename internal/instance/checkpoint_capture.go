@@ -78,64 +78,117 @@ var liveTrackStates = map[trackState]bool{
 }
 
 // maybeCheckpoint captures and saves the instance's document after an
-// applied transition (SRD-070 FR-4). Persistence never faults
+// applied transition (SRD-070 FR-4), or after one that gave birth to a waiting
+// track, whose task or job is known outside from then on. Persistence never faults
 // execution: an unsupported in-flight construct, an uncodable payload
 // or a failed save degrade to the CheckpointDeferred fact at Warn and
 // the instance runs on volatile until the next transition retries.
 func (ls *loopState) maybeCheckpoint(ctx context.Context, kind trackEventKind) {
-	inst := ls.inst
-	if inst.cpOwner == "" || !checkpointTransitions[kind] {
-		return
+	if checkpointTransitions[kind] {
+		ls.saveDue = true
 	}
 
-	ls.checkpointNow(ctx)
+	ls.saveIfDue(ctx)
+}
+
+// saveIfDue writes the checkpoint that an event has asked for.
+func (ls *loopState) saveIfDue(ctx context.Context) {
+	if ls.saveDue {
+		ls.checkpointNow(ctx)
+	}
 }
 
 // checkpointNow builds and saves the document unconditionally (the
 // activation and terminal writes call it directly).
 func (ls *loopState) checkpointNow(ctx context.Context) {
 	inst := ls.inst
-	if inst.cpOwner == "" {
+	if inst.cpOwner == "" || ls.detached {
 		return
+	}
+
+	// a record between a move and its fork would know one branch of them
+	ls.saveDue = len(ls.forking) > 0
+	if ls.saveDue {
+		return
+	}
+
+	if ls.writeCheckpoint(ctx, inst.State()) == saveLost {
+		ls.detach()
+	}
+}
+
+// moveOwed reports whether a track has made a move that the loop has yet to hear of and
+// that a record must not show alone. Its event is on the way, and the save follows it.
+func (ls *loopState) moveOwed() bool {
+	for _, t := range ls.inst.tracks {
+		if t.movesOwed.Load() > 0 {
+			return true
+		}
+	}
+
+	return false
+}
+
+// writeCheckpoint builds the document of an instance in the state st and saves it. An
+// instance without checkpointing has nothing to save.
+func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
+	inst := ls.inst
+	if inst.cpOwner == "" {
+		return saveDone
 	}
 
 	doc, deferReason := ls.captureDocument(ctx)
 	if deferReason != "" {
 		inst.reportCheckpointDeferred(deferReason)
 
-		return
+		return saveImpossible
 	}
+
+	// asked after the capture: a track may have moved while it was read. After the
+	// last step no event follows, and the record of an end shows no move.
+	if !persistedStatusOf(inst, st).IsTerminal() && ls.moveOwed() {
+		ls.saveDue = true
+
+		return saveUndecided
+	}
+
+	doc.Status = st.String()
 
 	payload, err := doc.Marshal()
 	if err != nil {
 		inst.reportCheckpointDeferred("marshal: " + err.Error())
 
-		return
+		return saveImpossible
 	}
 
-	rec := repository.InstanceRecord{
+	res := inst.saveRecord(ctx, repository.InstanceRecord{
 		ID:      inst.ID(),
-		Status:  persistedStatusOf(inst),
+		Status:  persistedStatusOf(inst, st),
 		Payload: payload,
 		// The partition keys (SRD-078 FR-1/FR-2): the engine's group;
 		// the tenant stays the default ("") until the Multi-tenancy ADR
 		// wires real assignment.
-		Group:      inst.cpGroup,
-		RecVersion: inst.cpRecVersion,
-		Lease: repository.Lease{
-			Owner:       inst.cpOwner,
-			Incarnation: inst.cpIncarnation,
-			Expiry:      inst.now().Add(inst.cpTTL),
-		},
+		Group: inst.cpGroup,
+		Lease: ls.lease(),
+	})
+	ls.unsaved = res == saveUndecided
+
+	return res
+}
+
+// lease is what the next record says about the owner. An instance that leaves memory
+// has none, so that any engine of the group may go on with it (ADR-033, §2.8).
+func (ls *loopState) lease() repository.Lease {
+	inst := ls.inst
+	if ls.releasing {
+		return repository.Lease{Incarnation: inst.cpIncarnation}
 	}
 
-	if err := inst.Repository().Save(ctx, rec); err != nil {
-		inst.reportCheckpointDeferred("save: " + err.Error())
-
-		return
+	return repository.Lease{
+		Owner:       inst.cpOwner,
+		Incarnation: inst.cpIncarnation,
+		Expiry:      inst.now().Add(inst.cpTTL),
 	}
-
-	inst.cpRecVersion++
 }
 
 // captureDocument builds the Schema-1 document from the loop-confined
@@ -291,13 +344,18 @@ func (ls *loopState) adHocRecords() []checkpoint.AdHocRecord {
 //
 // A watch over a track that is no longer live is skipped: the capture writes
 // what a restore must rebuild, and a boundary whose host is gone guards
-// nothing.
+// nothing. A track that has ended in an incident still guards its activity
+// (ADR-036, §2.4).
 func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 	var out []checkpoint.BoundaryRecord
 
 	for trackID, ws := range ls.watchers {
 		t, live := ls.inst.tracks[trackID]
-		if !live || !liveTrackStates[t.currentState()] {
+		if !live {
+			continue
+		}
+
+		if st := t.currentState(); st != TrackIncident && !liveTrackStates[st] {
 			continue
 		}
 
@@ -306,6 +364,7 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 				HostTrack:  trackID,
 				BoundaryID: w.boundary.ID(),
 				DefIndex:   w.defIndex,
+				Fired:      w.fired,
 			}
 
 			if !w.deadline.IsZero() {
@@ -483,19 +542,38 @@ func trackRecord(
 		LoopCounter:   t.loopCounter,
 	}
 
-	if t.state == TrackWaitForEvent && !t.timerDeadline.IsZero() {
-		rec.Timer = &checkpoint.TimerDescriptor{
-			Deadline:   t.timerDeadline,
-			CyclesLeft: t.timerCycles,
-		}
+	// A released wait needs its deadline more than a live one: the last save
+	// before the instance leaves memory is the only place that keeps it
+	// (ADR-033, §2.5).
+	waits := t.state == TrackWaitForEvent || t.state == TrackDehydrated
+
+	if waits {
+		t.recordTimers(&rec)
 	}
+
+	if passesInTurn(t.steps[len(t.steps)-1].node) {
+		rec.Pass = &withTaskIDs(ls, t, []checkpoint.IterationEntry{
+			{Ordinal: t.loopCounter, State: iterationRunning},
+		})[0]
+	}
+
+	// Read after the pass: a result of a later pass is replaced when that pass
+	// runs again, a missing one is never made up for.
+	results, err := t.results.Load().record(ctx, t.ID())
+	if err != nil {
+		return checkpoint.TrackRecord{}, false, err
+	}
+
+	rec.Results = results
 
 	// the own-iteration position (SRD-082 FR-2): the mirror exists
 	// exactly while the host's iteration is in flight (dropped on the
 	// host's end), whatever step-state the host shows between passes.
 	// The mirror is loop-owned and staging is loop-written, so both
 	// reads are loop-serialized.
-	if mirror != nil {
+	rec.Iteration = t.iterRecord
+
+	if mirror != nil && mirror.node == t.steps[len(t.steps)-1].node {
 		if err := recordIteration(ctx, ls, &rec, t, mirror); err != nil {
 			return checkpoint.TrackRecord{}, false, err
 		}
@@ -615,8 +693,8 @@ func persistedStatus(s State) repository.Status {
 // store without loading payloads. The runtime State vocabulary is untouched —
 // the condition is a predicate, not a state (SRD-079 §4.2). Loop goroutine
 // only (it reads the loop-owned incident set).
-func persistedStatusOf(inst *Instance) repository.Status {
-	st := persistedStatus(inst.State())
+func persistedStatusOf(inst *Instance, state State) repository.Status {
+	st := persistedStatus(state)
 	if st == repository.StatusActive && inst.openIncidents() > 0 {
 		return repository.StatusActiveIncidents
 	}

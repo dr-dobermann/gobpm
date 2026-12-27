@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
+	"github.com/dr-dobermann/gobpm/pkg/clock"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
@@ -37,6 +38,9 @@ type timeWaiter struct {
 	state      eventproc.EventWaiterState
 	cyclesLeft int
 	duration   time.Duration
+	// interval is the period of the cycles that follow a recorded deadline; zero
+	// if every wait of the timer is as long as the first.
+	interval time.Duration
 	// hinted marks a restored waiter (SRD-070 FR-6): next/cyclesLeft
 	// came from the checkpoint's recorded plan, not re-evaluation — an
 	// overdue deadline fires once, immediately.
@@ -95,7 +99,18 @@ func NewTimeWaiter(
 		}
 	}
 
-	if !tw.hinted {
+	switch {
+	case tw.hinted && tw.cyclesLeft > 1:
+		// The time that is left to the recorded deadline is shorter than the
+		// interval, which the cycles after it need.
+		interval, err := TimerInterval(eDef, ep, rt)
+		if err != nil {
+			return nil, err
+		}
+
+		tw.interval = interval
+
+	case !tw.hinted:
 		if err := tw.parseEDef(eDef, ep); err != nil {
 			return nil,
 				errs.New(
@@ -315,7 +330,14 @@ func (tw *timeWaiter) Service(ctx context.Context) error {
 	tw.rt.Logger().Debug("timer waiter serviced",
 		observability.AttrWaiterID, tw.id, "duration", tw.duration)
 
-	go tw.runTimerService(ctx)
+	// The wait is set here and not in the goroutine: the clock may move before that one
+	// runs.
+	first := tw.rt.Clock().After(tw.duration)
+	if !tw.next.IsZero() {
+		first = clock.At(tw.rt.Clock(), tw.next)
+	}
+
+	go tw.runTimerService(ctx, first)
 
 	return nil
 }
@@ -329,8 +351,8 @@ func (tw *timeWaiter) Service(ctx context.Context) error {
 // (panic: close of closed channel — audit 1.3 / FIX-003 A).
 //
 // The wait is driven by tw.rt.Clock().After, NOT time.NewTicker / time.After,
-// and the channel is re-armed at the top of every loop iteration. This exists
-// for test determinism (FIX-012): the runtime Clock is an injectable
+// and the channel is re-armed after every fire; first is the wait that Service has
+// set. This exists for test determinism (FIX-012): the runtime Clock is an injectable
 // abstraction (ADR-004 — "tests inject fake"), and routing the wait
 // through it lets a test substitute a clocktest.Clock and drive the timer with
 // Advance() instead of really sleeping for tw.duration. With the default syscl
@@ -352,12 +374,10 @@ func (tw *timeWaiter) Service(ctx context.Context) error {
 // (The deeper error-as-control-flow refactor is FIX-022 §8.3 backlog.)
 var errTimerCompleted = errors.New("timer completed")
 
-func (tw *timeWaiter) runTimerService(ctx context.Context) {
+func (tw *timeWaiter) runTimerService(ctx context.Context, first <-chan time.Time) {
 	defer close(tw.done) // signal goroutine exit for EventHub.Shutdown drain
 
-	for {
-		fire := tw.rt.Clock().After(tw.duration)
-
+	for fire := first; ; fire = tw.rt.Clock().After(tw.duration) {
 		select {
 		case <-ctx.Done():
 			tw.m.Lock()
@@ -445,6 +465,10 @@ func (tw *timeWaiter) processTimerEvent(ctx context.Context) error {
 	}
 
 	tw.m.Unlock()
+
+	if tw.interval > 0 {
+		tw.duration = tw.interval
+	}
 
 	return nil
 }
@@ -560,4 +584,37 @@ func (noData) Find(_ context.Context, name string) (data.Data, error) {
 			"resolved; a timer expression reading process data needs a "+
 			"processor that carries the instance scope", name),
 		errs.C(TimerWaiterError, errs.ObjectNotFound))
+}
+
+// TimerInterval reads the interval of a repeating timer: its duration.
+func TimerInterval(
+	eDefI flow.EventDefinition,
+	ep eventproc.EventProcessor,
+	rt renv.EngineRuntime,
+) (time.Duration, error) {
+	eDef, ok := eDefI.(*events.TimerEventDefinition)
+	if !ok || rt == nil {
+		return 0, errs.New(
+			errs.M("TimerInterval: a TimerEventDefinition and an EngineRuntime "+
+				"are required"),
+			errs.C(TimerWaiterError, errs.InvalidParameter))
+	}
+
+	if eDef.Duration() == nil {
+		return 0, errs.New(
+			errs.M("TimerInterval: the timer has no duration"),
+			errs.C(TimerWaiterError, errs.EmptyNotAllowed))
+	}
+
+	ds, ok := ep.(data.Source)
+	if !ok {
+		ds = noData{}
+	}
+
+	tw := timeWaiter{rt: rt}
+	if err := tw.processExpression("Duration", eDef.Duration(), ds); err != nil {
+		return 0, err
+	}
+
+	return tw.duration, nil
 }

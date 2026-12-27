@@ -345,7 +345,7 @@ func TestParallelMultiInstanceBoundaryInterruptsAll(t *testing.T) {
 		}
 	}
 
-	ls.cancelHostScope(host)
+	ls.cancelHostScope(context.Background(), host)
 
 	require.Empty(t, ls.scopes, "all N parallel instance scopes are canceled")
 }

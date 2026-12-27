@@ -56,7 +56,7 @@ func (inst *Instance) WakeParkedTrack(
 // (SRD-071 §4.6 / NFR-1: a trigger racing the cut is never lost).
 func (inst *Instance) offer(ev trackEvent) bool {
 	select {
-	case inst.events <- ev:
+	case inst.triggers <- ev:
 		return true
 
 	case <-inst.loopDone:

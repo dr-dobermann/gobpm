@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Version | v.2.1 |
-| Date | 2026-07-29 |
+| Version | v.2.3 |
+| Date | 2026-12-27 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001 v.6 Execution Model](ADR-001-execution-model.md) §4.7 (the long-wait invariant this realizes) |
 | Related | [ADR-006 v.4 Events & Subscriptions](ADR-006-events-and-subscriptions.md) (trigger delivery), [ADR-033 v.1 Persistence & State](ADR-033-persistence-and-state.md) §2.4/§2.5 (the durable projection of this in-memory model), [ADR-013 v.2 Observability](ADR-013-instance-observability.md) (the residency facts), [ADR-020 v.1 Human Interaction](ADR-020-human-interaction-execution-model.md) / [ADR-021 v.1 Service Task](ADR-021-service-task-execution-model.md) (two of the wait-holders) |
@@ -121,6 +121,14 @@ that parent, non-interrupting leaves it running — which is what a boundary
 fire has always meant. The continuation fork and the boundary fork are the
 same machinery pointed at different nodes.
 
+A message or a signal leaves no such trace: nothing in the record says that it
+came. Its wake is trigger-absent for the parked node too, but it **names the
+boundary**, and the arm fires that boundary once. One that doesn't interrupt stays
+armed for the next occurrence.
+
+**A timer boundary fires once for each of its deadlines.** The record says that it
+has fired, or a restart would take the passed deadline for a missed one.
+
 ### 2.4 Which waits release, and who holds them
 
 **Eligibility is a capability the element declares, not a kind the runtime
@@ -167,8 +175,22 @@ This is the same per-arm rule the Event-Based Gateway already implies, applied
 at the granularity a boundary needs. Boundary kinds that resolve directly
 rather than waiting (Error, Escalation, Compensation, Cancel — matched at the
 throw or failure site, never subscribed) arm nothing and so cost no residency;
-a Conditional boundary is loop-owned and therefore never holdable, keeping its
-instance resident exactly as a Conditional catch does.
+a Conditional boundary has no holder: its condition is evaluated over the data of
+the instance when they change, so nothing outside the instance could tell that it
+has come true. It keeps its instance resident exactly as a Conditional catch does.
+The price is memory, never a lost event.
+
+The armed start of an **Event Sub-Process** is a wait too, and it has no holder. An
+instance with one stays resident, also over an open incident, because a release
+would lose the event.
+
+A **repeating timer** has no holder either: a hold fires once, and the cycles after
+it would be lost.
+
+**A wait keeps its identity.** The id of an event definition that an instance waits
+for depends on the instance and the node alone, so a rebuild gives the wait the id
+it had. A holder, a recorded deadline and a trigger on its way outlive the instance
+in memory, and they name the wait by that id.
 
 A boundary's **deadline is durable state**, not a value to recompute. Re-arming
 reconstructs everything about a boundary from the model except *when* it fires:
@@ -176,7 +198,8 @@ re-evaluating "24 hours from now" at restore yields 24 hours from the
 **restore**, so a duration-based escalation walks forward on every recovery and
 an instance recovered often enough never escalates. The resolved deadline is
 therefore recorded and restored — the same rule the runtime already applies to
-a track's own timer, which the boundary had escaped.
+a track's own timer, which the boundary had escaped. A track that waits for several
+timers, at an Event-Based Gateway, has a recorded deadline for each.
 
 **The Event-Based Gateway is the wait node, not its arms.** An EBG arms several
 catch-events on one track and races them, first-fires-wins, losers
@@ -209,7 +232,10 @@ On a trigger the holder forks on the instance's **residency**:
 
 - **Resident** (the instance still has its loop, e.g. it dehydrated only some of
   its tracks, or hasn't dehydrated yet) → the holder **resumes the live parked
-  track** — today's delivery, reached through the holder.
+  track** — today's delivery, reached through the holder. A trigger of a
+  boundary fires that boundary instead. The instance has no subscription of its
+  own for a held wait, because two sources would fire it twice, or, as the
+  instance leaves memory, not at all.
 - **Dehydrated** → the holder **wakes** the instance: `Hydrate` (rebuild from
   the checkpoint) and then, rather than re-arming the woken wait and
   re-delivering, spawn the continuation fork that **prepares the node's input
@@ -256,8 +282,12 @@ stays resident — never a lost trigger.
 Waking re-enters the wait node and re-runs its fire path — an **at-least-once**
 posture consistent with ADR-033 §2.3. The fire is idempotent by construction: a
 timer fires its outgoing once (an overdue deadline collapses to a single firing,
-ADR-033 §2.5); a message binds its payload and moves on; correlation dedups a
-redelivered message by key (ADR-016). No wake replays a completed step — the
+ADR-033 §2.5); a message binds its payload and moves on, and the wait is over,
+so the same message sent again finds nothing to fire. A **non-interrupting
+boundary** is the exception: it stays armed and fires for every message. The
+engine cannot tell a message that was sent twice from two messages, because
+correlation names the conversation and not the message (ADR-016). Whoever needs
+the difference puts it into the payload. No wake replays a completed step — the
 dehydrated track never completed its node, so the wake *is* the node's first and
 only fire.
 
@@ -327,10 +357,9 @@ dehydrated instance's tokens still project their wait positions.
   holder it stays resident, never losing a trigger.
 - **Suspend/resume** (ADR-033 §2.6) is dehydration driven by an *operator*
   rather than by idleness, over the same machinery — a following slice.
-- **Multi-node wake** (a trigger arriving at engine B for an instance dehydrated
-  under engine A's lease) rides ADR-033 §2.8's ownership fencing and the future
-  Distribution & Scale ADR — out of scope here; a single-engine dehydrated instance is woken
-  by its own holder.
+- **Multi-node wake.** Which engine may wake an instance that another one has
+  released from memory is decided by ADR-033 §2.8. How a trigger finds an engine
+  that holds the wait is left to the future Distribution & Scale ADR.
 
 The accompanying **SRD** lands the mechanism (`TrackDehydrated`, the idle
 detector, the continuation-fork wake) and the wait-holders, on top of SRD-070's
@@ -349,4 +378,6 @@ checkpoint.
 |---|---|---|---|
 | v.2 | 2026-07-27 | Ruslan Gabitov | Authored in full as the long-wait workstream lands (the v.1 seed's promise). Decides the in-memory dehydration/wake mechanism: the terminal `TrackDehydrated` state (the track's goroutine exits), two residency levels (resident / fully-idle-dehydrated releasing the loop too), the wake as a **continuation fork** (a fresh track lineage-parented to the dehydrated one, **re-entering the wait node with the trigger present** so fire-time work — message payload binding, output mapping — runs once), and the sharpened invariant **trigger-present continues / trigger-absent re-arms** (which also refines SRD-070 restart recovery). §2.4 makes eligibility a **`Dehydratable` capability the element declares** (data-driven — a Timer stays resident below a deadline threshold, a worker ServiceTask never dehydrates; an **Event-Based Gateway is the wait node and returns true unconditionally, ignoring its arms**, holding a set of arm-holders and withdrawing the losers on wake), composing with the holder (release iff eligible AND every armed kind is held); and **the holder — not the track or instance — is the registered `EventProcessor`** (tagged with instance/track id): the permanent subscriber forks on residency (resident → resume the live track; dehydrated → hydrate + **direct-fire** the wait node from the trigger, no re-register), closing the delivery-at-a-released-loop gap at the root and moving Message correlation onto the holder. The **wait-holder** pattern per kind (engine timer service — #84; hub subscription targeting the holder, id-keyed; distributor completion), rolled out incrementally; worker jobs stay resident (active work, not a wait). One model, two residency levels with ADR-033: no new persistence model — the SRD-070 checkpoint is the hydration source. §2.7 makes residency observable (the `Dehydrated`/`Hydrated` facts at lifecycle volume). Alternatives rejected: block-the-goroutine, resume-the-same-track, start-past-the-wait, event-sourced wakeups. |
 | v.2.1 | 2026-07-29 | Ruslan Gabitov | **Boundary events are held waits** — the concept the implementation established, recorded at the layer it belongs to. §2.4: a guarded activity carries more waits than its token can see, so eligibility is per-WAIT, not per-token — an instance releases only when the wait its token is parked on *and* every boundary guarding that track are held. Releasing with only the token's wait held drops the escalation of "approve within 24h or escalate" silently, which is the worst failure this decision can produce. Boundary kinds resolved at the throw/failure site (Error, Escalation, Compensation, Cancel) arm nothing and cost no residency; a Conditional boundary is loop-owned and never holdable. A boundary's resolved **deadline is durable state**: re-evaluating a duration at restore restarts the clock, so an instance recovered often enough never escalates — the rule already applied to a track's own timer, which the boundary had escaped. §2.3: a boundary's trigger does not belong to the parked node, so its wake is **trigger-absent** and the fire is a fork AT the boundary with the guarded track as its parent — the continuation fork and the boundary fork are one machinery pointed at different nodes. Status stays Draft until the branch merges (v.2 was marked Accepted on an unmerged branch; corrected). |
+| v.2.2 | 2026-12-27 | Ruslan Gabitov | Accepted. What v.2.1 left open about boundaries. §2.3: the wake for a message or a signal boundary names the boundary, because the record has no trace of the occurrence; a timer boundary that has fired is recorded as fired. §2.4: a held boundary has one source, its holder, whether the instance is in memory or not; an armed Event Sub-Process and a repeating timer keep the instance resident; a wait keeps its id over a rebuild; each timer of an Event-Based Gateway has a recorded deadline. §5: which engine wakes an instance is decided by ADR-033 §2.8. |
+| v.2.3 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.5: a repeated message is not recognized; what keeps it from firing twice is that the wait is over, and a non-interrupting boundary fires for each. §2.4: why a Conditional boundary has no holder. |
 | v.1 | 2026-06-07 | Ruslan Gabitov | Initial Draft seed — in-memory long-wait release model relocated from ADR-001 v.3 §4.7. Durable version remains with the Persistence & State ADR. Not yet implemented. |

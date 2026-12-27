@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -22,7 +21,7 @@ func seedDoc(
 	t.Helper()
 
 	doc := &checkpoint.Document{
-		InstanceID: id, ProcessID: "p", Status: "Active",
+		InstanceID: id, ProcessID: "p", Version: 1, Status: "Active",
 		ParentID: parentID,
 	}
 
@@ -39,54 +38,41 @@ func seedDoc(
 	}))
 }
 
-// TestRecoveryRootsDefersChildren pins SRD-087 FR-1: EVERY child is
-// dropped from the roots — revived only through its caller's claim,
-// never on its own, whatever the listing holds; and an unreadable or
-// undecodable record is kept, so recoverOne reports it rather than the
-// partition silently swallowing both the instance and the fact.
-func TestRecoveryRootsDefersChildren(t *testing.T) {
+// TestRecoveryLeavesChildrenToTheirCaller pins SRD-087 FR-1: a listed child is never
+// brought back by itself. What can't be read is reported, and a record that has gone
+// since the listing is not.
+func TestRecoveryLeavesChildrenToTheirCaller(t *testing.T) {
 	repo := memrepo.New()
-	require.NoError(t, repo.RegisterGroup(t.Context(), "g"))
+	require.NoError(t, repo.RegisterGroup(t.Context(), "roots"))
 
 	th, err := New("roots", WithRepository(repo))
 	require.NoError(t, err)
 
-	seedDoc(t, repo, "g", "P", "", "C")
-	seedDoc(t, repo, "g", "C", "P")
-	seedDoc(t, repo, "g", "orphan", "gone-parent")
+	seedDoc(t, repo, "roots", "P", "", "C")
+	seedDoc(t, repo, "roots", "C", "P")
+	seedDoc(t, repo, "roots", "orphan", "gone-parent")
 
 	require.NoError(t, repo.Save(t.Context(), repository.InstanceRecord{
-		ID: "garbage", Payload: []byte("{not json"), Group: "g",
+		ID: "garbage", Payload: []byte("{not json"), Group: "roots",
 		Status: repository.StatusActive,
 	}))
 
-	roots := th.recoveryRoots(context.Background(),
-		[]string{"C", "P", "orphan", "garbage", "missing"})
+	require.NoError(t, th.recoverListed(t.Context(), "C"))
+	require.NoError(t, th.recoverListed(t.Context(), "missing"))
+	require.ErrorContains(t, th.recoverListed(t.Context(), "orphan"),
+		"never runs orphaned")
+	require.ErrorContains(t, th.recoverListed(t.Context(), "garbage"),
+		"doesn't decode")
 
-	require.Equal(t,
-		[]string{"P", "garbage", "missing"}, roots,
-		"every child is dropped — even one whose caller isn't listed; "+
-			"order is kept")
+	rec, found, err := repo.Load(t.Context(), "C")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Empty(t, rec.Lease.Owner, "the child is not claimed")
 }
 
-// TestRecoverCallTreeCycleTerminates pins FR-5 with a REAL cycle: A
-// calls B and B calls A, so the walk comes back to A and must stop on
-// the SHARED seen set threaded through the recursion.
-//
-// The assertion is the LOAD COUNT, not merely termination, and that
-// distinction is the point. Termination here is over-determined: even
-// with no seen bookkeeping at all the second visit to a record finds
-// the lease this very sweep just took, so the claim reports "not mine"
-// and the recursion unwinds. A test that only asserted "it stopped"
-// therefore passed with the guard deleted — measured, not assumed. What
-// the guard actually buys is that no id is processed twice, and a
-// repeat costs exactly one extra Load, which the counting repository
-// below makes visible.
-//
-// An earlier version pre-seeded seen={A} and handed the walk a document
-// whose only call was "A": it returned on the very first check and
-// never traversed a cycle.
-func TestRecoverCallTreeCycleTerminates(t *testing.T) {
+// TestACyclicCallTreeIsClaimedOnce pins SRD-087 FR-5: A calls B and B calls A, and each
+// is claimed once.
+func TestACyclicCallTreeIsClaimedOnce(t *testing.T) {
 	base := memrepo.New()
 	require.NoError(t, base.RegisterGroup(t.Context(), "cycle"))
 
@@ -95,42 +81,24 @@ func TestRecoverCallTreeCycleTerminates(t *testing.T) {
 	th, err := New("cycle", WithRepository(repo))
 	require.NoError(t, err)
 
-	// the records must carry the ENGINE's own group, or the walk stops
-	// at the cross-group refusal before it can recurse.
+	_, err = th.RegisterProcess(shortTimerProcess(t, "p"))
+	require.NoError(t, err)
+
 	seedDoc(t, repo, "cycle", "A", "", "B")
 	seedDoc(t, repo, "cycle", "B", "A", "A")
 
-	doc := &checkpoint.Document{
-		InstanceID: "A", ProcessID: "p", Status: "Active",
-		Calls: []checkpoint.CallRecord{{ChildID: "B"}},
-	}
+	tree := &callTree{thr: th, seen: map[string]struct{}{}}
+	defer tree.releaseLatches()
 
-	done := make(chan error, 1)
+	require.NoError(t, tree.claim(t.Context(), "A", claimToRecover, nil))
 
-	go func() {
-		done <- th.recoverCallTree(context.Background(), doc,
-			map[string]struct{}{"A": {}})
-	}()
+	require.Len(t, tree.claims, 2)
+	require.Equal(t, "A", tree.claims[0].doc.InstanceID)
+	require.Equal(t, "B", tree.claims[1].doc.InstanceID)
 
-	select {
-	case err := <-done:
-		// B cannot finish recovering in this bare engine (its process
-		// version is not registered); what this pins is that the walk
-		// TERMINATED instead of recursing A→B→A without end.
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "B")
-	case <-time.After(3 * time.Second):
-		t.Fatal("the cyclic call tree did not terminate")
-	}
-
-	// A is loaded once by B's tree walk (the child-record read) and
-	// never claimed again; B is loaded by A's walk and by its own claim.
-	// Without the seen bookkeeping the walk revisits and every count
-	// grows.
-	require.Equal(t, 1, repo.loadCount("A"),
-		"the cycle must come back to A exactly once")
-	require.Equal(t, 2, repo.loadCount("B"),
-		"B is read by the tree walk and by its own claim, once each")
+	require.Equal(t, 2, repo.loadCount("A"),
+		"A is read by its claim and as the caller of B")
+	require.Equal(t, 1, repo.loadCount("B"))
 }
 
 // countingRepo counts Load calls per id so a walk that revisits a
@@ -179,19 +147,9 @@ func (fr *failingSaveRepo) Save(
 	return fr.Repository.Save(ctx, rec)
 }
 
-// NOTE: the two halves of a rejected claim — a store failure surfaces,
-// a CAS mismatch stays silent — are pinned by TestLostClaimClassification
-// and TestRecoveryReportsATransportError in recovery_internal_test.go
-// (FIX-038 §1.4), which landed on master
-// while this branch was in flight. The window BELOW is what that test
-// cannot see: a child lost between the tree walk's lease check and the
-// claim's own CAS.
-
-// TestCallTreeFailsOnLostChildClaim pins SRD-087 FR-3 through the window
-// the lease check cannot cover: the child's lease reads expired, and
-// another engine claims it before our own CAS lands. The parent must
-// not restore against a child it does not own.
-func TestCallTreeFailsOnLostChildClaim(t *testing.T) {
+// TestACallTreeIsGivenBackWhenAChildCannotBeClaimed pins SRD-087 FR-3 and the giving
+// back of ADR-033, §2.8: the caller is claimed first, and the child then isn't to be had.
+func TestACallTreeIsGivenBackWhenAChildCannotBeClaimed(t *testing.T) {
 	base := memrepo.New()
 	require.NoError(t, base.RegisterGroup(t.Context(), "lost"))
 	seedDoc(t, base, "lost", "P", "", "C")
@@ -207,13 +165,16 @@ func TestCallTreeFailsOnLostChildClaim(t *testing.T) {
 	th, err := New("lost", WithRepository(repo))
 	require.NoError(t, err)
 
-	doc := &checkpoint.Document{
-		InstanceID: "P", ProcessID: "p", Status: "Active",
-		Calls: []checkpoint.CallRecord{{ChildID: "C"}},
-	}
+	_, err = th.RegisterProcess(shortTimerProcess(t, "p"))
+	require.NoError(t, err)
 
-	err = th.recoverCallTree(context.Background(), doc,
-		map[string]struct{}{"P": {}})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "claimed by another engine mid-sweep")
+	err = th.recoverListed(t.Context(), "P")
+	require.ErrorContains(t, err, `the called instance "C" doesn't come back`)
+	require.False(t, th.hasInstance("P"))
+
+	rec, _, err := base.Load(t.Context(), "P")
+	require.NoError(t, err)
+	require.Empty(t, rec.Lease.Owner, "the caller is given back")
+	require.EqualValues(t, 1, rec.Lease.Incarnation,
+		"and its incarnation stays raised")
 }

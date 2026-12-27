@@ -199,18 +199,7 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	// iterated activity the token reaches (SRD-090.A FR-7).
 	_ = t.takeIterSeed()
 
-	// a restored host resumes at its recorded pass (SRD-082 FR-3):
-	// completed passes are never re-run; the loop condition re-evaluates
-	// naturally at the seeded pass over the restored scope data.
-	first := 0
-	if t.miSeed != nil {
-		first = t.miSeed.Completed
-		t.miSeed = nil
-	}
-
-	// a Standard Loop's bound is its condition, so N is not known in advance:
-	// the array grows by ordinal as the passes run.
-	d.results = newResultAssembly(d.sl.Result(), 0)
+	first := d.firstPass()
 
 	// one step of the token, however many passes run (ADR-025, §2.13b.1e).
 	t.updateState(TrackExecutingStep)
@@ -218,13 +207,9 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	t.updateState(TrackIterating)
 
 	for pass := first; ; pass++ {
-		// the track-side counter is the COMPOSITE's position, read by the
-		// scope facts and the capture. A leaf loop has no scope and has
-		// never recorded one, so setting it here would change what a
-		// checkpoint says about a leaf's pass.
-		if d.composite {
-			t.setLoopCounter(pass)
-		}
+		// the track-side counter is the loop's position, read by the scope
+		// facts and the capture
+		t.setLoopCounter(pass)
 
 		if err := d.bindPassData(pass); err != nil {
 			return nil, err
@@ -286,6 +271,8 @@ func (d *loopDecorator) completeIteration(
 	ord int, def flow.EventDefinition, owner string,
 ) {
 	d.t.recordIterationOwner(d.step.node, ord, owner)
+	d.delivering()
+	d.unpark()
 	d.t.offerToPass(def)
 }
 
@@ -434,4 +421,29 @@ func (t *track) evalLoopCond(
 	}
 
 	return b, nil
+}
+
+// firstPass opens the declared result and returns the pass to begin with. A
+// restored loop goes on with its recorded pass: the ones before it are done, and
+// the loop condition is evaluated again for this one.
+func (d *loopDecorator) firstPass() int {
+	t := d.t
+
+	first := 0
+	if t.miSeed != nil {
+		first = t.miSeed.Completed
+		t.miSeed = nil
+	}
+
+	// the bound of the loop is its condition, so the size of the result isn't
+	// known in advance
+	d.results = t.openResults(d.sl.Result(), 0)
+
+	// the pass of a leaf is recorded on the track, together with the results of
+	// the passes before it
+	if !d.composite {
+		first = t.loopCounterSnap()
+	}
+
+	return first
 }

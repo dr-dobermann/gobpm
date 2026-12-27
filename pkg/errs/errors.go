@@ -52,6 +52,15 @@ const (
 	// changed under the writer (SRD-070 FR-5) — the fencing vocabulary the
 	// multi-engine locking checks match on (ADR-033, §2.8).
 	ConcurrentUpdate = "CONCURRENT_UPDATE"
+	// NotOwner says that the instance doesn't belong to this engine (ADR-033,
+	// §2.8): another one runs it or has finished it, and the store has the outcome,
+	// or its record is gone. The detail owner_engine_id names the other engine, and
+	// is empty if there is none.
+	NotOwner = "NOT_OWNER"
+	// NotSaved says that an instance has finished on this engine, but the store hasn't
+	// taken its end (ADR-033, §2.8). The record still says that it runs, so an engine of
+	// the group may repeat its last steps and finish it again.
+	NotSaved = "NOT_SAVED"
 
 	// ConditionFailed represents a condition failure error code.
 	ConditionFailed = "CONDITION_FAILED"

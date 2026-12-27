@@ -129,8 +129,15 @@ func MustTimerEventDefinition(
 // registration identity must be per-instance. Canary:
 // TestTimerReceiverPerInstanceClone.
 func (ted *TimerEventDefinition) CloneForInstance() flow.EventDefinition {
+	return ted.withID(foundation.EmptyBaseElement())
+}
+
+// withID implements instanceDefinition.
+func (ted *TimerEventDefinition) withID(
+	id foundation.BaseElement,
+) flow.EventDefinition {
 	return &TimerEventDefinition{
-		definition:   definition{BaseElement: foundation.EmptyBaseElement()},
+		definition:   definition{BaseElement: id},
 		timeDate:     ted.timeDate,
 		timeCycle:    ted.timeCycle,
 		timeDuration: ted.timeDuration,

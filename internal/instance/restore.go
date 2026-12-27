@@ -24,11 +24,15 @@ import (
 // WithCheckpointCursor seeds the restored instance's CAS record version
 // and lease incarnation from the claimed record (SRD-070 FR-7) — the
 // engine passes what its claim advanced them to, so the instance's next
-// checkpoint continues the fencing chain.
-func WithCheckpointCursor(recVersion, incarnation int64) Option {
+// checkpoint continues the fencing chain. expiry is when the lease of the claim runs
+// out; it bounds the last save (ADR-033, §2.8).
+func WithCheckpointCursor(
+	recVersion, incarnation int64, expiry time.Time,
+) Option {
 	return func(cfg *newConfig) {
 		cfg.cpRecVersion = recVersion
 		cfg.cpIncarnation = incarnation
+		cfg.cpExpiry = expiry
 	}
 }
 
@@ -47,16 +51,25 @@ const CorrelationDropClass = "WAKE_CORRELATION_DROP"
 //     a continuation fork (its persisted prev inherits the dehydrated
 //     track's lineage without appending it — bounded across cycles, §4.1).
 type PendingTrigger struct {
-	// TrackID is the dehydrated track being woken (its recorded node is the
-	// wait node the continuation fork re-enters).
-	TrackID string
+	// Deadline is the time that a timer was armed for.
+	Deadline time.Time
 	// EDef is the trigger (a timer/message/signal definition, or a synthetic
 	// completion event for a human task); nil means trigger-absent.
 	EDef flow.EventDefinition
+	// Armed is the definition that the wait was armed with, if it isn't EDef: a
+	// signal comes with the definition of its sender.
+	Armed flow.EventDefinition
+	// TrackID is the dehydrated track being woken (its recorded node is the
+	// wait node the continuation fork re-enters), or the track that the fired
+	// boundary guards.
+	TrackID string
 	// Data is prepared node input — a task's completion outputs — committed
 	// into the woken track's scope before it fires; nil for a timer (a
 	// message binds its payload through the node's ProcessEvent).
 	Data []data.Data
+	// Boundary says that the trigger belongs to a boundary over the track, which
+	// EDef names. The track itself waits again (ADR-007, §2.3).
+	Boundary bool
 }
 
 // Restore rebuilds an instance from its checkpoint document over a
@@ -105,10 +118,62 @@ func Restore(
 		return nil, err
 	}
 
+	if err := inst.restoreFrom(doc, pending); err != nil {
+		inst.Discard()
+
+		return nil, err
+	}
+
+	return inst, nil
+}
+
+// Discard withdraws what a rebuilt instance has subscribed to by itself. Call it for an
+// instance that was never started. The waits that the engine holds for it stay: they
+// are what may bring it back later.
+func (inst *Instance) Discard() {
+	for _, t := range inst.tracks {
+		n, ok := t.currentStep().node.(flow.EventNode)
+		if !ok {
+			continue
+		}
+
+		if err := t.unregisterEvent(n); err != nil {
+			inst.Logger().Debug("discarding a rebuilt instance",
+				observability.AttrInstanceID, inst.ID(),
+				observability.AttrTrackID, t.ID(),
+				observability.AttrError, err.Error())
+		}
+
+		inst.discardMessages(t, n)
+	}
+}
+
+// discardMessages withdraws the messages of a track. The instance itself is subscribed to
+// them, once for all its tracks, so no single track may do it while the instance lives.
+func (inst *Instance) discardMessages(t *track, n flow.EventNode) {
+	for _, d := range n.Definitions() {
+		if d.Type() != flow.TriggerMessage {
+			continue
+		}
+
+		if err := inst.UnregisterEvent(inst, d.ID()); err != nil {
+			inst.Logger().Debug("discarding a rebuilt instance",
+				observability.AttrInstanceID, inst.ID(),
+				observability.AttrTrackID, t.ID(),
+				observability.AttrEventDefinitionID, d.ID(),
+				observability.AttrError, err.Error())
+		}
+	}
+}
+
+// restoreFrom fills a new instance with what the record holds.
+func (inst *Instance) restoreFrom(
+	doc *checkpoint.Document, pending *PendingTrigger,
+) error {
 	ctx := context.Background()
 
 	if err := inst.restoreScopes(ctx, doc); err != nil {
-		return nil, err
+		return err
 	}
 
 	inst.corr.restoreKeys(doc.ConvKeys)
@@ -118,11 +183,11 @@ func Restore(
 	inst.restoreStartedAt(doc.StartedAt)
 
 	if err := inst.restoreLedgers(ctx, doc); err != nil {
-		return nil, err
+		return err
 	}
 
 	if err := inst.restoreTracks(doc, pending); err != nil {
-		return nil, err
+		return err
 	}
 
 	// the parallel open sets, the resolving sweeps, the in-flight calls
@@ -159,11 +224,26 @@ func Restore(
 		}
 	}
 
-	if err := inst.restoreIncidents(doc); err != nil {
-		return nil, err
+	return inst.restoreIncidents(doc)
+}
+
+// takeFiredArm keeps the boundary that woke the instance for its arming, and returns
+// the trigger that a waiting node gets: none in that case.
+func (inst *Instance) takeFiredArm(p *PendingTrigger) (*PendingTrigger, error) {
+	if p == nil || !p.Boundary {
+		return p, nil
 	}
 
-	return inst, nil
+	if p.EDef == nil {
+		return nil, errs.New(
+			errs.M("Restore: a wake for a boundary needs its definition"),
+			errs.C(errorClass, errs.EmptyNotAllowed),
+			errs.D(observability.AttrTrackID, p.TrackID))
+	}
+
+	inst.firedArm = &heldArm{trackID: p.TrackID, defID: p.EDef.ID()}
+
+	return nil, nil
 }
 
 // withRestoredIdentity keeps the instance's recorded id and switches New
@@ -370,6 +450,11 @@ func (inst *Instance) restoreTracks(
 	// simply re-arms fresh, which is what that document was written expecting.
 	inst.seedBoundaryPlans(doc.Boundaries)
 
+	pending, err := inst.takeFiredArm(pending)
+	if err != nil {
+		return err
+	}
+
 	legacy, ordinals := legacyLeafIterations(inst, doc)
 	inst.restoredLeafOrdinals = ordinals
 
@@ -484,6 +569,10 @@ func (inst *Instance) continuationTrack(
 	// the trigger.
 	t.iterSeed = rec.Iteration
 
+	if err := t.restoreIteration(node, rec); err != nil {
+		return nil, err
+	}
+
 	// NOT t.taskID. That is the track's SINGLE slot, and humanTaskIdentity
 	// hands it to adoptTaskID for every ordinal — so seeding it here would
 	// make all N instances of a fan-out adopt ONE identity, which is the
@@ -566,10 +655,16 @@ func restoredTrack(
 		adHocActivity: rec.AdHocActivity,
 	}
 
-	if rec.Timer != nil {
-		t.timerDeadline = rec.Timer.Deadline
-		t.timerCycles = rec.Timer.CyclesLeft
-		t.timerHinted = true
+	// The holds that let the instance leave memory outlive it, and this track
+	// may arm its wait without them: a deadline that has come near is waited for
+	// in memory. Whoever ends the track must still withdraw them, or a hold of a
+	// finished instance would wake it.
+	t.holding.Store(true)
+
+	t.restoreTimers(rec)
+
+	if err := t.restoreIteration(node, rec); err != nil {
+		return nil, err
 	}
 
 	// a recorded own-iteration position: the decorator resumes at the
@@ -601,12 +696,14 @@ func restoredTrack(
 // TimerDeadlineHint implements the waiters.DeadlineHinter capability
 // (SRD-070 FR-6): a restored track pins its recorded firing plan; a
 // normally-armed track hints nothing and the waiter evaluates as usual.
-func (t *track) TimerDeadlineHint(string) (time.Time, int, bool) {
+func (t *track) TimerDeadlineHint(eDefID string) (time.Time, int, bool) {
 	if !t.timerHinted {
 		return time.Time{}, 0, false
 	}
 
-	return t.timerDeadline, t.timerCycles, true
+	p, ok := t.lookupTimer(eDefID)
+
+	return p.deadline, p.cycles, ok
 }
 
 func itoa(v int) string { return strconv.Itoa(v) }

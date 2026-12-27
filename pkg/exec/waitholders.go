@@ -15,9 +15,9 @@ import (
 // It matters because the two wake DIFFERENTLY. A node wait's trigger fires
 // through the parked node itself, so the wake carries it as a pending trigger
 // and the woken track continues from there. A boundary's trigger belongs to
-// the boundary, not to the guarded node: the wake is trigger-ABSENT, the
-// restored boundary re-arms at its recorded deadline, and the fire that
-// follows is a fork at the boundary event with the guarded track as its parent
+// the boundary, not to the guarded node: the wake NAMES the boundary, the
+// guarded track waits again, and the fire
+// is a fork at the boundary event with the guarded track as its parent
 // — interrupting cancels that parent, non-interrupting leaves it running —
 // which is precisely what the loop's fireBoundary produces.
 type WaitKind uint8
@@ -96,4 +96,9 @@ type WaitHolders interface {
 	// arm wins and its siblings must be released. Idempotent: withdrawing
 	// unknown holds is a no-op.
 	ReleaseWaits(instanceID, trackID string)
+
+	// MoveWaits gives the holds of one track to another: a retried activity goes
+	// on under a new track, and its boundaries stay armed (ADR-036, §2.4). No
+	// trigger is lost or doubled in between. Moving nothing is a no-op.
+	MoveWaits(instanceID, fromTrackID, toTrackID string)
 }

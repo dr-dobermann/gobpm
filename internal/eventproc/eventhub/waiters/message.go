@@ -3,10 +3,10 @@ package waiters
 import (
 	"context"
 	"errors"
-	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
@@ -16,6 +16,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
@@ -208,7 +209,8 @@ func (mw *messageWaiter) EventDefinition() flow.EventDefinition {
 	return mw.eDef
 }
 
-// AddEventProcessor adds ep to the waiter's processor list (idempotent).
+// AddEventProcessor adds ep to the waiter's processor list (idempotent). A waiter that
+// has ended refuses with eventproc.ErrWaiterOver: nothing would serve ep.
 //
 // Registry work ONLY — it reaches neither the processor nor the broker, so the
 // EventHub may (and does) call it under its own lock. The joining processor's
@@ -227,6 +229,10 @@ func (mw *messageWaiter) AddEventProcessor(ep eventproc.EventProcessor) error {
 
 	mw.m.Lock()
 	defer mw.m.Unlock()
+
+	if _, over := terminalStates[mw.state]; over {
+		return eventproc.ErrWaiterOver
+	}
 
 	// IndexFunc, not Index: an EventProcessor is an interface, and comparing
 	// one whose dynamic type is uncomparable — a struct holding a slice or a
@@ -407,6 +413,8 @@ func (mw *messageWaiter) discardSubscription(
 
 	uerr := sub.Unsubscribe()
 
+	mw.giveBack(sub, nil)
+
 	e := errs.New(
 		errs.M(msg),
 		errs.C(MessageWaiterError, errs.OperationFailed),
@@ -581,11 +589,16 @@ func (mw *messageWaiter) runMessageService(
 	// stayed subscribed would keep claiming published messages into its abandoned
 	// (buffered) channel, swallowing them away from a live waiter on the same
 	// message name — e.g. a superseding process version (SRD-031.A FR-7).
+	// What it has claimed before goes back (ADR-006, §2.4).
+	var notTaken []messaging.Envelope
+
 	defer func() {
 		if err := sub.Unsubscribe(); err != nil {
 			mw.rt.Logger().Warn("message waiter unsubscribe failed",
 				observability.AttrWaiterID, mw.id, observability.AttrError, err.Error())
 		}
+
+		mw.giveBack(sub, notTaken)
 
 		close(mw.done) // signal goroutine exit for EventHub.Shutdown drain
 	}()
@@ -611,7 +624,16 @@ func (mw *messageWaiter) runMessageService(
 				return
 			}
 
-			if err := mw.processMessageEvent(ctx, env); err != nil {
+			err := mw.processMessageEvent(ctx, env)
+			if errors.Is(err, eventproc.ErrNotTaken) {
+				notTaken = append(notTaken, env)
+
+				mw.reportUntaken()
+
+				return
+			}
+
+			if err != nil {
 				// a fire-definition / processor failure is terminal for this
 				// waiter (it already set WSFailed and reported the fire); log it
 				// at the goroutine top — nothing above can act on it — and stop
@@ -636,9 +658,22 @@ func (mw *messageWaiter) processMessageEvent(
 	ctx context.Context,
 	env messaging.Envelope,
 ) error {
+	// the select may have picked the message although the waiter is stopped
+	if ctx.Err() != nil {
+		mw.setStateUnlessFailed(eventproc.WSStopped)
+	}
+
+	if _, over := terminalStates[mw.State()]; over {
+		return eventproc.ErrNotTaken
+	}
+
 	eDef, err := mw.fireDefinition(env)
 	if err == nil {
 		err = mw.deliver(ctx, eDef)
+	}
+
+	if errors.Is(err, eventproc.ErrNotTaken) {
+		return err
 	}
 
 	if err != nil {
@@ -677,25 +712,133 @@ func (mw *messageWaiter) processMessageEvent(
 // delivery error. A processor's ProcessEvent is fire-and-forget (ADR-017,
 // §2): the receiver's loop runs the correlation gate and drops a mismatch on
 // its side, so a non-nil return is a real delivery failure, not a mismatch.
+// ErrNotTaken is no failure: deliver returns it if no processor has taken the message.
+// One that has joined meanwhile is asked too, and if there is none, the waiter has ended.
 func (mw *messageWaiter) deliver(
 	ctx context.Context,
 	eDef flow.EventDefinition,
 ) error {
+	var asked []eventproc.EventProcessor
+
+	for {
+		processors := mw.unaskedOrEnd(asked)
+		if len(processors) == 0 {
+			return eventproc.ErrNotTaken
+		}
+
+		mw.rt.Logger().Debug("message waiter delivering",
+			observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name,
+			"processors", len(processors))
+
+		taken := false
+
+		for _, ep := range processors {
+			err := ep.ProcessEvent(ctx, eDef)
+			if errors.Is(err, eventproc.ErrNotTaken) {
+				continue
+			}
+
+			if err != nil {
+				return err
+			}
+
+			taken = true
+		}
+
+		if taken {
+			return nil
+		}
+
+		asked = append(asked, processors...)
+	}
+}
+
+// unaskedOrEnd returns the processors that are not in asked. If there are none, it ends
+// the waiter under the same lock, so that nobody joins one that serves no more.
+func (mw *messageWaiter) unaskedOrEnd(
+	asked []eventproc.EventProcessor,
+) []eventproc.EventProcessor {
 	mw.m.Lock()
-	processors := append([]eventproc.EventProcessor(nil), mw.processors...)
-	mw.m.Unlock()
+	defer mw.m.Unlock()
 
-	mw.rt.Logger().Debug("message waiter delivering",
-		observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name,
-		"processors", len(processors))
+	var left []eventproc.EventProcessor
 
-	for _, ep := range processors {
-		if err := ep.ProcessEvent(ctx, eDef); err != nil {
-			return err
+	for _, ep := range mw.processors {
+		if !slices.ContainsFunc(asked, sameProcessor(ep)) {
+			left = append(left, ep)
 		}
 	}
 
-	return nil
+	if _, over := terminalStates[mw.state]; len(left) == 0 && !over {
+		mw.state = eventproc.WSEnded
+	}
+
+	return left
+}
+
+// reportUntaken tells the hub that the waiter has ended because nobody has taken its
+// message. If the processors have unregistered already, the hub has stopped the waiter
+// and doesn't know it any more.
+func (mw *messageWaiter) reportUntaken() {
+	if mw.State() != eventproc.WSEnded {
+		return
+	}
+
+	if err := mw.hub.WaiterFired(mw.eDef.ID()); err != nil {
+		mw.rt.Logger().Debug("an ended message waiter isn't registered any more",
+			observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name,
+			observability.AttrError, err.Error())
+	}
+}
+
+// giveBackTimeout bounds the return of messages, so that a broker that doesn't answer
+// can't keep the engine from stopping.
+const giveBackTimeout = 5 * time.Second
+
+// giveBack publishes again what an ended subscription has taken and given to nobody:
+// first the messages in notTaken, then those left in its channel. The broker gives them
+// to whoever waits for them, or keeps them (ADR-006, §2.4). The caller has unsubscribed,
+// or the broker would hand them to this waiter again.
+func (mw *messageWaiter) giveBack(
+	sub messaging.Subscription, notTaken []messaging.Envelope,
+) {
+	back := slices.Concat(notTaken, leftIn(sub.C()))
+	if len(back) == 0 {
+		return
+	}
+
+	// the engine may be stopping, and its context is canceled then
+	ctx, cancel := context.WithTimeout(context.Background(), giveBackTimeout)
+	defer cancel()
+
+	for _, env := range back {
+		if err := mw.rt.MessageBroker().Publish(ctx, env); err != nil {
+			mw.rt.Logger().Error("a message is lost: the broker didn't take it back",
+				observability.AttrWaiterID, mw.id,
+				observability.AttrMessageName, env.Name,
+				observability.AttrCorrelationValue, env.CorrelationKey,
+				observability.AttrError, err.Error())
+		}
+	}
+}
+
+// leftIn reads what is in the channel now, without waiting for more.
+func leftIn(ch <-chan messaging.Envelope) []messaging.Envelope {
+	var left []messaging.Envelope
+
+	for {
+		select {
+		case env, ok := <-ch:
+			if !ok {
+				return left
+			}
+
+			left = append(left, env)
+
+		default:
+			return left
+		}
+	}
 }
 
 // fireDefinition builds the event definition delivered to the processors: the

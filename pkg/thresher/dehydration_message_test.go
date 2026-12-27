@@ -14,6 +14,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
+	"github.com/dr-dobermann/gobpm/pkg/model/data/goexpr"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
@@ -41,6 +42,15 @@ func msgWaitProcess(
 ) *process.Process {
 	t.Helper()
 
+	return msgWaitProcessBy(t, key, got, orderKeyFor(t, "order placed"))
+}
+
+// msgWaitProcessBy is msgWaitProcess with a correlation key of its own.
+func msgWaitProcessBy(
+	t *testing.T, key string, got chan<- string, corr *bpmncommon.CorrelationKey,
+) *process.Process {
+	t.Helper()
+
 	require.NoError(t, data.CreateDefaultStates())
 
 	proc, err := process.New(key, foundation.WithID(key))
@@ -50,7 +60,7 @@ func msgWaitProcess(
 		events.WithMessageTrigger(events.MustMessageEventDefinition(
 			bpmncommon.MustMessage("order placed", data.MustItemDefinition(
 				values.NewVariable(""), foundation.WithID("order_in"))), nil)),
-		events.WithCorrelationKey(orderKeyFor(t, "order placed")),
+		events.WithCorrelationKey(corr),
 		foundation.WithID(key+"-start"))
 	require.NoError(t, err)
 
@@ -119,6 +129,85 @@ func msgEngine(
 	require.NoError(t, th.Run(ctx))
 
 	return th, fw, cancel
+}
+
+// orderAndPaymentKey reads the order number from both messages of msgWaitProcess.
+func orderAndPaymentKey(t *testing.T) *bpmncommon.CorrelationKey {
+	t.Helper()
+
+	var from []bpmncommon.CorrelationPropertyRetrievalExpression
+
+	for msg, item := range map[string]string{
+		"order placed": "order_in", "payment received": "pay_in",
+	} {
+		read := goexpr.Must(nil, data.MustItemDefinition(values.NewVariable("")),
+			func(ctx context.Context, ds data.Source) (data.Value, error) {
+				d, err := ds.Find(ctx, item)
+				if err != nil {
+					return nil, err
+				}
+
+				return values.NewVariable(fmt.Sprint(d.Value().Get(ctx))), nil
+			})
+
+		re, err := bpmncommon.NewCorrelationPropertyRetrievalExpression(read,
+			bpmncommon.MustMessage(msg, data.MustItemDefinition(
+				values.NewVariable(""), foundation.WithID(item))))
+		require.NoError(t, err)
+
+		from = append(from, *re)
+	}
+
+	prop, err := bpmncommon.NewCorrelationProperty("orderId", "string", from)
+	require.NoError(t, err)
+
+	key, err := bpmncommon.NewCorrelationKey("orderKey",
+		[]bpmncommon.CorrelationProperty{*prop})
+	require.NoError(t, err)
+
+	return key
+}
+
+// FIX-048 T-8: the broker gives the instance a message whose content belongs to another
+// conversation. It is dropped, not returned, and the wait stays.
+func TestAMessageOfAnotherConversationIsDropped(t *testing.T) {
+	ctx := context.Background()
+	got := make(chan string, 1)
+	broker := &countingBroker{MessageBroker: membroker.New()}
+
+	key := orderAndPaymentKey(t)
+	p := msgWaitProcessBy(t, "foreign", got, key)
+	p.CorrelationSubscriptions = []*bpmncommon.CorrelationSubscription{{Key: key}}
+
+	th, fw, cancel := msgEngine(t, "engine-1", memrepo.New(), broker, p)
+	defer cancel()
+
+	send := func(name, content string) {
+		require.NoError(t, broker.Publish(ctx, messaging.Envelope{
+			Name: name, Payload: content, CorrelationKey: "ORD-1"}))
+	}
+
+	send("order placed", "ORD-1")
+	require.Eventually(t, func() bool { return thresher.HeldSubscriptions(th) == 1 },
+		5*time.Second, time.Millisecond)
+
+	send("payment received", "ORD-9")
+	require.Never(t, func() bool {
+		return broker.published.Load() != 2 || thresher.HeldSubscriptions(th) != 1 ||
+			len(got) > 0
+	}, 200*time.Millisecond, 5*time.Millisecond)
+	require.False(t, fw.saw(observability.KindInstanceState, observability.PhaseHydrated))
+	require.False(t, fw.saw(observability.KindInstanceState, observability.PhaseFailed),
+		"it is no failure")
+
+	send("payment received", "ORD-1")
+
+	select {
+	case pay := <-got:
+		require.Equal(t, "ORD-1", pay)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the wait is gone")
+	}
 }
 
 // TestDehydrationMessageWake covers SRD-071 T-5 (FR-7): an instance parked on a

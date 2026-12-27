@@ -2,7 +2,6 @@ package thresher
 
 import (
 	"context"
-	"errors"
 
 	"github.com/dr-dobermann/gobpm/internal/instance"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
@@ -435,6 +434,13 @@ func (t *Thresher) setOwner(
 		return errUnknownTask(taskID)
 	}
 
+	// who holds a task of a lost instance is for the engine that has it to decide
+	if reg, ok := t.instances[rec.instanceID]; ok {
+		if err := reg.inst.LossErr(); err != nil {
+			return err
+		}
+	}
+
 	if err := admit(taskID, rec); err != nil {
 		return err
 	}
@@ -583,7 +589,7 @@ func (t *Thresher) onTaskInstance(
 	var lastErr error
 
 	for range taskActionAttempts {
-		inst, err := t.residentForTask(taskID)
+		inst, err := t.residentForTask(ctx, taskID)
 		if err != nil {
 			return err
 		}
@@ -591,6 +597,11 @@ func (t *Thresher) onTaskInstance(
 		err = action(inst)
 
 		inst.UnpinResident()
+
+		// a lost instance has given its tasks up, and that isn't the reason to tell
+		if lost := inst.LossErr(); err != nil && lost != nil {
+			return lost
+		}
 
 		if !retryAfterHydration(err) {
 			return err
@@ -615,13 +626,7 @@ func (t *Thresher) onTaskInstance(
 // retryAfterHydration reports whether a task action was refused merely because
 // the instance was releasing its goroutines, so replaying it is the right move.
 func retryAfterHydration(err error) bool {
-	if err == nil {
-		return false
-	}
-
-	var ae *errs.ApplicationError
-
-	return errors.As(err, &ae) && ae.HasClass(instance.TaskRetryClass)
+	return instance.HasClass(err, instance.TaskRetryClass)
 }
 
 // residentForTask resolves the instance owning taskID, HYDRATING it first when
@@ -634,7 +639,9 @@ func retryAfterHydration(err error) bool {
 // action has run. A human acting on a task therefore never sees dehydration:
 // the task lives in the distributor's inbox either way, re-parks under the SAME
 // id (restore preserves it), and the action routes to it normally.
-func (t *Thresher) residentForTask(taskID string) (*instance.Instance, error) {
+func (t *Thresher) residentForTask(
+	ctx context.Context, taskID string,
+) (*instance.Instance, error) {
 	inst, err := t.instanceForTask(taskID)
 	if err != nil {
 		return nil, err
@@ -646,7 +653,7 @@ func (t *Thresher) residentForTask(taskID string) (*instance.Instance, error) {
 		return inst, nil
 	}
 
-	if hErr := t.hydrateForTask(inst.ID()); hErr != nil {
+	if hErr := t.hydrateForTask(ctx, inst.ID()); hErr != nil {
 		return nil, hErr
 	}
 
@@ -672,13 +679,15 @@ func (t *Thresher) residentForTask(taskID string) (*instance.Instance, error) {
 // the woken track re-enters its node and re-parks, and the caller's Take or
 // Complete then travels the normal in-instance path. The rebuild starts pinned
 // so it cannot release before that action arrives.
-func (t *Thresher) hydrateForTask(instanceID string) error {
+func (t *Thresher) hydrateForTask(
+	ctx context.Context, instanceID string,
+) error {
 	// Wait for any in-flight rebuild and take the latch, then rebuild pinned.
 	// Returning on a lost claim used to report success without having rebuilt
 	// OR pinned, while residentForTask's contract says the instance it hands
 	// back "was built already pinned" — so onTaskInstance unpinned a pin this
 	// call never took (FIX-037 §1.2).
-	if err := t.awaitClaim(instanceID, "hydrateForTask"); err != nil {
+	if err := t.awaitClaim(ctx, instanceID, "hydrateForTask"); err != nil {
 		return err
 	}
 
@@ -686,9 +695,10 @@ func (t *Thresher) hydrateForTask(instanceID string) error {
 
 	// The wake we waited for may already have made it resident. Pin that
 	// instead of rebuilding it again — the pin must exist on EVERY path out of
-	// here, because the caller unpins unconditionally.
+	// here, because the caller unpins unconditionally. An instance that is still
+	// saving itself isn't rebuilt from the record before that save.
 	if inst, err := t.instanceByID(instanceID); err == nil &&
-		inst.State() != instance.Dehydrated {
+		!t.awaitParked(instanceID) {
 		inst.PinResident()
 
 		return nil

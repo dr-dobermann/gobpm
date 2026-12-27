@@ -147,13 +147,14 @@ func TestAdHocKillAndResume(t *testing.T) {
 	const key = "ah-rec"
 
 	repo := memrepo.New()
+	cord := &storeLink{Repository: repo}
 
 	var gate1, count1, gate2, count2 atomic.Int32
 
 	r1 := &scriptRouter{turns: [][]string{{key + "-a"}, {key + "-b"}}}
 	p1 := adHocRecoveryProc(t, key, r1, &gate1, &count1)
 
-	th1, _, cancel1 := bootEngine(t, "engine-1", repo,
+	th1, _, cancel1 := bootEngine(t, "engine-1", cord,
 		80*time.Millisecond, p1)
 	defer cancel1()
 
@@ -191,6 +192,7 @@ func TestAdHocKillAndResume(t *testing.T) {
 
 	require.Equal(t, int32(1), count1.Load())
 
+	cord.cut.Store(true)               // the crash
 	time.Sleep(120 * time.Millisecond) // > engine-1's lease TTL
 
 	gate2.Store(1) // engine-2's container can drain at once

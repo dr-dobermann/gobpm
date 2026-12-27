@@ -155,7 +155,9 @@ activity — precisely the case where the SLA matters most — and a
 non-interrupting timer can fire *while* the incident is open. An interrupting
 boundary firing on an incident-holding node **cancels the node and closes the
 incident as overtaken**: the model made the decision the operator would
-have. A retry re-enters the node **without re-arming** its boundaries —
+have. So does whatever cancels the scope that the node stands in: a boundary of
+the enclosing Sub-Process, an interrupting Event Sub-Process, a Terminate End
+Event. A retry re-enters the node **without re-arming** its boundaries —
 failing repeatedly must not reset an SLA clock (the boundary's own lifecycle
 began when the node was first entered, and per the activity lifecycle
 (§13.3.2) the node never left its active phase).

@@ -91,6 +91,9 @@ type stubDispatcher struct {
 	ignoreTopic bool  // topic filtering is not applied
 	ignoreCtx   bool  // FetchAndLock never returns
 	laxEnqueue  bool  // an empty job ID is accepted
+	repeats     bool  // a known job is queued once more
+	dupErr      error // what a known job is answered with
+	known       map[tasks.JobID]bool
 	laxHolder   bool  // a non-holder may extend or report
 	deaf        bool  // terminal reports never reach the sink
 	noWorkerID  bool  // the fetched job records no holder
@@ -116,6 +119,16 @@ func (d *stubDispatcher) Enqueue(_ context.Context, j tasks.Job) error {
 	if j.ID == "" && !d.laxEnqueue {
 		return errors.New("empty job id")
 	}
+
+	if d.known[j.ID] && !d.repeats {
+		return d.dupErr
+	}
+
+	if d.known == nil {
+		d.known = map[tasks.JobID]bool{}
+	}
+
+	d.known[j.ID] = true
 
 	d.queued = append(d.queued, j)
 
@@ -392,6 +405,31 @@ func TestAssertionsRejectBrokenDispatchers(t *testing.T) {
 				return d
 			},
 			want: "must reject",
+		},
+		"an enqueue that repeats a known job": {
+			test: testEnqueueKeepsAKnownJob,
+			disp: func() tasks.WorkerDispatcher {
+				d := good()
+				d.repeats = true
+
+				return d
+			},
+			want: "handed out twice",
+		},
+		"an enqueue that reports a known job in its own words": {
+			test: testEnqueueKeepsAKnownJob,
+			disp: func() tasks.WorkerDispatcher {
+				d := good()
+				d.dupErr = errors.New("already exists")
+
+				return d
+			},
+			want: "ErrDuplicateJob",
+		},
+		"a queue that has lost the repeated job": {
+			test: testEnqueueKeepsAKnownJob,
+			disp: func() tasks.WorkerDispatcher { return &stubDispatcher{} },
+			want: "enqueued twice",
 		},
 		"an extend by a non-holder": {
 			test: testExtendLockIsHolderOnly,

@@ -28,6 +28,7 @@ additively as deferred subsystems land):
 | `StateTerminating` | termination requested (e.g. a Terminate End Event, or `Cancel`); the ctx-cancel cascade is unwinding in-flight work. |
 | `StateTerminated` | the instance stopped abnormally — a terminal state. |
 | `StateDehydrated` | the instance is waiting with **no goroutines** — it released them while every track was parked on a held, dehydratable wait, and its checkpoint is the wake source. **Not terminal**: a trigger rebuilds it and it returns to `StateActive`. |
+| `StateDetached` | another engine of the group runs the instance or has finished it, or its record is gone: it is over for **this** engine only. |
 
 The two **terminal** states are `StateCompleted` and `StateTerminated`; both
 `WaitCompletion` and `Cancel` block until the instance settles into one of them.
@@ -36,6 +37,27 @@ goroutines has not finished anything, so `WaitCompletion` keeps blocking across
 as many dehydration/hydration cycles as the instance goes through. A handle
 taken before a release keeps speaking for the instance after it is rebuilt.
 State is read lock-free.
+
+`StateDetached` is not terminal either, but this engine has nothing more to do for
+the instance. It appears only where several engines share a store, or where a record is
+deleted. An engine that couldn't reach the store for longer than its lease finds out, at
+its next save, that another one has taken the instance over. And an engine that still
+holds the waits of an instance out of memory finds out, when one of them fires or when
+`WaitCompletion` looks at the record, that another one has finished it. The engine
+cancels the steps it runs, reports no end, and withdraws nothing that the new owner
+needs, such as a human task or a called instance. `WaitCompletion`, `Cancel`, the
+incident operations and the actions on a task of the instance return an error of the
+class `errs.NotOwner`, whose detail `owner_engine_id` names the engine that has it now.
+The outcome is in the store. `Forget` accepts a detached instance, and `StageSettled`
+lists it.
+
+An instance out of memory that another engine has merely woken isn't detached: its state
+stays `Dehydrated`, because this engine still holds its waits and may bring it back.
+`WaitCompletion` returns `errs.NotOwner` for it as well.
+
+An engine also detaches an instance that it has claimed and can't bring back from the
+record. It gives the lease back, so that another engine may try, and the error holds the
+cause.
 
 > The vocabulary is intentionally open: `Failing` / `Paused` / `Compensating`
 > join as their subsystems land, with no breaking change. Switch on the states
@@ -60,8 +82,8 @@ The full surface — waiting, control, and inspection:
 |---|---|
 | `ID() string` | the instance id. |
 | `State() InstanceState` | current lifecycle state; lock-free, non-blocking. |
-| `WaitCompletion(ctx) (InstanceState, error)` | block until terminal (or ctx done); return the observed state and the fatal error that stopped it. |
-| `Cancel(ctx) (InstanceState, error)` | request termination, block until terminal (or ctx done); return the observed state. Idempotent. |
+| `WaitCompletion(ctx) (InstanceState, error)` | block until terminal (or ctx done); return the observed state and the fatal error that stopped it, or `errs.NotSaved` if the store didn't take the end. |
+| `Cancel(ctx) (InstanceState, error)` | request termination, block until terminal (or ctx done); return the observed state, with `errs.NotSaved` if the store didn't take the end. Idempotent. |
 | `Data() service.DataReader` | read-only reader over the instance's process properties and runtime variables. |
 | `Tokens() []TokenView` | snapshot of live token positions — one per active track. |
 | `History() []TokenPath` | every track's recorded path, including finished/merged tracks, with fork lineage and per-step timings. |
@@ -85,6 +107,20 @@ func (h *InstanceHandle) WaitCompletion(
 It is backed by the instance's terminal done-channel close — a **guaranteed,
 never-dropped signal** (ADR-013 §2.2), unlike the lossy observation stream. So
 even if you attach no observer, `WaitCompletion` will always see the end.
+
+With a repository, the end is saved first. If the store doesn't take it before the
+lease runs out or the engine stops, `WaitCompletion` and `Cancel` return the state
+**and** an error of the class `errs.NotSaved`; the error that stopped the instance, if
+there is one, is its cause.
+The instance has finished here, but an engine may repeat its last steps
+([Persistence & recovery](persistence.md)):
+
+```go
+var ae *errs.ApplicationError
+if errors.As(err, &ae) && ae.HasClass(errs.NotSaved) {
+    // finished as state says, but the store doesn't know it
+}
+```
 
 From `examples/basic-process/` — start, wait, report the terminal state:
 
@@ -131,6 +167,17 @@ unwinds — never a back door into the instance's internals. `Cancel` is
 **idempotent**: a second call, or a `Cancel` of an already-terminal instance,
 returns the terminal state at once. A cancelled instance settles in
 `StateTerminated`.
+
+`Cancel` also reaches an instance that has left memory, because it waits for a
+timer, a message, a human task or an operator: the engine rebuilds the instance
+from its record and terminates it. A retry that is scheduled for later is not
+waited for. Without a repository there is no record, so an instance that waits for
+an operator to resolve its incident can't be cancelled: `Cancel` returns an error
+of the class `errs.OperationFailed`. `ctx` must not be nil.
+
+The instances that a cancelled one has called end with it. One that is out of
+memory is cancelled in the background, so `Cancel` may return before it has ended.
+If it can't be cancelled, the fact `InstanceState` / `Failed` names it.
 
 > The same abnormal end happens without a host call when a branch reaches a
 > **Terminate End Event** — the engine terminates the whole instance and it

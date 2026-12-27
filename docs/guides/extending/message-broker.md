@@ -50,6 +50,10 @@ conversation that owns it rather than to the engine-level instance-starter
 (SRD-017, [ADR-016](../../design/ADR-016-message-correlation.md) §2.3). A broker
 that ignores this still runs, but breaks multi-instance correlation.
 
+A message goes to **one** subscription, also if several match equally: two engines of
+a group may be subscribed for the same wait, and the message must not arrive twice. A
+message that matches none is kept, and `Publish` reports success for it.
+
 ### Envelope — what flows
 
 `Publish` and each subscription channel carry an `Envelope`:
@@ -81,7 +85,7 @@ type Subscription interface {
 |---|---|
 | `C()` | the delivery channel — matching envelopes arrive here. |
 | `AddKey(key)` | grow the correlation key-set so subsequent **and already-buffered** messages carrying `key` are delivered here; an empty key is rejected. Backs a conversation learning a new key at runtime (SRD-017). |
-| `Unsubscribe()` | detach; no further message is routed here. A stopped subscriber **must** call it — a buffered channel otherwise keeps claiming matches and silently swallows them away from live subscribers. Idempotent: a second call (or one after the broker already dropped it) is a no-op. |
+| `Unsubscribe()` | detach; no further message is routed here. A stopped subscriber **must** call it — a buffered channel otherwise keeps claiming matches and silently swallows them away from live subscribers. What is in the channel already **stays there**, and nothing is put there after the call has returned: the engine reads the rest and publishes it again. Idempotent: a second call (or one after the broker already dropped it) is a no-op. |
 
 ## Installing your broker
 
@@ -146,8 +150,9 @@ func (s *chanSub) AddKey(key string) error      { return nil } // no keyed routi
 func (s *chanSub) Unsubscribe() error { /* remove s from broker.subs[s.name] */ return nil }
 ```
 
-> This example is deliberately wildcard-only: it delivers every message of a
-> given name to every subscriber. Correct multi-instance correlation needs the
+> This example is deliberately simple: it delivers every message of a given name to
+> every subscriber and drops one that nobody waits for, which a real broker must not
+> do. Correct multi-instance correlation needs the
 > most-specific rule above (prefer a keyed subscription over a wildcard) plus
 > `AddKey` honoured — study `membroker` before shipping a real transport.
 
@@ -181,6 +186,11 @@ The engine reaches the broker off its runtime — you never call `Publish` or
 3. **Correlation.** When a conversation learns a secondary key mid-flight, the
    waiter calls `AddKey` so later messages under that key reach the same
    instance; when the wait ends, it calls `Unsubscribe`.
+4. **Return.** A message that the wait has taken from the channel and given to nobody,
+   or left in it, is published again after `Unsubscribe`. That happens when a wait
+   ends with messages in its channel, and when the message is for an instance that
+   another engine runs. So your broker may see a message a second time, and its order
+   among the others may change.
 
 So a single `WithMessageBroker` re-points every message flow in every process the
 engine runs. Everything above the broker — which node sends, which waits, how

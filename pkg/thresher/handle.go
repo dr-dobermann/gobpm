@@ -3,6 +3,7 @@ package thresher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,18 +22,25 @@ var ErrNotImplemented = errs.New(
 	errs.M("operation reserved, not yet implemented"),
 	errs.C(errorClass, errs.OperationFailed))
 
+// residence is one stay of an instance in memory. moved is closed when the instance
+// comes back as another object.
+type residence struct {
+	inst  *instance.Instance
+	moved chan struct{}
+}
+
 // InstanceHandle is a read-only window onto one running process instance
 // (SRD-018, ADR-013, §2.1). It is returned by StartProcess and found by
 // Thresher.Instance. It wraps the engine's internal instance by reference but
 // exposes only observation — never the instance object itself nor any mutating
 // method, so a host cannot corrupt a running instance.
 type InstanceHandle struct {
-	// inst is the instance object the handle currently speaks for. It is
+	// at is the instance object the handle currently speaks for. It is
 	// SWAPPED when the engine rebuilds a dehydrated instance (SRD-071): an
 	// instance's identity outlives its object, so a handle that captured the
 	// first object would answer "Dehydrated" forever while the real instance
 	// ran on and finished.
-	inst atomic.Pointer[instance.Instance]
+	at atomic.Pointer[residence]
 	// settled is the terminal signal, owned per instance ID and shared with
 	// every rebuild — closed only when the instance genuinely finishes, never
 	// when it merely releases its goroutines.
@@ -62,18 +70,11 @@ type InstanceHandle struct {
 	obsMu     sync.Mutex
 }
 
-// cancelParkSeam runs inside Cancel between the state check and the direct
-// cancel — the window an instance can park in, and the reason the state is
-// re-read afterwards. It is nil in production and exists because that window
-// cannot otherwise be aimed at: a test that merely races the two hits it by
-// luck, which is indistinguishable from a test that cannot fail.
-var cancelParkSeam func()
-
-// cancelRouteAttempts bounds Cancel's re-read of the instance's state. Each
-// pass either cancels a live instance or routes a parked one; the bound only
-// matters if the instance keeps parking between the two, which other traffic
-// can cause but cannot sustain.
-const cancelRouteAttempts = 3
+// opRouteAttempts bounds how often an operator's request looks for the
+// instance. Each pass either reaches a live instance or routes the request
+// through a rebuild; the bound only matters if other traffic keeps waking and
+// parking the instance between the two, which it can cause but cannot sustain.
+const opRouteAttempts = 3
 
 // handleObserver is one registration the handle re-attaches after a rebuild:
 // the fan-out closure is stable, the deregistration is not — it belongs to
@@ -123,13 +124,22 @@ func (h *InstanceHandle) reattachObservers() {
 
 // current returns the instance object the handle speaks for right now.
 func (h *InstanceHandle) current() *instance.Instance {
-	return h.inst.Load()
+	at := h.at.Load()
+	if at == nil {
+		return nil
+	}
+
+	return at.inst
 }
 
 // adopt points the handle at a rebuilt instance (the wake path), so callers
 // holding it follow the instance across a dehydration cycle.
 func (h *InstanceHandle) adopt(inst *instance.Instance) {
-	h.inst.Store(inst)
+	before := h.at.Swap(&residence{inst: inst, moved: make(chan struct{})})
+	if before != nil {
+		close(before.moved)
+	}
+
 	h.parentID = inst.ParentID()
 	h.callNodeID = inst.CallNodeID()
 	h.processID = inst.ProcessID()
@@ -268,22 +278,45 @@ func (h *InstanceHandle) DropIncident(
 
 // submitIncidentOp delivers an operator incident operation. A parked instance
 // (its loop exited on an incident park or a dehydration) is first rebuilt from
-// its checkpoint through the engine — the op is never lost to that race.
+// its checkpoint through the engine — the op is never lost to that race, nor to
+// another request that wakes the instance first.
 func (h *InstanceHandle) submitIncidentOp(
 	ctx context.Context, op instance.IncidentOp, incidentID string,
 ) error {
-	delivered, err := h.current().SubmitIncidentOp(ctx, op, incidentID)
-	if err != nil || delivered {
-		return err
+	var err error
+
+	for range opRouteAttempts {
+		var delivered bool
+
+		inst := h.current()
+		if lost := inst.LossErr(); lost != nil {
+			return lost
+		}
+
+		if instanceOver(inst.State()) {
+			return errs.New(
+				errs.M("incident op: instance %q has finished", h.ID()),
+				errs.C(errorClass, errs.InvalidState))
+		}
+
+		delivered, err = inst.SubmitIncidentOp(ctx, op, incidentID)
+		if err != nil || delivered {
+			return err
+		}
+
+		if h.th == nil {
+			return errs.New(
+				errs.M("incident op on a parked instance needs its engine"),
+				errs.C(errorClass, errs.InvalidState))
+		}
+
+		err = h.th.wakeForIncidentOp(ctx, h, op, incidentID)
+		if !errors.Is(err, errResident) {
+			return err
+		}
 	}
 
-	if h.th == nil {
-		return errs.New(
-			errs.M("incident op on a parked instance needs its engine"),
-			errs.C(errorClass, errs.InvalidState))
-	}
-
-	return h.th.wakeForIncidentOp(ctx, h, op, incidentID)
+	return routeErr("incident op", h.ID(), err)
 }
 
 // Incidents returns the instance's incidents, open and closed, ordered by
@@ -321,17 +354,101 @@ func (h *InstanceHandle) Incidents() []IncidentView {
 // A DEHYDRATED instance does not unblock it: releasing the goroutines of an
 // instance waiting on a two-day timer finishes nothing, so the wait continues
 // across as many dehydration/hydration cycles as the instance goes through
-// (SRD-071).
+// (ADR-007, §2.4).
+//
+// If the store doesn't take the end of the instance, the engine repeats the save while its
+// lease is valid, and WaitCompletion returns only then: the state, and an error of the
+// class errs.NotSaved whose cause is the error that stopped the instance, if there is
+// one. The attempts end sooner if the engine is being stopped, or if a value of the
+// instance can't be written at all. The instance has finished here, but another engine
+// may repeat its last steps (ADR-033, §2.8).
+//
+// If another engine has the instance, WaitCompletion returns an error of the class
+// errs.NotOwner, which names that engine (ADR-033, §2.8). The state tells the two cases
+// apart:
+//   - StateDetached: the instance is over for this engine. Another one has taken it over
+//     or has finished it, or its record is gone.
+//   - StateDehydrated, or whatever state it left memory in: another engine has woken it.
+//     This one still holds its waits, and may bring it back later. The record is looked
+//     at once in a lease window, because nobody tells this engine.
 func (h *InstanceHandle) WaitCompletion(
 	ctx context.Context,
 ) (InstanceState, error) {
-	select {
-	case <-h.settled:
-		return h.State(), h.current().LastErr()
-
-	case <-ctx.Done():
-		return h.State(), ctx.Err()
+	if ctx == nil {
+		return h.State(), errs.New(
+			errs.M("WaitCompletion: ctx is nil"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
+
+	for {
+		at := h.at.Load()
+
+		select {
+		case <-h.settled:
+			return h.State(), h.current().EndErr()
+
+		case <-at.inst.Lost():
+			// it may have come back as another object since
+			if h.at.Load() == at {
+				return StateDetached, at.inst.LossErr()
+			}
+
+		case <-at.moved:
+			// the instance came back as another object, which may be lost too
+
+		case <-h.nextLook():
+			if err := h.lookForOwner(ctx); err != nil {
+				return h.State(), err
+			}
+
+		case <-ctx.Done():
+			return h.State(), ctx.Err()
+		}
+	}
+}
+
+// nextLook is when the record of an instance out of memory is to be looked at. Without
+// a repository there is none.
+func (h *InstanceHandle) nextLook() <-chan time.Time {
+	if h.th == nil || !h.th.cfg.repoSet {
+		return nil
+	}
+
+	return h.th.cfg.Clock().After(h.th.cfg.leaseTTL)
+}
+
+// lookForOwner returns an error if another engine has the instance now. An instance that
+// is finished or gone becomes lost here, and whoever waits learns of it from there. A
+// record that can't be read says nothing.
+func (h *InstanceHandle) lookForOwner(ctx context.Context) error {
+	inst := h.current()
+	if !loopEnded(inst) || instanceOver(inst.State()) {
+		return nil
+	}
+
+	t := h.th
+
+	rec, found, err := t.cfg.Repository().Load(ctx, h.ID())
+	if err != nil {
+		return nil //nolint:nilerr // the next look decides
+	}
+
+	if found && !rec.Status.IsTerminal() {
+		if rec.Lease.Owner == t.id || rec.Lease.Expired(t.cfg.Clock().Now()) {
+			return nil
+		}
+
+		return refuse(heldElsewhere, h.ID(), rec.Lease.Owner)
+	}
+
+	// Whoever has the latch deals with the instance now, and finds out as well.
+	if _, claimed := t.claimWake(h.ID()); claimed {
+		defer t.releaseWake(h.ID())
+
+		t.loseInstance(h.ID(), rec.Lease.Owner)
+	}
+
+	return nil
 }
 
 // Cancel requests termination of the instance and blocks until it reaches a
@@ -340,41 +457,59 @@ func (h *InstanceHandle) WaitCompletion(
 // it drives the instance's ctx-cancel cascade, never a back door. Idempotent — a
 // second call, or Cancel of an already-terminal instance, returns the terminal
 // state at once.
+//
+// An instance that has left memory has no loop to observe a cancellation, so the
+// request rides a rebuild, like an incident operation. That needs a repository:
+// without one there is nothing to rebuild from, and the error says so. An instance that
+// another engine has is not canceled: the error has the class errs.NotOwner. If the end
+// can't be saved, Cancel returns errs.NotSaved, as WaitCompletion does.
 func (h *InstanceHandle) Cancel(ctx context.Context) (InstanceState, error) {
-	// A DEHYDRATED instance has no loop to observe a context cancellation, so
-	// canceling here canceled a context nobody was reading: the request was
-	// lost and the next wake resumed the instance as if it had never been made
-	// (FIX-038 §1.10). It rides a rebuild instead, like an incident operation.
-	//
-	// The check and the cancel are NOT atomic, and the gap is the same defect
-	// again: an instance that parks between them takes the direct cancel to a
-	// loop that has already exited. So the state is re-read after canceling
-	// and the parked case routed — bounded, because an instance woken and
-	// re-parked by other traffic must not spin here.
-	// A handle always speaks for an instance — every constructor adopts one —
-	// so current() is not nil-guarded here, exactly as State() and Data() are
-	// not: a guard would only defer the same nil to WaitCompletion below.
-	for range cancelRouteAttempts {
+	if ctx == nil {
+		return h.State(), errs.New(
+			errs.M("Cancel: ctx is nil"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	var err error
+
+	for range opRouteAttempts {
 		inst := h.current()
 
-		if inst.State() == instance.Dehydrated && h.th != nil {
-			if err := h.th.cancelParked(ctx, h); err != nil {
-				return h.State(), err
-			}
-
-			return h.WaitCompletion(ctx)
-		}
-
-		if cancelParkSeam != nil {
-			cancelParkSeam()
+		if h.th != nil && h.th.cancelParkSeam != nil {
+			h.th.cancelParkSeam()
 		}
 
 		inst.Cancel()
 
-		// It parked while that cancel was in flight, so nothing observed it.
-		if h.current().State() != instance.Dehydrated || h.th == nil {
+		// The end of the loop is what tells a cancel that was observed from one
+		// that nobody read: a state looked up before or after the call may
+		// change in between.
+		select {
+		case <-inst.Done():
+		case <-inst.Lost():
+			// a step may run on after the loss, and nobody has to wait for it
+		case <-ctx.Done():
+			return h.State(), ctx.Err()
+		}
+
+		if instanceOver(inst.State()) || h.th == nil {
+			err = nil // the cancel has landed, whatever an earlier pass met
+
 			break
 		}
+
+		err = h.th.cancelParked(ctx, h)
+		if err == nil {
+			break
+		}
+
+		if !errors.Is(err, errResident) {
+			return h.State(), err
+		}
+	}
+
+	if err != nil {
+		return h.State(), routeErr("Cancel", h.ID(), err)
 	}
 
 	return h.WaitCompletion(ctx)
@@ -412,6 +547,10 @@ const (
 	// a trigger rebuilds it and it returns to Active, so treat it exactly as
 	// you would a running instance that happens to be idle.
 	StateDehydrated InstanceState = "Dehydrated"
+	// StateDetached: another engine of the group runs the instance or has finished
+	// it, or its record is gone (ADR-033, §2.8). It is over for this engine only: it
+	// may still be running elsewhere, and the store has its outcome.
+	StateDetached InstanceState = "Detached"
 )
 
 // TokenState is the standard-named, OPEN projected token-position vocabulary.

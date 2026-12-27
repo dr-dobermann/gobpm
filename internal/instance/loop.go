@@ -30,6 +30,9 @@ import (
 type loopState struct {
 	inst *Instance
 
+	// renewC fires when the lease may have to be renewed; nil without checkpointing.
+	renewC <-chan time.Time
+
 	// waiting holds tracks parked on their evtCh and not yet delivered (SRD-027 FR-4):
 	// presence ⟺ parked-and-undelivered. evWaiting adds a track; the first evDeliver for
 	// it removes it and sends the event (the winner); a later evDeliver for it finds it
@@ -114,6 +117,14 @@ type loopState struct {
 	// checkpoint capture (SRD-082 FR-2), keyed by host track id.
 	// Loop-owned; dropped when the host track ends.
 	iter map[string]*iterMirror
+
+	// answered are the adopted tasks that were completed before their iteration
+	// came to them again (onTaskWaiting).
+	answered map[string]struct{}
+	// forking holds the tracks that have moved and still owe the event of their
+	// fork. A record written now would lose the other branches at a restart, and a
+	// release would leave them without a goroutine, so both wait for the event.
+	forking map[string]struct{}
 	// conds is the loop-owned armed-conditional registry (SRD-048 FR-8): a SLICE,
 	// because arming order is the multi-fire contract (fires from one commit apply
 	// in arming order — ADR-006, §2.7). Armed by evWaiting / recordBornWaiter,
@@ -136,6 +147,20 @@ type loopState struct {
 	// every parked track has been released (SRD-071 FR-2): the loop tail then
 	// parks the instance (Dehydrated) instead of settling it Completed/Terminated.
 	dehydrating bool
+	// detached says that the instance is lost: the loop only waits for its steps to
+	// end. abandoned says besides that this engine has to give the lease back.
+	detached  bool
+	abandoned bool
+	// releasing says that the instance leaves memory and its record gets no owner.
+	releasing bool
+
+	// saveDue asks for a checkpoint after any event: a track was born on a waiting
+	// node, which sends no event of its own, or a checkpoint has waited for a fork.
+	saveDue bool
+
+	// unsaved says that the store has failed to take the last checkpoint. The next
+	// renewal of the lease writes one again.
+	unsaved bool
 }
 
 // newLoopState builds the loop's empty registry state over its instance.
@@ -154,6 +179,8 @@ func newLoopState(inst *Instance) *loopState {
 		scopeInterrupted: map[scope.DataPath]bool{},
 		scopes:           map[scope.DataPath]*scopeEntry{},
 		iter:             map[string]*iterMirror{},
+		answered:         map[string]struct{}{},
+		forking:          map[string]struct{}{},
 		ledgers:          map[scope.DataPath][]*ledgerEntry{},
 		sweeps:           map[string]*sweepRun{},
 	}
@@ -188,11 +215,7 @@ func (inst *Instance) adoptRestored(
 	}
 
 	if err != nil {
-		// fail() is phase-only; the loop is exiting without running, so
-		// the lifecycle must land terminal too — a stuck Active instance
-		// would look healthy forever (SRD-082 NFR-2).
-		inst.fail(err)
-		inst.setState(Terminated)
+		ls.abandon(err)
 
 		return false
 	}
@@ -211,9 +234,18 @@ func (inst *Instance) spawnInitial(
 		ls.spawn(ctx, t)
 	}
 
+	if err := ls.adoptRestoredIncidents(ctx); err != nil {
+		ls.abandon(err)
+
+		return false
+	}
+
+	// The restored boundaries are armed, and the one that the wake named has
+	// fired. A later visit to its activity is a new window.
+	inst.firedArm = nil
+
 	if err := ls.adoptRestoredSweeps(ctx); err != nil {
-		inst.fail(err)
-		inst.setState(Terminated)
+		ls.abandon(err)
 
 		return false
 	}
@@ -226,6 +258,35 @@ func (inst *Instance) spawnInitial(
 	return true
 }
 
+// start brings the loop to its first event: what the checkpoint holds is adopted, the
+// tracks run, the handlers of the process are armed, and the request that came with a
+// rebuild is applied. False means that there is nothing to run. An instance that can't
+// take over what its record holds is abandoned, and the loop only waits for the steps
+// that have begun.
+func (inst *Instance) start(
+	ctx context.Context, ls *loopState, initial []*track,
+) bool {
+	// A restored instance adopts its checkpoint-rebuilt state; a fresh
+	// one adopts nothing and proceeds.
+	if !inst.adoptRestored(ctx, ls, initial) ||
+		!inst.spawnInitial(ctx, ls, initial) {
+		return true
+	}
+
+	// arm the process's top-level Event Sub-Process handlers at the instance
+	// root scope — they guard the whole instance's window (SRD-052 FR-5).
+	ls.armScopeHandlers(ctx, rootNodes(inst), inst.sc.root)
+
+	ls.applyPendingOps(ctx)
+
+	return ls.loopPreflight(ctx)
+}
+
+// goesOn reports whether the loop has something to wait for.
+func (ls *loopState) goesOn() bool {
+	return ls.active > 0 || ls.awaitsRetry() || ls.awaitsArm()
+}
+
 // loop is the single owner of the Instance's lifecycle state (the tracks
 // registry and the run state). Tracks never mutate that state directly — they
 // emit events here, applied in order in this one goroutine, so no lock guards
@@ -235,29 +296,14 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 
 	ls := newLoopState(inst)
 
-	// A restored instance adopts its checkpoint-rebuilt state; a fresh
-	// one adopts nothing and proceeds.
-	if !inst.adoptRestored(ctx, ls, initial) {
-		return
-	}
-
-	if !inst.spawnInitial(ctx, ls, initial) {
-		return
-	}
-
-	// arm the process's top-level Event Sub-Process handlers at the instance
-	// root scope — they guard the whole instance's window (SRD-052 FR-5).
-	ls.armScopeHandlers(ctx, rootNodes(inst), inst.sc.root)
-
-	ls.applyPendingOps(ctx)
-
-	if !ls.loopPreflight() {
+	if !inst.start(ctx, ls, initial) {
 		return
 	}
 
 	// The activation checkpoint (SRD-070 FR-4): the instance's first
 	// durable record — created-and-running with its seeded data.
 	ls.checkpointNow(ctx)
+	ls.armRenewal()
 
 	// An instance can be fully idle the moment it starts: every initial track
 	// BORN parked on a held, dehydratable wait (an event-born instance whose
@@ -268,7 +314,7 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 	ls.maybeDehydrate(ctx)
 
 	done := ctx.Done()
-	for ls.active > 0 || ls.pendingRetries() > 0 {
+	for ls.goesOn() {
 		done = ls.drainCancel(done)
 
 		select {
@@ -282,6 +328,14 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 			ls.applyDueIncidentRetries(ctx)
 			ls.maybeCheckpoint(ctx, evIncident)
 
+		case <-ls.renewC:
+			ls.renewLease(ctx)
+
+		case ev := <-ls.triggers():
+			ls.apply(ctx, ev)
+			ls.maybeCheckpoint(ctx, ev.kind)
+			ls.maybeDehydrate(ctx)
+
 		case ev := <-inst.events:
 			// Lock-free attrs only (ID is immutable): this runs per event, and the
 			// observability.Logger has no Enabled() gate, so the args are built even
@@ -294,6 +348,9 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 
 			ls.apply(ctx, ev)
 			ls.maybeCheckpoint(ctx, ev.kind)
+			ls.maybeDehydrate(ctx)
+
+		case <-inst.idle:
 			ls.maybeDehydrate(ctx)
 
 		case req := <-inst.taskReq:
@@ -331,12 +388,30 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 	ls.exitLoop(ctx)
 }
 
+// triggers is the channel of the holders' triggers, or nil while the instance leaves
+// memory: whoever sends one waits for the end of the loop and wakes the instance.
+func (ls *loopState) triggers() <-chan trackEvent {
+	if ls.dehydrating {
+		return nil
+	}
+
+	return ls.inst.triggers
+}
+
 // exitLoop settles the loop's end: a dehydration or an incident park returns
 // without settling — the instance is not finishing, it is waiting — and only
 // a genuinely finished instance tears down, settles its final state and
 // writes the terminal checkpoint.
 func (ls *loopState) exitLoop(ctx context.Context) {
 	inst := ls.inst
+
+	if ls.detached {
+		if ls.abandoned {
+			inst.giveBack(context.WithoutCancel(ctx))
+		}
+
+		return
+	}
 
 	// Dehydration exit (SRD-071 FR-2): the loop released every goroutine while
 	// idle — the instance is not finishing, it is parking. Set Dehydrated —
@@ -347,7 +422,7 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 	// terminal state — a trigger hydrates it back.
 	if ls.dehydrating {
 		inst.setStateDetailed(Dehydrated, ls.dehydrationDetails())
-		ls.checkpointNow(ctx)
+		ls.release(ctx)
 
 		return
 	}
@@ -355,6 +430,16 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 	if ls.parkOnIncidents(ctx) {
 		return
 	}
+
+	ls.finish(ctx)
+}
+
+// finish brings the instance to its end. The end is reported after its save. If the
+// record belongs to another engine, the instance hasn't finished here at all. If the end
+// can't be saved, it is reported all the same, and whoever waits for it is told so
+// (ADR-033, §2.8).
+func (ls *loopState) finish(ctx context.Context) {
+	inst := ls.inst
 
 	// the main flow is done — disarm any still-armed Event Sub-Process handlers
 	// (a normal completion never runs drop, so root-scope handlers are torn
@@ -377,19 +462,29 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 		}
 	}
 
-	inst.settleFinalState(ls.stopping)
+	final := Completed
+	if ls.stopping {
+		final = Terminated
+	}
+
+	// WithoutCancel: a Terminate arrives BY canceling ctx, and the terminal
+	// record is the one write that must not be lost to that cancellation.
+	switch ls.saveEnd(context.WithoutCancel(ctx), final) {
+	case saveLost:
+		ls.detach()
+
+		return
+
+	case saveUndecided, saveImpossible:
+		inst.unsavedEnd.Store(true)
+	}
+
+	inst.setState(final)
 
 	// The instance is genuinely FINISHED — release anyone waiting on
-	// completion. The dehydration exit above deliberately skips this: a
-	// released instance has not finished, it has merely stopped occupying
-	// goroutines (SRD-071).
+	// completion. A released instance doesn't come here: it has not finished,
+	// it has merely stopped occupying goroutines (ADR-007, §2.1).
 	inst.markSettled()
-
-	// The terminal checkpoint (SRD-070 FR-4): the record flips to its
-	// terminal status. WithoutCancel: a Terminate arrives BY canceling
-	// ctx, and the terminal record is the one write that must not be
-	// lost to that cancellation.
-	ls.checkpointNow(context.WithoutCancel(ctx))
 }
 
 // interrupt ends one track from outside: an interrupting event, or the cancel of
@@ -429,7 +524,12 @@ var continuations = set.New(
 // settled adjusts an event that a track sent before it noticed that it was
 // interrupted, and reports whether the event still counts. Work it would begin is
 // dropped, and a failure is only its end: nobody is left to catch it.
-func settled(ev trackEvent) (trackEvent, bool) {
+func (ls *loopState) settled(ev trackEvent) (trackEvent, bool) {
+	// an interrupted track doesn't fork, but it owes no branches either
+	if ev.kind == evFork {
+		delete(ls.forking, ev.track.ID())
+	}
+
 	if ev.track == nil || !ev.track.interrupted {
 		return ev, true
 	}
@@ -541,7 +641,12 @@ func (ls *loopState) stopAll() {
 
 	ls.stopping = true
 	ls.inst.setState(Terminating)
+	ls.stopTracks()
+	ls.drop()
+}
 
+// stopTracks ends every track. A step that ignores the cancellation runs to its end.
+func (ls *loopState) stopTracks() {
 	for _, t := range ls.inst.tracks {
 		// withdraw any engine-level holds this wait registered (SRD-071 FR-3):
 		// the instance is finishing, so neither its deadlines nor its
@@ -563,8 +668,6 @@ func (ls *loopState) stopAll() {
 		// between-node path, t.cancel() the running one, the closed channel the parked one.
 		close(t.evtCh)
 	}
-
-	ls.drop()
 }
 
 // drop tears down the loop-owned maps when the instance stops (stopAll):
@@ -575,15 +678,7 @@ func (ls *loopState) stopAll() {
 // is dropped — a terminating instance's jobs are no longer resumable, the enqueued
 // jobs left for the dispatcher to expire (SRD-036).
 func (ls *loopState) drop() {
-	clear(ls.waiting)
-	clear(ls.msgIdx)
-	ls.conds = nil
-	clear(ls.scopes)
-	clear(ls.scopeInterrupted)
-	clear(ls.position)
-	clear(ls.parked)
 	ls.withdrawAllTasks()
-	clear(ls.jobs)
 	// terminate every in-flight Call Activity's child before dropping the
 	// registry: a child instance runs under the engine's context (not the
 	// parent's), so a terminating parent does NOT auto-cancel it — the cascade
@@ -591,7 +686,28 @@ func (ls *loopState) drop() {
 	for _, entry := range ls.calls {
 		entry.child.Terminate()
 	}
+
+	ls.forget()
+}
+
+// forget clears what the loop knows of the running instance, and gives up what the
+// engine watches for it.
+func (ls *loopState) forget() {
+	clear(ls.waiting)
+	clear(ls.msgIdx)
+	ls.conds = nil
+	ls.retryC = nil
+	clear(ls.scopes)
+	clear(ls.scopeInterrupted)
+	clear(ls.position)
+	clear(ls.parked)
+	clear(ls.tasks)
+	clear(ls.jobs)
 	clear(ls.calls)
+	// a boundary over an open incident has no running track to report its end
+	for id := range ls.watchers {
+		ls.disarmBoundaries(id)
+	}
 	// unregister every armed Event Sub-Process handler's hub waiter — the
 	// instance is terminating (SRD-052 FR-5).
 	ls.disarmAllScopeHandlers()
@@ -600,7 +716,18 @@ func (ls *loopState) drop() {
 // apply applies one track→loop event to the loop-owned state on the loop
 // goroutine. Called only by loop().
 func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
-	ev, ok := settled(ev)
+	if ls.detached {
+		ls.applyDetached(ev)
+
+		return
+	}
+
+	ls.applyOwned(ctx, ev)
+}
+
+// applyOwned is apply for an instance that this engine has.
+func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
+	ev, ok := ls.settled(ev)
 	if !ok {
 		return
 	}
@@ -610,6 +737,8 @@ func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 		ls.spawnForks(ctx, ev)
 
 	case evMoved:
+		// the position belongs to the activity that the track has left
+		delete(ls.iter, ev.track.ID())
 		ls.applyMoved(ctx, ev)
 
 	case evEnded:
@@ -677,10 +806,7 @@ func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 		ls.applyWaitPlane(ctx, ev)
 
 	case evBoundary:
-		// an interrupting boundary fired over its guarded activity — cancel the host
-		// track and continue on the boundary's exception flow, the loop arbitrating the
-		// completion-vs-fire race (SRD-029 FR-5/FR-8).
-		ls.fireBoundary(ctx, ev)
+		ls.applyBoundary(ctx, ev)
 
 	case evScopeHandlerFire:
 		// a scope-armed Event Sub-Process handler's trigger fired — the
@@ -699,13 +825,24 @@ func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 		// precedent).
 		ls.applyScopeAbort(ctx, ev)
 
-	case evTerminate:
-		// a Terminate End Event was reached — abnormally terminate the instance (SRD-030
-		// FR-1). stopAll sets stopping, tears down parked/between-node tracks, and cancels
-		// each track's context to interrupt a running activity. It does NOT touch active:
-		// the terminate track's own evEnded (FIFO-after this event) accounts for it.
-		ls.stopAll()
+	case evGiveUp, evTerminate:
+		ls.applyStop(ev)
 	}
+}
+
+// applyStop ends the work of the whole instance.
+func (ls *loopState) applyStop(ev trackEvent) {
+	if ev.kind == evGiveUp {
+		ls.giveUp(ev.err)
+
+		return
+	}
+
+	// a Terminate End Event was reached — abnormally terminate the instance.
+	// stopAll sets stopping, tears down parked/between-node tracks, and cancels
+	// each track's context to interrupt a running activity. It does NOT touch active:
+	// the terminate track's own evEnded (FIFO-after this event) accounts for it.
+	ls.stopAll()
 }
 
 // applyMoved handles a track's step onto its next node. Called only from apply.
@@ -727,6 +864,14 @@ func (ls *loopState) applyMoved(ctx context.Context, ev trackEvent) {
 	// a retry attempt moving past its incident's node closed the
 	// incident — the retry succeeded (SRD-079 §3.4).
 	ls.closeIncidentsOnProgress(ev.track)
+
+	if ev.owed {
+		ev.track.movesOwed.Add(-1)
+	}
+
+	if ev.forks {
+		ls.forking[ev.track.ID()] = struct{}{}
+	}
 }
 
 // applyScopeAbort dispatches the scope-local end-event resolutions: a scoped
@@ -1099,20 +1244,30 @@ func (ls *loopState) drainCancel(done <-chan struct{}) <-chan struct{} {
 // operator-waiting one parks again without settling, and only a truly empty
 // instance completes. It also arms the incident-retry timer (a restored
 // deadline may already be due). Reports whether the loop should run.
-func (ls *loopState) loopPreflight() bool {
+func (ls *loopState) loopPreflight(ctx context.Context) bool {
 	ls.rearmIncidentRetryTimer()
 
-	if ls.active > 0 {
+	// A cancel that came with the rebuild must reach the settling exit: an
+	// instance with nothing but incidents would otherwise park again and lose
+	// the request (ADR-013, §2.3).
+	if ls.active > 0 || ls.stopping {
 		return true
 	}
 
 	if ls.inst.openIncidents() == 0 && ls.inst.deadLetters() == 0 {
-		ls.inst.setState(Completed)
+		ls.finish(ctx)
 
 		return false
 	}
 
-	return ls.pendingRetries() > 0
+	if ls.awaitsRetry() || ls.awaitsArm() {
+		return true
+	}
+
+	// it leaves memory again, with the record that it came from
+	ls.inst.giveBack(context.WithoutCancel(ctx))
+
+	return false
 }
 
 // parkOnIncidents is the loop's incident exit (ADR-036, §2.2, SRD-079 §3.2):
@@ -1127,9 +1282,16 @@ func (ls *loopState) parkOnIncidents(ctx context.Context) bool {
 		return false
 	}
 
-	ls.checkpointNow(ctx)
+	ls.release(ctx)
 
 	return true
+}
+
+// release writes the last record of an instance that leaves memory, without an owner. A
+// stop of the engine doesn't keep it back, or the others would wait for the lease to end.
+func (ls *loopState) release(ctx context.Context) {
+	ls.releasing = true
+	ls.checkpointNow(context.WithoutCancel(ctx))
 }
 
 // failFromTrack surfaces a TrackFailed track's error as an instance failure: it
@@ -1272,7 +1434,9 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 	// than ended: its wait is over either way (SRD-071 FR-3b).
 	ev.track.releaseHolds()
 
-	if !incident {
+	if incident {
+		ls.retakeBoundaryHolds(ev.track.ID())
+	} else {
 		ls.disarmBoundaries(ev.track.ID())
 	}
 }
@@ -1455,7 +1619,7 @@ func (ls *loopState) dehydrateTrack(t *track) {
 func (ls *loopState) maybeDehydrate(ctx context.Context) {
 	inst := ls.inst
 	if inst.cpOwner == "" || ls.dehydrating || ls.stopping ||
-		inst.pinnedResident() {
+		len(ls.forking) > 0 || inst.pinnedResident() {
 		return
 	}
 
@@ -1475,6 +1639,10 @@ func (ls *loopState) maybeDehydrate(ctx context.Context) {
 	// an operator parks as itself, with the incident records carrying its
 	// continuations, and not as Dehydrated.
 	if ls.inst.openIncidents() > 0 || ls.inst.deadLetters() > 0 {
+		return
+	}
+
+	if ls.handlersArmed() {
 		return
 	}
 

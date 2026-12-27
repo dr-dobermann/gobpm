@@ -51,6 +51,44 @@ func fanOutTrack(t *testing.T) (*loopState, *track, *iterDecorator) {
 	return newLoopState(inst), tr, d
 }
 
+// An activity that runs one pass at a time doesn't wait any more when the completion of
+// the pass has come, and it isn't idle until the pass has taken it.
+func TestACompletionEndsTheWaitOfItsPass(t *testing.T) {
+	for name, build := range map[string]func(*track, *stepInfo) activityExec{
+		"sequential": func(tr *track, step *stepInfo) activityExec {
+			mi, err := activities.NewMultiInstance(activities.WithSequential(),
+				activities.WithInputCollection("items", "item"))
+			require.NoError(t, err)
+
+			return newIterDecorator(tr, step, mi, false)
+		},
+		"loop": func(tr *track, step *stepInfo) activityExec {
+			return newLoopDecorator(tr, step, nil, false)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ls, tr, _ := fanOutTrack(t)
+			step := tr.steps[0]
+			d := build(tr, step)
+			tr.exec.Store(&execHandle{e: d, node: step.node})
+
+			sub := d.subscriber()
+			sub.parking(0)
+			ls.waiting[tr.ID()] = struct{}{}
+
+			ls.deliverCompletion(taskEntry{track: tr, node: step.node},
+				sigDefN(t, "done"), "alice")
+
+			require.NotContains(t, ls.waiting, tr.ID())
+			require.True(t, tr.iterationsBusy())
+			require.Len(t, tr.evtCh, 1)
+
+			sub.delivered()
+			require.False(t, tr.iterationsBusy())
+		})
+	}
+}
+
 // TestACompletionGoesToTheINSTANCEThatOwnsIt (ADR-020, §2.12, SRD-090.B FR-3):
 // N instances of one activity park at once, so a completion names WHICH of
 // them did the work — it is not the track's.

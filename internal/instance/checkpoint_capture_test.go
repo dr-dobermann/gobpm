@@ -289,27 +289,6 @@ func TestCheckpointDisabledByDefault(t *testing.T) {
 func TestCaptureArms(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 
-	newArmedInstance := func(t *testing.T) (*Instance, *loopState, *cpSink) {
-		t.Helper()
-
-		val := false
-		evals := 0
-
-		def, err := events.NewConditionalEventDefinition(
-			condExpr(t, &val, &evals))
-		require.NoError(t, err)
-
-		sink := &cpSink{}
-		rt := cpRuntime(t).WithReporter(sink)
-		ep := mockeventproc.NewMockEventProducer(t)
-
-		inst, err := New(condSnapshot(t, def), scope.EmptyDataPath, rt, ep,
-			nil, WithCheckpointing("engine-A", "engine-A", time.Minute))
-		require.NoError(t, err)
-
-		return inst, newLoopState(inst), sink
-	}
-
 	t.Run("no construct defers; every position is recorded",
 		func(t *testing.T) {
 			inst, ls, _ := newArmedInstance(t)
@@ -371,19 +350,21 @@ func TestCaptureArms(t *testing.T) {
 			require.Contains(t, reason, "encode:")
 		})
 
-	t.Run("a fenced save degrades to the fact",
+	t.Run("a fenced save detaches the instance",
 		func(t *testing.T) {
 			inst, ls, sink := newArmedInstance(t)
 
-			// a foreign write bumps the stored version — CAS fences ours.
+			// another engine has claimed the record
 			require.NoError(t, inst.Repository().Save(context.Background(),
 				repository.InstanceRecord{ID: inst.ID(),
 					Status: repository.StatusActive,
+					Lease:  repository.Lease{Owner: "engine-9", Incarnation: 9},
 					Group:  engineA}))
 
 			ls.checkpointNow(context.Background())
 			require.True(t,
-				sink.has(observability.PhaseCheckpointDeferred))
+				sink.has(observability.PhaseDetached))
+			require.Equal(t, Detached, inst.State())
 		})
 
 	t.Run("conversation keys ride the document",
@@ -427,7 +408,7 @@ func TestRestore(t *testing.T) {
 
 			restored, err := Restore(doc, s2, scope.EmptyDataPath,
 				enginert.Default(), ep, nil, nil,
-				WithCheckpointCursor(5, 2))
+				WithCheckpointCursor(5, 2, time.Now().Add(time.Hour)))
 			require.NoError(t, err)
 
 			require.Equal(t, inst.ID(), restored.ID(),
@@ -674,12 +655,12 @@ func TestStashTimerPlan(t *testing.T) {
 	tr.instance.now = tr.instance.Clock().Now
 
 	tr.stashTimerPlan(tDef, nil)
-	require.True(t, when.Equal(tr.timerDeadline),
+	require.True(t, when.Equal(tr.timers[tDef.ID()].deadline),
 		"the absolute plan must stash at arming")
 
 	fresh := &track{}
 	fresh.stashTimerPlan(nil, nil)
-	require.True(t, fresh.timerDeadline.IsZero(),
+	require.Empty(t, fresh.timers,
 		"a nil definition stashes nothing")
 }
 
@@ -820,4 +801,26 @@ func firstTrackID(inst *Instance) string {
 	}
 
 	return ""
+}
+
+// newArmedInstance builds an instance with checkpointing that isn't run.
+func newArmedInstance(t *testing.T) (*Instance, *loopState, *cpSink) {
+	t.Helper()
+
+	val := false
+	evals := 0
+
+	def, err := events.NewConditionalEventDefinition(
+		condExpr(t, &val, &evals))
+	require.NoError(t, err)
+
+	sink := &cpSink{}
+	rt := cpRuntime(t).WithReporter(sink)
+	ep := mockeventproc.NewMockEventProducer(t)
+
+	inst, err := New(condSnapshot(t, def), scope.EmptyDataPath, rt, ep,
+		nil, WithCheckpointing("engine-A", "engine-A", time.Minute))
+	require.NoError(t, err)
+
+	return inst, newLoopState(inst), sink
 }

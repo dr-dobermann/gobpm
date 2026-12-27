@@ -313,3 +313,17 @@ func TestReceiveTaskRefusesPayloadBlindEnv(t *testing.T) {
 		mockrenv.NewMockRuntimeEnvironment(t))
 	require.ErrorContains(t, err, "carries no delivery payload")
 }
+
+func TestReceiveTaskPinDefinitions(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	rt, err := activities.NewReceiveTask("r", bpmncommon.MustMessage("m",
+		data.MustItemDefinition(values.NewVariable(""))),
+		foundation.WithID("node"))
+	require.NoError(t, err)
+
+	require.Error(t, rt.PinDefinitions(""))
+	require.NoError(t, rt.PinDefinitions("i-1"))
+	require.Equal(t, events.PinnedDefinitionID("i-1", "node", 0),
+		rt.Definitions()[0].ID())
+}

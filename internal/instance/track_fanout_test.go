@@ -40,7 +40,7 @@ func TestParkingAHumanTaskMarksTHATExecutionAsWaiting(t *testing.T) {
 	e := &nodeExec{t: tr, step: tr.steps[0], ord: 1, concurrent: true}
 	require.False(t, e.parked.Load())
 
-	require.NoError(t, tr.parkHumanTask(e, tr.steps[0].node))
+	require.NoError(t, tr.parkHumanTask(e, tr.steps[0].node, false))
 	require.True(t, e.parked.Load(),
 		"reading the track's state instead would let one instance's park "+
 			"stand for all of them, and the barrier would proceed on the first")

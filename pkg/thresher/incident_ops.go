@@ -2,10 +2,16 @@ package thresher
 
 import (
 	"context"
+	"errors"
 
 	"github.com/dr-dobermann/gobpm/internal/instance"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 )
+
+// errResident answers a rebuild that is no longer needed: another request has
+// brought the instance back first. The caller looks at the instance again: it is
+// live, or it has finished meanwhile.
+var errResident = errors.New("the instance has been brought back")
 
 // wakeForIncidentOp rebuilds a parked instance from its checkpoint and applies
 // the operator's incident operation on the fresh loop (SRD-079 §3.6). The op
@@ -21,7 +27,7 @@ func (t *Thresher) wakeForIncidentOp(
 ) error {
 	resp := make(chan error, 1)
 
-	return t.rebuildForOp(ctx, h, "incident op", resp,
+	return t.rebuildForOp(ctx, h, "incident op", claimToWake, resp,
 		instance.WithPendingIncidentOp(op, incidentID, resp))
 }
 
@@ -35,7 +41,7 @@ func (t *Thresher) wakeForIncidentOp(
 func (t *Thresher) cancelParked(ctx context.Context, h *InstanceHandle) error {
 	resp := make(chan error, 1)
 
-	return t.rebuildForOp(ctx, h, "cancel", resp,
+	return t.rebuildForOp(ctx, h, "cancel", claimToCancel, resp,
 		instance.WithPendingCancel(resp))
 }
 
@@ -54,6 +60,7 @@ func (t *Thresher) rebuildForOp(
 	ctx context.Context,
 	h *InstanceHandle,
 	op string,
+	purpose claimPurpose,
 	resp <-chan error,
 	opt instance.Option,
 ) error {
@@ -70,18 +77,29 @@ func (t *Thresher) rebuildForOp(
 	}
 
 	// Take the wake latch like every other rebuild path. It is the ONLY thing
-	// preventing two live loops over one instance: the repository claim does
-	// not exclude, it orders — claimForWake RETRIES a lost CAS, so two
-	// concurrent rebuilds both succeed at successive incarnations (FIX-037
-	// §1.3). Without this an operator's request racing a timer wake started a
-	// second execution loop over the same state.
-	if err := t.awaitClaim(h.ID(), op); err != nil {
+	// preventing two live loops over one instance: an engine may claim what it
+	// holds already, so two concurrent rebuilds would both succeed at successive
+	// incarnations.
+	if err := t.awaitClaim(ctx, h.ID(), op); err != nil {
 		return err
 	}
 
 	defer t.releaseWake(h.ID())
 
-	if err := t.rebuildAndContinue(h.ID(), nil, opt); err != nil {
+	// The rebuild that this call waited for may have brought the instance back,
+	// and a second one would run two loops over one state. Or the instance has run
+	// to its end since, and a rebuild would overwrite its final record.
+	if inst := h.current(); !loopEnded(inst) || instanceOver(inst.State()) {
+		return errResident
+	}
+
+	err := t.rebuild(revival{
+		id: h.ID(), purpose: purpose, opts: []instance.Option{opt}})
+	if refusedFor(err) != 0 {
+		return err // it isn't this engine's instance, and the error says whose it is
+	}
+
+	if err != nil {
 		return errs.New(
 			errs.M("%s: the parked instance %q doesn't wake", op, h.ID()),
 			errs.C(errorClass, errs.OperationFailed),
@@ -94,6 +112,31 @@ func (t *Thresher) rebuildForOp(
 	}
 
 	return awaitOpVerdict(ctx, resp)
+}
+
+// routeErr classifies the failure to route a request: the instance was brought
+// back by others each time before the request could reach it.
+func routeErr(op, instanceID string, err error) error {
+	if !errors.Is(err, errResident) {
+		return err
+	}
+
+	return errs.New(
+		errs.M("%s: other requests keep waking instance %q", op, instanceID),
+		errs.C(errorClass, errs.OperationFailed),
+		errs.E(err))
+}
+
+// loopEnded reports whether the loop of inst has returned: the instance has
+// finished or has left memory, and nothing reads what is sent to it.
+func loopEnded(inst *instance.Instance) bool {
+	select {
+	case <-inst.Done():
+		return true
+
+	default:
+		return false
+	}
 }
 
 // awaitOpVerdict waits for the fresh loop's answer to a request that rode a

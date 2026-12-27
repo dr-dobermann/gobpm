@@ -112,7 +112,7 @@ func bootShortLeaseEngine(
 // armedEngine builds, registers and runs one checkpoint-armed engine.
 func armedEngine(
 	t *testing.T, name string, repo repository.Repository,
-	clk *clocktest.Clock, ttl time.Duration, p *process.Process,
+	clk *clocktest.Clock, ttl time.Duration, procs ...*process.Process,
 ) (*thresher.Thresher, *factWatch, context.CancelFunc) {
 	t.Helper()
 
@@ -131,8 +131,11 @@ func armedEngine(
 
 	ctx, cancel := context.WithCancel(context.Background())
 
-	_, err = th.RegisterProcess(p)
-	require.NoError(t, err)
+	for _, p := range procs {
+		_, err = th.RegisterProcess(p)
+		require.NoError(t, err)
+	}
+
 	require.NoError(t, th.Run(ctx))
 
 	return th, fw, cancel

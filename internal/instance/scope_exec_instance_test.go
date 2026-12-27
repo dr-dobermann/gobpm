@@ -243,7 +243,7 @@ func TestHandleCancelInstancesTearsDownAndCounts(t *testing.T) {
 	}
 
 	reply := make(chan scopeReply, 1)
-	ls.handleCancelIterations(scopeRequest{host: host, reply: reply})
+	ls.handleCancelIterations(context.Background(), scopeRequest{host: host, reply: reply})
 
 	require.Equal(t, 2, (<-reply).terminated)
 	require.Empty(t, ls.iterationScopesOf(host),
