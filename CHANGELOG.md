@@ -161,6 +161,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A sequential Multi-Instance with an iteration correlation gets every message**
+  (#406). After the instance had left memory, or after a restart, the value of one
+  iteration was taken for a key of the conversation, and the message for the next one was
+  refused.
 - **An instance that leaves memory loses and repeats nothing** (#406). A Sub-Process
   that ended at the moment of the release sometimes ran again. A boundary that ended an
   activity of a released instance left the human tasks inside it open. After a release or

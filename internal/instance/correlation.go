@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
@@ -27,11 +28,6 @@ type correlator struct {
 	// value; the loop drops an entry when its track flips out of
 	// waiting.
 	iterKeys map[string]string
-	// iterKeyNames are the declared keys used at ITERATION granularity
-	// (ADR-006, §2.9.3): the conversation gate must not associate or
-	// mismatch on them — one instance legitimately receives N different
-	// values of such a key, one per iteration.
-	iterKeyNames map[string]struct{}
 
 	m sync.Mutex
 }
@@ -54,30 +50,6 @@ func (c *correlator) dropIterKey(trackID string) {
 	defer c.m.Unlock()
 
 	delete(c.iterKeys, trackID)
-}
-
-// markIterationKeyName records that the named declared key routes at
-// iteration granularity, excluding it from conversation gating.
-func (c *correlator) markIterationKeyName(name string) {
-	c.m.Lock()
-	defer c.m.Unlock()
-
-	if c.iterKeyNames == nil {
-		c.iterKeyNames = map[string]struct{}{}
-	}
-
-	c.iterKeyNames[name] = struct{}{}
-}
-
-// isIterationKeyName reports whether the named key routes at iteration
-// granularity.
-func (c *correlator) isIterationKeyName(name string) bool {
-	c.m.Lock()
-	defer c.m.Unlock()
-
-	_, ok := c.iterKeyNames[name]
-
-	return ok
 }
 
 // AssociateConversationKey records value under the conversation key named name
@@ -258,7 +230,10 @@ func (c *correlator) validateAndAssociate(
 		// §2.9.3): N iterations of one instance legitimately hold N
 		// values of it, so the conversation gate neither associates nor
 		// mismatches on it — the loop's subscription match routes it.
-		if c.isIterationKeyName(key.Name) {
+		// Known from the model, because a message may come before any
+		// track of a rebuilt instance waits. A record of an older engine
+		// may hold a value under such a name: it is passed over too.
+		if slices.Contains(c.inst.s.IterationKeys, key.Name) {
 			continue
 		}
 

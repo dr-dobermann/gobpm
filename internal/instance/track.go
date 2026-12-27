@@ -683,7 +683,6 @@ func (t *track) checkNodeTypeFor(
 	t.m.Unlock()
 
 	if keyValue != "" {
-		t.instance.corr.markIterationKeyName(keyName)
 		t.instance.corr.addIterKey(t.ID(), keyValue)
 		// a live message waiter subscribed before this iteration parked
 		// (a sibling registered first) carries the broker subscription —

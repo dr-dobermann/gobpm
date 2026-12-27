@@ -2,7 +2,9 @@ package thresher_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -165,51 +167,71 @@ func iterCorrProcess(
 ) *process.Process {
 	t.Helper()
 
+	return iterCorrOver(t, key, got, withIterCorr, []string{"a", "b"})
+}
+
+// iterCorrOver builds the same over other items, with more options for the
+// Multi-Instance. A payload "b/ORD-1" is for the iteration of b in the conversation
+// ORD-1, and from "?" no key can be derived.
+func iterCorrOver(
+	t *testing.T, key string, got chan<- string, withIterCorr bool,
+	items []string, opts ...activities.MultiInstanceOption,
+) *process.Process {
+	t.Helper()
+
 	require.NoError(t, data.CreateDefaultStates())
 
 	p, err := process.New(key, foundation.WithID(key),
 		data.WithProperties(
 			data.MustProperty("items",
-				data.MustItemDefinition(values.NewArray("a", "b"),
+				data.MustItemDefinition(values.NewArray(items...),
 					foundation.WithID("items")),
 				data.ReadyDataState)))
 	require.NoError(t, err)
 
-	// the declared key: the envelope side derives the payload value
-	// itself.
-	mp := goexpr.Must(nil, data.MustItemDefinition(values.NewVariable("")),
-		func(ctx context.Context, ds data.Source) (data.Value, error) {
-			d, err := ds.Find(ctx, "confirm_in")
-			if err != nil {
-				return nil, err
-			}
+	// the declared keys: the envelope side derives their values itself.
+	part := func(name string, at int) *bpmncommon.CorrelationSubscription {
+		read := goexpr.Must(nil, data.MustItemDefinition(values.NewVariable("")),
+			func(ctx context.Context, ds data.Source) (data.Value, error) {
+				d, err := ds.Find(ctx, "confirm_in")
+				if err != nil {
+					return nil, err
+				}
 
-			return values.NewVariable(fmt.Sprint(d.Value().Get(ctx))), nil
-		})
+				parts := strings.Split(fmt.Sprint(d.Value().Get(ctx)), "/")
+				if at >= len(parts) || parts[at] == "?" {
+					return nil, errors.New("the message has no " + name)
+				}
 
-	re, err := bpmncommon.NewCorrelationPropertyRetrievalExpression(mp,
-		bpmncommon.MustMessage("confirm", data.MustItemDefinition(
-			values.NewVariable(""), foundation.WithID("confirm_in"))))
-	require.NoError(t, err)
+				return values.NewVariable(parts[at]), nil
+			})
 
-	prop, err := bpmncommon.NewCorrelationProperty("iterProp", "string",
-		[]bpmncommon.CorrelationPropertyRetrievalExpression{*re})
-	require.NoError(t, err)
+		re, err := bpmncommon.NewCorrelationPropertyRetrievalExpression(read,
+			bpmncommon.MustMessage("confirm", data.MustItemDefinition(
+				values.NewVariable(""), foundation.WithID("confirm_in"))))
+		require.NoError(t, err)
 
-	iterKey, err := bpmncommon.NewCorrelationKey("iterKey",
-		[]bpmncommon.CorrelationProperty{*prop})
-	require.NoError(t, err)
+		prop, err := bpmncommon.NewCorrelationProperty(name+"Prop", "string",
+			[]bpmncommon.CorrelationPropertyRetrievalExpression{*re})
+		require.NoError(t, err)
+
+		k, err := bpmncommon.NewCorrelationKey(name,
+			[]bpmncommon.CorrelationProperty{*prop})
+		require.NoError(t, err)
+
+		return &bpmncommon.CorrelationSubscription{Key: k}
+	}
 
 	p.CorrelationSubscriptions = []*bpmncommon.CorrelationSubscription{
-		{Key: iterKey},
+		part("iterKey", 0), part("orderKey", 1),
 	}
 
 	start, err := events.NewStartEvent("start",
 		foundation.WithID(key+"-start"))
 	require.NoError(t, err)
 
-	mi, err := activities.NewMultiInstance(
-		activities.WithInputCollection("items", "item"))
+	mi, err := activities.NewMultiInstance(append(opts,
+		activities.WithInputCollection("items", "item"))...)
 	require.NoError(t, err)
 
 	body, err := activities.NewSubProcess("body",

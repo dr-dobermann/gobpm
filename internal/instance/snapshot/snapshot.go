@@ -41,6 +41,10 @@ type Snapshot struct {
 	// an incoming message's payload to grow the instance's conversation key-set
 	// (lazy association — SRD-017 §4.5). Immutable config, shared by Clone.
 	CorrelationKeys []*bpmncommon.CorrelationKey
+	// IterationKeys names the correlation keys by which the catches of the process,
+	// at any depth, tell their iterations apart (ADR-006, §2.9.3). They say nothing
+	// about the conversation of an instance. Immutable, shared by Clone.
+	IterationKeys []string
 	// InstantiatingStarts are the process's instantiating start triggers
 	// (message / signal StartEvents and instantiate ReceiveTasks), discovered
 	// once by New after the graph is wired. The thresher wraps each into a
@@ -206,6 +210,7 @@ func New(
 	// descriptors into starters instead of re-walking the node graph.
 	s.InstantiatingStarts = discoverInstantiatingStarts(s.Nodes)
 	s.HasConditionals = hasConditionals(s.Nodes)
+	s.IterationKeys = iterationKeys(s.Nodes)
 
 	return &s, nil
 }
@@ -236,6 +241,22 @@ func hasConditionals(nodes map[string]flow.Node) bool {
 	})
 
 	return found
+}
+
+// iterationKeys collects the names of the correlation keys that the nodes, those of
+// nested containers included, declare for their iterations.
+func iterationKeys(nodes map[string]flow.Node) []string {
+	var keys []string
+
+	walkNodesDeep(nodes, func(n flow.Node) bool {
+		if name, ok := iterationKeyOf(n); ok {
+			keys = append(keys, name)
+		}
+
+		return true
+	})
+
+	return keys
 }
 
 // nodeLister is the container capability the deep walk descends through —
@@ -479,16 +500,24 @@ func parksOnWorker(n flow.Node) bool {
 // (SRD-085 FR-3) — the declaration that makes a parallel fan-out over a
 // Message unambiguous.
 func declaresIterationCorrelation(n flow.Node) bool {
+	_, ok := iterationKeyOf(n)
+
+	return ok
+}
+
+// iterationKeyOf returns the name of the correlation key that the node declares for
+// its iterations.
+func iterationKeyOf(n flow.Node) (string, bool) {
 	ic, ok := n.(interface {
 		IterationCorrelation() (string, data.FormalExpression)
 	})
 	if !ok {
-		return false
+		return "", false
 	}
 
 	name, expr := ic.IterationCorrelation()
 
-	return name != "" && expr != nil
+	return name, name != "" && expr != nil
 }
 
 // isInstantiatingTask reports whether n is a no-incoming instantiate
@@ -551,6 +580,7 @@ func (s *Snapshot) Clone() (*Snapshot, error) {
 		CorrelationKeys:     s.CorrelationKeys,
 		InstantiatingStarts: s.InstantiatingStarts,
 		HasConditionals:     s.HasConditionals,
+		IterationKeys:       s.IterationKeys,
 		Version:             s.Version,
 	}
 
