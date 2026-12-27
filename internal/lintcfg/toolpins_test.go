@@ -567,9 +567,9 @@ const (
 )
 
 // TestRefcheckScriptIsTheRelease compares scripts/refcheck.sh with the script of
-// the release its header names. What the script reports is tested only in the
-// repository of refcheck, and those tests say something about the copy here only
-// if the local differences are all there is.
+// the release its header names. The rules of the script are tested in the
+// repository of refcheck, its settings here by scripts/refcheck_test.go. Neither
+// sees another change of the copy; this test does.
 func TestRefcheckScriptIsTheRelease(t *testing.T) {
 	local, err := os.ReadFile(
 		filepath.Join(repoRoot(t), "scripts", "refcheck.sh"))
@@ -581,15 +581,20 @@ func TestRefcheckScriptIsTheRelease(t *testing.T) {
 	cache, err := exec.Command("go", "env", "GOMODCACHE").Output()
 	require.NoError(t, err)
 
-	release, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(cache)),
-		"github.com", "dr-dobermann", "refcheck@"+header[1],
-		"scripts", "refcheck.sh"))
+	module := filepath.Join(strings.TrimSpace(string(cache)),
+		"github.com", "dr-dobermann", "refcheck@"+header[1])
+
+	_, err = os.Stat(module)
 	if errors.Is(err, fs.ErrNotExist) {
 		t.Skipf("refcheck %s is not in the module cache: run `make tools`",
 			header[1])
 	}
 
 	require.NoError(t, err)
+
+	release, err := os.ReadFile(filepath.Join(module, "scripts", "refcheck.sh"))
+	require.NoError(t, err,
+		"refcheck %s has no scripts/refcheck.sh to compare with", header[1])
 
 	want := string(release)
 	for _, diff := range [][2]string{

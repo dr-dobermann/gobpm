@@ -33,7 +33,7 @@ Genuinely un-homed items — not yet tracked in an ADR/SRD, the roadmap, or the
 audit-backlog.
 
 - **Wipe the version pins from the remaining SAD/ADR references.** A reference
-  to a SAD or ADR now names the document and the section only — `ADR-033, §2.8`,
+  to a SAD or ADR now names the document and the section only — `ADR-033 §2.8`,
   not `ADR-033 v.5 §2.8`. Bumping one of them updates everything related to it
   in the same change-set, so a reference is current by construction, and the
   pin only supplies something for the next bump to falsify.

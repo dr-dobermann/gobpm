@@ -146,7 +146,8 @@ it, and passes: **read those places and correct the code or the reference before
 the PR**, because nothing else will. `scripts/refcheck.sh` is the script of the
 same release with the differences its header names; the weekly pin bump does not
 touch it, so `TestRefcheckScriptMatchesPin` fails that PR until the script is
-taken over too; `TestRefcheckScriptIsTheRelease` fails on any other difference.
+taken over too. `TestRefcheckScriptIsTheRelease` fails on any other difference from
+the release in the module cache, and is skipped if the release is not there.
 
 The **example-module check** (`make examples-module-check`) fails when a directory
 under `examples/` has no `go.mod`. `EXAMPLE_MODULES` is derived from
@@ -404,7 +405,8 @@ standard-grounded" project rules. `/doc-review` flags an un-pinned standard-clai
   versioned: `v.1`, `v.2`, … A version bump is what records a **change of
   contract** on an already-`Accepted` document, and the `Document History` row
   explains what changed and why. A change of one updates what refers to it in the
-  same PR, so a SAD, an ADR, a guide and code name no version: `ADR-020, §2.4`.
+  same PR, so a SAD, an ADR, a guide and code name no version: `ADR-020 §2.4`. Only
+  code puts a comma before the section (*references from code* below).
 
 - **SRD / FIX — one-shot documents.** They describe a single landing: what is
   built now, how it is tested, when it is done. They are **not** versioned and
@@ -475,8 +477,9 @@ Two carve-outs, because the rot argument does not apply to them:
 ## Design docs — references from code
 
 Code names a SAD or an ADR as `ADR-006, §2.9.3`: the identifier, a comma, the
-place. `make ref-check` reads these references in every file outside `docs/design`
-that is not Markdown and that git does not ignore.
+place. `make ref-check` reads these references in every text file outside
+`docs/design` that is not Markdown: in the tracked ones, and in the new ones that
+git does not ignore.
 
 - **Name the reason, not the landing.** A comment says why the code is as it is and
   refers to the SAD or the ADR that decides it. An SRD or a FIX tells how one change

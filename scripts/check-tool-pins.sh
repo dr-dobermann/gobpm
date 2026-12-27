@@ -93,7 +93,9 @@ for entry in "${tools[@]}"; do
 	if [ "$name" = refcheck ]; then
 		echo "  - **By hand:** take \`scripts/refcheck.sh\` over from" \
 			"\`$new\`, with the differences that its header names. Until then" \
-			"\`TestRefcheckScriptMatchesPin\` fails." >>"$notes"
+			"\`TestRefcheckScriptMatchesPin\` fails; after that" \
+			"\`TestRefcheckScriptIsTheRelease\` compares the copy with the" \
+			"release." >>"$notes"
 	fi
 	changed=1
 done
