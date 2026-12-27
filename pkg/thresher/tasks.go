@@ -590,7 +590,7 @@ func (t *Thresher) onTaskInstance(
 	var lastErr error
 
 	for range taskActionAttempts {
-		inst, err := t.residentForTask(taskID)
+		inst, err := t.residentForTask(ctx, taskID)
 		if err != nil {
 			return err
 		}
@@ -646,7 +646,9 @@ func retryAfterHydration(err error) bool {
 // action has run. A human acting on a task therefore never sees dehydration:
 // the task lives in the distributor's inbox either way, re-parks under the SAME
 // id (restore preserves it), and the action routes to it normally.
-func (t *Thresher) residentForTask(taskID string) (*instance.Instance, error) {
+func (t *Thresher) residentForTask(
+	ctx context.Context, taskID string,
+) (*instance.Instance, error) {
 	inst, err := t.instanceForTask(taskID)
 	if err != nil {
 		return nil, err
@@ -658,7 +660,7 @@ func (t *Thresher) residentForTask(taskID string) (*instance.Instance, error) {
 		return inst, nil
 	}
 
-	if hErr := t.hydrateForTask(inst.ID()); hErr != nil {
+	if hErr := t.hydrateForTask(ctx, inst.ID()); hErr != nil {
 		return nil, hErr
 	}
 
@@ -684,13 +686,15 @@ func (t *Thresher) residentForTask(taskID string) (*instance.Instance, error) {
 // the woken track re-enters its node and re-parks, and the caller's Take or
 // Complete then travels the normal in-instance path. The rebuild starts pinned
 // so it cannot release before that action arrives.
-func (t *Thresher) hydrateForTask(instanceID string) error {
+func (t *Thresher) hydrateForTask(
+	ctx context.Context, instanceID string,
+) error {
 	// Wait for any in-flight rebuild and take the latch, then rebuild pinned.
 	// Returning on a lost claim used to report success without having rebuilt
 	// OR pinned, while residentForTask's contract says the instance it hands
 	// back "was built already pinned" — so onTaskInstance unpinned a pin this
 	// call never took (FIX-037 §1.2).
-	if err := t.awaitClaim(instanceID, "hydrateForTask"); err != nil {
+	if err := t.awaitClaim(ctx, instanceID, "hydrateForTask"); err != nil {
 		return err
 	}
 

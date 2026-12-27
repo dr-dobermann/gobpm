@@ -16,8 +16,11 @@ import (
 // absolute deadline the engine timer service keeps on behalf of a released
 // instance, keyed by (instanceID, trackID), plus the trigger it fires with.
 type timerHold struct {
-	eDef       flow.EventDefinition
-	deadline   time.Time
+	eDef     flow.EventDefinition
+	deadline time.Time
+	// armed is the deadline that the wait has; deadline moves when a wake is
+	// repeated.
+	armed      time.Time
 	instanceID string
 	trackID    string
 	cycles     int
@@ -57,9 +60,9 @@ func trackPrefix(instanceID, trackID string) string {
 // by advancing that clock; production uses the wall clock.
 type timerService struct {
 	clk clock.Clock
-	// wake returns whether the instance was actually woken. A hold is the
-	// released instance's ONLY way back, so it is surrendered on success and
-	// KEPT on failure (FIX-027): the callback has to report which.
+	// wake returns whether the hold is done with. A hold is the released
+	// instance's ONLY way back, so it is kept and tried again after a failure, and
+	// while another engine has the instance (ADR-033, §2.8).
 	wake  func(instanceID string, pending *instance.PendingTrigger) bool
 	holds map[string]timerHold
 	// arming holds the IN-FLIGHT HoldTimer calls, so a release landing in the
@@ -181,8 +184,11 @@ func (ts *timerService) releaseOne(instanceID, trackID, eDefID string) {
 // release withdraws EVERY deadline a track holds (the instance terminated, the
 // wait was canceled, or a sibling won an EBG race). Idempotent.
 func (ts *timerService) release(instanceID, trackID string) {
-	prefix := trackPrefix(instanceID, trackID)
+	ts.releaseAll(trackPrefix(instanceID, trackID))
+}
 
+// releaseAll withdraws the deadlines whose key begins with prefix.
+func (ts *timerService) releaseAll(prefix string) {
 	ts.mu.Lock()
 
 	for k := range ts.holds {
@@ -191,10 +197,10 @@ func (ts *timerService) release(instanceID, trackID string) {
 		}
 	}
 
-	// Cancel any arm still in flight for this track, so a hold that began
+	// Cancel any arm still in flight for these waits, so a hold that began
 	// before this release cannot land after it (FIX-037 §1.5).
 	for token, p := range ts.arming {
-		if p == prefix {
+		if strings.HasPrefix(p, prefix) {
 			delete(ts.arming, token)
 		}
 	}
@@ -202,6 +208,11 @@ func (ts *timerService) release(instanceID, trackID string) {
 	ts.mu.Unlock()
 
 	ts.signal()
+}
+
+// releaseInstance withdraws every deadline of an instance.
+func (ts *timerService) releaseInstance(instanceID string) {
+	ts.releaseAll(instanceID + "|")
 }
 
 // move gives the deadlines of one track to another. One that is firing just now
@@ -327,6 +338,7 @@ func (ts *timerService) fireDue(ctx context.Context) {
 		pending := &instance.PendingTrigger{
 			TrackID:  h.trackID,
 			EDef:     h.eDef,
+			Deadline: h.armed,
 			Boundary: h.kind == exec.WaitBoundary,
 		}
 

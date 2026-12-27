@@ -155,6 +155,8 @@ type Instance struct {
 	// engine (SRD-082 FR-7) — nil when no engine seam was wired, which
 	// makes a restored in-flight call a loud failure.
 	callReattach CallReattacher
+	// childRelease gives a called instance back to the group.
+	childRelease func(childID string, reason error)
 	// restoredLedgers is the checkpoint-rebuilt compensation ledger the
 	// loop adopts at start (SRD-070 FR-6); nil for a fresh instance.
 	restoredLedgers map[scope.DataPath][]*ledgerEntry
@@ -430,6 +432,8 @@ type newConfig struct {
 	// callReattach re-finds a recorded child instance through the engine
 	// at restore (SRD-082 FR-7); nil without an engine seam.
 	callReattach CallReattacher
+	// childRelease gives a called instance back to the group; nil without an engine.
+	childRelease func(childID string, reason error)
 	// settled is the engine's per-instance-ID terminal signal (SRD-071).
 	settled chan struct{}
 	// rootData is committed into the root scope at construction — the Call
@@ -522,6 +526,14 @@ func WithCallReattacher(f CallReattacher) Option {
 	}
 }
 
+// WithChildRelease sets what gives a called instance back to the group when its caller
+// can't be rebuilt (ADR-033, §2.8).
+func WithChildRelease(f func(childID string, reason error)) Option {
+	return func(c *newConfig) {
+		c.childRelease = f
+	}
+}
+
 // WithWaitHolders sets the engine's durable wait-holder registry (SRD-071 FR-3):
 // a dehydratable timer registers its deadline with it at arm time so the engine
 // can wake the instance after it releases its goroutines. The engine (thresher)
@@ -596,6 +608,7 @@ func New(
 		incidentReq:         make(chan incidentRequest),
 		invoker:             cfg.invoker,
 		callReattach:        cfg.callReattach,
+		childRelease:        cfg.childRelease,
 		waitHolders:         cfg.waitHolders,
 		settled:             cfg.settled,
 		loopDone:            make(chan struct{}),
@@ -611,7 +624,6 @@ func New(
 		cpIncarnation:       cfg.cpIncarnation,
 	}
 	inst.state.Store(uint32(Created))
-
 	if cfg.residentPin {
 		inst.PinResident()
 	}

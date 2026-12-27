@@ -802,13 +802,24 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 		// precedent).
 		ls.applyScopeAbort(ctx, ev)
 
-	case evTerminate:
-		// a Terminate End Event was reached — abnormally terminate the instance (SRD-030
-		// FR-1). stopAll sets stopping, tears down parked/between-node tracks, and cancels
-		// each track's context to interrupt a running activity. It does NOT touch active:
-		// the terminate track's own evEnded (FIFO-after this event) accounts for it.
-		ls.stopAll()
+	case evGiveUp, evTerminate:
+		ls.applyStop(ev)
 	}
+}
+
+// applyStop ends the work of the whole instance.
+func (ls *loopState) applyStop(ev trackEvent) {
+	if ev.kind == evGiveUp {
+		ls.giveUp(ev.err)
+
+		return
+	}
+
+	// a Terminate End Event was reached — abnormally terminate the instance.
+	// stopAll sets stopping, tears down parked/between-node tracks, and cancels
+	// each track's context to interrupt a running activity. It does NOT touch active:
+	// the terminate track's own evEnded (FIFO-after this event) accounts for it.
+	ls.stopAll()
 }
 
 // applyMoved handles a track's step onto its next node. Called only from apply.

@@ -24,6 +24,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/model/options"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
@@ -79,32 +80,6 @@ func TestWakeSingleFlightLatch(t *testing.T) {
 
 	_, claimed = th.claimWake("i-1")
 	require.True(t, claimed, "the latch clears on release")
-}
-
-// TestWakeFailureIsLoud: a wake for an instance whose checkpoint is missing
-// reports the failure instead of crashing the timer service (FR-4's
-// per-instance, never-fatal contract).
-func TestWakeFailureIsLoud(t *testing.T) {
-	repo := memrepo.New()
-
-	th, err := New("engine-wakefail",
-		WithoutBanner(), WithoutStartupConfig(),
-		WithRepository(repo),
-		WithClock(clocktest.New(wakeEpoch)))
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	require.NoError(t, th.Run(ctx))
-
-	// no record for this id — the wake must degrade to a reported failure.
-	th.hydrateFromTimer("ghost-instance", &instance.PendingTrigger{
-		TrackID: "t-1",
-	})
-
-	require.Error(t, wakeErr("the checkpoint vanished before the wake", nil))
-	require.Error(t, wakeErr("wrapped", context.Canceled))
 }
 
 // TestTimerServiceReleaseAndIdle covers the service's bookkeeping: an idle
@@ -229,7 +204,9 @@ func wakeMessageDef(t *testing.T, name string) flow.EventDefinition {
 			values.NewVariable(""), foundation.WithID(name+"_in"))), nil)
 }
 
-func wakeTimerDef(t *testing.T) flow.EventDefinition {
+func wakeTimerDef(
+	t *testing.T, opts ...options.Option,
+) flow.EventDefinition {
 	t.Helper()
 
 	require.NoError(t, data.CreateDefaultStates())
@@ -241,7 +218,7 @@ func wakeTimerDef(t *testing.T) flow.EventDefinition {
 		})
 	require.NoError(t, err)
 
-	def, err := events.NewTimerEventDefinition(expr, nil, nil)
+	def, err := events.NewTimerEventDefinition(expr, nil, nil, opts...)
 	require.NoError(t, err)
 
 	return def
@@ -388,54 +365,113 @@ func TestWakeSingleFlightWaitsThenRetries(t *testing.T) {
 	}
 }
 
-// TestClaimForWakeExhausts: a repository whose CAS never succeeds exhausts the
-// bounded retry and reports, instead of silently swallowing the trigger.
-func TestClaimForWakeExhausts(t *testing.T) {
+// TestAClaimOfAChangingRecordIsBounded: a record that is changed by others between each
+// reading and the claim ends in an error, and the trigger isn't dropped silently.
+func TestAClaimOfAChangingRecordIsBounded(t *testing.T) {
 	th, cancel := armedWakeEngine(t, "engine-cas")
 	defer cancel()
 
 	repo := th.cfg.Repository()
-	ctx := context.Background()
+	require.NoError(t, repo.Save(t.Context(), waitingRecord(t, th, "i-cas")))
 
-	require.NoError(t, repo.Save(ctx, repository.InstanceRecord{
-		ID: "i-cas", Status: repository.StatusActive, Group: th.group}))
+	loser := &casLoser{Repository: repo}
+	th.cfg.repository = loser
 
-	// a foreign write between every load and save keeps the CAS losing.
-	th.cfg.repository = &casLoser{Repository: repo}
-
-	_, err := th.claimForWake(ctx, "i-cas")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "claim the record")
+	_, err := th.claimInstance(t.Context(), "i-cas", claimToWake, nil)
+	require.ErrorContains(t, err, "it keeps changing")
+	require.Equal(t, claimAttempts, loser.saves)
 }
 
-// TestClaimForWakeRefusesForeignGroup: a wake claim on a record of
-// another engine group is refused loud (SRD-078 FR-2) instead of
-// silently stealing across the partition.
-func TestClaimForWakeRefusesForeignGroup(t *testing.T) {
+// TestAClaimRefusesAForeignGroup: a record of another engine group is refused loudly
+// (SRD-078 FR-2), instead of stealing across the partition.
+func TestAClaimRefusesAForeignGroup(t *testing.T) {
 	th, cancel := armedWakeEngine(t, "engine-own-wake")
 	defer cancel()
 
 	repo := th.cfg.Repository()
-	ctx := context.Background()
 
-	require.NoError(t, repo.RegisterGroup(ctx, "other-group"))
-	require.NoError(t, repo.Save(ctx, repository.InstanceRecord{
+	require.NoError(t, repo.RegisterGroup(t.Context(), "other-group"))
+	require.NoError(t, repo.Save(t.Context(), repository.InstanceRecord{
 		ID: "i-foreign", Status: repository.StatusActive,
 		Group: "other-group"}))
 
-	_, err := th.claimForWake(ctx, "i-foreign")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "other-group")
-	require.Contains(t, err.Error(), th.group)
+	_, err := th.claimInstance(t.Context(), "i-foreign", claimToWake, nil)
+	require.ErrorContains(t, err, "other-group")
+	require.ErrorContains(t, err, th.group)
+	require.Zero(t, refusedFor(err), "it is a failure and not a refusal")
 }
 
-// casLoser fails every Save, standing in for a record that keeps moving.
+// casLoser refuses every save, standing in for a record that others keep changing.
 type casLoser struct {
 	repository.Repository
+	saves int
 }
 
 func (c *casLoser) Save(context.Context, repository.InstanceRecord) error {
-	return errNoHold("CAS conflict")
+	c.saves++
+
+	return gerrs.New(
+		gerrs.M("CAS conflict"),
+		gerrs.C(errorClass, gerrs.ConcurrentUpdate))
+}
+
+// waitingRecord registers a process with a timer and returns the record of an instance
+// of it that waits there.
+func waitingRecord(
+	t *testing.T, th *Thresher, id string,
+) repository.InstanceRecord {
+	t.Helper()
+
+	p := shortTimerProcess(t, id+"-proc")
+
+	reg, err := th.RegisterProcess(p)
+	require.NoError(t, err)
+
+	doc := &checkpoint.Document{
+		InstanceID: id,
+		ProcessID:  p.ID(),
+		Version:    reg.Version(),
+		Status:     "Active",
+		Tracks: []checkpoint.TrackRecord{{
+			ID: "t-1", State: "TrackDehydrated", NodeID: p.ID() + "-wait",
+		}},
+	}
+
+	payload, err := doc.Marshal()
+	require.NoError(t, err)
+
+	return repository.InstanceRecord{
+		ID: id, Status: repository.StatusActive, Group: th.group,
+		Payload: payload,
+	}
+}
+
+// armedTimer is the trigger of the timer that an instance of waitingRecord waits for.
+func armedTimer(t *testing.T, id string) *instance.PendingTrigger {
+	t.Helper()
+
+	def := wakeTimerDef(t,
+		foundation.WithID(
+			events.PinnedDefinitionID(id, id+"-proc-wait", 0)))
+
+	return &instance.PendingTrigger{TrackID: "t-1", EDef: def}
+}
+
+// addBrokenTrack puts a track into the record that stands at a node which the process
+// doesn't have, so that the claim succeeds and the rebuild fails.
+func addBrokenTrack(t *testing.T, rec *repository.InstanceRecord) {
+	t.Helper()
+
+	doc, err := checkpoint.Unmarshal(rec.Payload)
+	require.NoError(t, err)
+
+	doc.Tracks = append(doc.Tracks, checkpoint.TrackRecord{
+		ID: "t-broken", State: "TrackReady",
+		NodeID: "a-node-this-version-never-had",
+	})
+
+	rec.Payload, err = doc.Marshal()
+	require.NoError(t, err)
 }
 
 // TestRebuildAndContinueFailures covers the rebuild's loud degradations
@@ -491,15 +527,14 @@ func TestRebuildAndContinueFailures(t *testing.T) {
 		require.Contains(t, err.Error(), "isn't registered")
 	})
 
-	t.Run("a vanished record", func(t *testing.T) {
+	t.Run("a record that is gone", func(t *testing.T) {
 		th, cancel := armedWakeEngine(t, "engine-vanished")
 		defer cancel()
 
 		err := th.rebuildAndContinue("no-such-record",
 			&instance.PendingTrigger{
 				TrackID: "t-1", EDef: wakeSignalDef(t, "s")})
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "vanished")
+		require.Equal(t, finishedAlready, refusedFor(err))
 	})
 }
 
@@ -515,8 +550,10 @@ func TestReportWakeFailureIsObservable(t *testing.T) {
 	defer sub.Cancel()
 
 	// the timer-service callback funnels a failing wake into the report.
-	th.hydrateFromTimer("absent", &instance.PendingTrigger{
-		TrackID: "t-1", EDef: wakeSignalDef(t, "s")})
+	unregisteredRecord(t, th, "unregistered")
+	require.False(t, th.hydrateFromTimer("unregistered",
+		&instance.PendingTrigger{TrackID: "t-1", EDef: wakeSignalDef(t, "s")}),
+		"and the hold is kept")
 
 	require.Eventually(t, func() bool {
 		return sink.sawFailed()
@@ -723,9 +760,10 @@ func TestWakeFromSubscriptionDropsAForeignConversation(t *testing.T) {
 	defer sub.Cancel()
 
 	h := &subHolder{instanceID: "i-drop", trackID: "t-1", th: th}
+	pending := &instance.PendingTrigger{TrackID: "t-1"}
 
 	// a correlation-classed failure must not surface as a wake failure.
-	th.reportDropOrFailure(h, "t-1", wakeSignalDef(t, "drop-sig"),
+	th.reportDropOrFailure(h, pending, wakeSignalDef(t, "drop-sig"),
 		gerrs.New(
 			gerrs.M("the trigger belongs to another conversation"),
 			gerrs.C(correlationDropClass)))
@@ -734,7 +772,7 @@ func TestWakeFromSubscriptionDropsAForeignConversation(t *testing.T) {
 		"a foreign conversation is a benign drop, not a failure")
 
 	// anything else still reports.
-	th.reportDropOrFailure(h, "t-1", wakeSignalDef(t, "drop-sig"),
+	th.reportDropOrFailure(h, pending, wakeSignalDef(t, "drop-sig"),
 		wakeErr("something broke", nil))
 
 	require.Eventually(t, sink.sawFailed, 2*time.Second, 10*time.Millisecond,
@@ -818,7 +856,7 @@ func TestHydrateForTaskWaitsForAnInFlightWake(t *testing.T) {
 
 	returned := make(chan error, 1)
 
-	go func() { returned <- th.hydrateForTask("i-1") }()
+	go func() { returned <- th.hydrateForTask(t.Context(), "i-1") }()
 
 	select {
 	case <-returned:
@@ -842,35 +880,18 @@ func TestRebuildRefusesABrokenRecord(t *testing.T) {
 	th, cancel := armedWakeEngine(t, "engine-brokennode")
 	defer cancel()
 
-	p := shortTimerProcess(t, "wake-brokennode")
+	rec := waitingRecord(t, th, "broken-node")
+	addBrokenTrack(t, &rec)
+	require.NoError(t, th.cfg.Repository().Save(t.Context(), rec))
 
-	reg, err := th.RegisterProcess(p)
+	err := th.rebuildAndContinue("broken-node", armedTimer(t, "broken-node"))
+	require.ErrorContains(t, err, "doesn't rebuild")
+	require.False(t, th.hasInstance("broken-node"))
+
+	stored, _, err := th.cfg.Repository().Load(t.Context(), "broken-node")
 	require.NoError(t, err)
-
-	doc := &checkpoint.Document{
-		InstanceID: "broken-node",
-		ProcessID:  p.ID(),
-		Version:    reg.Version(),
-		Status:     "Active",
-		Tracks: []checkpoint.TrackRecord{{
-			ID:     "t-1",
-			State:  "TrackDehydrated",
-			NodeID: "a-node-this-version-never-had",
-		}},
-	}
-
-	payload, err := doc.Marshal()
-	require.NoError(t, err)
-
-	require.NoError(t, th.cfg.Repository().Save(context.Background(),
-		repository.InstanceRecord{
-			ID: "broken-node", Status: repository.StatusActive,
-			Group: th.group, Payload: payload}))
-
-	err = th.rebuildAndContinue("broken-node", &instance.PendingTrigger{
-		TrackID: "t-1", EDef: wakeSignalDef(t, "broken-sig")})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "doesn't rebuild")
+	require.Empty(t, stored.Lease.Owner, "the claim is given back")
+	require.EqualValues(t, 1, stored.Lease.Incarnation)
 }
 
 // TestWakeOutcomeReadsTerminalStates: the residency fact distinguishes a wake
@@ -1331,7 +1352,7 @@ func TestReleaseWaitsDuringHoldTimerRefusesTheArm(t *testing.T) {
 // TestIncidentOpTakesTheWakeLatch is FIX-037 T-3: wakeForIncidentOp used to
 // call rebuildAndContinue directly — the only rebuild path that never claimed.
 //
-// The repository CAS does not compensate: claimForWake RETRIES a lost CAS
+// The repository CAS does not compensate: an engine may claim what it holds
 // rather than failing (wake.go), so two concurrent rebuilds both succeed at
 // successive incarnations. The in-process latch is the only thing preventing
 // two live loops over one instance, so an operator's RetryIncident racing a
@@ -1400,7 +1421,7 @@ func TestHydrateForTaskPinsAfterWaiting(t *testing.T) {
 
 	returned := make(chan error, 1)
 
-	go func() { returned <- th.hydrateForTask(h.ID()) }()
+	go func() { returned <- th.hydrateForTask(t.Context(), h.ID()) }()
 
 	select {
 	case <-returned:
@@ -1429,7 +1450,7 @@ func TestAwaitWakeStopsWithTheEngine(t *testing.T) {
 		th, err := New("await-unrun", WithoutBanner(), WithoutStartupConfig())
 		require.NoError(t, err)
 
-		require.False(t, th.awaitWake(make(chan struct{})),
+		require.False(t, th.awaitWake(t.Context(), make(chan struct{})),
 			"a wait with no engine lifetime is refused, not blocked forever")
 	})
 
@@ -1439,7 +1460,7 @@ func TestAwaitWakeStopsWithTheEngine(t *testing.T) {
 		done := make(chan struct{}) // never closed: only the engine releases it
 		got := make(chan bool, 1)
 
-		go func() { got <- th.awaitWake(done) }()
+		go func() { got <- th.awaitWake(t.Context(), done) }()
 
 		time.Sleep(50 * time.Millisecond)
 		cancel()
@@ -1519,7 +1540,7 @@ func TestTaskHydrationReportsWhenTheEngineStops(t *testing.T) {
 
 	returned := make(chan error, 1)
 
-	go func() { returned <- th.hydrateForTask("i-ts") }()
+	go func() { returned <- th.hydrateForTask(t.Context(), "i-ts") }()
 
 	time.Sleep(50 * time.Millisecond)
 	cancel()

@@ -360,11 +360,13 @@ func TestALostCallerLeavesItsChild(t *testing.T) {
 	requireNotOwner(t, err, "engine-9")
 	require.Equal(t, thresher.StateDehydrated, ch.State())
 
-	completeTask(t, th, dist.taskIDs()[0])
-
-	st, err := ch.WaitCompletion(shortCtx(t))
-	require.NoError(t, err)
-	require.Equal(t, thresher.StateCompleted, st)
+	// the call tree belongs to the owner of the caller, and so does this task
+	who := utActor{id: "operator"}
+	require.NoError(t, th.Claim(shortCtx(t), dist.taskIDs()[0], who))
+	requireNotOwner(t, th.Complete(shortCtx(t), dist.taskIDs()[0], who,
+		taskResult(t)), "engine-9")
+	require.Equal(t, thresher.StateDehydrated, ch.State())
+	require.Zero(t, dist.withdrawn.Load())
 	require.Never(t, func() bool { return after.Load() > 0 },
 		300*time.Millisecond, 10*time.Millisecond)
 }

@@ -42,7 +42,9 @@ type trackEvent struct {
 	iterProc iterProcessor
 	// arm names the boundary that an engine-level holder fires, when the event
 	// comes from one. nil otherwise.
-	arm     *heldArm
+	arm *heldArm
+	// err is the reason of an evGiveUp.
+	err     error
 	changes []data.Change
 	// ord is the INSTANCE a capability wait belongs to, when the parking
 	// activity iterates (ADR-020, §2.12). Zero for a lone activity, which is
@@ -104,6 +106,7 @@ var trackEventKindNames = [...]string{
 	evMoved:             "moved",
 	evBoundary:          "boundary",
 	evTerminate:         "terminate",
+	evGiveUp:            "giveUp",
 	evTaskWaiting:       "taskWaiting",
 	evJobWaiting:        "jobWaiting",
 	evDataCommit:        "dataCommit",
@@ -177,6 +180,10 @@ const (
 	// track before its own evEnded, so FIFO guarantees stopping is set first; it carries no
 	// track and does NOT touch the active count (the terminate track's evEnded accounts for it).
 	evTerminate
+
+	// evGiveUp: the engine drops an instance that it has claimed and rebuilt, and
+	// gives it back to the group (ADR-033, §2.8). err is the reason.
+	evGiveUp
 	// evTaskWaiting: a track reached a UserTask and parked it as a human task (ev.taskID is the
 	// minted task id, ev.node the UserTask). The loop records it in the task registry and
 	// announces it to the TaskDistributor; completion arrives later via a taskReq (ADR-020,

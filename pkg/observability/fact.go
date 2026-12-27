@@ -323,6 +323,10 @@ const (
 	AttrEngineID      = "engine_id"
 	AttrOwnerEngineID = "owner_engine_id"
 
+	// AttrPrevOwnerEngineID is the engine whose expired lease this one has taken with
+	// an instance that it brings back (ADR-033, §2.8).
+	AttrPrevOwnerEngineID = "prev_owner_engine_id"
+
 	// AttrIncidentID names the incident a fact or log record is about
 	// (ADR-036). AttrAction says what happened to it — raised, retried,
 	// resolved — and AttrReason why an instance or task reached the state the

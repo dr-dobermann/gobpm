@@ -47,13 +47,18 @@ const CorrelationDropClass = "WAKE_CORRELATION_DROP"
 //     a continuation fork (its persisted prev inherits the dehydrated
 //     track's lineage without appending it — bounded across cycles, §4.1).
 type PendingTrigger struct {
+	// Deadline is the time that a timer was armed for.
+	Deadline time.Time
+	// EDef is the trigger (a timer/message/signal definition, or a synthetic
+	// completion event for a human task); nil means trigger-absent.
+	EDef flow.EventDefinition
+	// Armed is the definition that the wait was armed with, if it isn't EDef: a
+	// signal comes with the definition of its sender.
+	Armed flow.EventDefinition
 	// TrackID is the dehydrated track being woken (its recorded node is the
 	// wait node the continuation fork re-enters), or the track that the fired
 	// boundary guards.
 	TrackID string
-	// EDef is the trigger (a timer/message/signal definition, or a synthetic
-	// completion event for a human task); nil means trigger-absent.
-	EDef flow.EventDefinition
 	// Data is prepared node input — a task's completion outputs — committed
 	// into the woken track's scope before it fires; nil for a timer (a
 	// message binds its payload through the node's ProcessEvent).
@@ -109,10 +114,42 @@ func Restore(
 		return nil, err
 	}
 
+	if err := inst.restoreFrom(doc, pending); err != nil {
+		inst.Discard()
+
+		return nil, err
+	}
+
+	return inst, nil
+}
+
+// Discard withdraws what a rebuilt instance has subscribed to by itself. Call it for an
+// instance that was never started. The waits that the engine holds for it stay: they
+// are what may bring it back later.
+func (inst *Instance) Discard() {
+	for _, t := range inst.tracks {
+		n := t.currentStep().node
+		if _, ok := n.(flow.EventNode); !ok {
+			continue
+		}
+
+		if err := t.unregisterEvent(n); err != nil {
+			inst.Logger().Debug("discarding a rebuilt instance",
+				observability.AttrInstanceID, inst.ID(),
+				observability.AttrTrackID, t.ID(),
+				observability.AttrError, err.Error())
+		}
+	}
+}
+
+// restoreFrom fills a new instance with what the record holds.
+func (inst *Instance) restoreFrom(
+	doc *checkpoint.Document, pending *PendingTrigger,
+) error {
 	ctx := context.Background()
 
 	if err := inst.restoreScopes(ctx, doc); err != nil {
-		return nil, err
+		return err
 	}
 
 	inst.corr.restoreKeys(doc.ConvKeys)
@@ -122,11 +159,11 @@ func Restore(
 	inst.restoreStartedAt(doc.StartedAt)
 
 	if err := inst.restoreLedgers(ctx, doc); err != nil {
-		return nil, err
+		return err
 	}
 
 	if err := inst.restoreTracks(doc, pending); err != nil {
-		return nil, err
+		return err
 	}
 
 	// the parallel open sets, the resolving sweeps, the in-flight calls
@@ -163,11 +200,7 @@ func Restore(
 		}
 	}
 
-	if err := inst.restoreIncidents(doc); err != nil {
-		return nil, err
-	}
-
-	return inst, nil
+	return inst.restoreIncidents(doc)
 }
 
 // takeFiredArm keeps the boundary that woke the instance for its arming, and returns

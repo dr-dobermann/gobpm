@@ -214,7 +214,7 @@ func (t *Thresher) pendingOf(
 	t.subMu.Lock()
 	defer t.subMu.Unlock()
 
-	p := &instance.PendingTrigger{TrackID: h.trackID, EDef: eDef}
+	p := &instance.PendingTrigger{TrackID: h.trackID, EDef: eDef, Armed: h.eDef}
 
 	if h.kind == exec.WaitBoundary {
 		p.EDef, p.Boundary = h.eDef, true
@@ -231,13 +231,31 @@ func (t *Thresher) ReleaseWaits(instanceID, trackID string) {
 		t.timerSvc.release(instanceID, trackID)
 	}
 
+	t.dropSubscriptions(func(k subKey, _ *subHolder) bool {
+		return k.instanceID == instanceID && k.trackID == trackID
+	})
+}
+
+// releaseInstanceHolds withdraws every hold of an instance.
+func (t *Thresher) releaseInstanceHolds(instanceID string) {
+	if t.timerSvc != nil {
+		t.timerSvc.releaseInstance(instanceID)
+	}
+
+	t.dropSubscriptions(func(k subKey, _ *subHolder) bool {
+		return k.instanceID == instanceID
+	})
+}
+
+// dropSubscriptions gives up the subscriptions that match.
+func (t *Thresher) dropSubscriptions(match func(subKey, *subHolder) bool) {
+	dropped := map[subKey]*subHolder{}
+
 	t.subMu.Lock()
 
-	var dropped []*subHolder
-
 	for k, h := range t.subs {
-		if k.instanceID == instanceID && k.trackID == trackID {
-			dropped = append(dropped, h)
+		if match(k, h) {
+			dropped[k] = h
 
 			delete(t.subs, k)
 		}
@@ -246,9 +264,9 @@ func (t *Thresher) ReleaseWaits(instanceID, trackID string) {
 	t.subMu.Unlock()
 
 	// unregister outside the lock: the hub is an independent subsystem and must
-	// never be touched under an engine lock (the FIX-002 RC2 rule).
-	for _, h := range dropped {
-		t.withdraw(instanceID, trackID, h)
+	// never be touched under an engine lock.
+	for k, h := range dropped {
+		t.withdraw(k.instanceID, k.trackID, h)
 	}
 }
 
@@ -275,16 +293,20 @@ func (t *Thresher) wakeFromSubscription(
 ) {
 	pending := t.pendingOf(h, eDef)
 
-	t.reportDropOrFailure(h, pending.TrackID, eDef,
+	t.reportDropOrFailure(h, pending, eDef,
 		t.wakeInstance(h.instanceID, pending))
 }
 
 // reportDropOrFailure classifies a wake's outcome: nothing to say on success, a
 // Debug line when the trigger simply belonged to ANOTHER conversation (a benign
 // drop — the instance stays dehydrated, exactly as a resident one would drop
-// the message and stay parked), and the loud operator fact for everything else.
+// the message and stay parked), a line for a claim that the record refuses
+// (ADR-033, §2.8), and the loud operator fact for everything else.
 func (t *Thresher) reportDropOrFailure(
-	h *subHolder, trackID string, eDef flow.EventDefinition, err error,
+	h *subHolder,
+	pending *instance.PendingTrigger,
+	eDef flow.EventDefinition,
+	err error,
 ) {
 	if err == nil {
 		return
@@ -293,11 +315,32 @@ func (t *Thresher) reportDropOrFailure(
 	var ae *gerrs.ApplicationError
 	if errors.As(err, &ae) && ae.HasClass(correlationDropClass) {
 		t.cfg.logger.Debug("a wake trigger belongs to another conversation",
-			observability.AttrInstanceID, h.instanceID, observability.AttrTrackID, trackID,
+			observability.AttrInstanceID, h.instanceID,
+			observability.AttrTrackID, pending.TrackID,
 			observability.AttrEventDefinitionID, eDef.ID())
 
 		return
 	}
 
-	t.reportWakeFailure(h.instanceID, err)
+	switch refusedFor(err) {
+	case finishedAlready:
+		t.reportRefusedWake(h.instanceID, pending, err)
+
+	case waitGone:
+		t.reportRefusedWake(h.instanceID, pending, err)
+		t.dropSubscriptions(func(_ subKey, held *subHolder) bool {
+			return held == h
+		})
+
+	case heldElsewhere:
+		// the sender repeats it, and nobody else tells that it was dropped
+		t.cfg.logger.Warn("a trigger is dropped: another engine has the instance",
+			observability.AttrInstanceID, h.instanceID,
+			observability.AttrTrackID, pending.TrackID,
+			observability.AttrEventDefinitionID, eDef.ID(),
+			observability.AttrError, err.Error())
+
+	default:
+		t.reportWakeFailure(h.instanceID, err)
+	}
 }

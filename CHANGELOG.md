@@ -67,6 +67,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns after the last save. (#405)
 - **An instance that can't be brought back from its record is `Detached`, not
   `Terminated`**, and its lease is given back, so another engine may try. (#405)
+- **An engine looks at the record before it brings an instance back.** A timer, a
+  message, a signal, a task action, an operation on an incident and `Cancel` claim an
+  instance only if no other engine holds it, it isn't finished, and the wait is still in
+  its record. Otherwise a timer is tried again later, and the others are refused; an
+  action on a task or an incident and `Cancel` then return `errs.NotOwner`. A called
+  instance stays with the engine that has its caller. (#405)
 - **`exec.WaitHolders` has a new method, `MoveWaits`.** Your own implementation
   needs it.
 - **An instance with an armed Event Sub-Process or a repeating timer boundary stays in

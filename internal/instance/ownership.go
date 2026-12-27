@@ -3,6 +3,8 @@ package instance
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
@@ -180,10 +182,7 @@ func (ls *loopState) withdrawHolds(trackID string) {
 func (ls *loopState) abandon(err error) {
 	inst := ls.inst
 
-	inst.fail(err)
-
-	ls.abandoned = true
-	ls.detach()
+	ls.giveUp(err)
 
 	if req := inst.pendingIncidentOp; req != nil {
 		req.resp <- err
@@ -192,6 +191,67 @@ func (ls *loopState) abandon(err error) {
 	if req := inst.pendingCancel; req != nil && req.resp != nil {
 		req.resp <- err
 	}
+}
+
+// giveUp drops an instance that this engine has and doesn't run on, and everything that
+// it has called: a call tree stays on one engine (ADR-033, §2.10).
+func (ls *loopState) giveUp(err error) {
+	inst := ls.inst
+
+	// an instance that gives up at its start hasn't taken all its calls over yet
+	called := set.New(slices.Collect(maps.Keys(ls.calls))...)
+	for i := range inst.restoredCalls {
+		called.Add(inst.restoredCalls[i].ChildID)
+	}
+
+	inst.fail(err)
+
+	ls.abandoned = true
+	ls.detach()
+
+	if inst.childRelease == nil {
+		return
+	}
+
+	for _, id := range called.All() {
+		inst.childRelease(id, err)
+	}
+}
+
+// GiveUp makes a running instance leave this engine for the reason err. The record
+// loses its owner when the last step has ended, and another engine may claim it.
+func (inst *Instance) GiveUp(err error) {
+	inst.emit(trackEvent{kind: evGiveUp, err: err})
+}
+
+// Lose marks an instance that has left memory as lost: its record is finished or gone
+// (ADR-033, §2.8). owner is the engine that the record names. The caller sees to it that
+// nobody rebuilds the instance meanwhile.
+func (inst *Instance) Lose(owner string) {
+	inst.newOwner = owner
+	inst.markLost()
+}
+
+// Abandon is GiveUp for an instance that has left memory and has no loop to be told. The
+// caller sees to it that nobody rebuilds the instance meanwhile.
+func (inst *Instance) Abandon(err error) {
+	inst.fail(err)
+	inst.markLost()
+	inst.giveBack(context.Background())
+}
+
+// Reclaimed tells an instance that has left memory of a claim of this engine that has
+// come to nothing. It counts only if it follows the claim that the instance has: another
+// engine had the instance in between otherwise.
+func (inst *Instance) Reclaimed(incarnation int64) {
+	if incarnation == inst.cpIncarnation+1 {
+		inst.cpIncarnation = incarnation
+	}
+}
+
+// Incarnation is the number of the claim by which this engine has the instance.
+func (inst *Instance) Incarnation() int64 {
+	return inst.cpIncarnation
 }
 
 // trackEnds are the events by which a track reports that its goroutine has returned.

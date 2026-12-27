@@ -385,7 +385,11 @@ with the Distribution & Scale ADR (§5). The model:
   | it changes between the reading and the claim | the engine reads it again and decides anew |
 
   A wait is still in the record if the same track stands at the node that
-  waits for this event and, for a timer, with the same deadline. Several
+  waits for this event and, for a timer, with the same deadline. If the
+  wait isn't there and nobody has claimed the instance since this engine
+  ran it, the engine's own last save has failed. The wait isn't gone
+  then: the engine claims the instance, which goes on from the record
+  and repeats its steps since (§2.3). Several
   engines may hold the same wait, since each one that has had the
   instance armed it: the first claim wins, and the others find out by
   this table. None of the refusals is a failure of the instance.

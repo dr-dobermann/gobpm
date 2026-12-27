@@ -70,13 +70,6 @@ type InstanceHandle struct {
 	obsMu     sync.Mutex
 }
 
-// cancelParkSeam runs inside Cancel between the lookup of the instance and the
-// direct cancel — the window an instance can park in, and the reason Cancel
-// waits for the end of the loop. It is nil in production and exists because that window
-// cannot otherwise be aimed at: a test that merely races the two hits it by
-// luck, which is indistinguishable from a test that cannot fail.
-var cancelParkSeam func()
-
 // opRouteAttempts bounds how often an operator's request looks for the
 // instance. Each pass either reaches a live instance or routes the request
 // through a rebuild; the bound only matters if other traffic keeps waking and
@@ -420,8 +413,8 @@ func (h *InstanceHandle) Cancel(ctx context.Context) (InstanceState, error) {
 	for range opRouteAttempts {
 		inst := h.current()
 
-		if cancelParkSeam != nil {
-			cancelParkSeam()
+		if h.th != nil && h.th.cancelParkSeam != nil {
+			h.th.cancelParkSeam()
 		}
 
 		inst.Cancel()

@@ -63,13 +63,13 @@ func TestRebuildForOpReportsAFailedClaim(t *testing.T) {
 
 	resp := make(chan error, 1)
 
-	err = th.rebuildForOp(context.Background(), h, "cancel", resp,
+	err = th.rebuildForOp(context.Background(), h, "cancel", claimToCancel, resp,
 		instance.WithPendingCancel(resp))
 	require.Error(t, err, "an unclaimable latch is reported, not ignored")
 }
 
-// TestRebuildForOpReportsAFailedRebuild: there is no checkpoint to rebuild the
-// instance from. The failure must name the operation and the instance — an
+// TestRebuildForOpReportsAFailedRebuild: the checkpoint that the instance is to be
+// rebuilt from is broken. The failure must name the operation and the instance — an
 // operator whose request never reached a loop has to be told.
 //
 // The absent record is pinned: the instance waits for its operator without a loop, and
@@ -83,11 +83,15 @@ func TestRebuildForOpReportsAFailedRebuild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	require.NoError(t, th.cfg.Repository().Delete(ctx, h.ID()))
+	rec, _, err := th.cfg.Repository().Load(ctx, h.ID())
+	require.NoError(t, err)
+
+	rec.Payload = []byte("{not json")
+	require.NoError(t, th.cfg.Repository().Save(ctx, rec))
 
 	resp := make(chan error, 1)
 
-	err := th.rebuildForOp(ctx, h, "cancel", resp,
+	err = th.rebuildForOp(ctx, h, "cancel", claimToCancel, resp,
 		instance.WithPendingCancel(resp))
 	require.Error(t, err)
 	require.ErrorContains(t, err, "cancel: the parked instance")

@@ -157,11 +157,14 @@ type Thresher struct {
 	// same reason: the launch paths read it while m may be held elsewhere,
 	// and a mutex taken on only one side of a shared write is not
 	// synchronization at all, which is what this replaces.
-	engine        atomic.Pointer[engineCtx]
-	eventHub      eventproc.EventHub
-	registrations map[string][]*ProcessRegistration
-	nextVersion   map[string]int
-	instances     map[string]instanceReg
+	engine   atomic.Pointer[engineCtx]
+	eventHub eventproc.EventHub
+	// cancelParkSeam runs inside Cancel between the lookup of the instance and the
+	// cancel itself. Only tests set it, before anything can cancel.
+	cancelParkSeam func()
+	registrations  map[string][]*ProcessRegistration
+	nextVersion    map[string]int
+	instances      map[string]instanceReg
 	// seenKeys maps a namespaced correlation key → the id of the instance that
 	// owns that conversation (keyInFlight while its launch is still running).
 	// Knowing the OWNER is what lets a repeat business key start a new
@@ -1443,22 +1446,13 @@ func (t *Thresher) launchInstanceFromEvent(
 		return err
 	}
 
-	if err := inst.Run(ctx); err != nil {
-		cancel()
-
+	if _, err := t.launch(ctx, inst, cancel, settled); err != nil {
 		return errs.New(
 			errs.M("event-born instance %q of process %q failed to run",
 				inst.ID(), s.ProcessID),
 			errs.C(errorClass, errs.OperationFailed),
 			errs.E(err))
 	}
-
-	// An event-born instance is tracked with its read-only handle just like a
-	// StartProcess one, so the SRD-019 discovery API (Instances -> Instance(id))
-	// returns a usable handle for it instead of a nil that panics on observation.
-	h, displaced := t.trackInstanceLocked(inst, cancel, settled)
-	stopDisplaced(displaced)
-	h.reattachObservers()
 
 	// Bind the correlation reservation to the instance that now owns it
 	// (FIX-036 §1.2): until this point the entry only says "a start is in
@@ -1627,6 +1621,7 @@ func (t *Thresher) instanceOptions(settled chan struct{}) []instance.Option {
 		instance.WithInvoker(t),
 		instance.WithSettledSignal(settled),
 		instance.WithCallReattacher(t.reattachChild),
+		instance.WithChildRelease(t.releaseChild),
 	}
 
 	if t.cfg.repoSet {
@@ -1673,19 +1668,38 @@ func (t *Thresher) launchInstance(
 		return nil, err
 	}
 
-	if err = inst.Run(ctx); err != nil {
-		cancel()
-
+	h, err := t.launch(ctx, inst, cancel, settled)
+	if err != nil {
 		return nil, errs.New(
-			errs.M("inctance %q of process %q failed to run",
+			errs.M("instance %q of process %q failed to run",
 				inst.ID(), s.ProcessID),
 			errs.C(errorClass, errs.OperationFailed),
 			errs.E(err))
 	}
 
+	return h, nil
+}
+
+// launch registers an instance and starts it, in this order: a trigger or the end of
+// the instance may come at once, and whoever looks for the instance then must find this
+// object.
+func (t *Thresher) launch(
+	ctx context.Context,
+	inst *instance.Instance,
+	cancel context.CancelFunc,
+	settled chan struct{},
+) (*InstanceHandle, error) {
+	if err := inst.Bind(ctx); err != nil {
+		cancel()
+
+		return nil, err
+	}
+
 	h, displaced := t.trackInstanceLocked(inst, cancel, settled)
 	stopDisplaced(displaced)
 	h.reattachObservers()
+
+	inst.Start()
 
 	return h, nil
 }

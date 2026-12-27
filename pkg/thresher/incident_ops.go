@@ -27,7 +27,7 @@ func (t *Thresher) wakeForIncidentOp(
 ) error {
 	resp := make(chan error, 1)
 
-	return t.rebuildForOp(ctx, h, "incident op", resp,
+	return t.rebuildForOp(ctx, h, "incident op", claimToWake, resp,
 		instance.WithPendingIncidentOp(op, incidentID, resp))
 }
 
@@ -41,7 +41,7 @@ func (t *Thresher) wakeForIncidentOp(
 func (t *Thresher) cancelParked(ctx context.Context, h *InstanceHandle) error {
 	resp := make(chan error, 1)
 
-	return t.rebuildForOp(ctx, h, "cancel", resp,
+	return t.rebuildForOp(ctx, h, "cancel", claimToCancel, resp,
 		instance.WithPendingCancel(resp))
 }
 
@@ -60,6 +60,7 @@ func (t *Thresher) rebuildForOp(
 	ctx context.Context,
 	h *InstanceHandle,
 	op string,
+	purpose claimPurpose,
 	resp <-chan error,
 	opt instance.Option,
 ) error {
@@ -76,12 +77,10 @@ func (t *Thresher) rebuildForOp(
 	}
 
 	// Take the wake latch like every other rebuild path. It is the ONLY thing
-	// preventing two live loops over one instance: the repository claim does
-	// not exclude, it orders — claimForWake RETRIES a lost CAS, so two
-	// concurrent rebuilds both succeed at successive incarnations (FIX-037
-	// §1.3). Without this an operator's request racing a timer wake started a
-	// second execution loop over the same state.
-	if err := t.awaitClaim(h.ID(), op); err != nil {
+	// preventing two live loops over one instance: an engine may claim what it
+	// holds already, so two concurrent rebuilds would both succeed at successive
+	// incarnations.
+	if err := t.awaitClaim(ctx, h.ID(), op); err != nil {
 		return err
 	}
 
@@ -94,7 +93,13 @@ func (t *Thresher) rebuildForOp(
 		return errResident
 	}
 
-	if err := t.rebuildAndContinue(h.ID(), nil, opt); err != nil {
+	err := t.rebuild(revival{
+		id: h.ID(), purpose: purpose, opts: []instance.Option{opt}})
+	if refusedFor(err) != 0 {
+		return err // it isn't this engine's instance, and the error says whose it is
+	}
+
+	if err != nil {
 		return errs.New(
 			errs.M("%s: the parked instance %q doesn't wake", op, h.ID()),
 			errs.C(errorClass, errs.OperationFailed),

@@ -24,8 +24,8 @@ func SignalCatchers(th *Thresher, name string) int {
 // SetCancelParkSeam installs the function Cancel runs between its state check
 // and the direct cancel — the window an instance can park in. The dehydration
 // harness that can produce a parked instance lives in thresher_test, and the
-// window it aims at is here; this is the bridge. Pass nil to clear it.
-func SetCancelParkSeam(f func()) { cancelParkSeam = f }
+// window it aims at is here; this is the bridge. Set it before anything cancels.
+func SetCancelParkSeam(th *Thresher, f func()) { th.cancelParkSeam = f }
 
 // LoopEnded reports whether the instance has finished or left memory.
 func LoopEnded(h *InstanceHandle) bool { return loopEnded(h.current()) }
@@ -66,4 +66,12 @@ func HeldSubscriptions(th *Thresher) int {
 	defer th.subMu.Unlock()
 
 	return len(th.subs)
+}
+
+// HeldWaits counts the deadlines and the subscriptions that the engine holds.
+func HeldWaits(th *Thresher) int {
+	th.timerSvc.mu.Lock()
+	defer th.timerSvc.mu.Unlock()
+
+	return len(th.timerSvc.holds) + HeldSubscriptions(th)
 }

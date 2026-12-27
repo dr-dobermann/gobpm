@@ -428,7 +428,11 @@ func TestACalledInstanceThatCannotBeCanceledIsReported(t *testing.T) {
 	require.NoError(t, err)
 
 	child := childOf(t, th, h.ID())
-	require.NoError(t, repo.Delete(context.Background(), child.ID()))
+	rec, _, err := repo.Load(context.Background(), child.ID())
+	require.NoError(t, err)
+
+	rec.Payload = []byte("{not json")
+	require.NoError(t, repo.Save(context.Background(), rec))
 
 	st, err := h.Cancel(shortCtx(t))
 	require.NoError(t, err, "the caller ends whatever happens to the child")

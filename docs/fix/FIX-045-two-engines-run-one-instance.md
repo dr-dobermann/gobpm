@@ -335,7 +335,9 @@ expired lease of another engine.
 `claimForWake` and `claimRecord` become one function that decides by the table
 of claims of ADR-033 v.6 §2.8. Its input is the instance id and, for a trigger,
 the wait that fired. Its answer is one of: *claimed* with the record, *held
-elsewhere* with the owner, *finished*, *wait gone*. Before it claims, it decodes
+elsewhere* with the owner, *finished*, *wait gone*. The last three are errors of
+one type, `refusal`. An engine without a repository has no record to decide by, so
+it refuses with an ordinary error and loses nothing. Before it claims, it decodes
 the checkpoint and checks the registered version. A changed record is read again
 three times at most, as `wakeClaimAttempts` does now; after that the answer is
 an error.
@@ -345,12 +347,19 @@ an error.
   the definition of the hold. If the record has a deadline for this wait, it
   must equal the one the hold was armed with. `timerHold` gets a field for it,
   because `deferHold` overwrites `deadline` with the time of the next attempt.
+  `WaitRecorded` in `internal/instance/recorded_wait.go` makes the comparison.
+- **A record that is behind.** If the wait isn't in the record, but the record has
+  the incarnation of the instance that this engine ran, the last save has failed. The
+  instance is rebuilt without the trigger and arms its waits by the record. A claim
+  that is given back leaves its number with the instance in memory, so the next
+  attempt still sees that nobody else has had the record.
 - **The caller.** If the document names a caller, the lease of the caller's
   record is read. For a trigger, an unfinished caller whose record doesn't name
   this engine as the owner gives *held elsewhere*, whether its lease is valid or
   not. Recovery claims a child through its caller, as now. A finished caller
   makes `finishOrphanedChild` end the child, and the answer is *finished*; a
-  caller that is gone is an error. Both are what recovery does now.
+  caller that is gone is an error. Both are what recovery does now. `Cancel` alone
+  claims the child of a finished caller, because it ends the child itself.
 - **Recovery** doesn't claim a valid lease of its own engine id either. The
   listing doesn't return such an instance, but `recoverCallTree` can meet one as
   a child. It belongs to the previous run of the engine, and the second listing
@@ -358,9 +367,17 @@ an error.
 - **The incarnation** in the record is raised by one with every claim.
 - **Giving back.** If the rebuild fails after the claim, the lease is saved with
   an empty owner. A failure to do so is logged, and the lease expires.
-- **A call tree** is claimed whole and then rebuilt, children first as now. If a
-  part fails, the instances that this attempt has rebuilt end by `detach` after
-  a save that releases them, and the claims of the others are given back.
+- **A call tree** (`callTree` in the new file `pkg/thresher/revive.go`) is claimed
+  whole and restored whole before any instance of it runs; then the children start
+  first, as now. If a part fails, nothing has run yet: `Instance.Discard` withdraws
+  what the restored instances have subscribed to, and all the claims are given back.
+  A wake, an operation and a recovery all go this way. A called instance that the
+  engine has already isn't claimed, but if another engine holds its record by a valid
+  lease, the tree isn't rebuilt.
+- **A caller that can't take its call over** finds that out only when it runs. It
+  leaves this engine then (`giveUp`), and the engine option `WithChildRelease` makes
+  its called instances leave as well. One that has left memory has no loop to be told:
+  the engine takes its latch, releases its holds and gives its lease back.
 
 #### §3.3.4 `pkg/thresher/wake.go`, `timer_service.go`, `subscription_holder.go`, `handle.go`, `invoker.go`
 
@@ -377,14 +394,27 @@ an error.
   | held elsewhere | the hold is deferred by `WithWakeRetryBackoff`; logged at Debug, because it is tried again | the hold stays; the trigger is dropped and logged at Warn with the owner |
   | an error | the hold is deferred; the fact `Failed`, as now | the hold stays; the fact `Failed`, as now |
 
-  The callback of the timer service returns *release* or *defer* accordingly,
-  instead of whether the instance was woken.
+  The callback of the timer service returns whether the hold is done with, instead
+  of whether the instance was woken.
+
+- An instance is registered between `Instance.Bind`, which gives it its context, and
+  `Instance.Start`. Before, it was registered after it had started, so a trigger that
+  came in between didn't find it.
+- `childProcess` in `invoker.go` keeps the handle of a called instance and not the
+  instance itself: a child that leaves memory comes back as another object, and the
+  caller read the outcome and the outputs of the old one.
+- A rebuilt instance keeps the time at which its process began. `Run` overwrote the
+  restored time, so the record and `STARTED_AT` named the last rebuild.
 
 - `rebuildForOp` serves the cancel of §1.4 and §1.5: `Cancel` and `Terminate` go
   there when the loop of the instance has ended without a final state and the
   instance is not `Detached`. `Terminate` does it on a goroutine of the engine,
   because the loop of the caller must not wait for the store; if it fails, the
-  fact `Failed` names the child and its caller.
+  fact `Failed` names the child and its caller. If another engine has the child, that
+  is no failure, and it is logged at Debug.
+- A request of the host that waits for the latch waits no longer than its context
+  allows. A caller that comes back to an engine that has lost the called instance reads
+  its end from the record.
 - Whoever gets the latch checks that the loop has ended before it rebuilds. If it
   has not, another request has brought the instance back, and this one is delivered
   to the live instance. If the instance has finished, `Cancel` returns its final
@@ -407,6 +437,7 @@ an error.
   the fact `Failed`; it logs at Debug. The terminal record that it writes for a
   child of a finished caller is a claim: it raises the incarnation and names
   this engine, or the engine that ran the child would take the end for its own.
+  What the child has called ends with it, whatever the order of the listing.
 
 #### §3.3.6 Documents
 
@@ -435,7 +466,7 @@ with access to it, unless a row says otherwise. Clocks are set by the test.
 | # | Case | Assertion |
 |---|---|---|
 | T-1 | §1.1 | engine 2 claims nothing; engine 1 finishes; the record is `Completed`; `lane` and `after` ran once |
-| T-2 | T-1, engine 1 is cut off from the store and its lease expires | the deferred timer of engine 2 wakes the instance and finishes it |
+| T-2 | T-1, engine 1 is cut off from the store right after its claim and its lease expires | the deferred timer of engine 2 wakes the instance and finishes it |
 | T-3 | §1.2 | nothing is rebuilt; engine 2 has no holds of the instance; its state there is `Detached` |
 | T-4 | §1.3 with a step of four windows | engine 2 recovers nothing; the step ran once |
 | T-5 | §1.3 with engine 1 cut off during the step and connected again after engine 2 recovered it | `after` runs only on engine 2; engine 1 is `Detached`; `WaitCompletion` there returns `errs.NotOwner` with the owner |

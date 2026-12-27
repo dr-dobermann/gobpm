@@ -178,11 +178,17 @@ func TestRestartRecoveryBoundaryDeadline(t *testing.T) {
 type storeLink struct {
 	repository.Repository
 	cut atomic.Bool
+	// last lets one more save through, and cuts the engine off then.
+	last atomic.Bool
 }
 
 func (l *storeLink) Save(ctx context.Context, rec repository.InstanceRecord) error {
 	if l.cut.Load() {
 		return errStoreCut
+	}
+
+	if l.last.CompareAndSwap(true, false) {
+		defer l.cut.Store(true)
 	}
 
 	return l.Repository.Save(ctx, rec)

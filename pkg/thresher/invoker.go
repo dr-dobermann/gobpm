@@ -109,19 +109,14 @@ func (t *Thresher) InvokeProcess(
 	if err != nil {
 		return nil, err
 	}
-	if err = inst.Run(ctx); err != nil {
-		cancel()
-
+	h, err := t.launch(ctx, inst, cancel, settled)
+	if err != nil {
 		return nil, errs.New(errs.M("InvokeProcess: child run failed"),
 			errs.C(errorClass, errs.OperationFailed), errs.E(err))
 	}
 
-	h, displaced := t.trackInstanceLocked(inst, cancel, settled)
-	stopDisplaced(displaced)
-	h.reattachObservers()
-
 	return &childProcess{
-		thr: t, inst: inst, settled: settled, version: resolved}, nil
+		thr: t, h: h, settled: settled, version: resolved}, nil
 }
 
 // checkCallOutputs refuses a call whose caller declares an output the callee's
@@ -181,8 +176,9 @@ func outputsFromResult(result []data.Data, names []string) []data.Data {
 // a thin, read-only projection the caller loop watches. It never exposes the
 // instance object, only the call protocol's surface.
 type childProcess struct {
-	thr  *Thresher
-	inst *instance.Instance
+	thr *Thresher
+	// h follows the child when it leaves memory and comes back as another object.
+	h *InstanceHandle
 	// settled is the engine-owned, cross-rebuild terminal signal: closed only
 	// when the child reaches Completed/Terminated, and handed to every rebuild
 	// of the same instance. The loop-exit channel is NOT terminal — it also
@@ -192,10 +188,10 @@ type childProcess struct {
 }
 
 // ID returns the child instance id.
-func (c *childProcess) ID() string { return c.inst.ID() }
+func (c *childProcess) ID() string { return c.h.ID() }
 
 // Key returns the resolved registry key the call bound.
-func (c *childProcess) Key() string { return c.inst.ProcessID() }
+func (c *childProcess) Key() string { return c.h.current().ProcessID() }
 
 // Version returns the resolved 1-based version the call bound.
 func (c *childProcess) Version() int { return c.version }
@@ -210,7 +206,7 @@ func (c *childProcess) Done() <-chan struct{} { return c.settled }
 // error when it ended abnormally, else nil (a normal Completed run, or a plain
 // cancellation carrying no fault).
 func (c *childProcess) Failed() error {
-	return c.inst.LastErr()
+	return c.h.current().LastErr()
 }
 
 // Outputs serves the Call Activity's declared Output parameters — the call's
@@ -225,11 +221,12 @@ func (c *childProcess) Outputs(names []string) ([]data.Data, error) {
 	// nil only for a contract-less child: a contracted one that produced
 	// nothing holds an EMPTY result, and must not fall through to its raw
 	// scope — that is the boundary.
-	if result := c.inst.Outputs(); result != nil {
+	inst := c.h.current()
+	if result := inst.Outputs(); result != nil {
 		return outputsFromResult(result, names), nil
 	}
 
-	reader := c.inst.DataReader()
+	reader := inst.DataReader()
 	out := make([]data.Data, 0, len(names))
 
 	for _, name := range names {
@@ -237,9 +234,9 @@ func (c *childProcess) Outputs(names []string) ([]data.Data, error) {
 		if err != nil {
 			return nil, errs.New(
 				errs.M("child instance %q has no declared output %q",
-					c.inst.ID(), name),
+					inst.ID(), name),
 				errs.C(errorClass, errs.ObjectNotFound),
-				errs.D(observability.AttrChildInstanceID, c.inst.ID()),
+				errs.D(observability.AttrChildInstanceID, inst.ID()),
 				errs.E(err))
 		}
 
@@ -272,8 +269,16 @@ func (t *Thresher) terminateChild(childID string) {
 	go func() {
 		// A stopping engine takes the child down with itself, or leaves its
 		// record to recovery, which finishes the cascade (ADR-033, §2.10).
-		if _, err := h.Cancel(ctx); err != nil && ctx.Err() == nil &&
-			!instanceOver(h.current().State()) {
+		_, err := h.Cancel(ctx)
+
+		switch {
+		case err == nil || ctx.Err() != nil || instanceOver(h.current().State()):
+
+		case refusedFor(err) != 0:
+			// whoever has the instance ends it, so that is no failure of it
+			t.reportRefusedWake(childID, nil, err)
+
+		default:
 			t.reportChildCancelFailure(h, err)
 		}
 	}()
@@ -309,12 +314,14 @@ func (t *Thresher) reportChildCancelFailure(h *InstanceHandle, err error) {
 // resolved when recovery claims the child. No record at all is loud:
 // a recorded call names recorded state (ADR-033, §2.10).
 func (t *Thresher) reattachChild(childID string) (exec.ChildProcess, error) {
-	if inst, err := t.instanceByID(childID); err == nil {
+	// one that is lost here has ended elsewhere, and its record says how
+	if h, ok := t.Instance(childID); ok &&
+		h.current().State() != instance.Detached {
 		return &childProcess{
 			thr:     t,
-			inst:    inst,
+			h:       h,
 			settled: t.settledFor(childID),
-			version: inst.Version(),
+			version: h.current().Version(),
 		}, nil
 	}
 
@@ -399,15 +406,14 @@ func (c *lazyChild) Failed() error {
 }
 
 func (c *lazyChild) Outputs(names []string) ([]data.Data, error) {
-	inst, err := c.thr.instanceByID(c.id)
-	if err != nil {
+	h, ok := c.thr.Instance(c.id)
+	if !ok {
 		return nil, errs.New(
 			errs.M("re-attached child %q settled but isn't tracked", c.id),
-			errs.C(errorClass, errs.InvalidState),
-			errs.E(err))
+			errs.C(errorClass, errs.InvalidState))
 	}
 
-	return (&childProcess{inst: inst}).Outputs(names)
+	return (&childProcess{h: h}).Outputs(names)
 }
 
 func (c *lazyChild) Terminate() { c.thr.terminateChild(c.id) }
