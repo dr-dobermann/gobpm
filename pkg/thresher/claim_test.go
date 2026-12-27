@@ -67,6 +67,18 @@ func (s *readStore) ListInFlight(
 	return s.Repository.ListInFlight(ctx, group, now)
 }
 
+// countingBroker counts what is published.
+type countingBroker struct {
+	messaging.MessageBroker
+	published atomic.Int32
+}
+
+func (b *countingBroker) Publish(ctx context.Context, e messaging.Envelope) error {
+	b.published.Add(1)
+
+	return b.MessageBroker.Publish(ctx, e)
+}
+
 // claimBed is an engine with one instance that has left memory.
 type claimBed struct {
 	repo   *readStore
@@ -194,7 +206,7 @@ func claimCases() map[string]claimCase {
 func (c claimCase) bed(t *testing.T) *claimBed {
 	t.Helper()
 
-	return c.bedAt(t, membroker.New())
+	return c.bedAt(t, &countingBroker{MessageBroker: membroker.New()})
 }
 
 // bedAt is bed with a broker that others use too.
@@ -328,6 +340,8 @@ func TestAnInstanceOfAnotherEngineIsLeftAlone(t *testing.T) {
 			}
 
 			b.neverFails(t)
+			require.Zero(t, b.broker.(*countingBroker).published.Load(),
+				"only a message goes to the broker")
 			require.Equal(t, state, b.h.State())
 			require.Equal(t, holds, thresher.HeldWaits(b.th))
 			require.Equal(t, want, b.record(t))

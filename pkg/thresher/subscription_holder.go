@@ -2,12 +2,10 @@ package thresher
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 
-	gerrs "github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
 
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
@@ -338,9 +336,7 @@ func (t *Thresher) stopping() bool {
 
 // correlationDrop reports whether the trigger belongs to another conversation.
 func correlationDrop(err error) bool {
-	var ae *gerrs.ApplicationError
-
-	return errors.As(err, &ae) && ae.HasClass(correlationDropClass)
+	return instance.HasClass(err, correlationDropClass)
 }
 
 // reportReturned records a message that goes back to the broker. Nothing is lost, so

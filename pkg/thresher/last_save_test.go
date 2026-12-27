@@ -225,4 +225,43 @@ func TestACallerGoesOnAfterAnUnsavedEnd(t *testing.T) {
 	_, err = h.WaitCompletion(shortCtx(t))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, step.Load())
+	require.Positive(t, repo.tries.Load(), "the end of the child wasn't saved")
+}
+
+// FIX-048 T-12: the instance was canceled, and its end isn't saved.
+func TestACanceledEndThatIsNotSaved(t *testing.T) {
+	repo := &endlessStore{Repository: memrepo.New()}
+	repo.shut.Store(true)
+
+	clk := clocktest.New(dehydrationEpoch)
+	p := catchThenLane(t, "uns-cancel",
+		timerAt(t, dehydrationEpoch.Add(100*time.Hour)), &atomic.Int32{})
+	th, _ := waitEngine(t, "engine-1", repo, clk, membroker.New(), &annCollector{}, p)
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return thresher.LoopEnded(h) },
+		5*time.Second, time.Millisecond)
+
+	type answer struct {
+		st  thresher.InstanceState
+		err error
+	}
+
+	got := make(chan answer, 1)
+
+	go func() {
+		st, err := h.Cancel(shortCtx(t))
+		got <- answer{st, err}
+	}()
+
+	require.Eventually(t, func() bool {
+		clk.Advance(time.Second)
+
+		return len(got) == 1
+	}, 5*time.Second, 2*time.Millisecond)
+
+	a := <-got
+	require.Equal(t, thresher.StateTerminated, a.st)
+	requireNotSaved(t, a.err)
 }

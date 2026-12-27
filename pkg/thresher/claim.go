@@ -391,9 +391,7 @@ func (t *Thresher) loseInstance(instanceID, owner string) {
 // lostClaim reports whether err is the compare-and-set conflict: the record has changed
 // since it was read. It is the one failure of a save that is a normal outcome.
 func lostClaim(err error) bool {
-	var ae *errs.ApplicationError
-
-	return errors.As(err, &ae) && ae.HasClass(errs.ConcurrentUpdate)
+	return instance.HasClass(err, errs.ConcurrentUpdate)
 }
 
 // storeErr passes a compare-and-set conflict on as it is, for the caller to read the

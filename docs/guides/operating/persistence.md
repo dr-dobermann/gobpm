@@ -199,8 +199,9 @@ at that moment, the engine repeats the save until it arrives or the lease
 runs out; `WaitCompletion` returns only then. An end that could not be saved
 comes with an error of the class `errs.NotSaved`: the work is done here, but
 the record still says that the instance runs, so an engine of the group will
-claim it and repeat its last steps. A stop of the engine ends the attempts
-at once.
+claim it and repeat its last steps. The same error comes without the wait if
+the engine is being stopped, or if the instance has a value that can't be
+serialized.
 
 ## Sharing one store between engines
 

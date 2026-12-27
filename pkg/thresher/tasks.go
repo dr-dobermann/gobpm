@@ -2,7 +2,6 @@ package thresher
 
 import (
 	"context"
-	"errors"
 
 	"github.com/dr-dobermann/gobpm/internal/instance"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
@@ -627,13 +626,7 @@ func (t *Thresher) onTaskInstance(
 // retryAfterHydration reports whether a task action was refused merely because
 // the instance was releasing its goroutines, so replaying it is the right move.
 func retryAfterHydration(err error) bool {
-	if err == nil {
-		return false
-	}
-
-	var ae *errs.ApplicationError
-
-	return errors.As(err, &ae) && ae.HasClass(instance.TaskRetryClass)
+	return instance.HasClass(err, instance.TaskRetryClass)
 }
 
 // residentForTask resolves the instance owning taskID, HYDRATING it first when

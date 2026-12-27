@@ -6,8 +6,8 @@
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/lease-ownership`.
 **Issue:** #405.
-**Extends:** FIX-045, which introduced both defects of §1.1 and §1.2 or left them
-open.
+**Extends:** FIX-045, which introduced the defects of §1.1 and §1.4 and left that of
+§1.2 open.
 **Upstream:** ADR-033 v.7 §2.8 (a message for an instance of another engine, the
 last save), §2.3; ADR-006 v.6 §2.4 (a message that nobody was given); ADR-007
 v.2.3 §2.4, §2.5.
@@ -62,6 +62,13 @@ subscriber takes the first and unsubscribes. A new subscription for the same nam
 gets nothing: the second message has stayed in the channel of the old one, which
 holds up to 16 in `membroker`.
 
+### §1.4 A message of another conversation is reported as a failure of the engine
+
+An instance out of memory gets a message whose content belongs to another
+conversation. The message is dropped, as it should be, but the engine reports
+`InstanceState Failed` at Error, and the operator looks for a failure that didn't
+happen. Found by the test of T-8.
+
 ---
 
 ## §2 Root Cause Analysis
@@ -90,7 +97,13 @@ states among those that must never be lost, and §2.8 v.6 allowed it.
 the channel afterwards. The comment of `membroker.Unsubscribe` says that the
 messages left there are abandoned.
 
-### §2.4 Why it was not caught
+### §2.4 A class is looked for in the outermost error only
+
+FIX-045 wraps the error of a rebuild in one that names the instance. The check for
+`WAKE_CORRELATION_DROP` uses `errors.As`, which stops at the outer error, and that
+one has other classes. Its test calls `reportDropOrFailure` with a bare error.
+
+### §2.5 Why it was not caught
 
 No test asks where a refused message goes; they check that the instance isn't
 taken. No test lets the store fail at the last save and then starts a second
@@ -120,8 +133,9 @@ implementation:
 `ErrNotTaken`: the processor hasn't taken the event and will take no other one
 for this wait. `subHolder.ProcessEvent` returns it for a message in the cases
 `heldElsewhere`, `waitGone` and `finishedAlready`; an instance that is over here
-is the last of them. `reportDropOrFailure` logs then at Debug that the message
-goes back. For a signal nothing changes, the warning included.
+is the last of them. It returns it also if the stop of the engine has interrupted
+the wake. The holder logs then at Debug that the message goes back. For a signal nothing
+changes, the warning included.
 
 **The waiter of a message.** What it does with the answers of its processors:
 
@@ -202,6 +216,10 @@ state that the instance has reached here, `Completed` or `Terminated`, together
 with an error of this class, joined with the error that stopped the instance, if
 there is one. `Detached` stays the state of a lost instance. `childProcess` doesn't look at it.
 
+**The class of an error.** `instance.HasClass` looks through all errors that an
+error wraps. The checks for a foreign conversation, a refused save, a task that is to
+be repeated and a broken invariant use it.
+
 ### §3.3 Changes by file
 
 | File | Change |
@@ -211,7 +229,11 @@ there is one. `Detached` stays the state of a lost instance. `childProcess` does
 | `internal/eventproc/eventhub/waiters/message.go` | the table of answers; returning |
 | `pkg/thresher/subscription_holder.go` | the answer of the holder; the subscription hold is given up |
 | `pkg/messaging/messagebroker.go`, `membroker/membroker.go` | the contract in words |
+| `pkg/thresher/wake.go` | a trigger for an instance that is over here is refused, not dropped |
+| `internal/instance/restore.go`, `pkg/thresher/revive.go` | a rebuilt instance knows when the lease of its claim ends |
+| `docs/design/ADR-033`, `ADR-006`, `ADR-007` | the decisions |
 | `internal/instance/last_save.go` (new), `loop.go`, `ownership.go`, `checkpoint_capture.go`, `instance.go` | the repeated last save; the unsaved end; the option |
+| `internal/instance/error_class.go` (new), `incident.go`, `ownership.go`, `pkg/thresher/claim.go`, `tasks.go`, `subscription_holder.go` | the class of a wrapped error |
 | `pkg/errs/errors.go` | `NotSaved` |
 | `pkg/thresher/handle.go`, `thresher.go` | the error of `WaitCompletion`; the option is passed |
 | `docs/guides/operating/persistence.md`, `instance-lifecycle.md`, `docs/guides/extending/message-broker.md`, `repository.md` | both rules, the shared broker, the repeated message |
@@ -230,8 +252,8 @@ there is one. `Detached` stays the state of a lost instance. `childProcess` does
 | T-5 | the wait is over, or the instance is finished: another instance that waits for the message gets it |
 | T-6 | a signal in the same case is dropped with a warning and not published |
 | T-7 | §1.3: messages left in the channel are returned in their order: after the ordinary end of a wait, a stop, a cancel and a failure |
-| T-8 | a message of another conversation is not returned, and the subscription stays |
-| T-9 | a failed publication is logged, and the rest is still published; a broker that doesn't answer doesn't keep the engine from stopping |
+| T-8 | §1.4: a message of another conversation is not returned, the subscription stays, and no failure is reported |
+| T-9 | a failed publication is logged, and the rest is still published; every publication has a deadline, so a broker that doesn't answer doesn't keep the engine from stopping |
 | T-10 | the instance comes back to an engine that has given the wait up: it holds the wait again |
 | T-11 | the store fails twice and recovers: one end, no error, the record is terminal, and `WaitCompletion` returns only then |
 | T-12 | the store fails until the lease expires: `Completed` with `errs.NotSaved`; `Terminated` with both errors |
@@ -253,7 +275,8 @@ and the waiters run 15 times under the race detector. Then `make ci`.
 ## §5 Prevention
 
 A rule that refuses something names who acts on the refusal and by what call it is told;
-ADR-033 v.7 §2.8 does so for each kind of trigger.
+ADR-033 v.7 §2.8 does so for each kind of trigger. A test of a refusal goes through
+the engine and not through the function that reports it.
 
 ---
 

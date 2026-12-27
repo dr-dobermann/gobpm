@@ -83,7 +83,7 @@ The full surface — waiting, control, and inspection:
 | `ID() string` | the instance id. |
 | `State() InstanceState` | current lifecycle state; lock-free, non-blocking. |
 | `WaitCompletion(ctx) (InstanceState, error)` | block until terminal (or ctx done); return the observed state and the fatal error that stopped it, or `errs.NotSaved` if the store didn't take the end. |
-| `Cancel(ctx) (InstanceState, error)` | request termination, block until terminal (or ctx done); return the observed state. Idempotent. |
+| `Cancel(ctx) (InstanceState, error)` | request termination, block until terminal (or ctx done); return the observed state, with `errs.NotSaved` if the store didn't take the end. Idempotent. |
 | `Data() service.DataReader` | read-only reader over the instance's process properties and runtime variables. |
 | `Tokens() []TokenView` | snapshot of live token positions — one per active track. |
 | `History() []TokenPath` | every track's recorded path, including finished/merged tracks, with fork lineage and per-step timings. |
@@ -109,8 +109,9 @@ never-dropped signal** (ADR-013 §2.2), unlike the lossy observation stream. So
 even if you attach no observer, `WaitCompletion` will always see the end.
 
 With a repository, the end is saved first. If the store doesn't take it before the
-lease runs out, `WaitCompletion` returns the state **and** an error of the class
-`errs.NotSaved`; the error that stopped the instance, if there is one, is its cause.
+lease runs out or the engine stops, `WaitCompletion` and `Cancel` return the state
+**and** an error of the class `errs.NotSaved`; the error that stopped the instance, if
+there is one, is its cause.
 The instance has finished here, but an engine may repeat its last steps
 ([Persistence & recovery](persistence.md)):
 

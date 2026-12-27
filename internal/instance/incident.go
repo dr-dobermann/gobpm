@@ -224,16 +224,7 @@ func causeClassOf(err error) string {
 // asserts "the world outside misbehaved, the engine's state is sound", and
 // retrying against corrupt state compounds it (ADR-036, §2.1).
 func isInvariantFailure(err error) bool {
-	// walk the whole wrap chain: a task layer wraps the original failure in
-	// its own ApplicationError, and errors.As would stop at that outer one.
-	for e := err; e != nil; e = errors.Unwrap(e) {
-		var ae *errs.ApplicationError
-		if errors.As(e, &ae) && ae.HasClass(errs.BrokenInvariant) {
-			return true
-		}
-	}
-
-	return false
+	return HasClass(err, errs.BrokenInvariant)
 }
 
 // isModeledErrorEnd reports whether the failure is an Error End Event's own

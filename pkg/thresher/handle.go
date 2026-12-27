@@ -359,8 +359,9 @@ func (h *InstanceHandle) Incidents() []IncidentView {
 // If the store doesn't take the end of the instance, the engine repeats the save while its
 // lease is valid, and WaitCompletion returns only then: the state, and an error of the
 // class errs.NotSaved whose cause is the error that stopped the instance, if there is
-// one. The instance has finished here, but another engine may repeat its last steps
-// (ADR-033, §2.8).
+// one. The attempts end sooner if the engine is being stopped, or if a value of the
+// instance can't be written at all. The instance has finished here, but another engine
+// may repeat its last steps (ADR-033, §2.8).
 //
 // If another engine has the instance, WaitCompletion returns an error of the class
 // errs.NotOwner, which names that engine (ADR-033, §2.8). The state tells the two cases
@@ -460,7 +461,8 @@ func (h *InstanceHandle) lookForOwner(ctx context.Context) error {
 // An instance that has left memory has no loop to observe a cancellation, so the
 // request rides a rebuild, like an incident operation. That needs a repository:
 // without one there is nothing to rebuild from, and the error says so. An instance that
-// another engine has is not canceled: the error has the class errs.NotOwner.
+// another engine has is not canceled: the error has the class errs.NotOwner. If the end
+// can't be saved, Cancel returns errs.NotSaved, as WaitCompletion does.
 func (h *InstanceHandle) Cancel(ctx context.Context) (InstanceState, error) {
 	if ctx == nil {
 		return h.State(), errs.New(

@@ -78,9 +78,7 @@ func (inst *Instance) saveRecord(
 // refused reports whether the store has rejected a save because the record has
 // changed.
 func refused(err error) bool {
-	var ae *errs.ApplicationError
-
-	return errors.As(err, &ae) && ae.HasClass(errs.ConcurrentUpdate)
+	return HasClass(err, errs.ConcurrentUpdate)
 }
 
 // renewalsPerLease is how often a lease is renewed within its window, so that one

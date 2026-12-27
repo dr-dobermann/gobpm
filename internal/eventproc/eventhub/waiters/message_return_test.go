@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/mock"
@@ -306,6 +307,51 @@ func TestAProcessorThatJoinsDuringARefusalGetsTheMessage(t *testing.T) {
 	<-w.Done()
 	require.Empty(t, b.back)
 	require.ErrorIs(t, w.AddEventProcessor(joins), eventproc.ErrWaiterOver)
+}
+
+// deafBroker answers a publication only when its context ends.
+type deafBroker struct{ *fullBroker }
+
+func (b deafBroker) Publish(ctx context.Context, _ messaging.Envelope) error {
+	<-ctx.Done()
+
+	return ctx.Err()
+}
+
+func (b deafBroker) Subscribe(
+	context.Context, string, ...string,
+) (messaging.Subscription, error) {
+	return b, nil
+}
+
+// FIX-048 T-9: a broker that doesn't answer keeps nobody from stopping.
+func TestADeafBrokerDoesNotKeepTheWaiter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		require.NoError(t, data.CreateDefaultStates())
+
+		b := deafBroker{&fullBroker{ch: make(chan messaging.Envelope, 2)}}
+		b.ch <- messaging.Envelope{Name: "order placed", Payload: 1}
+		b.ch <- messaging.Envelope{Name: "order placed", Payload: 2}
+
+		eDef := msgEventDef(t)
+		hub := mockeventproc.NewMockEventHub(t)
+		hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Once()
+
+		p := mockeventproc.NewMockEventProcessor(t)
+		p.EXPECT().ID().Return("a").Maybe()
+		p.EXPECT().ProcessEvent(mock.Anything, mock.Anything).
+			Return(eventproc.ErrNotTaken).Once()
+
+		w, err := waiters.NewMessageWaiter(hub, p, eDef, "",
+			brokerRT{enginert.Default(), b})
+		require.NoError(t, err)
+
+		start := time.Now()
+		require.NoError(t, w.Service(t.Context()))
+		<-w.Done()
+		require.LessOrEqual(t, time.Since(start), 5*time.Second,
+			"one deadline for all messages")
+	})
 }
 
 // A waiter that can't start gives back what its subscription has got meanwhile.
