@@ -48,7 +48,8 @@ const CorrelationDropClass = "WAKE_CORRELATION_DROP"
 //     track's lineage without appending it — bounded across cycles, §4.1).
 type PendingTrigger struct {
 	// TrackID is the dehydrated track being woken (its recorded node is the
-	// wait node the continuation fork re-enters).
+	// wait node the continuation fork re-enters), or the track that the fired
+	// boundary guards.
 	TrackID string
 	// EDef is the trigger (a timer/message/signal definition, or a synthetic
 	// completion event for a human task); nil means trigger-absent.
@@ -57,6 +58,9 @@ type PendingTrigger struct {
 	// into the woken track's scope before it fires; nil for a timer (a
 	// message binds its payload through the node's ProcessEvent).
 	Data []data.Data
+	// Boundary says that the trigger belongs to a boundary over the track, which
+	// EDef names. The track itself waits again (ADR-007, §2.3).
+	Boundary bool
 }
 
 // Restore rebuilds an instance from its checkpoint document over a
@@ -164,6 +168,25 @@ func Restore(
 	}
 
 	return inst, nil
+}
+
+// takeFiredArm keeps the boundary that woke the instance for its arming, and returns
+// the trigger that a waiting node gets: none in that case.
+func (inst *Instance) takeFiredArm(p *PendingTrigger) (*PendingTrigger, error) {
+	if p == nil || !p.Boundary {
+		return p, nil
+	}
+
+	if p.EDef == nil {
+		return nil, errs.New(
+			errs.M("Restore: a wake for a boundary needs its definition"),
+			errs.C(errorClass, errs.EmptyNotAllowed),
+			errs.D(observability.AttrTrackID, p.TrackID))
+	}
+
+	inst.firedArm = &heldArm{trackID: p.TrackID, defID: p.EDef.ID()}
+
+	return nil, nil
 }
 
 // withRestoredIdentity keeps the instance's recorded id and switches New
@@ -369,6 +392,11 @@ func (inst *Instance) restoreTracks(
 	// (SRD-071 FR-9a). A Schema-1 document carries none and every boundary
 	// simply re-arms fresh, which is what that document was written expecting.
 	inst.seedBoundaryPlans(doc.Boundaries)
+
+	pending, err := inst.takeFiredArm(pending)
+	if err != nil {
+		return err
+	}
 
 	legacy, ordinals := legacyLeafIterations(inst, doc)
 	inst.restoredLeafOrdinals = ordinals
@@ -576,11 +604,7 @@ func restoredTrack(
 	// finished instance would wake it.
 	t.holding.Store(true)
 
-	if rec.Timer != nil {
-		t.timerDeadline = rec.Timer.Deadline
-		t.timerCycles = rec.Timer.CyclesLeft
-		t.timerHinted = true
-	}
+	t.restoreTimers(rec)
 
 	if err := t.restoreIteration(node, rec); err != nil {
 		return nil, err
@@ -615,12 +639,14 @@ func restoredTrack(
 // TimerDeadlineHint implements the waiters.DeadlineHinter capability
 // (SRD-070 FR-6): a restored track pins its recorded firing plan; a
 // normally-armed track hints nothing and the waiter evaluates as usual.
-func (t *track) TimerDeadlineHint(string) (time.Time, int, bool) {
+func (t *track) TimerDeadlineHint(eDefID string) (time.Time, int, bool) {
 	if !t.timerHinted {
 		return time.Time{}, 0, false
 	}
 
-	return t.timerDeadline, t.timerCycles, true
+	p, ok := t.lookupTimer(eDefID)
+
+	return p.deadline, p.cycles, ok
 }
 
 func itoa(v int) string { return strconv.Itoa(v) }

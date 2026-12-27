@@ -133,7 +133,10 @@ func TestLoopStateDropClearsAll(t *testing.T) {
 	ls.msgIdx["m1"] = []msgSub{{track: tr}}
 	ls.position["t1"] = nil
 	ls.parked["t1"] = nil
-	ls.watchers["t1"] = []*boundaryWatch{{}}
+	bnd := aBoundary(t)
+	ls.watchers["t1"] = []*boundaryWatch{{
+		host: tr, boundary: bnd, def: bnd.Definitions()[0],
+	}}
 	ls.tasks["task1"] = taskEntry{track: tr}
 	ls.jobs["job1"] = tr
 
@@ -145,7 +148,8 @@ func TestLoopStateDropClearsAll(t *testing.T) {
 	require.Empty(t, ls.parked)
 	require.Empty(t, ls.tasks)
 	require.Empty(t, ls.jobs)
-	require.Len(t, ls.watchers, 1, "watchers are not cleared by drop()")
+	require.Empty(t, ls.watchers,
+		"a boundary over an incident has no track whose end would disarm it")
 }
 
 // TestLoopStateOnTaskWaitingStoppingDrops: once the loop is stopping, a late

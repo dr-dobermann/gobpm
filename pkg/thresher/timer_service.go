@@ -162,10 +162,17 @@ func (ts *timerService) hold(h timerHold, token uint64) bool {
 // releaseOne withdraws the single hold that just fired, leaving a track's other
 // deadlines armed — the losing arms of an Event-Based Gateway are withdrawn by
 // the instance's own ReleaseWaits when the winner is applied, not here.
-// Idempotent.
+// A hold that isn't firing is another one: the token has come back to the same
+// wait since. Idempotent.
 func (ts *timerService) releaseOne(instanceID, trackID, eDefID string) {
+	k := holdKey(instanceID, trackID, eDefID)
+
 	ts.mu.Lock()
-	delete(ts.holds, holdKey(instanceID, trackID, eDefID))
+
+	if h, ok := ts.holds[k]; ok && h.firing {
+		delete(ts.holds, k)
+	}
+
 	ts.mu.Unlock()
 
 	ts.signal()
@@ -190,6 +197,29 @@ func (ts *timerService) release(instanceID, trackID string) {
 		if p == prefix {
 			delete(ts.arming, token)
 		}
+	}
+
+	ts.mu.Unlock()
+
+	ts.signal()
+}
+
+// move gives the deadlines of one track to another. One that is firing just now
+// fires again under its new track, where the boundary knows that it has fired.
+func (ts *timerService) move(instanceID, from, to string) {
+	prefix := trackPrefix(instanceID, from)
+
+	ts.mu.Lock()
+
+	for k, h := range ts.holds {
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+
+		delete(ts.holds, k)
+
+		h.trackID, h.firing = to, false
+		ts.holds[holdKey(instanceID, to, eDefIDOf(h.eDef))] = h
 	}
 
 	ts.mu.Unlock()
@@ -292,19 +322,12 @@ func (ts *timerService) fireDue(ctx context.Context) {
 		default:
 		}
 
-		// A BOUNDARY deadline wakes the instance TRIGGER-ABSENT: the trigger
-		// belongs to the boundary, not to the node the track is parked on, so
-		// re-entering that node with it would fire the wrong element. The
-		// rebuilt instance re-arms the boundary at its RECORDED deadline
-		// (FR-9a), which is already past, and the fire that follows is the
-		// ordinary one — a fork at the boundary with the guarded track as its
-		// parent, applied by the loop's fireBoundary.
-		var pending *instance.PendingTrigger
-		if h.kind != exec.WaitBoundary {
-			pending = &instance.PendingTrigger{
-				TrackID: h.trackID,
-				EDef:    h.eDef,
-			}
+		// The deadline of a boundary belongs to the boundary, not to the node
+		// the track is parked on, so the wake says which of the two it is for.
+		pending := &instance.PendingTrigger{
+			TrackID:  h.trackID,
+			EDef:     h.eDef,
+			Boundary: h.kind == exec.WaitBoundary,
 		}
 
 		if ts.wake(h.instanceID, pending) {

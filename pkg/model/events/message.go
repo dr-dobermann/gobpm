@@ -161,8 +161,15 @@ func (med *MessageEventDefinition) CloneEventDefinition(
 // point-to-point message would wake them all (SRD-017 §4.3). It is the opposite
 // of CloneEventDefinition, which keeps the id so a FIRED event still matches its waiter.
 func (med *MessageEventDefinition) CloneForInstance() flow.EventDefinition {
+	return med.withID(foundation.EmptyBaseElement())
+}
+
+// withID implements instanceDefinition.
+func (med *MessageEventDefinition) withID(
+	id foundation.BaseElement,
+) flow.EventDefinition {
 	return &MessageEventDefinition{
-		definition: definition{BaseElement: foundation.EmptyBaseElement()},
+		definition: definition{BaseElement: id},
 		message:    med.message,
 		operation:  med.operation,
 	}

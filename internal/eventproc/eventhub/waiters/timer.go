@@ -37,6 +37,9 @@ type timeWaiter struct {
 	state      eventproc.EventWaiterState
 	cyclesLeft int
 	duration   time.Duration
+	// interval is the period of the cycles that follow a recorded deadline; zero
+	// if every wait of the timer is as long as the first.
+	interval time.Duration
 	// hinted marks a restored waiter (SRD-070 FR-6): next/cyclesLeft
 	// came from the checkpoint's recorded plan, not re-evaluation — an
 	// overdue deadline fires once, immediately.
@@ -95,7 +98,18 @@ func NewTimeWaiter(
 		}
 	}
 
-	if !tw.hinted {
+	switch {
+	case tw.hinted && tw.cyclesLeft > 1:
+		// The time that is left to the recorded deadline is shorter than the
+		// interval, which the cycles after it need.
+		interval, err := TimerInterval(eDef, ep, rt)
+		if err != nil {
+			return nil, err
+		}
+
+		tw.interval = interval
+
+	case !tw.hinted:
 		if err := tw.parseEDef(eDef, ep); err != nil {
 			return nil,
 				errs.New(
@@ -446,6 +460,10 @@ func (tw *timeWaiter) processTimerEvent(ctx context.Context) error {
 
 	tw.m.Unlock()
 
+	if tw.interval > 0 {
+		tw.duration = tw.interval
+	}
+
 	return nil
 }
 
@@ -560,4 +578,37 @@ func (noData) Find(_ context.Context, name string) (data.Data, error) {
 			"resolved; a timer expression reading process data needs a "+
 			"processor that carries the instance scope", name),
 		errs.C(TimerWaiterError, errs.ObjectNotFound))
+}
+
+// TimerInterval reads the interval of a repeating timer: its duration.
+func TimerInterval(
+	eDefI flow.EventDefinition,
+	ep eventproc.EventProcessor,
+	rt renv.EngineRuntime,
+) (time.Duration, error) {
+	eDef, ok := eDefI.(*events.TimerEventDefinition)
+	if !ok || rt == nil {
+		return 0, errs.New(
+			errs.M("TimerInterval: a TimerEventDefinition and an EngineRuntime "+
+				"are required"),
+			errs.C(TimerWaiterError, errs.InvalidParameter))
+	}
+
+	if eDef.Duration() == nil {
+		return 0, errs.New(
+			errs.M("TimerInterval: the timer has no duration"),
+			errs.C(TimerWaiterError, errs.EmptyNotAllowed))
+	}
+
+	ds, ok := ep.(data.Source)
+	if !ok {
+		ds = noData{}
+	}
+
+	tw := timeWaiter{rt: rt}
+	if err := tw.processExpression("Duration", eDef.Duration(), ds); err != nil {
+		return 0, err
+	}
+
+	return tw.duration, nil
 }

@@ -50,9 +50,9 @@ func TestBoundaryPlanRestoredNotReevaluated(t *testing.T) {
 
 	got, ok := inst.takeBoundaryPlan(key)
 	require.True(t, ok)
-	require.True(t, recorded.Equal(got.Deadline),
+	require.True(t, recorded.Equal(got.Timer.Deadline),
 		"the restored arm fires at the deadline the checkpoint recorded")
-	require.Equal(t, 2, got.CyclesLeft)
+	require.Equal(t, 2, got.Timer.CyclesLeft)
 
 	// CONSUMED: the plan describes the one window the checkpoint captured.
 	// Entering the same activity again is a new window with its own deadline —

@@ -674,12 +674,12 @@ func TestStashTimerPlan(t *testing.T) {
 	tr.instance.now = tr.instance.Clock().Now
 
 	tr.stashTimerPlan(tDef, nil)
-	require.True(t, when.Equal(tr.timerDeadline),
+	require.True(t, when.Equal(tr.timers[tDef.ID()].deadline),
 		"the absolute plan must stash at arming")
 
 	fresh := &track{}
 	fresh.stashTimerPlan(nil, nil)
-	require.True(t, fresh.timerDeadline.IsZero(),
+	require.Empty(t, fresh.timers,
 		"a nil definition stashes nothing")
 }
 

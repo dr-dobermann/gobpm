@@ -237,7 +237,7 @@ func (ls *loopState) handleScopeRequest(ctx context.Context, req scopeRequest) {
 		// position, whether or not any of them has finished.
 		ls.checkpointNow(ctx)
 	case scopeCancelInstances:
-		ls.handleCancelIterations(req)
+		ls.handleCancelIterations(ctx, req)
 	default:
 		ls.handleScopeOpen(ctx, req)
 	}

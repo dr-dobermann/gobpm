@@ -426,6 +426,7 @@ func TestRestoreWithPendingTriggerGuards(t *testing.T) {
 // goroutine (a wait is released), so a test that polls them while the instance
 // still runs must go through the accessors below rather than reading directly.
 type fakeHolders struct {
+	moved    []string
 	mu       sync.Mutex
 	held     map[string]time.Time
 	subs     map[string]bool
@@ -440,6 +441,20 @@ func (f *fakeHolders) subCount() int {
 	defer f.mu.Unlock()
 
 	return len(f.subs)
+}
+
+// trackHolding names the track whose hold stands for a definition.
+func (f *fakeHolders) trackHolding(eDefID string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	for k := range f.subs {
+		if parts := strings.Split(k, "|"); parts[2] == eDefID {
+			return parts[1]
+		}
+	}
+
+	return ""
 }
 
 func newFakeHolders() *fakeHolders {
@@ -499,6 +514,13 @@ func (f *fakeHolders) HoldTask(instanceID, trackID, taskID string) error {
 	f.tasks[instanceID+"|"+trackID] = taskID
 
 	return nil
+}
+
+func (f *fakeHolders) MoveWaits(instanceID, from, to string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.moved = append(f.moved, instanceID+"|"+from+"|"+to)
 }
 
 func (f *fakeHolders) ReleaseWaits(instanceID, trackID string) {
@@ -581,14 +603,28 @@ func timerTrack(
 	// a cyclic plan is stashed post-hoc: TimerPlan derives cycles from the
 	// definition, and this fixture drives the cycles branch directly.
 	if cycles > 0 {
-		tr.m.Lock()
-		tr.timerCycles = cycles
-		tr.m.Unlock()
+		setCycles(tr, cycles)
 	}
 
 	inst.tracks[tr.ID()] = tr
 
 	return inst, tr, holders
+}
+
+// setCycles gives every timer of the wait that many cycles.
+func setCycles(tr *track, cycles int) {
+	tr.m.Lock()
+	defer tr.m.Unlock()
+
+	for id, p := range tr.timers {
+		p.cycles = cycles
+		tr.timers[id] = p
+	}
+}
+
+// catchDef is the definition that the track waits for.
+func catchDef(tr *track) flow.EventDefinition {
+	return tr.currentStep().node.(flow.EventNode).Definitions()[0]
 }
 
 // TestHoldTimerAcceptsLongOneShot covers SRD-071 FR-3/FR-6: a long one-shot
@@ -615,7 +651,7 @@ func TestHoldTimerDeclines(t *testing.T) {
 		inst.waitHolders = nil
 		tr.held.Store(false)
 
-		require.False(t, tr.holdTimer(nil),
+		require.False(t, tr.holdTimer(catchDef(tr)),
 			"without a registry nothing can be held")
 	})
 
@@ -630,24 +666,22 @@ func TestHoldTimerDeclines(t *testing.T) {
 	t.Run("a cyclic timer", func(t *testing.T) {
 		_, tr, _ := timerTrack(t, 3*time.Hour, 0)
 
-		tr.m.Lock()
-		tr.timerCycles = 3
-		tr.m.Unlock()
+		setCycles(tr, 3)
 		tr.held.Store(false)
 
-		require.False(t, tr.holdTimer(nil),
+		require.False(t, tr.holdTimer(catchDef(tr)),
 			"a repeating timer would lose its later cycles to a fire-once wake")
 	})
 
-	t.Run("a zero deadline", func(t *testing.T) {
+	t.Run("a timer without a plan", func(t *testing.T) {
 		_, tr, _ := timerTrack(t, 3*time.Hour, 0)
 
 		tr.m.Lock()
-		tr.timerDeadline = time.Time{}
+		tr.timers = nil
 		tr.m.Unlock()
 		tr.held.Store(false)
 
-		require.False(t, tr.holdTimer(nil), "an unstashed plan holds nothing")
+		require.False(t, tr.holdTimer(catchDef(tr)), "an unstashed plan holds nothing")
 	})
 
 	t.Run("the holder declines", func(t *testing.T) {
@@ -656,7 +690,7 @@ func TestHoldTimerDeclines(t *testing.T) {
 		holders.decline = true
 		tr.held.Store(false)
 
-		require.False(t, tr.holdTimer(nil),
+		require.False(t, tr.holdTimer(catchDef(tr)),
 			"a declined hold keeps the wait resident, never lost")
 	})
 }
@@ -708,7 +742,7 @@ func TestWakeParkedTrack(t *testing.T) {
 
 	t.Run("the parked track receives the trigger", func(t *testing.T) {
 		got := make(chan trackEvent, 1)
-		go func() { got <- <-inst.events }()
+		go func() { got <- <-inst.triggers }()
 
 		delivered, err := inst.WakeParkedTrack(tr.ID(), def)
 		require.NoError(t, err)
@@ -1022,7 +1056,7 @@ func TestWakeParkedTrackRoutesMessagesTrackless(t *testing.T) {
 			values.NewVariable(""))), nil)
 
 	got := make(chan trackEvent, 1)
-	go func() { got <- <-inst.events }()
+	go func() { got <- <-inst.triggers }()
 
 	delivered, err := inst.WakeParkedTrack(tr.ID(), msg)
 	require.NoError(t, err)

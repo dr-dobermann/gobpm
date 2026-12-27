@@ -575,3 +575,48 @@ func (s *Snapshot) Clone() (*Snapshot, error) {
 
 	return &clone, nil
 }
+
+// definitionPinner is a node whose event definitions differ between instances.
+type definitionPinner interface {
+	PinDefinitions(owner string) error
+}
+
+// PinDefinitions gives the event definitions of the whole graph, containers
+// included, the ids of the process instance owner. Call it on a clone that belongs
+// to the instance alone.
+func (s *Snapshot) PinDefinitions(owner string) error {
+	if owner == "" {
+		return errs.New(
+			errs.M("Snapshot.PinDefinitions: an empty owner isn't allowed"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	for _, n := range s.Nodes {
+		if err := pinDefinitions(n, owner); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func pinDefinitions(n flow.Node, owner string) error {
+	if p, ok := n.(definitionPinner); ok {
+		if err := p.PinDefinitions(owner); err != nil {
+			return err
+		}
+	}
+
+	c, ok := n.(interface{ Nodes() []flow.Node })
+	if !ok {
+		return nil
+	}
+
+	for _, inner := range c.Nodes() {
+		if err := pinDefinitions(inner, owner); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}

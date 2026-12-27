@@ -105,17 +105,13 @@ func TestCancelledWaitReleasesItsHolds(t *testing.T) {
 		3*time.Second, 5*time.Millisecond,
 		"the parked receive and the armed boundary must both be held")
 
-	var proc eventproc.EventProcessor
-
-	require.Eventually(t, func() bool {
-		proc = cp.watch()
-
-		return proc != nil
-	}, 3*time.Second, 5*time.Millisecond)
+	require.Nil(t, cp.watch(), "a held boundary has no source of its own")
 
 	// fire the boundary: the sub-process is canceled with its inner track
 	// still parked on the held receive.
-	require.NoError(t, proc.ProcessEvent(ctx, proc.(*boundaryWatch).def))
+	taken, err := inst.FireBoundary(holders.trackHolding(sdef.ID()), sdef.ID())
+	require.NoError(t, err)
+	require.True(t, taken)
 
 	require.Eventually(t,
 		func() bool { return inst.State() == Completed },

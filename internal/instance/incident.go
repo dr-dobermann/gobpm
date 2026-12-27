@@ -36,9 +36,9 @@ const (
 	// incidentDeadLettered is closed on give-up; the record is the durable
 	// dead letter (ADR-036, §2.5).
 	incidentDeadLettered
-	// incidentOvertaken is closed by an interrupting boundary firing on the
-	// incident's node — the model canceled the host and made the operator's
-	// decision (ADR-036, §2.4).
+	// incidentOvertaken is closed because the node was canceled, by its interrupting
+	// boundary or with the scope around it — the model made the operator's decision
+	// (ADR-036, §2.4).
 	incidentOvertaken
 )
 
@@ -592,18 +592,34 @@ func (ls *loopState) closeIncidentsOvertaken(
 	ctx context.Context,
 	hostTrackID string,
 ) {
+	ls.overtakeIncidents(ctx, func(inc *incident) bool {
+		return inc.trackID == hostTrackID
+	})
+}
+
+// overtakeIncidents closes the open incidents that match, and releases their pins.
+// Loop goroutine only.
+func (ls *loopState) overtakeIncidents(
+	ctx context.Context, match func(*incident) bool,
+) {
+	overtaken := false
+
 	for _, inc := range ls.inst.incidents {
-		if !inc.state.open() || inc.trackID != hostTrackID {
+		if !inc.state.open() || !match(inc) {
 			continue
 		}
 
+		overtaken = true
+
 		ls.closeIncident(inc, incidentOvertaken, nil)
+		ls.disarmBoundaries(inc.trackID)
 		delete(ls.position, inc.trackID)
 		ls.decScopePinned(ctx, inc.scopePath)
 	}
 
-	ls.inst.refreshIncidentsSnap()
-	ls.rearmIncidentRetryTimer()
+	if overtaken {
+		ls.rearmIncidentRetryTimer()
+	}
 }
 
 // closeIncident flips one open incident to a closed state, emitting its fact.
@@ -917,10 +933,86 @@ func (ls *loopState) transferWatches(oldTrackID string, nt *track) {
 	delete(ls.watchers, oldTrackID)
 
 	for _, w := range ws {
+		w.formerHosts = append(w.formerHosts, oldTrackID)
 		w.host = nt
 	}
 
 	ls.watchers[nt.ID()] = ws
+
+	if ls.inst.waitHolders != nil {
+		ls.inst.waitHolders.MoveWaits(ls.inst.ID(), oldTrackID, nt.ID())
+	}
+}
+
+// awaitsArm reports whether an instance that has nothing but incidents must stay in
+// memory, because something is armed that only this loop can receive. The arms over
+// an incident stay armed (ADR-036, §2.4).
+func (ls *loopState) awaitsArm() bool {
+	if ls.stopping ||
+		(ls.inst.openIncidents() == 0 && ls.inst.deadLetters() == 0) {
+		return false
+	}
+
+	for id := range ls.watchers {
+		if !ls.boundariesHeld(id) {
+			return true
+		}
+	}
+
+	return ls.handlersArmed()
+}
+
+// adoptRestoredIncidents brings back what guards the node of an open incident: its
+// position and its armed boundaries (ADR-036, §2.4). The track that failed ended
+// long ago, so it returns as a record without a goroutine. Loop goroutine only.
+func (ls *loopState) adoptRestoredIncidents(ctx context.Context) error {
+	for _, inc := range ls.inst.incidents {
+		if !inc.state.open() {
+			continue
+		}
+
+		// a track of this engine run that has just failed still has its arms
+		if _, known := ls.inst.tracks[inc.trackID]; known {
+			continue
+		}
+
+		node, ok := ls.incidentNode(inc)
+		if !ok {
+			ls.inst.Logger().Error("the node of an incident isn't in the process",
+				observability.AttrInstanceID, ls.inst.ID(),
+				observability.AttrNodeID, inc.nodeID,
+				observability.AttrIncidentID, inc.id)
+
+			continue
+		}
+
+		be, err := foundation.NewBaseElement(foundation.WithID(inc.trackID))
+		if err != nil {
+			return errs.New(
+				errs.M("couldn't restore the failed track of incident %q", inc.id),
+				errs.C(errorClass, errs.OperationFailed),
+				errs.E(err))
+		}
+
+		t := &track{
+			BaseElement: *be,
+			prev:        append([]string{}, inc.prev...),
+			steps:       []*stepInfo{{node: node, state: StepFailed}},
+			state:       TrackIncident,
+			instance:    ls.inst,
+			scopePath:   inc.scopePath,
+			scopeSeg:    inc.scopeSeg,
+			parkCh:      make(chan struct{}, 1),
+			dehydrateCh: make(chan struct{}),
+			evtCh:       make(chan flow.EventDefinition, eventBufferDepth),
+		}
+
+		ls.inst.tracks[t.ID()] = t
+		ls.position[t.ID()] = node
+		ls.armBoundaries(ctx, t, node)
+	}
+
+	return nil
 }
 
 // closeIncidentsOnProgress closes an open incident whose current attempt just

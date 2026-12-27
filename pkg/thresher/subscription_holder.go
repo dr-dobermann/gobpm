@@ -3,6 +3,8 @@ package thresher
 import (
 	"context"
 	"errors"
+	"slices"
+
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 
 	gerrs "github.com/dr-dobermann/gobpm/pkg/errs"
@@ -25,12 +27,16 @@ type subHolder struct {
 	eDef flow.EventDefinition
 	foundation.BaseElement
 	instanceID string
-	trackID    string
+	// trackID changes when the wait moves to another track. Guarded by the
+	// engine's subMu.
+	trackID string
 	// convKeys are the held instance's conversation key values, captured at
 	// arm time. The message waiter reads them through CorrelationKeys to build
 	// its broker subscription, so the holder listens to exactly the
 	// conversation the instance's own registration would have (ADR-016).
 	convKeys []string
+	// kind says whether the wait is the track's own or a boundary's.
+	kind exec.WaitKind
 }
 
 // CorrelationKeys implements the message waiter's declared-filter capability
@@ -66,7 +72,7 @@ func (t *Thresher) HoldSubscription(
 	instanceID, trackID string,
 	eDef flow.EventDefinition,
 	convKeys []string,
-	_ exec.WaitKind,
+	kind exec.WaitKind,
 ) error {
 	if eDef == nil {
 		return errNoHold("HoldSubscription: a nil EventDefinition isn't allowed")
@@ -89,6 +95,7 @@ func (t *Thresher) HoldSubscription(
 		instanceID:  instanceID,
 		trackID:     trackID,
 		eDef:        eDef,
+		kind:        kind,
 		convKeys:    append([]string{}, convKeys...),
 	}
 
@@ -104,13 +111,28 @@ func (t *Thresher) HoldSubscription(
 	key := subKey{instanceID, trackID, eDef.ID()}
 
 	t.subMu.Lock()
+
+	prev := t.subs[key]
+	if prev != nil && prev.sameAs(h) {
+		// A rebuilt instance holds its waits again, and this one has never
+		// been given up.
+		t.subMu.Unlock()
+
+		return nil
+	}
+
 	t.subs[key] = h
 	t.subMu.Unlock()
 
 	if err := t.RegisterEvent(h, eDef); err != nil {
-		t.dropHold(key, h)
+		t.dropHold(key, h, prev)
 
 		return err
+	}
+
+	// The new subscriber listens already, so nothing is missed in between.
+	if prev != nil {
+		t.withdraw(instanceID, trackID, prev)
 	}
 
 	// The confirm: if the record is no longer ours, a release took it while the
@@ -134,15 +156,71 @@ func (t *Thresher) holdStillRecorded(key subKey, h *subHolder) bool {
 	return ok && cur == h
 }
 
-// dropHold removes key iff it still names h, so a rollback never clobbers a
-// record some other arm has since put there.
-func (t *Thresher) dropHold(key subKey, h *subHolder) {
+// dropHold undoes the record of h iff key still names it, so a rollback never
+// clobbers a record some other arm has since put there. The holder that h was to
+// replace goes on listening, so its record comes back.
+func (t *Thresher) dropHold(key subKey, h, prev *subHolder) {
 	t.subMu.Lock()
 	defer t.subMu.Unlock()
 
-	if cur, ok := t.subs[key]; ok && cur == h {
-		delete(t.subs, key)
+	if cur, ok := t.subs[key]; !ok || cur != h {
+		return
 	}
+
+	if prev != nil {
+		t.subs[key] = prev
+
+		return
+	}
+
+	delete(t.subs, key)
+}
+
+// sameAs reports whether two holders of one key listen to the same thing.
+func (h *subHolder) sameAs(o *subHolder) bool {
+	return h.kind == o.kind &&
+		slices.Equal(
+			slices.Sorted(slices.Values(h.convKeys)),
+			slices.Sorted(slices.Values(o.convKeys)))
+}
+
+// MoveWaits implements exec.WaitHolders.
+func (t *Thresher) MoveWaits(instanceID, fromTrackID, toTrackID string) {
+	if t.timerSvc != nil {
+		t.timerSvc.move(instanceID, fromTrackID, toTrackID)
+	}
+
+	t.subMu.Lock()
+	defer t.subMu.Unlock()
+
+	for k, h := range t.subs {
+		if k.instanceID != instanceID || k.trackID != fromTrackID {
+			continue
+		}
+
+		delete(t.subs, k)
+
+		h.trackID = toTrackID
+		k.trackID = toTrackID
+		t.subs[k] = h
+	}
+}
+
+// pendingOf builds what the holder's wake carries. A boundary is named by the
+// definition it was armed with: a signal arrives with the definition of its sender.
+func (t *Thresher) pendingOf(
+	h *subHolder, eDef flow.EventDefinition,
+) *instance.PendingTrigger {
+	t.subMu.Lock()
+	defer t.subMu.Unlock()
+
+	p := &instance.PendingTrigger{TrackID: h.trackID, EDef: eDef}
+
+	if h.kind == exec.WaitBoundary {
+		p.EDef, p.Boundary = h.eDef, true
+	}
+
+	return p
 }
 
 // ReleaseWaits implements exec.WaitHolders: withdraw EVERY hold taken for a
@@ -195,9 +273,10 @@ func (t *Thresher) withdraw(instanceID, trackID string, h *subHolder) {
 func (t *Thresher) wakeFromSubscription(
 	h *subHolder, eDef flow.EventDefinition,
 ) {
-	pending := &instance.PendingTrigger{TrackID: h.trackID, EDef: eDef}
+	pending := t.pendingOf(h, eDef)
 
-	t.reportDropOrFailure(h, eDef, t.wakeInstance(h.instanceID, pending))
+	t.reportDropOrFailure(h, pending.TrackID, eDef,
+		t.wakeInstance(h.instanceID, pending))
 }
 
 // reportDropOrFailure classifies a wake's outcome: nothing to say on success, a
@@ -205,7 +284,7 @@ func (t *Thresher) wakeFromSubscription(
 // drop — the instance stays dehydrated, exactly as a resident one would drop
 // the message and stay parked), and the loud operator fact for everything else.
 func (t *Thresher) reportDropOrFailure(
-	h *subHolder, eDef flow.EventDefinition, err error,
+	h *subHolder, trackID string, eDef flow.EventDefinition, err error,
 ) {
 	if err == nil {
 		return
@@ -214,7 +293,7 @@ func (t *Thresher) reportDropOrFailure(
 	var ae *gerrs.ApplicationError
 	if errors.As(err, &ae) && ae.HasClass(correlationDropClass) {
 		t.cfg.logger.Debug("a wake trigger belongs to another conversation",
-			observability.AttrInstanceID, h.instanceID, observability.AttrTrackID, h.trackID,
+			observability.AttrInstanceID, h.instanceID, observability.AttrTrackID, trackID,
 			observability.AttrEventDefinitionID, eDef.ID())
 
 		return

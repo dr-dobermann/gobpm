@@ -82,6 +82,7 @@ type WaitHolders interface {
         convKeys []string, kind WaitKind) error
     HoldTask(instanceID, trackID, taskID string) error
     ReleaseWaits(instanceID, trackID string)
+    MoveWaits(instanceID, fromTrackID, toTrackID string)
 }
 ```
 
@@ -89,8 +90,8 @@ type WaitHolders interface {
 is parked on, `WaitBoundary` for a boundary event guarding the activity it sits
 on. The two wake differently: a node's trigger fires *through* that node, so it
 travels with the wake; a boundary's does not belong to the parked node at all,
-so the wake carries no trigger and the boundary fires over the guarded track
-once the instance is back.
+so the wake names the boundary, and it fires over the guarded track, at once in a
+live instance and after the rebuild in a released one.
 
 **Implemented by the engine, consumed by the instance loop** — you do not
 implement this. It is documented because it explains the guarantee: at arm time
@@ -107,7 +108,9 @@ once the cause clears.
 `ReleaseWaits` withdraws *every* hold a track owns at once — which is also how an
 Event-Based Gateway's losing arms are released when one wins. A track really can
 own several: an Event-Based Gateway holds one per arm, and a wait guarded by a
-timer boundary holds its own deadline alongside the boundary's.
+timer boundary holds its own deadline alongside the boundary's. `MoveWaits` gives
+the holds of a failed track to the one that retries its node, so its boundaries
+stay armed.
 
 ## Writing a dehydratable wait node
 

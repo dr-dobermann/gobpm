@@ -288,19 +288,22 @@ from, so nothing ever releases). What releases today:
   guarding it is held — the same per-arm rule an Event-Based Gateway
   applies to its arms.
 
-  When the boundary's deadline arrives, the rebuilt instance re-arms it
-  at its **recorded** deadline. Since that moment has already passed, it
-  does not wait again: the token forks at the boundary event with the
+  A message, a signal or a passed deadline then brings the instance back,
+  and the boundary fires: the token forks at the boundary event with the
   guarded track as its parent — interrupting cancels that parent (the
   task is withdrawn), non-interrupting leaves it running — exactly as a
-  resident boundary fires. Boundary kinds that resolve directly rather
+  resident boundary fires. A deadline is recorded when the boundary is
+  armed, and so is the fact that it has fired: a restart neither moves it
+  nor repeats it. A boundary with a repeating timer keeps the instance
+  resident. Boundary kinds that resolve directly rather
   than waiting (Error, Escalation, Compensation, Cancel) arm nothing and
   cost no residency.
 - **Everything else** — resident. An **external-worker** task never
   releases (a job in flight is active work, not a passive wait); a
   **conditional** catch never releases — its trigger is the instance's
   own data, so there would be nothing external to wake it, and the same
-  applies to a conditional *boundary*. An instance releases only when
+  applies to a conditional *boundary* and to an armed **Event
+  Sub-Process** of any kind. An instance releases only when
   *every* live track qualifies, so one resident wait keeps the whole
   instance in memory. No wait is ever released without something that
   can wake it — a trigger is never lost.

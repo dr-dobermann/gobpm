@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"context"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -113,7 +114,7 @@ func TestScopeCanceledBeforeItsTracksStart(t *testing.T) {
 
 	ls.scopes[tr.scopePath] = &scopeEntry{host: tr, node: tr.currentStep().node}
 
-	ls.cancelScope(tr.scopePath, observability.PhaseCanceled)
+	ls.cancelScope(context.Background(), tr.scopePath, observability.PhaseCanceled)
 	ls.spawn(t.Context(), tr)
 
 	require.True(t, tr.inState(TrackCanceled))
@@ -206,7 +207,7 @@ func TestCanceledScopeStopsItsCompensation(t *testing.T) {
 		sweep: &compSweep{path: path, queue: []*ledgerEntry{{handlerID: "next"}}},
 	}
 
-	ls.cancelScope(path, observability.PhaseCanceled)
+	ls.cancelScope(context.Background(), path, observability.PhaseCanceled)
 	ls.apply(t.Context(), trackEvent{kind: evEnded, track: tr})
 
 	require.Empty(t, ls.sweeps)
@@ -235,7 +236,7 @@ func TestLateMoveLeavesNoLedger(t *testing.T) {
 	tr.scopePath = path
 	ls.position[tr.ID()] = done
 	ls.scopes[path] = &scopeEntry{host: tr, node: tr.currentStep().node}
-	ls.cancelScope(path, observability.PhaseCanceled)
+	ls.cancelScope(context.Background(), path, observability.PhaseCanceled)
 
 	ls.apply(t.Context(), trackEvent{
 		kind: evMoved, track: tr, node: tr.currentStep().node,
@@ -253,11 +254,19 @@ func TestFailedArmKeepsNoHold(t *testing.T) {
 	holders := newFakeHolders()
 	inst.waitHolders = holders
 
+	// what a holder takes needs no hub, so there is nothing to reject
 	tr := bareTrack(t, inst, host)
 	newLoopState(inst).armBoundaries(t.Context(), tr, host)
+	require.Equal(t, 1, holders.subCount())
+	require.NoError(t, inst.LastErr())
 
-	require.Zero(t, holders.subCount())
-	require.NotEmpty(t, holders.released)
+	holders.decline = true
+
+	ls := newLoopState(inst)
+	ls.armBoundaries(t.Context(), bareTrack(t, inst, host), host)
+	require.Equal(t, 1, holders.subCount())
+	require.Error(t, inst.LastErr())
+	require.Empty(t, ls.watchers)
 }
 
 // armingProducer remembers whether an event has been registered.

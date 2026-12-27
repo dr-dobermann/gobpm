@@ -225,6 +225,17 @@ func (inst *Instance) spawnInitial(
 		ls.spawn(ctx, t)
 	}
 
+	if err := ls.adoptRestoredIncidents(ctx); err != nil {
+		inst.fail(err)
+		inst.setState(Terminated)
+
+		return false
+	}
+
+	// The restored boundaries are armed, and the one that the wake named has
+	// fired. A later visit to its activity is a new window.
+	inst.firedArm = nil
+
 	if err := ls.adoptRestoredSweeps(ctx); err != nil {
 		inst.fail(err)
 		inst.setState(Terminated)
@@ -240,6 +251,28 @@ func (inst *Instance) spawnInitial(
 	return true
 }
 
+// start brings the loop to its first event: what the checkpoint holds is adopted, the
+// tracks run, the handlers of the process are armed, and the request that came with a
+// rebuild is applied. False means that there is nothing to run.
+func (inst *Instance) start(
+	ctx context.Context, ls *loopState, initial []*track,
+) bool {
+	// A restored instance adopts its checkpoint-rebuilt state; a fresh
+	// one adopts nothing and proceeds.
+	if !inst.adoptRestored(ctx, ls, initial) ||
+		!inst.spawnInitial(ctx, ls, initial) {
+		return false
+	}
+
+	// arm the process's top-level Event Sub-Process handlers at the instance
+	// root scope — they guard the whole instance's window (SRD-052 FR-5).
+	ls.armScopeHandlers(ctx, rootNodes(inst), inst.sc.root)
+
+	ls.applyPendingOps(ctx)
+
+	return ls.loopPreflight()
+}
+
 // loop is the single owner of the Instance's lifecycle state (the tracks
 // registry and the run state). Tracks never mutate that state directly — they
 // emit events here, applied in order in this one goroutine, so no lock guards
@@ -249,23 +282,7 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 
 	ls := newLoopState(inst)
 
-	// A restored instance adopts its checkpoint-rebuilt state; a fresh
-	// one adopts nothing and proceeds.
-	if !inst.adoptRestored(ctx, ls, initial) {
-		return
-	}
-
-	if !inst.spawnInitial(ctx, ls, initial) {
-		return
-	}
-
-	// arm the process's top-level Event Sub-Process handlers at the instance
-	// root scope — they guard the whole instance's window (SRD-052 FR-5).
-	ls.armScopeHandlers(ctx, rootNodes(inst), inst.sc.root)
-
-	ls.applyPendingOps(ctx)
-
-	if !ls.loopPreflight() {
+	if !inst.start(ctx, ls, initial) {
 		return
 	}
 
@@ -282,7 +299,7 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 	ls.maybeDehydrate(ctx)
 
 	done := ctx.Done()
-	for ls.active > 0 || ls.awaitsRetry() {
+	for ls.active > 0 || ls.awaitsRetry() || ls.awaitsArm() {
 		done = ls.drainCancel(done)
 
 		select {
@@ -295,6 +312,11 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 			// then persist the new attempt under the incident transition.
 			ls.applyDueIncidentRetries(ctx)
 			ls.maybeCheckpoint(ctx, evIncident)
+
+		case ev := <-ls.triggers():
+			ls.apply(ctx, ev)
+			ls.maybeCheckpoint(ctx, ev.kind)
+			ls.maybeDehydrate(ctx)
 
 		case ev := <-inst.events:
 			// Lock-free attrs only (ID is immutable): this runs per event, and the
@@ -346,6 +368,16 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 	}
 
 	ls.exitLoop(ctx)
+}
+
+// triggers is the channel of the holders' triggers, or nil while the instance leaves
+// memory: whoever sends one waits for the end of the loop and wakes the instance.
+func (ls *loopState) triggers() <-chan trackEvent {
+	if ls.dehydrating {
+		return nil
+	}
+
+	return ls.inst.triggers
 }
 
 // exitLoop settles the loop's end: a dehydration or an incident park returns
@@ -614,6 +646,10 @@ func (ls *loopState) drop() {
 		entry.child.Terminate()
 	}
 	clear(ls.calls)
+	// a boundary over an open incident has no running track to report its end
+	for id := range ls.watchers {
+		ls.disarmBoundaries(id)
+	}
 	// unregister every armed Event Sub-Process handler's hub waiter — the
 	// instance is terminating (SRD-052 FR-5).
 	ls.disarmAllScopeHandlers()
@@ -701,10 +737,7 @@ func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 		ls.applyWaitPlane(ctx, ev)
 
 	case evBoundary:
-		// an interrupting boundary fired over its guarded activity — cancel the host
-		// track and continue on the boundary's exception flow, the loop arbitrating the
-		// completion-vs-fire race (SRD-029 FR-5/FR-8).
-		ls.fireBoundary(ctx, ev)
+		ls.applyBoundary(ctx, ev)
 
 	case evScopeHandlerFire:
 		// a scope-armed Event Sub-Process handler's trigger fired — the
@@ -1143,7 +1176,7 @@ func (ls *loopState) loopPreflight() bool {
 		return false
 	}
 
-	return ls.awaitsRetry()
+	return ls.awaitsRetry() || ls.awaitsArm()
 }
 
 // parkOnIncidents is the loop's incident exit (ADR-036, §2.2, SRD-079 §3.2):
@@ -1508,6 +1541,10 @@ func (ls *loopState) maybeDehydrate(ctx context.Context) {
 	// an operator parks as itself, with the incident records carrying its
 	// continuations, and not as Dehydrated.
 	if ls.inst.openIncidents() > 0 || ls.inst.deadLetters() > 0 {
+		return
+	}
+
+	if ls.handlersArmed() {
 		return
 	}
 

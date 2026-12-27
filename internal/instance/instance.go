@@ -42,12 +42,16 @@ type Instance struct {
 	td                  interactor.TaskDistributor
 	parentEventProducer eventproc.EventProducer
 	events              chan trackEvent
-	taskReq             chan taskRequest
-	jobReq              chan jobRequest
-	callReq             chan callRequest
-	scopeReq            chan scopeRequest
-	incidentReq         chan incidentRequest
-	invoker             exec.ProcessInvoker
+	// triggers brings what the holders of the engine have received for this instance.
+	// A loop that is releasing its tracks doesn't read it: nothing waits here any
+	// more, and the trigger has to wake the instance from its record.
+	triggers    chan trackEvent
+	taskReq     chan taskRequest
+	jobReq      chan jobRequest
+	callReq     chan callRequest
+	scopeReq    chan scopeRequest
+	incidentReq chan incidentRequest
+	invoker     exec.ProcessInvoker
 	// result holds the declared outputs read at normal completion (ADR-040,
 	// §2.3): the contract's committed values, written once by the loop in
 	// exitLoop; copy-on-write (the tracksSnap pattern), since a host may ask
@@ -151,7 +155,10 @@ type Instance struct {
 	// Written once by restoreTracks before the loop starts and read only on
 	// the loop goroutine, so it needs no lock. Empty for a fresh instance and
 	// for one restored from a Schema-1 document.
-	boundaryPlans map[boundaryKey]checkpoint.TimerDescriptor
+	boundaryPlans map[boundaryKey]checkpoint.BoundaryRecord
+	// firedArm is the boundary that the wake came for. The arm fires it at once.
+	// Written by Restore, cleared by the loop when the initial arms are done.
+	firedArm *heldArm
 	foundation.BaseElement
 	observers  []obsReg
 	trackCount atomic.Int64
@@ -218,7 +225,7 @@ func (inst *Instance) seedBoundaryPlans(rr []checkpoint.BoundaryRecord) {
 		return
 	}
 
-	inst.boundaryPlans = make(map[boundaryKey]checkpoint.TimerDescriptor, len(rr))
+	inst.boundaryPlans = make(map[boundaryKey]checkpoint.BoundaryRecord, len(rr))
 
 	for _, r := range rr {
 		// A boundary with no timer restores nothing — it re-arms from the
@@ -232,7 +239,7 @@ func (inst *Instance) seedBoundaryPlans(rr []checkpoint.BoundaryRecord) {
 			trackID:    r.HostTrack,
 			boundaryID: r.BoundaryID,
 			defIndex:   r.DefIndex,
-		}] = *r.Timer
+		}] = r
 	}
 }
 
@@ -242,7 +249,7 @@ func (inst *Instance) seedBoundaryPlans(rr []checkpoint.BoundaryRecord) {
 // Loop goroutine only.
 func (inst *Instance) takeBoundaryPlan(
 	k boundaryKey,
-) (checkpoint.TimerDescriptor, bool) {
+) (checkpoint.BoundaryRecord, bool) {
 	rec, ok := inst.boundaryPlans[k]
 	if ok {
 		delete(inst.boundaryPlans, k)
@@ -547,6 +554,10 @@ func New(
 		return nil, fmt.Errorf("failed to create base element: %w", err)
 	}
 
+	if err := s.PinDefinitions(be.ID()); err != nil {
+		return nil, err
+	}
+
 	inst := Instance{
 		BaseElement:         *be,
 		EngineRuntime:       er,
@@ -557,6 +568,7 @@ func New(
 		pendingIncidentOp:   cfg.pendingIncidentOp,
 		pendingCancel:       cfg.pendingCancel,
 		events:              make(chan trackEvent),
+		triggers:            make(chan trackEvent),
 		taskReq:             make(chan taskRequest),
 		jobReq:              make(chan jobRequest),
 		callReq:             make(chan callRequest),

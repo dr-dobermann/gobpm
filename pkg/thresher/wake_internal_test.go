@@ -725,7 +725,7 @@ func TestWakeFromSubscriptionDropsAForeignConversation(t *testing.T) {
 	h := &subHolder{instanceID: "i-drop", trackID: "t-1", th: th}
 
 	// a correlation-classed failure must not surface as a wake failure.
-	th.reportDropOrFailure(h, wakeSignalDef(t, "drop-sig"),
+	th.reportDropOrFailure(h, "t-1", wakeSignalDef(t, "drop-sig"),
 		gerrs.New(
 			gerrs.M("the trigger belongs to another conversation"),
 			gerrs.C(correlationDropClass)))
@@ -734,7 +734,7 @@ func TestWakeFromSubscriptionDropsAForeignConversation(t *testing.T) {
 		"a foreign conversation is a benign drop, not a failure")
 
 	// anything else still reports.
-	th.reportDropOrFailure(h, wakeSignalDef(t, "drop-sig"),
+	th.reportDropOrFailure(h, "t-1", wakeSignalDef(t, "drop-sig"),
 		wakeErr("something broke", nil))
 
 	require.Eventually(t, sink.sawFailed, 2*time.Second, 10*time.Millisecond,
@@ -1696,9 +1696,104 @@ func TestAWakeLeavesALiveInstance(t *testing.T) {
 	inst := residentInstance(t, th)
 
 	require.False(t, th.awaitParked(inst.ID()))
-	require.True(t, th.hydrateFromTimer(inst.ID(), nil))
+	require.True(t, th.hydrateFromTimer(inst.ID(), &instance.PendingTrigger{
+		TrackID: "t", EDef: wakeSignalDef(t, "s"),
+	}))
 
 	live, err := th.instanceByID(inst.ID())
 	require.NoError(t, err)
 	require.Same(t, inst, live)
+}
+
+// A retried activity goes on under a new track, and the holds of its boundaries go
+// with it.
+func TestMoveWaits(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-move")
+	defer cancel()
+
+	timer, sig := wakeTimerDef(t), wakeSignalDef(t, "again")
+
+	require.NoError(t, th.HoldTimer("i-1", "old", timer,
+		wakeEpoch.Add(time.Hour), 0, exec.WaitBoundary))
+	require.NoError(t, th.HoldSubscription("i-1", "old", sig, nil,
+		exec.WaitBoundary))
+	require.NoError(t, th.HoldTimer("i-1", "other", timer,
+		wakeEpoch.Add(time.Hour), 0, exec.WaitNode))
+
+	th.MoveWaits("i-1", "old", "new")
+	th.MoveWaits("i-1", "nobody", "new")
+
+	h := th.subs[subKey{"i-1", "new", sig.ID()}]
+	require.NotNil(t, h)
+	require.Len(t, th.subs, 1)
+
+	p := th.pendingOf(h, wakeSignalDef(t, "again"))
+	require.Equal(t, "new", p.TrackID)
+	require.True(t, p.Boundary)
+	require.Same(t, sig, p.EDef, "the definition it was armed with")
+
+	th.timerSvc.mu.Lock()
+	require.Contains(t, th.timerSvc.holds, holdKey("i-1", "new", timer.ID()))
+	require.Contains(t, th.timerSvc.holds, holdKey("i-1", "other", timer.ID()))
+	require.Len(t, th.timerSvc.holds, 2)
+	th.timerSvc.mu.Unlock()
+
+	th.ReleaseWaits("i-1", "new")
+	require.Empty(t, th.subs)
+}
+
+// T-7: a wait that is held again has one subscriber, and other keys replace the old
+// ones.
+func TestAWaitHeldAgainHasOneSubscriber(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-again")
+	defer cancel()
+
+	sig := wakeSignalDef(t, "again")
+	key := subKey{"i-1", "t-1", sig.ID()}
+	hold := func(keys ...string) *subHolder {
+		require.NoError(t, th.HoldSubscription("i-1", "t-1", sig, keys,
+			exec.WaitNode))
+		require.Len(t, th.subs, 1)
+
+		return th.subs[key]
+	}
+
+	first := hold("a", "b")
+	require.Same(t, first, hold("b", "a"))
+
+	second := hold("a", "c")
+	require.NotSame(t, first, second)
+	require.Error(t, th.UnregisterEvent(first, sig.ID()),
+		"the replaced one doesn't listen any more")
+	require.NoError(t, th.UnregisterEvent(second, sig.ID()))
+
+	// a holder that couldn't replace another leaves it in its place
+	third := &subHolder{}
+	th.subs[key] = third
+	th.dropHold(key, third, second)
+	require.Same(t, second, th.subs[key])
+
+	th.dropHold(key, third, nil)
+	require.Same(t, second, th.subs[key], "the record isn't of the third any more")
+}
+
+// The release after a wake takes the hold that fired, and not one that the instance
+// has taken for the same wait since.
+func TestAReleaseLeavesTheNewerHold(t *testing.T) {
+	ts := newTimerService(clocktest.New(wakeEpoch), DefaultWakeRetryBackoff,
+		func(string, *instance.PendingTrigger) bool { return true })
+	h := timerHold{instanceID: "i", trackID: "t", deadline: wakeEpoch.Add(time.Hour)}
+
+	require.True(t, ts.hold(h, ts.beginArm("i", "t")))
+	ts.releaseOne("i", "t", "")
+
+	_, ok := ts.nearest()
+	require.True(t, ok)
+
+	h.firing = true
+	require.True(t, ts.hold(h, ts.beginArm("i", "t")))
+	ts.releaseOne("i", "t", "")
+
+	_, ok = ts.nearest()
+	require.False(t, ok)
 }

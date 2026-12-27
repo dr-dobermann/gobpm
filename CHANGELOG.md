@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   while it writes: a concurrent `Get` may see some fields new and others old.
 - **`Variable.Type` takes the lock of the variable**, as `Get` does. Don't call it
   while you hold that lock.
+- **`exec.WaitHolders` has a new method, `MoveWaits`.** Your own implementation
+  needs it.
+- **An instance with an armed Event Sub-Process or a repeating timer boundary stays in
+  memory.** It left memory before, and lost the event. (#405)
 - **Error texts that name an ADR have a comma before the section and no version**:
   `(ADR-028, §2.8)` instead of `(ADR-028 §2.8)`. The classes of the errors stay.
   (#403)
@@ -128,6 +132,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An engine that starts after the deadline of a released timer recovers the
   instance** (#405). The last save before an instance left memory lost the
   deadline: a passed one made the recovery fail, and a duration started anew.
+- **Events reach an instance that can leave memory** (#405). With a repository: a
+  signal or a message fires the boundary it is for, where it was lost; a boundary
+  deadline that passes while the instance is in memory no longer stops the
+  application; a boundary that has fired doesn't fire again after a restart; a timer
+  arm of an Event-Based Gateway goes on instead of opening an incident, and of two
+  timers the earlier wins; the boundaries of a failed step stay armed while its
+  incident is open, also after a restart.
+- **A canceled scope takes its incidents with it** (#405). An open incident inside a
+  Sub-Process that its boundary, an Event Sub-Process or a Terminate End Event
+  canceled kept the instance from completing.
 - **A fork straight into waiting tasks** (#405). Two flows from one node into human
   or external-worker tasks stopped the loop of the instance for good, and a record
   written in the middle of any fork lost its other branches at a restart.

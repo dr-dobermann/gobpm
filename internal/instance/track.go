@@ -342,14 +342,12 @@ type track struct {
 	// compScopeSeed, on a compensation event-sub handler host, is the snapshot
 	// committed into the handler's fresh child scope at open (shadowing
 	// reads). Set by the loop before spawn.
-	// timerDeadline pins a parked timer wait for the checkpoint
-	// (SRD-070 FR-3) — recorded at arming, zero otherwise (timerCycles
-	// rides below the slices for fieldalignment). timerHinted marks a
-	// RESTORED plan: the DeadlineHinter capability then overrides the
-	// waiter's re-evaluation (SRD-070 FR-6).
-	timerDeadline time.Time
+	// timers are the firing plans of the wait by the id of its definition: an
+	// Event-Based Gateway waits for several timers at once, each with a deadline
+	// of its own (ADR-033, §2.5). timerHinted marks RESTORED plans: the
+	// DeadlineHinter capability then overrides the waiter's evaluation.
+	timers        map[string]timerPlan
 	compScopeSeed []data.Data
-	timerCycles   int
 	loopCounter   int
 	m             sync.RWMutex
 
@@ -1168,25 +1166,23 @@ func (t *track) holdTimer(d flow.EventDefinition) bool {
 		return false
 	}
 
-	t.m.RLock()
-	deadline, cycles := t.timerDeadline, t.timerCycles
-	t.m.RUnlock()
+	plan, planned := t.timerPlanFor(d)
 
 	// M3 releases only one-shot timers (cyclesLeft == 0 — a bare Time/Duration
 	// timer). A repeating timer (cyclesLeft > 0) would lose its later cycles to
 	// the fire-once wake, so it stays resident on its in-hub waiter until a
 	// cyclic-aware holder lands.
-	if cycles > 0 {
+	if !planned || plan.cycles > 0 {
 		return false
 	}
 
-	if deadline.IsZero() ||
-		deadline.Before(inst.now().Add(dehydrationTimerThreshold)) {
+	if plan.deadline.Before(inst.now().Add(dehydrationTimerThreshold)) {
 		return false
 	}
 
 	if err := inst.waitHolders.HoldTimer(
-		inst.ID(), t.ID(), d, deadline, cycles, exec.WaitNode); err != nil {
+		inst.ID(), t.ID(), d, plan.deadline, plan.cycles,
+		exec.WaitNode); err != nil {
 		// the holder declined — keep the wait resident on an in-hub waiter
 		// rather than lose the timer (SRD-071 FR-3, the never-a-lost-trigger
 		// invariant).
@@ -1292,9 +1288,89 @@ func (t *track) stashTimerPlan(
 	// Under the track mutex: the checkpoint capture (the loop goroutine)
 	// reads these while this track's goroutine arms (SRD-070 FR-4).
 	t.m.Lock()
-	t.timerDeadline = deadline
-	t.timerCycles = cycles
-	t.m.Unlock()
+	defer t.m.Unlock()
+
+	if t.timers == nil {
+		t.timers = map[string]timerPlan{}
+	}
+
+	t.timers[d.ID()] = timerPlan{deadline: deadline, cycles: cycles}
+}
+
+// timerPlan is when a timer of a wait fires next, and how many firings are left.
+type timerPlan struct {
+	deadline time.Time
+	cycles   int
+}
+
+// anyTimer is the key of a plan recorded for a wait with one timer, which needs no
+// name.
+const anyTimer = ""
+
+// timerPlanFor returns the plan of one timer of the wait.
+func (t *track) timerPlanFor(d flow.EventDefinition) (timerPlan, bool) {
+	if d == nil {
+		return timerPlan{}, false
+	}
+
+	t.m.RLock()
+	defer t.m.RUnlock()
+
+	return t.lookupTimer(d.ID())
+}
+
+// lookupTimer finds a plan by the id of its definition. The caller holds t.m, or
+// owns the track.
+func (t *track) lookupTimer(eDefID string) (timerPlan, bool) {
+	if p, ok := t.timers[eDefID]; ok {
+		return p, true
+	}
+
+	p, ok := t.timers[anyTimer]
+
+	return p, ok
+}
+
+// recordTimers writes the plans of the wait into its record: one of them stands
+// alone, several are told apart by their definitions. The caller holds t.m.
+func (t *track) recordTimers(rec *checkpoint.TrackRecord) {
+	if len(t.timers) > 1 {
+		rec.Timers = make(map[string]checkpoint.TimerDescriptor, len(t.timers))
+	}
+
+	for id, p := range t.timers {
+		d := checkpoint.TimerDescriptor{
+			Deadline: p.deadline, CyclesLeft: p.cycles,
+		}
+
+		if rec.Timers != nil {
+			rec.Timers[id] = d
+		}
+
+		if rec.Timer == nil || d.Deadline.Before(rec.Timer.Deadline) {
+			rec.Timer = &d
+		}
+	}
+}
+
+// restoreTimers takes the recorded plans of the wait.
+func (t *track) restoreTimers(rec *checkpoint.TrackRecord) {
+	if rec.Timer == nil {
+		return
+	}
+
+	t.timerHinted = true
+	t.timers = make(map[string]timerPlan, len(rec.Timers)+1)
+
+	for id, d := range rec.Timers {
+		t.timers[id] = timerPlan{deadline: d.Deadline, cycles: d.CyclesLeft}
+	}
+
+	if len(rec.Timers) == 0 {
+		t.timers[anyTimer] = timerPlan{
+			deadline: rec.Timer.Deadline, cycles: rec.Timer.CyclesLeft,
+		}
+	}
 }
 
 // checkActivityWaitKind classifies the non-event wait nodes (done=true when
@@ -2448,6 +2524,8 @@ func (t *track) advance(succs []successor) error {
 	t.results.Store(nil)
 	t.iterRecord = nil
 	t.forgetTaskIDs()
+	// and the deadlines, if it waited for a timer
+	t.timers = nil
 	t.m.Unlock()
 
 	// Report the advance to the loop — the sole owner of the position view

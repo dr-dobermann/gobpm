@@ -304,13 +304,18 @@ func (ls *loopState) adHocRecords() []checkpoint.AdHocRecord {
 //
 // A watch over a track that is no longer live is skipped: the capture writes
 // what a restore must rebuild, and a boundary whose host is gone guards
-// nothing.
+// nothing. A track that has ended in an incident still guards its activity
+// (ADR-036, §2.4).
 func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 	var out []checkpoint.BoundaryRecord
 
 	for trackID, ws := range ls.watchers {
 		t, live := ls.inst.tracks[trackID]
-		if !live || !liveTrackStates[t.currentState()] {
+		if !live {
+			continue
+		}
+
+		if st := t.currentState(); st != TrackIncident && !liveTrackStates[st] {
 			continue
 		}
 
@@ -319,6 +324,7 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 				HostTrack:  trackID,
 				BoundaryID: w.boundary.ID(),
 				DefIndex:   w.defIndex,
+				Fired:      w.fired,
 			}
 
 			if !w.deadline.IsZero() {
@@ -501,11 +507,8 @@ func trackRecord(
 	// (ADR-033, §2.5).
 	waits := t.state == TrackWaitForEvent || t.state == TrackDehydrated
 
-	if waits && !t.timerDeadline.IsZero() {
-		rec.Timer = &checkpoint.TimerDescriptor{
-			Deadline:   t.timerDeadline,
-			CyclesLeft: t.timerCycles,
-		}
+	if waits {
+		t.recordTimers(&rec)
 	}
 
 	if passesInTurn(t.steps[len(t.steps)-1].node) {

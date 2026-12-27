@@ -12,6 +12,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/msgflow"
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 	"github.com/dr-dobermann/gobpm/pkg/renv"
@@ -179,6 +180,26 @@ func (rt *ReceiveTask) Clone() (flow.Node, error) {
 		message:        clonedMsg,
 		eDef:           eDef,
 	}, nil
+}
+
+// PinDefinitions gives the task's message definition an id that depends on the owner
+// alone, the id of the process instance; see events.Event.PinDefinitions.
+func (rt *ReceiveTask) PinDefinitions(owner string) error {
+	if owner == "" {
+		return errs.New(
+			errs.M("ReceiveTask.PinDefinitions: an empty owner isn't allowed"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	eDef, err := events.NewMessageEventDefinition(rt.message, nil,
+		foundation.WithID(events.PinnedDefinitionID(owner, rt.ID(), 0)))
+	if err != nil {
+		return err
+	}
+
+	rt.eDef = eDef
+
+	return nil
 }
 
 // Definitions returns the task's single message event definition, so the track

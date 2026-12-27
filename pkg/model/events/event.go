@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/dr-dobermann/gobpm/pkg/observability"
@@ -14,6 +15,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/dataflow"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/msgflow"
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 	"github.com/dr-dobermann/gobpm/pkg/renv"
@@ -253,6 +255,51 @@ func cloneDefsForInstance(defs []flow.EventDefinition) []flow.EventDefinition {
 	}
 
 	return out
+}
+
+// instanceDefinition is an event definition that each process instance waits for on
+// its own, so its id must differ between instances.
+type instanceDefinition interface {
+	flow.EventDefinition
+
+	// withID returns a copy of the definition under another id.
+	withID(id foundation.BaseElement) flow.EventDefinition
+}
+
+// PinDefinitions gives the per-instance definitions of the event ids that depend on
+// the owner alone, the id of the process instance. An instance rebuilt from its
+// record gets the ids it had, so a subscription, a deadline or a trigger that
+// outlived it still names its wait (ADR-007, §2.4). Call it on a clone that nobody
+// else uses yet.
+func (e *Event) PinDefinitions(owner string) error {
+	if owner == "" {
+		return errs.New(
+			errs.M("Event.PinDefinitions: an empty owner isn't allowed"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	for i, d := range e.definitions {
+		pd, ok := d.(instanceDefinition)
+		if !ok {
+			continue
+		}
+
+		id, err := foundation.NewBaseElement(
+			foundation.WithID(PinnedDefinitionID(owner, e.ID(), i)))
+		if err != nil {
+			return err
+		}
+
+		e.definitions[i] = pd.withID(*id)
+	}
+
+	return nil
+}
+
+// PinnedDefinitionID is the id of definition idx of a node in the process instance
+// owner.
+func PinnedDefinitionID(owner, nodeID string, idx int) string {
+	return owner + "/" + nodeID + "/" + strconv.Itoa(idx)
 }
 
 // Properties returns a copy of the Event properties.

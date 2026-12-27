@@ -19,6 +19,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -708,4 +709,78 @@ func TestDurationOnlyFires(t *testing.T) {
 
 	require.Equal(t, 1, got, "a duration-only timer must fire exactly once")
 	require.Equal(t, eventproc.WSEnded, w.State())
+}
+
+// A restored repeating timer waits for its recorded deadline first and then for its
+// whole interval.
+func TestARestoredRepeatingTimerKeepsItsInterval(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	clk := clocktest.New(time.Now())
+	rt := enginert.Default().WithClock(clk)
+	start := clk.Now()
+
+	hub := mockeventproc.NewMockEventHub(t)
+	hub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+
+	fired := make(chan time.Duration, 4)
+	mep := mockeventproc.NewMockEventProcessor(t)
+	mep.EXPECT().ProcessEvent(mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, flow.EventDefinition) error {
+			fired <- clk.Now().Sub(start)
+
+			return nil
+		})
+
+	ep := &hintingEP{
+		MockEventProcessor: mep, deadline: start.Add(time.Minute), cycles: 2,
+	}
+
+	w, err := waiters.NewTimeWaiter(hub, ep, durationOnlyEDef(t, time.Hour), "", rt)
+	require.NoError(t, err)
+	require.NoError(t, w.Service(context.Background()))
+
+	var at []time.Duration
+
+	require.Eventually(t, func() bool {
+		clk.Advance(time.Minute)
+
+		for len(fired) > 0 {
+			at = append(at, <-fired)
+		}
+
+		return len(at) == 2
+	}, 10*time.Second, time.Millisecond)
+	require.Less(t, at[0], 30*time.Minute)
+	require.GreaterOrEqual(t, at[1]-at[0], 59*time.Minute)
+	<-w.Done()
+}
+
+func TestTimerInterval(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	rt := enginert.Default()
+
+	d, err := waiters.TimerInterval(durationOnlyEDef(t, time.Hour), nil, rt)
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, d)
+
+	at := events.MustTimerEventDefinition(goexpr.Must(nil,
+		data.MustItemDefinition(values.NewVariable(time.Time{})),
+		func(context.Context, data.Source) (data.Value, error) {
+			return values.NewVariable(time.Now()), nil
+		}), nil, nil)
+	sig := events.MustSignalEventDefinition(&events.Signal{
+		BaseElement: *foundation.MustBaseElement()})
+
+	_, err = waiters.TimerInterval(at, nil, rt)
+	require.ErrorContains(t, err, "no duration")
+	_, err = waiters.TimerInterval(sig, nil, rt)
+	require.Error(t, err)
+	_, err = waiters.TimerInterval(nil, nil, rt)
+	require.Error(t, err)
+	_, err = waiters.TimerInterval(durationOnlyEDef(t, time.Hour), nil, nil)
+	require.Error(t, err)
+	_, err = waiters.TimerInterval(durationOnlyEDef(t, -time.Hour), nil, rt)
+	require.Error(t, err, "an interval that isn't positive")
 }

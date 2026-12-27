@@ -156,11 +156,8 @@ func deliverResident(
 		return false, nil
 	}
 
-	// A boundary's deadline carries no trigger (ADR-007, §2.3), and a live
-	// instance fires the boundary from its own arm. An instance parked on an
-	// incident is Active too, but it has no loop to do that.
-	if pending == nil {
-		return !loopEnded(inst), nil
+	if pending.Boundary {
+		return inst.FireBoundary(pending.TrackID, pending.EDef.ID())
 	}
 
 	return inst.WakeParkedTrack(pending.TrackID, pending.EDef)
@@ -271,8 +268,9 @@ func (t *Thresher) rebuildAndContinue(
 	//
 	// A trigger-ABSENT hydration (a human task action, FR-8) is NOT the end of
 	// the wait — the track re-enters its node and re-parks, re-taking its holds
-	// — so nothing is withdrawn for it.
-	if pending != nil {
+	// — so nothing is withdrawn for it. Neither is it for a boundary: the track
+	// that it guards goes on waiting.
+	if pending != nil && !pending.Boundary {
 		t.ReleaseWaits(instanceID, pending.TrackID)
 	}
 

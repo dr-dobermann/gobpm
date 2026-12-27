@@ -40,7 +40,10 @@ type trackEvent struct {
 	// (SRD-090.B FR-3), because routing is the single writer's and stays
 	// there.
 	iterProc iterProcessor
-	changes  []data.Change
+	// arm names the boundary that an engine-level holder fires, when the event
+	// comes from one. nil otherwise.
+	arm     *heldArm
+	changes []data.Change
 	// ord is the INSTANCE a capability wait belongs to, when the parking
 	// activity iterates (ADR-020, §2.12). Zero for a lone activity, which is
 	// also instance 0's ordinal — the two are indistinguishable here and do

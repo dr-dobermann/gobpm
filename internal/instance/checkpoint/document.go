@@ -236,6 +236,9 @@ type TrackRecord struct {
 	// absolute deadline overrides re-evaluation at restore (a Duration
 	// would otherwise restart — SRD-070 §4.2).
 	Timer *TimerDescriptor `json:"timer,omitempty"`
+	// Timers are the deadlines of a wait with several timers, by the id of the
+	// definition; Timer is then the nearest of them.
+	Timers map[string]TimerDescriptor `json:"timers,omitempty"`
 	// MI is the sequential-iteration position (Schema 4, SRD-082 FR-1)
 	// of a COMPOSITE host that drives its own passes — sequential MI or
 	// a Standard Loop. nil for every other track. A leaf activity's
@@ -469,6 +472,9 @@ type BoundaryRecord struct {
 	HostTrack  string           `json:"host_track"`
 	BoundaryID string           `json:"boundary_id"`
 	DefIndex   int              `json:"def_index"`
+	// Fired says that the timer has fired its last time. Its deadline has passed,
+	// and without this a restore would take it for one that was missed.
+	Fired bool `json:"fired,omitempty"`
 }
 
 // TimerDescriptor pins a parked timer wait.
