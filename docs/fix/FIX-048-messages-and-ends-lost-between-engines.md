@@ -1,7 +1,7 @@
 # FIX-048 «A message or an end of an instance is lost between two engines»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-27.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/lease-ownership`.
