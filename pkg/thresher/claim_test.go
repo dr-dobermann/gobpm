@@ -83,6 +83,8 @@ type claimCase struct {
 	answers bool
 	// retried is true for a timer.
 	retried bool
+	// returned is true for a message: it goes back to the broker.
+	returned bool
 }
 
 func claimCases() map[string]claimCase {
@@ -115,6 +117,7 @@ func claimCases() map[string]claimCase {
 				return b.broker.Publish(context.Background(),
 					messaging.Envelope{Name: "cl-msg", Payload: "x"})
 			},
+			returned: true,
 		},
 		"signal": {
 			build: func(t *testing.T, lane *atomic.Int32) *process.Process {
@@ -173,9 +176,16 @@ func claimCases() map[string]claimCase {
 func (c claimCase) bed(t *testing.T) *claimBed {
 	t.Helper()
 
+	return c.bedAt(t, membroker.New())
+}
+
+// bedAt is bed with a broker that others use too.
+func (c claimCase) bedAt(t *testing.T, broker messaging.MessageBroker) *claimBed {
+	t.Helper()
+
 	b := &claimBed{
 		repo: &readStore{Repository: memrepo.New()},
-		clk:  clocktest.New(dehydrationEpoch), broker: membroker.New(),
+		clk:  clocktest.New(dehydrationEpoch), broker: broker,
 		dist: &annCollector{}, fw: &factWatch{}, lane: &atomic.Int32{},
 	}
 
@@ -277,9 +287,14 @@ func (b *claimBed) done(t *testing.T, name string) {
 }
 
 // T-12: another engine has the instance. Nothing happens to it here, its waits stay, and
-// the same event brings it back once it is free.
+// the same event brings it back once it is free. A message is another matter: see
+// TestAMessageReachesTheOwner.
 func TestAnInstanceOfAnotherEngineIsLeftAlone(t *testing.T) {
 	for name, c := range claimCases() {
+		if c.returned {
+			continue
+		}
+
 		t.Run(name, func(t *testing.T) {
 			b := c.bed(t)
 			holds, state := thresher.HeldWaits(b.th), b.h.State()
@@ -348,6 +363,10 @@ func TestAnInstanceThatIsOverElsewhereIsLost(t *testing.T) {
 				require.Zero(t, thresher.HeldWaits(b.th))
 				b.neverFails(t)
 
+				if c.returned {
+					b.keptByBroker(t) // another instance may wait for it
+				}
+
 				if end == "finished" {
 					require.Equal(t, repository.StatusCompleted, b.record(t).Status)
 				}
@@ -387,6 +406,10 @@ func TestAWaitThatIsNotInTheRecordIsGivenUp(t *testing.T) {
 			b.neverFails(t)
 			require.Equal(t, thresher.StateDehydrated, b.h.State())
 			require.Equal(t, want, b.record(t))
+
+			if c.returned {
+				b.keptByBroker(t)
+			}
 		})
 	}
 }

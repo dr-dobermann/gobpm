@@ -1,0 +1,166 @@
+package thresher_test
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dr-dobermann/gobpm/pkg/messaging"
+	"github.com/dr-dobermann/gobpm/pkg/messaging/membroker"
+	"github.com/dr-dobermann/gobpm/pkg/model/events"
+	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/model/process"
+	"github.com/dr-dobermann/gobpm/pkg/repository"
+	"github.com/dr-dobermann/gobpm/pkg/thresher"
+)
+
+// subscriber waits for the messages of a claim case, as another engine does.
+func subscriber(t *testing.T, b messaging.MessageBroker) messaging.Subscription {
+	t.Helper()
+
+	sub, err := b.Subscribe(context.Background(), "cl-msg")
+	require.NoError(t, err)
+
+	return sub
+}
+
+// getsOne checks that the subscriber gets the message, and gets it once.
+func getsOne(t *testing.T, sub messaging.Subscription) {
+	t.Helper()
+
+	select {
+	case env := <-sub.C():
+		require.Equal(t, messaging.Envelope{Name: "cl-msg", Payload: "x"}, env)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the message is lost")
+	}
+
+	require.Never(t, func() bool { return len(sub.C()) > 0 },
+		50*time.Millisecond, 5*time.Millisecond)
+}
+
+// keptByBroker checks that the message of the case waits for a new subscriber.
+func (b *claimBed) keptByBroker(t *testing.T) {
+	t.Helper()
+
+	sub := subscriber(t, b.broker)
+	getsOne(t, sub)
+	require.NoError(t, sub.Unsubscribe())
+}
+
+// FIX-048 T-1, T-2, T-3: engines that have had an instance get the message that the
+// owner waits for. It reaches the owner, and only once.
+func TestAMessageReachesTheOwner(t *testing.T) {
+	c := claimCases()["message"]
+
+	for name, tc := range map[string]struct {
+		engines int
+		late    bool
+	}{
+		"the owner is subscribed":         {engines: 1},
+		"the owner subscribes later":      {engines: 1, late: true},
+		"two engines were subscribed too": {engines: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			broker := membroker.New()
+			beds := make([]*claimBed, tc.engines)
+
+			for i := range beds {
+				beds[i] = c.bedAt(t, broker)
+				beds[i].change(t, owned("engine-9"))
+			}
+
+			var owner messaging.Subscription
+			if !tc.late {
+				owner = subscriber(t, broker)
+			}
+
+			require.NoError(t, c.raise(t, beds[0]))
+
+			for _, b := range beds {
+				require.Eventually(t, func() bool {
+					return thresher.HeldWaits(b.th) == 0
+				}, 5*time.Second, time.Millisecond, "the wait is given up")
+			}
+
+			if tc.late {
+				owner = subscriber(t, broker)
+			}
+
+			getsOne(t, owner)
+
+			for _, b := range beds {
+				b.neverFails(t)
+				require.Equal(t, thresher.StateDehydrated, b.h.State())
+			}
+		})
+	}
+}
+
+// Only the wait that got the message is given up: the others find out by themselves.
+func TestTheOtherWaitsOfTheInstanceStay(t *testing.T) {
+	c := claimCase{
+		build: func(t *testing.T, lane *atomic.Int32) *process.Process {
+			other, err := events.NewIntermediateCatchEvent("other",
+				msgDef(t, "cl-other"), foundation.WithID("cl-two-other"))
+			require.NoError(t, err)
+
+			return guarded(t, "cl-two", humanNode(t, "cl-two-task").(flow.ActivityNode),
+				msgDef(t, "cl-msg"), true, lane, other)
+		},
+		raise: claimCases()["message"].raise,
+	}
+	b := c.bed(t)
+	require.Equal(t, 2, thresher.HeldSubscriptions(b.th))
+
+	b.change(t, owned("engine-9"))
+	require.NoError(t, b.raised(t, c))
+	b.keptByBroker(t)
+	require.Equal(t, 1, thresher.HeldSubscriptions(b.th))
+}
+
+// FIX-048 T-4, T-10: an engine gives up the wait of a non-interrupting boundary and
+// holds it again when the instance comes back. Then each message fires it once.
+func TestAnInstanceThatComesBackHoldsItsWaitsAgain(t *testing.T) {
+	c := claimCase{
+		build: func(t *testing.T, lane *atomic.Int32) *process.Process {
+			tick, err := events.NewIntermediateCatchEvent("tick",
+				timerAt(t, dehydrationEpoch.Add(2*time.Hour)),
+				foundation.WithID("cl-back-tick"))
+			require.NoError(t, err)
+
+			return guarded(t, "cl-back", humanNode(t, "cl-back-task").(flow.ActivityNode),
+				msgDef(t, "cl-msg"), false, lane, tick)
+		},
+		raise: claimCases()["message"].raise,
+	}
+	b := c.bed(t)
+	held := thresher.HeldSubscriptions(b.th)
+	require.Equal(t, 1, held)
+
+	b.change(t, owned("engine-9"))
+	require.NoError(t, b.raised(t, c))
+	require.Eventually(t, func() bool {
+		return thresher.HeldSubscriptions(b.th) == 0
+	}, 5*time.Second, time.Millisecond)
+	b.keptByBroker(t)
+	b.neverFails(t)
+
+	b.change(t, func(r *repository.InstanceRecord) {
+		r.Lease = repository.Lease{Incarnation: r.Lease.Incarnation}
+	})
+	b.clk.Advance(3 * time.Hour) // the timer beside it wakes the instance
+	require.Eventually(t, func() bool {
+		return thresher.HeldSubscriptions(b.th) == held
+	}, 5*time.Second, time.Millisecond)
+
+	for fired := int32(1); fired <= 2; fired++ {
+		require.NoError(t, c.raise(t, b))
+		require.Eventually(t, func() bool { return b.lane.Load() == fired },
+			5*time.Second, time.Millisecond)
+	}
+}

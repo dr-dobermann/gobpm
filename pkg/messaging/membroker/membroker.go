@@ -108,7 +108,7 @@ func (h brokerSub) AddKey(key string) error {
 // Unsubscribe removes the subscription from the broker so no further published
 // message is routed to it. Idempotent — unsubscribing twice (or after the broker
 // already dropped it) finds nothing and is a no-op. Envelopes still buffered on
-// the subscription channel are abandoned with it.
+// the subscription channel stay there for the subscriber to publish again.
 func (h brokerSub) Unsubscribe() error {
 	h.b.mu.Lock()
 	defer h.b.mu.Unlock()

@@ -19,6 +19,12 @@ import (
 // waiting (the message is dropped) instead of terminating.
 var ErrRejected = errors.New("event rejected: not for this processor")
 
+// ErrNotTaken is returned by an EventProcessor that hasn't taken the event and takes no
+// other one for this wait: the instance belongs to another engine now, or the wait is
+// over. The waiter of a message gives the message back to the broker then (ADR-033,
+// §2.8).
+var ErrNotTaken = errors.New("event not taken: the wait isn't this processor's any more")
+
 // EventProcessor and EventProducer are the public node-facing event contracts
 // (ADR-012). They live in pkg/eventproc; the aliases here let the internal
 // EventHub/EventWaiter and the internal consumers keep referring to them

@@ -10,6 +10,7 @@ import (
 	gerrs "github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
 
+	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/instance"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
@@ -48,13 +49,12 @@ func (h *subHolder) CorrelationKeys() []string { return h.convKeys }
 // ProcessEvent is the hub's delivery point: hand the trigger to the wake path.
 // An error here would be reported by the hub against the holder, so failures
 // are surfaced through the engine's own reporting instead (never fatal to the
-// subscription).
+// subscription). The one answer is eventproc.ErrNotTaken: the message goes back to the
+// broker (ADR-033, §2.8).
 func (h *subHolder) ProcessEvent(
 	_ context.Context, eDef flow.EventDefinition,
 ) error {
-	h.th.wakeFromSubscription(h, eDef)
-
-	return nil
+	return h.th.wakeFromSubscription(h, eDef)
 }
 
 // subKey identifies one held subscription — a track may hold several (the
@@ -288,13 +288,43 @@ func (t *Thresher) withdraw(instanceID, trackID string, h *subHolder) {
 // instance. The rebuilt instance still applies the authoritative rule (it also
 // ASSOCIATES the derived keys), and a message that fails it there is a benign
 // drop, not an engine failure.
+//
+// A message that is refused because the instance or the wait isn't this engine's any
+// more is not dropped: the hold is given up, and the answer eventproc.ErrNotTaken makes
+// the waiter return the message to the broker (ADR-033, §2.8).
 func (t *Thresher) wakeFromSubscription(
 	h *subHolder, eDef flow.EventDefinition,
-) {
+) error {
 	pending := t.pendingOf(h, eDef)
+	err := t.wakeInstance(h.instanceID, pending)
 
-	t.reportDropOrFailure(h, pending, eDef,
-		t.wakeInstance(h.instanceID, pending))
+	if h.eDef.Type() == flow.TriggerMessage && refusedFor(err) != 0 {
+		t.reportReturned(h, pending, err)
+		t.giveUpHold(h)
+
+		return eventproc.ErrNotTaken
+	}
+
+	t.reportDropOrFailure(h, pending, eDef, err)
+
+	return nil
+}
+
+// reportReturned records a message that goes back to the broker. Nothing is lost, so
+// that is no warning.
+func (t *Thresher) reportReturned(
+	h *subHolder, pending *instance.PendingTrigger, err error,
+) {
+	t.cfg.logger.Debug("a message goes back to the broker",
+		observability.AttrInstanceID, h.instanceID,
+		observability.AttrTrackID, pending.TrackID,
+		observability.AttrEventDefinitionID, h.eDef.ID(),
+		observability.AttrError, err.Error())
+}
+
+// giveUpHold gives up one held subscription.
+func (t *Thresher) giveUpHold(h *subHolder) {
+	t.dropSubscriptions(func(_ subKey, held *subHolder) bool { return held == h })
 }
 
 // reportDropOrFailure classifies a wake's outcome: nothing to say on success, a
@@ -328,12 +358,11 @@ func (t *Thresher) reportDropOrFailure(
 
 	case waitGone:
 		t.reportRefusedWake(h.instanceID, pending, err)
-		t.dropSubscriptions(func(_ subKey, held *subHolder) bool {
-			return held == h
-		})
+		t.giveUpHold(h)
 
 	case heldElsewhere:
-		// the sender repeats it, and nobody else tells that it was dropped
+		// a signal: the engine that has the instance gets its own, and nobody
+		// else tells that this one was dropped
 		t.cfg.logger.Warn("a trigger is dropped: another engine has the instance",
 			observability.AttrInstanceID, h.instanceID,
 			observability.AttrTrackID, pending.TrackID,

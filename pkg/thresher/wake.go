@@ -131,7 +131,7 @@ func (t *Thresher) wakeInstanceAttempt(
 				observability.AttrInstanceID, instanceID,
 				"trigger", wakeTriggerLabel(pending))
 
-			return nil
+			return refuse(finishedAlready, instanceID, "")
 		}
 
 		delivered, err := deliverResident(inst, pending)

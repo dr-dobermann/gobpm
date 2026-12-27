@@ -183,9 +183,9 @@ func TestAFinishedInstanceIsNotWoken(t *testing.T) {
 	// a message is offered to the loop whatever track it is for
 	late := events.MustMessageEventDefinition(bpmncommon.MustMessage("late",
 		data.MustItemDefinition(values.NewVariable(""))), nil)
-	require.NoError(t, th.wakeInstance(h.ID(),
-		&instance.PendingTrigger{TrackID: "t", EDef: late}),
-		"there is nothing left to wake, so the trigger isn't kept")
+	require.Equal(t, finishedAlready, refusedFor(th.wakeInstance(h.ID(),
+		&instance.PendingTrigger{TrackID: "t", EDef: late})),
+		"there is nothing left to wake, and whoever has the trigger is told")
 	require.Equal(t, StateCompleted, h.State())
 }
 
