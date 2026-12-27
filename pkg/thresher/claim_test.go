@@ -33,6 +33,8 @@ import (
 type readStore struct {
 	repository.Repository
 	reads atomic.Int32
+	// lists counts the listings that have been answered.
+	lists atomic.Int32
 	// broken makes every reading fail.
 	broken atomic.Bool
 	// onRead runs once after the next reading.
@@ -55,6 +57,14 @@ func (s *readStore) Load(
 	}
 
 	return rec, found, err
+}
+
+func (s *readStore) ListInFlight(
+	ctx context.Context, group string, now time.Time,
+) ([]string, error) {
+	defer s.lists.Add(1)
+
+	return s.Repository.ListInFlight(ctx, group, now)
 }
 
 // claimBed is an engine with one instance that has left memory.
@@ -615,7 +625,7 @@ func calledBed(t *testing.T, hit *atomic.Bool) (
 // of the caller has expired.
 func TestACalledInstanceStaysWithItsCaller(t *testing.T) {
 	for name, ttl := range map[string]time.Duration{
-		"valid lease": 100 * time.Hour, "expired lease": 0,
+		"valid lease": 100 * time.Hour, "expired lease": 2 * time.Hour,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var hit atomic.Bool
@@ -630,6 +640,14 @@ func TestACalledInstanceStaysWithItsCaller(t *testing.T) {
 				Incarnation: rec.Lease.Incarnation + 1,
 				Expiry:      dehydrationEpoch.Add(ttl)}
 			require.NoError(t, repo.Repository.Save(context.Background(), rec))
+
+			// the second listing may claim a caller whose lease has expired, so it
+			// comes while the lease is valid
+			listed := repo.lists.Load()
+
+			clk.Advance(time.Minute)
+			require.Eventually(t, func() bool { return repo.lists.Load() > listed },
+				5*time.Second, time.Millisecond)
 
 			want, _, err := repo.Repository.Load(
 				context.Background(), child.ID())
