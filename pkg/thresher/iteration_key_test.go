@@ -15,6 +15,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
 	"github.com/dr-dobermann/gobpm/pkg/repository/memrepo"
 	"github.com/dr-dobermann/gobpm/pkg/thresher"
@@ -187,9 +188,17 @@ func waitingInstance(
 		require.NoError(t, err)
 		require.NoError(t, th.Run(ctx))
 
+		facts := &collector{}
+		defer th.Observe(facts).Cancel()
+
 		h, err := th.StartLatest(p.ID())
 		require.NoError(t, err)
-		awaitParked(t, h, n)
+
+		// a wait is registered after the loop has heard of it, and a token reads as
+		// waiting before that
+		require.Eventually(t, func() bool {
+			return registrations(facts) >= n
+		}, 5*time.Second, time.Millisecond)
 
 		return func() { completes(t, h) }
 	}
@@ -233,6 +242,22 @@ func waitingInstance(
 			return err == nil && ok && rec.Status == repository.StatusCompleted
 		}, 5*time.Second, time.Millisecond)
 	}
+}
+
+// registrations counts the waits that have reached the hub.
+func registrations(facts *collector) int {
+	facts.mu.Lock()
+	defer facts.mu.Unlock()
+
+	n := 0
+
+	for _, f := range facts.events {
+		if f.Kind == observability.KindEventFlow && f.Phase == observability.PhaseRegistered {
+			n++
+		}
+	}
+
+	return n
 }
 
 // FIX-049 T-17: messages that the broker keeps from before the iterations have waited
