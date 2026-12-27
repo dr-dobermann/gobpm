@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -783,4 +784,63 @@ func TestTimerInterval(t *testing.T) {
 	require.Error(t, err)
 	_, err = waiters.TimerInterval(durationOnlyEDef(t, -time.Hour), nil, rt)
 	require.Error(t, err, "an interval that isn't positive")
+}
+
+// jumpClock moves forward right before the first wait is set.
+type jumpClock struct {
+	*clocktest.Clock
+	jump atomic.Int64
+}
+
+func (c *jumpClock) After(d time.Duration) <-chan time.Time {
+	c.Advance(time.Duration(c.jump.Swap(0)))
+
+	return c.Clock.After(d)
+}
+
+// FIX-048 T-22: a timer of an instance in memory fires at its moment, whether the clock
+// moves while the wait is set or right after it.
+func TestTheFirstWaitIsSetAtOnce(t *testing.T) {
+	for name, c := range map[string]struct{ during, after time.Duration }{
+		"while it is set": {during: 2 * time.Hour},
+		"right after":     {after: time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			clk := &jumpClock{Clock: clocktest.New(start)}
+
+			fired := make(chan struct{})
+			ep := mockeventproc.NewMockEventProcessor(t)
+			ep.EXPECT().ProcessEvent(mock.Anything, mock.Anything).
+				RunAndReturn(func(context.Context, flow.EventDefinition) error {
+					close(fired)
+
+					return nil
+				}).Once()
+
+			hub := mockeventproc.NewMockEventHub(t)
+			hub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+
+			eDef := events.MustTimerEventDefinition(goexpr.Must(nil,
+				data.MustItemDefinition(values.NewVariable(start)),
+				func(context.Context, data.Source) (data.Value, error) {
+					return values.NewVariable(start.Add(time.Hour)), nil
+				}), nil, nil)
+
+			w, err := waiters.CreateWaiter(hub, ep, eDef,
+				enginert.Default().WithClock(clk))
+			require.NoError(t, err)
+
+			clk.jump.Store(int64(c.during))
+			require.NoError(t, w.Service(t.Context()))
+			clk.Advance(c.after)
+
+			select {
+			case <-fired:
+				<-w.Done()
+			case <-time.After(5 * time.Second):
+				t.Fatal("the timer is lost")
+			}
+		})
+	}
 }

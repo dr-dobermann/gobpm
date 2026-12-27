@@ -50,14 +50,20 @@ func TestAt(t *testing.T) {
 }
 
 // tickClock moves by an hour with every reading.
-type tickClock struct{ *clocktest.Clock }
+type tickClock struct {
+	*clocktest.Clock
+	readings int
+}
 
-func (c tickClock) Now() time.Time {
+func (c *tickClock) Now() time.Time {
+	c.readings++
 	c.Advance(time.Hour)
 
 	return c.Clock.Now()
 }
 
 func TestAtEndsWithARestlessClock(t *testing.T) {
-	require.Len(t, clock.At(tickClock{clocktest.New(start)}, start.Add(9*time.Hour)), 1)
+	clk := &tickClock{Clock: clocktest.New(start)}
+	require.Empty(t, clock.At(clk, start.Add(1000*time.Hour)))
+	require.LessOrEqual(t, clk.readings, 6)
 }

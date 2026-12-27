@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
+	"github.com/dr-dobermann/gobpm/pkg/clock"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
@@ -329,7 +330,14 @@ func (tw *timeWaiter) Service(ctx context.Context) error {
 	tw.rt.Logger().Debug("timer waiter serviced",
 		observability.AttrWaiterID, tw.id, "duration", tw.duration)
 
-	go tw.runTimerService(ctx)
+	// The wait is set here and not in the goroutine: the clock may move before that one
+	// runs.
+	first := tw.rt.Clock().After(tw.duration)
+	if !tw.next.IsZero() {
+		first = clock.At(tw.rt.Clock(), tw.next)
+	}
+
+	go tw.runTimerService(ctx, first)
 
 	return nil
 }
@@ -343,8 +351,8 @@ func (tw *timeWaiter) Service(ctx context.Context) error {
 // (panic: close of closed channel — audit 1.3 / FIX-003 A).
 //
 // The wait is driven by tw.rt.Clock().After, NOT time.NewTicker / time.After,
-// and the channel is re-armed at the top of every loop iteration. This exists
-// for test determinism (FIX-012): the runtime Clock is an injectable
+// and the channel is re-armed after every fire; first is the wait that Service has
+// set. This exists for test determinism (FIX-012): the runtime Clock is an injectable
 // abstraction (ADR-004 — "tests inject fake"), and routing the wait
 // through it lets a test substitute a clocktest.Clock and drive the timer with
 // Advance() instead of really sleeping for tw.duration. With the default syscl
@@ -366,12 +374,10 @@ func (tw *timeWaiter) Service(ctx context.Context) error {
 // (The deeper error-as-control-flow refactor is FIX-022 §8.3 backlog.)
 var errTimerCompleted = errors.New("timer completed")
 
-func (tw *timeWaiter) runTimerService(ctx context.Context) {
+func (tw *timeWaiter) runTimerService(ctx context.Context, first <-chan time.Time) {
 	defer close(tw.done) // signal goroutine exit for EventHub.Shutdown drain
 
-	for {
-		fire := tw.rt.Clock().After(tw.duration)
-
+	for fire := first; ; fire = tw.rt.Clock().After(tw.duration) {
 		select {
 		case <-ctx.Done():
 			tw.m.Lock()

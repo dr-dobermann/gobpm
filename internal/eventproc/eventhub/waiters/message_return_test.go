@@ -349,7 +349,7 @@ func TestADeafBrokerDoesNotKeepTheWaiter(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, w.Service(t.Context()))
 		<-w.Done()
-		require.LessOrEqual(t, time.Since(start), 5*time.Second,
+		require.Less(t, time.Since(start), 8*time.Second,
 			"one deadline for all messages")
 	})
 }

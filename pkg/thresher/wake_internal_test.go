@@ -574,14 +574,16 @@ func (w *wakeFactSink) OnFact(f observability.Fact) {
 	w.facts = append(w.facts, f)
 }
 
-func (w *wakeFactSink) sawFailed() bool {
+func (w *wakeFactSink) sawFailed() bool { return w.sawFailedBy("wake") }
+
+func (w *wakeFactSink) sawFailedBy(reason string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
 	for _, f := range w.facts {
 		if f.Kind == observability.KindInstanceState &&
 			f.Phase == observability.PhaseFailed &&
-			f.Details["reason"] == "wake" {
+			f.Details["reason"] == reason {
 			return true
 		}
 	}
@@ -779,19 +781,33 @@ func TestWakeFromSubscriptionDropsAForeignConversation(t *testing.T) {
 		"a real wake failure stays loud")
 }
 
-// FIX-048 T-21: a wake that the stop interrupts is no failure of the instance.
+// FIX-048 T-21: a wake or a recovery that the stop interrupts is no failure of the
+// instance.
 func TestAStopIsNoFailedWake(t *testing.T) {
 	th, cancel := armedWakeEngine(t, "engine-stop")
+	defer cancel()
 
 	sink := &wakeFactSink{}
 	sub := th.Observe(sink)
 
 	defer sub.Cancel()
 
-	cancel()
-	th.reportWakeFailure("i-stop", wakeErr("interrupted", nil))
+	// only the context has ended, so the observer still hears everything
+	running := th.engine.Load()
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	th.engine.Store(&engineCtx{ctx: ctx, cancel: stop})
 
-	require.Never(t, sink.sawFailed, 100*time.Millisecond, 5*time.Millisecond)
+	th.reportWakeFailure("i-stop", wakeErr("interrupted", nil))
+	th.reportRecoveryFailure("i-stop", wakeErr("interrupted", nil))
+	require.Never(t, func() bool {
+		return sink.sawFailedBy("wake") || sink.sawFailedBy("recovery")
+	}, 100*time.Millisecond, 5*time.Millisecond)
+
+	th.engine.Store(running)
+	th.reportRecoveryFailure("i-stop", wakeErr("broken", nil))
+	require.Eventually(t, func() bool { return sink.sawFailedBy("recovery") },
+		2*time.Second, 5*time.Millisecond)
 }
 
 // TestHoldTaskGuards covers the human-task hold (SRD-071 FR-8): a volatile

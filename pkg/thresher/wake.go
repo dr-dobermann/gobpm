@@ -381,10 +381,15 @@ func wakeErr(msg string, cause error) error {
 
 // reportWakeFailure surfaces one instance's failed wake — the timer fired but
 // the instance could not be continued (a decode/registration failure). Loud,
-// never silent, never fatal to the service. A wake that the stop of the engine has
-// interrupted is no failure of the instance, so it is only logged.
+// never silent, never fatal to the service.
 func (t *Thresher) reportWakeFailure(instanceID string, err error) {
-	t.cfg.logger.Warn("wake failed for instance",
+	t.reportNotBack(instanceID, "wake", err)
+}
+
+// reportNotBack tells that an instance didn't come back. An attempt that the stop of the
+// engine has interrupted is no failure of the instance, so it is only logged.
+func (t *Thresher) reportNotBack(instanceID, reason string, err error) {
+	t.cfg.logger.Warn(reason+" failed for instance",
 		observability.AttrInstanceID, instanceID, observability.AttrError, err.Error())
 
 	if t.stopping() {
@@ -396,7 +401,7 @@ func (t *Thresher) reportWakeFailure(instanceID string, err error) {
 		Phase: observability.PhaseFailed,
 		Details: map[string]string{
 			observability.AttrInstanceID: instanceID,
-			observability.AttrReason:     "wake",
+			observability.AttrReason:     reason,
 			observability.AttrError:      err.Error(),
 		},
 	})

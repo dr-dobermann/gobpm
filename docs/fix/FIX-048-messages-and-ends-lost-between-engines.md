@@ -113,8 +113,8 @@ one has other classes. Its test calls `reportDropOrFailure` with a bare error.
 
 `Clock` waits for a duration only. The timer service reads the time, subtracts it from
 the moment, and then calls `After`. If the clock is advanced in between, the wait is too
-long by that amount. The renewal of the lease, the retry of an incident and the retry of
-a job do the same.
+long by that amount. The renewal of the lease, the retry of an incident, the retry of
+a job and the timer of an instance in memory do the same.
 
 ### §2.6 Why it was not caught
 
@@ -153,7 +153,7 @@ changes, the warning included.
 **A stop during a wake.** An engine that is being stopped brings no instance back. It
 checks this before the rebuilt instances run, and gives the claim back. Otherwise the instance would be terminated at once by
 the stop, and its end saved, though another engine could go on with it. The interrupted
-wake is logged and not reported as a failure of the instance.
+wake or recovery is logged and not reported as a failure of the instance.
 
 **The waiter of a message.** What it does with the answers of its processors:
 
@@ -239,7 +239,9 @@ error wraps. The checks for a foreign conversation, a refused save, a task that 
 be repeated and a broken invariant use it.
 
 **A wait for a moment.** `clock.At(c, t)`, a new function of the public package, reads
-the time once more after it has set the wait, and sets it again if the clock has moved.
+the time once more after it has set the wait, and sets it again if the clock has moved,
+three times at most. The timer of an instance in memory sets its first wait before its
+goroutine starts.
 It is public because `pkg/` may not import `internal/`, and the dispatcher needs it.
 
 ### §3.3 Changes by file
@@ -251,12 +253,12 @@ It is public because `pkg/` may not import `internal/`, and the dispatcher needs
 | `internal/eventproc/eventhub/waiters/message.go` | the table of answers; returning |
 | `pkg/thresher/subscription_holder.go` | the answer of the holder; the subscription hold is given up |
 | `pkg/messaging/messagebroker.go`, `membroker/membroker.go` | the contract in words |
-| `pkg/thresher/wake.go` | a trigger for an instance that is over here is refused, not dropped; a stop is no failure |
+| `pkg/thresher/wake.go`, `recovery.go` | a trigger for an instance that is over here is refused, not dropped; a stop is no failure |
 | `internal/instance/restore.go`, `pkg/thresher/revive.go` | a rebuilt instance knows when the lease of its claim ends; nothing comes back during a stop |
 | `docs/design/ADR-033`, `ADR-006`, `ADR-007` | the decisions |
 | `internal/instance/last_save.go` (new), `loop.go`, `ownership.go`, `checkpoint_capture.go`, `instance.go` | the repeated last save; the unsaved end; the option |
 | `internal/instance/error_class.go` (new), `incident.go`, `ownership.go`, `pkg/thresher/claim.go`, `tasks.go`, `subscription_holder.go` | the class of a wrapped error |
-| `pkg/clock/at.go` (new), `pkg/thresher/timer_service.go`, `internal/instance/incident.go`, `ownership.go`, `pkg/tasks/localdispatcher/localdispatcher.go` | a wait for a moment |
+| `pkg/clock/at.go` (new), `pkg/thresher/timer_service.go`, `internal/instance/incident.go`, `ownership.go`, `internal/eventproc/eventhub/waiters/timer.go`, `pkg/tasks/localdispatcher/localdispatcher.go` | a wait for a moment |
 | `pkg/errs/errors.go` | `NotSaved` |
 | `pkg/thresher/handle.go`, `thresher.go` | the error of `WaitCompletion`; the option is passed |
 | `docs/guides/operating/persistence.md`, `instance-lifecycle.md`, `docs/guides/extending/message-broker.md`, `repository.md` | both rules, the shared broker, the repeated message |
@@ -344,7 +346,47 @@ instance), #405.
 
 ## §8 Implementation summary
 
-Filled after landing.
+### §8.1 Commits
+
+| Commit | Subject |
+|---|---|
+| `5e36cd3a` | docs: decide where a message and an unsaved end of an instance go |
+| `8ed1c5b0` | fix: return a message that an ended subscription has taken |
+| `c8425130` | fix: repeat the last save of an instance while its lease is valid |
+| `e4d6e0fe` | fix: keep the wait of an instance that comes back during a refusal |
+| `480ebe5f` | docs: tell how messages and unsaved ends behave in a group |
+| `89a036d8` | fix: close the findings of the review of FIX-048 |
+| `ed53ce73` | test: let the second listing pass before the lease of the caller ends |
+| `0e4de981` | fix: find the class of an error that is wrapped |
+| `a0ba19d5` | fix: bring no instance back while the engine stops |
+| `8dd90a25` | fix: keep a timer exact when the clock moves while it is set |
+
+### §8.2 What the plan did not have
+
+- **A processor that joins during a refusal** (T-19, T-20). The waiter ended while an
+  instance came back to it, and the instance waited for ever. Found by the check of the
+  first two milestones. `ErrWaiterOver` and the repeated wake came from it.
+- **The lease of a rebuilt instance** (`TestTheClaimBoundsTheLastSave`). It counted from
+  the first attempt to save the end and not from the claim, so another engine could
+  claim the instance while the save was still being repeated. First external review.
+- **A stop during a wake** (T-21). The first external review found that the message was
+  lost, the second that the instance was terminated for good.
+- **The class of a wrapped error** (§1.4). Found when T-8 got a test that goes through
+  the engine.
+- **A wait for a moment** (§1.5). Found by the race series. The third external review
+  added the timer of an instance in memory, the bound of three attempts, and the
+  recovery that a stop interrupts.
+
+### §8.3 Verification
+
+`make ci` on the last commit that changes code: 16 of 16 steps, with PostgreSQL, diff
+coverage 96.1 %. Race runs of the instance, the thresher, the waiters and the hub: 15
+each, all clean.
+
+### §8.4 Backlog
+
+- The subscriptions of an instance move with it to another engine: an issue of its own.
+- A message that an instance in memory no longer waits for (§6): an issue of its own.
 
 ---
 

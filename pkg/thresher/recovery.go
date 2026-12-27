@@ -199,16 +199,5 @@ func (t *Thresher) ensureGroup(ctx context.Context) error {
 // reportRecoveryFailure surfaces one instance's failed recovery — the
 // instance stays unclaimed/failed, the rest recover (SRD-070 FR-7).
 func (t *Thresher) reportRecoveryFailure(id string, err error) {
-	t.cfg.logger.Warn("recovery failed for instance",
-		observability.AttrInstanceID, id, observability.AttrError, err.Error())
-
-	t.producer.Report(observability.Fact{
-		Kind:  observability.KindInstanceState,
-		Phase: observability.PhaseFailed,
-		Details: map[string]string{
-			observability.AttrInstanceID: id,
-			observability.AttrReason:     "recovery",
-			observability.AttrError:      err.Error(),
-		},
-	})
+	t.reportNotBack(id, "recovery", err)
 }
