@@ -161,6 +161,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A timer that fires while its wait is being withdrawn does no harm** (#406). The
+  withdrawal sometimes failed because the timer had just ended by itself, and the step
+  got an incident.
 - **`Cancel` reaches an instance that has left memory** (#405). An instance that
   waited for an operator to resolve its incident kept `Cancel` until its context
   ended and stayed as it was; a called instance outside memory outlived its

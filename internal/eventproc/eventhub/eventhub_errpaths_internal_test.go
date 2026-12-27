@@ -226,6 +226,42 @@ func TestUnregisterEventStopFailure(t *testing.T) {
 	require.ErrorContains(t, hub.UnregisterEvent(ep, def.ID()), "waiter stop failed")
 }
 
+// A timer may fire and end after the hub has seen it running and before it stops it. It
+// refuses the stop, and the unregistration succeeds: nothing listens any more.
+func TestUnregisterEventOfAWaiterThatEndsMeanwhile(t *testing.T) {
+	for _, end := range []eventproc.EventWaiterState{
+		eventproc.WSEnded, eventproc.WSFailed,
+	} {
+		t.Run(end.String(), func(t *testing.T) {
+			hub, err := New(enginert.Default())
+			require.NoError(t, err)
+			require.NoError(t, hub.Start(context.Background()))
+
+			def, err := events.NewTerminateEventDefinition()
+			require.NoError(t, err)
+
+			ep := mockeventproc.NewMockEventProcessor(t)
+			ep.EXPECT().ID().Return("ep").Maybe()
+
+			w := mockeventproc.NewMockEventWaiter(t)
+			w.EXPECT().RemoveEventProcessor(ep).Return(nil)
+			w.EXPECT().EventProcessors().Return(nil)
+			w.EXPECT().State().Return(eventproc.WSRunned).Once()
+			w.EXPECT().Stop().Return(errors.New("not running"))
+			w.EXPECT().State().Return(end)
+			w.EXPECT().ID().Return("w").Maybe()
+			w.EXPECT().EventDefinition().Return(def).Maybe()
+
+			hub.m.Lock()
+			hub.waiters[def.ID()] = w
+			hub.m.Unlock()
+
+			require.NoError(t, hub.UnregisterEvent(ep, def.ID()))
+			require.NotContains(t, hub.waiters, def.ID())
+		})
+	}
+}
+
 // TestRemoveWaiterNotFound: removing a waiter that was never registered names
 // the definition it looked for.
 func TestRemoveWaiterNotFound(t *testing.T) {
@@ -526,9 +562,12 @@ func (w *faultyWaiter) Stop() error {
 		w.onStop()
 	}
 
-	_ = w.countingWaiter.Stop()
+	// a waiter that will not stop goes on running
+	if w.stopErr != nil {
+		return w.stopErr
+	}
 
-	return w.stopErr
+	return w.countingWaiter.Stop()
 }
 
 // TestRegisterOnAStoppedHubIsRejectedAndTearsDown covers the branch the §1.3

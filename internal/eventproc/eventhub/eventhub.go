@@ -704,7 +704,9 @@ func (eh *EventHub) UnregisterEvent(
 	// Stop OUTSIDE the lock: a message waiter's Stop unsubscribes from the
 	// host broker, which must never run under the hub lock (FIX-038 §1.1).
 	if w.State() == eventproc.WSRunned {
-		if err := w.Stop(); err != nil {
+		// A waiter may fire and end between the two: it refuses the stop, and
+		// there is nothing left to stop.
+		if err := w.Stop(); err != nil && !hasEnded(w) {
 			// A waiter that will not stop is still serving its subscription,
 			// so leaving it unmapped strands it: the next registration for
 			// this definition builds a SECOND waiter and subscribes again.
@@ -843,6 +845,13 @@ func (eh *EventHub) broadcastSignal(eDef flow.EventDefinition) error {
 	}
 
 	return nil
+}
+
+// hasEnded reports whether a waiter has come to its end by itself.
+func hasEnded(w eventproc.EventWaiter) bool {
+	st := w.State()
+
+	return st == eventproc.WSEnded || st == eventproc.WSFailed
 }
 
 // signalName returns the signal name of a SignalEventDefinition, or ("", false)
