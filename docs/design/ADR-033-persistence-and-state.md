@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.6 |
+| Status | Draft |
+| Version | v.7 |
 | Date | 2026-12-27 |
 | Owner | Ruslan Gabitov |
 | Refines | [SAD-001](SAD-001-vision-and-architecture.md) §10 (save/restore as P0: "goroutines are the execution medium, persistence is the state of record"), [ADR-001](ADR-001-execution-model.md) (the runtime whose state this makes durable), [ADR-007](ADR-007-in-memory-long-waits.md) (the in-memory long-wait model — dehydration & wake-on-trigger — whose durable half this owns) |
@@ -144,8 +144,9 @@ explicit:
   overwrite is a loud error, the split-brain guard).
 - **Effects are at-least-once.** Recovery may re-emit an outbound
   message or re-announce a task whose pre-crash send raced the
-  checkpoint. The receiving seams already tolerate this: message
-  correlation dedups by key (ADR-016), the job queue reconciles by
+  checkpoint. The receiving seams already tolerate this: a message
+  finds no wait that has already fired (a non-interrupting boundary is the
+  exception, ADR-007 §2.5), the job queue reconciles by
   lock state (ADR-021 owns its own durability and reclaim), the task
   distributor re-announces parked tasks idempotently (the
   announce/take model of [ADR-020](ADR-020-human-interaction-execution-model.md)).
@@ -320,7 +321,8 @@ with the Distribution & Scale ADR (§5). The model:
   claims, and every save of the claimer carries it: two runs under one
   engine id are told apart too. An engine **holds** an instance while the
   lease names it.
-- **A lease is renewed while the instance is in memory.** Every
+- **A lease is renewed while the instance is in memory** and has not come to its
+  end; from then on only the last save is written (below). Every
   checkpoint write renews it. If nothing is written for a third of the
   lease window, the engine renews the lease alone, without a new
   checkpoint, so a step longer than the window doesn't lose the
@@ -349,10 +351,28 @@ with the Distribution & Scale ADR (§5). The model:
   | the record has the same incarnation and is not finished: an earlier save arrived, and only its answer did not | takes the version of the record and saves again, once; after that the next save decides |
   | the record cannot be read | goes on, and the next save decides |
 
-  The end of an instance is reported after the attempt to make its last
-  save. If the save is refused and the instance is lost, nobody is told
-  that it finished here. If the store fails, the end is reported together
-  with the fact that it is not saved.
+  The end of an instance is reported after its last save. If the save is
+  refused and the instance is lost, nobody is told that it finished here.
+- **A last save that fails is repeated while the lease is valid.** Until the
+  save arrives, the instance counts as running: no other engine can claim it,
+  and whoever waits for it goes on waiting. The engine stops repeating at the
+  first of these:
+
+  | Case | What is reported |
+  |---|---|
+  | the save has arrived | the end |
+  | the save is refused | what the table above says |
+  | the lease in the record has expired | the end, with an error of its own class that says it is not saved |
+  | the engine is being stopped | the same, after the attempt under way |
+  | the state cannot be written at all, because a value in it is not serializable | the same, after one attempt |
+
+  An end that is not saved is an end for this engine only. The record still
+  says that the instance is running, so an engine of the group may claim it,
+  repeat its last steps and report its end again (§2.3). The error tells the
+  host that this may happen. The repetitions end with the lease although the
+  engine could still renew an expired one, because whoever waits must not wait for
+  as long as the store is down. A caller of such an instance goes on as after any
+  other end.
 
 - **A lost instance is dropped, not terminated.** It is alive in the
   store, so the engine that lost it cancels its running steps, writes
@@ -379,7 +399,7 @@ with the Distribution & Scale ADR (§5). The model:
   | The record | Outcome |
   |---|---|
   | the instance is finished or gone | no claim; the instance is lost here |
-  | another engine holds the instance by a valid lease, or it is a called instance and this engine is not the owner of its unfinished caller | no claim, and the wait stays. A timer is tried again later; a message, a signal, a task action and an operator's request are refused, and their senders repeat them (§2.3) |
+  | another engine holds the instance by a valid lease, or it is a called instance and this engine is not the owner of its unfinished caller | no claim. A timer stays and is tried again later. A message goes back to the broker, and the engine gives this wait up (below). A signal is dropped with a warning. A task action and an operator's request are refused with an error that names the owner |
   | the wait that fired is no longer in it | no claim; the engine gives this wait up |
   | it is a called instance and its caller is finished | the engine finishes the interrupted cascade (§2.10); the instance is lost here |
   | no owner, an expired lease, or a lease of this engine | the engine claims and hydrates |
@@ -399,6 +419,28 @@ with the Distribution & Scale ADR (§5). The model:
   well, so it has the same wait. An engine that
   wakes an instance it has just dehydrated waits for the end of its own
   last save first.
+- **A message belongs to the engine that has the instance.** A message has
+  one receiver (ADR-006 §2.1), and its sender is told of no refusal: the
+  broker has accepted the message already. An engine that has had the instance
+  before may still be subscribed for it, and the broker may choose that engine.
+  So an engine that is given a message for an instance it may not claim, or for
+  a wait that is over, first ends its subscription and then publishes the
+  message again. The broker gives it to the engine that has the instance, or
+  keeps it until that engine subscribes. There is one copy of the message at
+  any time, so nothing fires twice because of it. Three consequences are
+  accepted:
+  - the message may be received after one that was sent later;
+  - it is lost if the engine crashes between taking and returning it, as any
+    message is that an engine has taken and not yet recorded;
+  - the engine that gave the wait up no longer stands in for the owner. If the
+    owner crashes, the instance is found by the listing of a starting engine, or
+    by another wait that is still held for it.
+
+  The engines of a group therefore share one message broker. This is the
+  operator's contract, as deployment parity is.
+- **A signal is not returned.** It is given to everyone who waits for it when it
+  is thrown, and nobody keeps it (ADR-006 §2.4). The engine that has the
+  instance receives the signals of its own reach.
 - **A claim that comes to nothing is given back.** If the instance
   cannot be rebuilt after the claim, the engine releases the lease, so
   that another one may try. A call tree is claimed whole before any
@@ -528,7 +570,7 @@ a refusal because nothing signals it. Hence the rule set:
 | Save/restore is P0; checkpoint-at-transition; bounded recovery | SAD-001 §10 |
 | Track state = position + state + scope data + lineage; per-node state contract; immutable shared definitions | ADR-007 §3 (relocated from ADR-001) |
 | The loop as sole owner of instance state (the consistent-cut premise) | ADR-001, ADR-017 |
-| Correlation keys / dedup-by-key on redelivery | ADR-014, ADR-016 |
+| Correlation keys, the routing of a message | ADR-014, ADR-016 |
 | The job queue's own durability, lock reclaim | ADR-021 §2.4/§2.7 |
 | The completion ledger must survive (compensability of completed work) | ADR-026 §2.7 |
 | The BPMN standard is silent on storage mechanics | no clause governs persistence in §13–§14; the extract covers only the state machines |
@@ -548,6 +590,9 @@ a refusal because nothing signals it. Hence the rule set:
 | H. **Keep the lease of a dehydrated instance** and renew it from outside memory | a wake never meets another owner; a crash of the holder is seen by its expiry | a thousand waiting instances cost a thousand writes per window, which is what dehydration avoids | ❌ rejected — the lease is released, and the claim decides who wakes |
 | I. **Follow a lost instance** and report its outcome to those who wait for it here | the host needs no second place to ask | a link between engines, which belongs to the Distribution & Scale ADR (§5) | ❌ rejected (owner) — an error that names the present owner |
 | J. **Let a lost instance run on**, with its saves refused | nothing to stop | the rest of the process runs twice and not only the last step; the host is told `Completed` by an engine whose work was thrown away | ❌ rejected (owner) |
+| K. **Keep a message for an instance of another engine and try again**, as with a timer | the wait stays held here too | an instance with an armed Event Sub-Process never leaves memory, so the message would wait here for as long as the instance runs there; it is lost if this engine crashes meanwhile | ❌ rejected |
+| L. **An acknowledgement in the `MessageBroker` port** | the broker itself repeats what was not processed, also after a crash | every broker of the users has to change; simple ones have no such notion | ❌ rejected |
+| M. **Report an end that is not saved at once, with the error** | no delay | a failure of the store that lasts a second makes another engine repeat the last steps | ❌ rejected |
 | F. **Checkpoint snapshot + derived arming + per-node wait descriptors** (chosen) | one writer, consistent cuts for free; bounded recovery; ADR-007 becomes a projection | requires the serialization discipline of §2.1 (canonical values, loud on unserializable) | ✅ chosen |
 
 ## 5. Deferrals
@@ -594,6 +639,7 @@ finalized); then suspend/resume and the engine pause.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
+| v.7 | 2026-12-27 | Ruslan Gabitov | §2.8: a message for an instance of another engine goes back to the broker; v.6 dropped it and relied on a repetition by the sender, who isn't told. A last save that fails is repeated while the lease is valid, and an end that could not be saved is reported with an error; v.6 made one attempt and reported the end as any other. A signal is dropped, not repeated. The engines of a group share one message broker. §2.3: correlation routes a message and doesn't recognize a repeated one. |
 | v.6 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8 decides what v.5 left open about the ownership of an instance: when a lease is renewed and released, what a refused save means, what happens to a lost instance and to those who wait for it (the state `Detached`), when a trigger may claim, and the second listing after a start. §2.10: a claimable child whose caller another engine holds is no failure; a trigger finishes an interrupted cancel cascade as recovery does. §4: alternatives G to J. §5: the search for orphans while an engine runs. §2.5: a recovered job is enqueued again under its id. References to other documents lose their versions. Motivated by #405: two engines on one store could run one instance at the same time. |
 | v.5 | 2026-08-09 | Ruslan Gabitov | **Accepted** (landed via SRD-087: the unconditional child rule, the transitive claim, the finished cascade; make ci green, diff-coverage 96.3%). §2.10 gains **recovery affinity**: a parent and the children it awaits are ONE recoverable unit, so an engine claiming a parent claims its recorded call tree transitively in the same sweep, and an engine meeting a child first defers it to the parent's claim. This closes the multi-engine split that left a correctly-recovered parent unable to re-link a correctly-recovered child (#308): the failure was self-inflicted by claim granularity, not by anything wrong with either instance. Affinity is a claiming rule, not a distribution policy — §2.8's claim-first semantics and group scoping are unchanged, only the granularity of one claim grows. A child whose lease is genuinely held by a live engine stays unclaimable and the loud refusal stands. Cross-engine re-link proper (remote child handles, cross-engine completion and cancel) is explicitly NOT decided here and stays a §5 distribution concern. Implementation by the accompanying SRD. |
 | v.4 | 2026-08-06 | Ruslan Gabitov | **Composite-construct fidelity** (new §2.10, motivated by the capture-deferral stopgap and its silent siblings): faithful capture is the norm — a composite scope, sequential/parallel multi-instance, a Standard Loop, a resolving compensation sweep and an in-flight Call Activity all record their position in the document, and hydration rebuilds each at that position (never re-executing completed work); the deferral posture is retired (refusal remains only for unserializable data, loud). **Child instances are durable and symmetrically linked**: every instance — root or called child — checkpoints under the same repository/group; the parent records the call descriptor, the child the reverse linkage; recovery restores both ends (completion watch re-established, cancel cascade survives); a missing counterpart fails the restore loud — a child instance is state, not an effect, so duplicating one is designed out. §2.1 grows: item 5 covers both iteration strategies, item 6 adds the sweep position, new item 7 the call linkage; §2.2 clarifies re-enter applies to steps, not recorded composites. New §5 deferral: ledger nesting fidelity (flattening preserves sweep order; nesting/names cosmetic); the incident-store deferral refreshed to current truth — incidents are durable per instance since the incidents landing, what stays deferred is the cross-instance queryable surface. |

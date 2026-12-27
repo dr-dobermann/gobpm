@@ -235,6 +235,13 @@ contract, replacing the accidental at-most-once behaviour:
   So the one case that genuinely needs pre-subscribe buffering is the broker's
   job; the hub stays a live dispatcher, not a store. The hub never duplicates the
   broker's buffer.
+- **A message that a subscription has taken and given to nobody goes back.** The
+  broker may hand over several messages before the first of them is processed.
+  When the wait ends, the engine ends the subscription and publishes those that
+  are left, in the order in which they came. Without this they would be lost,
+  although the broker would have kept them had they come a moment later. A
+  message that was given to an instance in memory does not go back, whatever the
+  instance does with it.
 - **Not a durable bus.** The hub does not persist or replay events; durability
   and replay across restart are the persistence ADR's concern. In-memory delivery
   is the conformance target's model (single-process).
