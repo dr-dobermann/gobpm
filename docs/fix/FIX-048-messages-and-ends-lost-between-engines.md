@@ -69,6 +69,12 @@ conversation. The message is dropped, as it should be, but the engine reports
 `InstanceState Failed` at Error, and the operator looks for a failure that didn't
 happen. Found by the test of T-8.
 
+### §1.5 A timer is late if the clock moves while it is set
+
+A race run of `TestABoundaryGuardsAnOpenIncident` failed once in 60: the timer of a
+restored instance didn't fire after the clock had passed its moment. Only a test clock
+moves that far at once, but the users of the library test with `clocktest` too.
+
 ---
 
 ## §2 Root Cause Analysis
@@ -103,7 +109,14 @@ FIX-045 wraps the error of a rebuild in one that names the instance. The check f
 `WAKE_CORRELATION_DROP` uses `errors.As`, which stops at the outer error, and that
 one has other classes. Its test calls `reportDropOrFailure` with a bare error.
 
-### §2.5 Why it was not caught
+### §2.5 A moment is turned into a duration
+
+`Clock` waits for a duration only. The timer service reads the time, subtracts it from
+the moment, and then calls `After`. If the clock is advanced in between, the wait is too
+long by that amount. The renewal of the lease, the retry of an incident and the retry of
+a job do the same.
+
+### §2.6 Why it was not caught
 
 No test asks where a refused message goes; they check that the instance isn't
 taken. No test lets the store fail at the last save and then starts a second
@@ -225,6 +238,10 @@ there is one. `Detached` stays the state of a lost instance. `childProcess` does
 error wraps. The checks for a foreign conversation, a refused save, a task that is to
 be repeated and a broken invariant use it.
 
+**A wait for a moment.** `clock.At(c, t)`, a new function of the public package, reads
+the time once more after it has set the wait, and sets it again if the clock has moved.
+It is public because `pkg/` may not import `internal/`, and the dispatcher needs it.
+
 ### §3.3 Changes by file
 
 | File | Change |
@@ -239,6 +256,7 @@ be repeated and a broken invariant use it.
 | `docs/design/ADR-033`, `ADR-006`, `ADR-007` | the decisions |
 | `internal/instance/last_save.go` (new), `loop.go`, `ownership.go`, `checkpoint_capture.go`, `instance.go` | the repeated last save; the unsaved end; the option |
 | `internal/instance/error_class.go` (new), `incident.go`, `ownership.go`, `pkg/thresher/claim.go`, `tasks.go`, `subscription_holder.go` | the class of a wrapped error |
+| `pkg/clock/at.go` (new), `pkg/thresher/timer_service.go`, `internal/instance/incident.go`, `ownership.go`, `pkg/tasks/localdispatcher/localdispatcher.go` | a wait for a moment |
 | `pkg/errs/errors.go` | `NotSaved` |
 | `pkg/thresher/handle.go`, `thresher.go` | the error of `WaitCompletion`; the option is passed |
 | `docs/guides/operating/persistence.md`, `instance-lifecycle.md`, `docs/guides/extending/message-broker.md`, `repository.md` | both rules, the shared broker, the repeated message |
@@ -271,6 +289,7 @@ be repeated and a broken invariant use it.
 | T-19 | a processor that joins during a refusal gets the message, and an ended waiter is replaced |
 | T-20 | an instance that comes back during a refusal keeps its wait and gets the message |
 | T-21 | the engine stops while a message wakes an instance, and the store fails, goes on or has taken the claim: the message is returned, and the instance stays free for another engine |
+| T-22 | §1.5: the clock moves while a wait is set, past the moment or closer to it: the wait ends at the moment |
 
 Every rule is broken once to see a test fail. `internal/instance`, `pkg/thresher`
 and the waiters run 15 times under the race detector. Then `make ci`.
@@ -297,7 +316,8 @@ the engine and not through the function that reports it.
 - A late request to an instance that is repeating its last save, for example the
   report of a worker, is answered when the repetitions end. Before, the loop had
   ended at once.
-- No public signature changes, and the record keeps its form.
+- No public signature changes, and the record keeps its form. `clock.At` and
+  `errs.NotSaved` are new.
 - Rollback: revert the commits.
 
 Not changed:

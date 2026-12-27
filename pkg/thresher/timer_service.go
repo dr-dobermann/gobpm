@@ -282,9 +282,9 @@ func (ts *timerService) run(ctx context.Context) {
 	for {
 		var fire <-chan time.Time
 		if next, ok := ts.nearest(); ok {
-			// After(<=0) fires at once — an already-overdue deadline (a hold
+			// a past moment fires at once — an already-overdue deadline (a hold
 			// added past its time) wakes on the next loop turn.
-			fire = ts.clk.After(next.Sub(ts.clk.Now()))
+			fire = clock.At(ts.clk, next)
 		}
 
 		select {

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`clock.At` waits for a moment.** It takes a `Clock` and a time, and sets the wait
+  again if the clock has moved meanwhile. (#405)
 - **Helpers for code that walks a `data.Value`**: `data.CopyValue`, `IsNil`,
   `IsAbsent`, `IsComposite`, `CheckDepth` and `MaxDepth`, and
   `options.CheckNil` for functions that take options.
@@ -78,9 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   message, a signal, a task action, an operation on an incident and `Cancel` claim an
   instance only if no other engine holds it, it isn't finished, and the wait is still in
   its record. While another engine holds it, a timer is tried again later, a message goes
-  back to the broker, and the others are refused; an action on a task or an incident and `Cancel` then return
-  `errs.NotOwner`. If the instance or the wait is over, the engine gives the wait up. A
-  called instance stays with the engine that has its caller. (#405)
+  back to the broker, and the others are refused; an action on a task or an incident and
+  `Cancel` then return `errs.NotOwner`. If the instance or the wait is over, the engine
+  gives the wait up. A called instance stays with the engine that has its caller. (#405)
 - **An engine renews its leases.** An instance in memory keeps its lease through a step of
   any length: the engine writes it every third of `WithLeaseTTL`. Before, a step longer
   than the lease let another engine run the instance a second time. An instance that
@@ -203,6 +205,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A message that a wait has taken and not used is not lost** (#405). A second message
   in the channel of a wait that ended was dropped, though the broker would have kept it
   a moment later. It is published again.
+- **A stop of the engine doesn't end an instance that is being woken** (#405). A
+  message or a timer that came at that moment brought the instance back, and the stop
+  terminated it for good. It stays in the store now, and the message goes back.
+- **A timer is not late if a test clock is advanced while the timer is set** (#405).
 - **A finished instance stays finished** (#405). An incident operation, or a
   `Cancel` that came while the instance was finishing, rebuilt it from its final
   record. The operation is now refused with `errs.InvalidState`.

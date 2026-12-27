@@ -11,6 +11,7 @@ import (
 
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
+	"github.com/dr-dobermann/gobpm/pkg/clock"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
@@ -809,12 +810,7 @@ func (ls *loopState) rearmIncidentRetryTimer() {
 		return
 	}
 
-	d := earliest.Sub(ls.inst.now())
-	if d < 0 {
-		d = 0
-	}
-
-	ls.retryC = ls.inst.Clock().After(d)
+	ls.retryC = clock.At(ls.inst.Clock(), earliest)
 }
 
 // pendingRetries counts the scheduled automatic retries — the reason the loop

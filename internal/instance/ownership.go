@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/dr-dobermann/gobpm/pkg/clock"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
@@ -95,7 +96,7 @@ func (ls *loopState) armRenewal() {
 	}
 
 	due := inst.cpTried.Add(inst.cpTTL / renewalsPerLease)
-	ls.renewC = inst.Clock().After(due.Sub(inst.now()))
+	ls.renewC = clock.At(inst.Clock(), due)
 }
 
 // renewLease writes the lease alone, unless a checkpoint has done it since the timer was

@@ -241,7 +241,6 @@ func (d *Dispatcher) FetchAndLock(
 		d.mu.Lock()
 		lj, gate, ok := d.lockNext(workerID, topics, lockDuration)
 		wake := d.wake
-		now := d.clk.Now()
 		d.mu.Unlock()
 
 		if ok {
@@ -258,7 +257,7 @@ func (d *Dispatcher) FetchAndLock(
 		// the nearest one (a nil timer channel never fires — the wake-only case).
 		var timer <-chan time.Time
 		if !gate.IsZero() {
-			timer = d.clk.After(gate.Sub(now))
+			timer = clock.At(d.clk, gate)
 		}
 
 		select {
