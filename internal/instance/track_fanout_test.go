@@ -8,7 +8,7 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 )
 
-// TestAConcurrentInstanceParksUnderItsOwnOrdinal (ADR-025 §2.13b.1e): the
+// TestAConcurrentInstanceParksUnderItsOwnOrdinal (ADR-025, §2.13b.1e): the
 // track's current executor is the DECORATOR, whose ordinal is the activity's —
 // so an instance that asks for an identity must be answered about itself.
 //
@@ -31,7 +31,7 @@ func TestAConcurrentInstanceParksUnderItsOwnOrdinal(t *testing.T) {
 	require.NotEqual(t, id, other, "a sibling is a different task")
 }
 
-// TestParkingAHumanTaskMarksTHATExecutionAsWaiting (ADR-025 §2.13, "a node
+// TestParkingAHumanTaskMarksTHATExecutionAsWaiting (ADR-025, §2.13, "a node
 // executor owns that node's wait"): the flag is the executor's, because a
 // track shared by N instances cannot say which of them is parked.
 func TestParkingAHumanTaskMarksTHATExecutionAsWaiting(t *testing.T) {
@@ -46,7 +46,7 @@ func TestParkingAHumanTaskMarksTHATExecutionAsWaiting(t *testing.T) {
 			"stand for all of them, and the barrier would proceed on the first")
 }
 
-// TestTheIdentityRegisterIsLiveNotASnapshot (ADR-020 §2.12): the capture
+// TestTheIdentityRegisterIsLiveNotASnapshot (ADR-020, §2.12): the capture
 // cannot read the identities off the executor, because a release clears it
 // before the cut that records the wait — so the TRACK keeps them, recorded as
 // each instance mints one.
@@ -88,7 +88,7 @@ func TestTheIdentityRegisterIsLiveNotASnapshot(t *testing.T) {
 // because its instances are parked, whether or not one of their completions is
 // waiting to be applied.
 //
-// The DECORATOR answers, because it is what executes the instances (ADR-025
+// The DECORATOR answers, because it is what executes the instances (ADR-025,
 // §2.15a).
 func TestAFanOutReadsBusyWhileItHasWorkToApply(t *testing.T) {
 	_, tr, d := fanOutTrack(t)
@@ -109,7 +109,7 @@ func TestAFanOutReadsBusyWhileItHasWorkToApply(t *testing.T) {
 		"applied and accounted for — the loop is free to release")
 }
 
-// TestARestoredFanOutOffersOnlyTheWorkStillOutstanding (ADR-020 §2.12): the
+// TestARestoredFanOutOffersOnlyTheWorkStillOutstanding (ADR-020, §2.12): the
 // identities come back per ordinal, and a COMPLETED instance is skipped — its
 // task was withdrawn when it was done, and re-registering it would offer work
 // nobody can do.

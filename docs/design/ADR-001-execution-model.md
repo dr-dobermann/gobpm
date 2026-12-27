@@ -1,4 +1,4 @@
-# ADR-001 — Execution Model: Instance + Tracks
+# ADR-001: Execution Model: Instance + Tracks
 
 | Field | Value |
 |---|---|

@@ -19,7 +19,7 @@ func (o GExpOption) IsNil() bool {
 }
 
 // WithDependencies declares the data paths the expression's evaluation
-// function reads (data.DependencyLister, ADR-006 v.3 §2.7): a conditional
+// function reads (data.DependencyLister, ADR-006, §2.7): a conditional
 // subscription over the expression then re-evaluates only on commits whose
 // changed paths overlap a declared one, instead of on every non-empty
 // commit. The declaration is the author's contract — a wrong list means a

@@ -13,7 +13,7 @@ import (
 
 // Authorizer decides whether an Actor may act on a task by resolving the task's
 // assignment triad against the runtime data and checking membership. It is
-// implemented by UserTask and called at BOTH Take and Complete (ADR-020 §2.4).
+// implemented by UserTask and called at BOTH Take and Complete (ADR-020, §2.4).
 type Authorizer interface {
 	Authorize(
 		ctx context.Context,
@@ -32,7 +32,7 @@ type OutputValidator interface {
 // Assignments returns the UserTask's declared triad members (assignee, candidate
 // users, candidate groups) in slot order, skipping undeclared slots. It is the
 // typed accessor for the triad — the single source of truth, coexisting with the
-// generic activity Roles() rather than projected into it (ADR-020 §2.5).
+// generic activity Roles() rather than projected into it (ADR-020, §2.5).
 func (ut *UserTask) Assignments() []*hi.Assignment {
 	res := make([]*hi.Assignment, 0, 3)
 	for _, a := range []*hi.Assignment{
@@ -47,7 +47,7 @@ func (ut *UserTask) Assignments() []*hi.Assignment {
 }
 
 // ResolveEligibility resolves the task's assignment triad against src via eng into
-// a frozen interactor.Eligibility (ADR-020 v.2 §2.7). It is called once, when the
+// a frozen interactor.Eligibility (ADR-020, §2.7). It is called once, when the
 // task is distributed and its instance is still resident; every later
 // authorization check reads that snapshot instead of re-resolving, so a candidate
 // set cannot shift under a waiting task and an owner cannot lose the ability to
@@ -71,7 +71,7 @@ func (ut *UserTask) ResolveEligibility(
 }
 
 // resolveRoles resolves every authorizing-kind role declared on the task into
-// one identifier set (ADR-020 v.3 §2.5.4).
+// one identifier set (ADR-020, §2.5.4).
 //
 // The slot is Declared when at least one such role exists, independently of what
 // it resolved to — the same rule resolveSlot applies to a triad member, and for
@@ -130,7 +130,7 @@ func resolveSlot(
 	}
 }
 
-// Authorize reports whether actor may act on the task, per ADR-020 §2.5: if an
+// Authorize reports whether actor may act on the task, per ADR-020, §2.5: if an
 // assignee is declared, only a matching UserID is authorized (the restrictive
 // gate); otherwise a matching candidateUser OR an intersecting candidateGroup
 // authorizes; a task with no triad member declared is open to any actor. A

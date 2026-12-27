@@ -70,7 +70,7 @@ func exprTriadProcess(t *testing.T, id string) *process.Process {
 	return proc
 }
 
-// TestEligibilityIsResolvedOnceAtDistribution is the freeze proof of ADR-020 v.2
+// TestEligibilityIsResolvedOnceAtDistribution is the freeze proof of ADR-020,
 // §2.7 (SRD-073 V2c): an expression-backed triad is evaluated exactly ONCE, when
 // the task is distributed, and never again — not by Take, not by Claim, not by
 // Complete. The evaluation count is the evidence: if any later check re-resolved,

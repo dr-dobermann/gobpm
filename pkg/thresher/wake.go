@@ -81,7 +81,7 @@ func (t *Thresher) hydrateFromTimer(
 	return true
 }
 
-// wakeInstance forks on residency (ADR-007 v.2 §2.4): a RESIDENT instance still
+// wakeInstance forks on residency (ADR-007, §2.4): a RESIDENT instance still
 // has its loop, so the trigger delivers into the live parked track; a
 // DEHYDRATED one is rebuilt from its checkpoint and its woken wait continues as
 // a fork. Single-flight (§4.6): the wake latch serializes concurrent triggers
@@ -150,7 +150,7 @@ func (t *Thresher) wakeInstanceAttempt(
 // recoverOne's claim→restore→run, but drives the RE-ENTER as a wake: the
 // PendingTrigger fires the woken node through instead of re-arming it. The
 // re-claim (incarnation+1) fences a zombie writer exactly as restart recovery
-// does (ADR-033 §2.8).
+// does (ADR-033, §2.8).
 func (t *Thresher) rebuildAndContinue(
 	instanceID string,
 	pending *instance.PendingTrigger,
@@ -302,7 +302,7 @@ const wakeDeliverAttempts = 3
 
 // claimForWake takes ownership of a dehydrated instance's record so it can be
 // rebuilt: load it, re-claim it under a HIGHER incarnation (the fencing token
-// every later save carries, ADR-033 §2.8), and return the claimed record with
+// every later save carries, ADR-033, §2.8), and return the claimed record with
 // its version advanced past the claim.
 //
 // It RETRIES a lost CAS. Unlike restart recovery — where losing the race means

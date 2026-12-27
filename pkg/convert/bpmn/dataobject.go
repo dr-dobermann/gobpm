@@ -175,7 +175,7 @@ func (p *parser) parseDataChild(spec *dataSpec, se xml.StartElement) error {
 // BPMN leaves the value's meaning to the engine — "State value semantics
 // are out of scope of the standard" (semantics/data.md:27) — and gobpm
 // replaced the open label with a closed pair the engine acts on
-// (SAD-001 §14.1). Its two names are internal sentinels no modeler writes,
+// (SAD-001, §14.1). Its two names are internal sentinels no modeler writes,
 // so matching a file's state against them would be a coincidence rather
 // than a mapping (§4.7).
 const dataStateLoss = "names a data state, which BPMN leaves without meaning " +
@@ -274,7 +274,7 @@ func buildDataObject(
 }
 
 // buildDataObjectReference collapses a reference into the object it names,
-// per SAD-001 §14.1's translation rules 1, 3 and 4.
+// per SAD-001, §14.1's translation rules 1, 3 and 4.
 //
 // It contributes no element: the reference exists to draw one object at
 // several points on a diagram, which a programmatic model has no use for,
@@ -323,7 +323,7 @@ func buildDataObjectReference(
 //
 // Verbatim is a decision, not an omission: the store the id names is
 // engine infrastructure resolved from the engine's registry at run time
-// (ADR-030 §2.5), so the document is not the authority the reference
+// (ADR-030, §2.5), so the document is not the authority the reference
 // resolves against — a file may reference a store it never declares, and
 // a declared <dataStore> is reported as a host obligation rather than
 // consulted. An EMPTY dataStoreRef is still refused, by the model's own

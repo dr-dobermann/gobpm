@@ -132,7 +132,7 @@ func pct(t *testing.T, r rules.Row) any {
 	return v.Get(ctx)
 }
 
-// TestHitPolicies covers SRD-062 T-4 (ADR-029 §2.4).
+// TestHitPolicies covers SRD-062 T-4 (ADR-029, §2.4).
 func TestHitPolicies(t *testing.T) {
 	in := map[string]any{"total": 150, "tier": "gold"}
 

@@ -44,7 +44,7 @@ func (r *routingDistributor) Withdraw(
 
 // taskRecord is the engine-level state of a parked human task: where it lives, who
 // may act on it, and who currently holds it. It outlives its instance's residency
-// (ADR-020 v.2 §2.1.1), which is what lets the ownership operations answer without
+// (ADR-020, §2.1.1), which is what lets the ownership operations answer without
 // hydrating anything.
 //
 // eligible is written once at registration and read-only afterwards; owner is the
@@ -59,11 +59,11 @@ type taskRecord struct {
 
 // registerTask records a distributed task: its owning instance, the triad resolved
 // at distribution, and — when the triad names exactly one actor — that actor as the
-// initial owner, so a directly-assigned task is born owned (ADR-020 v.2 §2.5.3).
+// initial owner, so a directly-assigned task is born owned (ADR-020, §2.5.3).
 //
 // An ALREADY REGISTERED id is a RE-ANNOUNCEMENT, not a new task, and keeps the
 // record it already has. Hydrating a released instance re-parks the wait and
-// announces it again under the recorded id (ADR-020 §2.1), and both fields must
+// announces it again under the recorded id (ADR-020, §2.1), and both fields must
 // survive that:
 //
 //   - owner, or a claim taken during the wait is wiped by the very Take that opens
@@ -97,7 +97,7 @@ func (t *Thresher) registerTask(task interactor.TaskInfo) {
 // bornOwner returns the actor a task is born owned by, or "" when it is born
 // unowned. A triad designating exactly one actor has in substance already assigned
 // the task: there is no offer to accept and no competing candidate to exclude, so a
-// ceremonial self-claim would be a step that can only ever succeed (ADR-020 v.2
+// ceremonial self-claim would be a step that can only ever succeed (ADR-020,
 // §2.5.3). Several candidates, or none, leave the task awaiting a claim.
 func bornOwner(e interactor.Eligibility) string {
 	if len(e.Assignee.IDs) == 1 {
@@ -147,7 +147,7 @@ func errUnknownTask(taskID string) error {
 
 // Take authorizes actor against the parked UserTask taskID and returns its
 // TaskView (renderers + data). On an authorization failure it returns the error
-// and no data — the task stays parked (ADR-020 §2.3). It routes to the owning
+// and no data — the task stays parked (ADR-020, §2.3). It routes to the owning
 // instance.
 func (t *Thresher) Take(
 	ctx context.Context,
@@ -168,12 +168,12 @@ func (t *Thresher) Take(
 
 // Complete authorizes actor, checks ownership, validates outputs, and — only if all
 // three pass — binds the outputs and resumes the parked UserTask taskID. Every
-// failure is non-terminal: the task stays parked (ADR-020 v.2 §2.4).
+// failure is non-terminal: the task stays parked (ADR-020, §2.4).
 //
 // The first two stages run here, against the registry, BEFORE the instance is
 // resolved: a wrong-actor or unowned completion is refused without hydrating a
 // released instance, which is the common case during a long human wait. The
-// instance then re-checks eligibility on the resident path (ADR-020 v.2 §2.4/§5) and
+// instance then re-checks eligibility on the resident path (ADR-020, §2.4 and §5) and
 // owns validation, binding and the resume.
 func (t *Thresher) Complete(
 	ctx context.Context,
@@ -191,7 +191,7 @@ func (t *Thresher) Complete(
 }
 
 // The refusal classes a completion can carry, so an embedder can tell WHY it was
-// refused without parsing a message (ADR-020 v.2 §6). They accompany
+// refused without parsing a message (ADR-020, §6). They accompany
 // errs.ConditionFailed rather than replacing it, so existing kind checks still hold.
 //
 // A refusal is never terminal: the task stays parked and the actor (or another) may
@@ -208,7 +208,7 @@ const (
 	TaskNotOwnerClass = "TASK_NOT_OWNER"
 )
 
-// gateComplete applies ADR-020 v.2 §2.4's first two stages in its own order —
+// gateComplete applies ADR-020, §2.4's first two stages in its own order —
 // eligibility, then ownership — over the registry alone, and reports each refusal so
 // the reason is observable and not merely returned.
 func (t *Thresher) gateComplete(taskID string, actor hi.Actor) error {
@@ -296,12 +296,12 @@ func (t *Thresher) completeVerdict(
 }
 
 // Claim makes actor the task's actual owner (the BPMN actualOwner, §10.3.4.1
-// Table 10.14), so that only actor may complete it (ADR-020 v.2 §2.5.2). It fails
+// Table 10.14), so that only actor may complete it (ADR-020, §2.5.2). It fails
 // if the task is already owned — a participant must not seize a colleague's work by
 // accident — or if actor is not eligible for it.
 //
 // The task stays parked and the instance is never hydrated: claiming is a registry
-// mutation, not an execution step (ADR-020 v.2 §2.1.1).
+// mutation, not an execution step (ADR-020, §2.1.1).
 func (t *Thresher) Claim(
 	_ context.Context,
 	taskID string,
@@ -323,8 +323,8 @@ func (t *Thresher) Claim(
 }
 
 // Unclaim releases actor's hold, returning the task to the eligible pool so any
-// eligible actor may claim it again. Only the current owner may unclaim (ADR-020
-// v.2 §2.5.2).
+// eligible actor may claim it again. Only the current owner may unclaim (ADR-020,
+// §2.5.2).
 func (t *Thresher) Unclaim(
 	_ context.Context,
 	taskID string,
@@ -347,7 +347,7 @@ func (t *Thresher) Unclaim(
 
 // Reassign moves ownership to nomineeUserID, overriding any current owner.
 //
-// It performs NO check on the caller (ADR-020 v.2 §2.5.2): its callers are managers,
+// It performs NO check on the caller (ADR-020, §2.5.2): its callers are managers,
 // administrators and offboarding flows, none of which is a participant in the task,
 // so gating it on the task's own triad would forbid every legitimate use.
 // Authorizing the caller is the embedder's responsibility — it owns identity and
@@ -496,7 +496,7 @@ func (u userIDActor) Groups() []string { return nil }
 
 // reportTaskOwnership emits an ownership transition on the TaskState stream. The
 // activity itself stays Active — ownership is an attribute of a parked task, not a
-// node phase (ADR-020 v.2 §2.1.1, §2.8).
+// node phase (ADR-020, §2.1.1, §2.8).
 func (t *Thresher) reportTaskOwnership(
 	taskID string,
 	phase observability.Phase,
@@ -667,7 +667,7 @@ func (t *Thresher) residentForTask(taskID string) (*instance.Instance, error) {
 }
 
 // hydrateForTask rebuilds a dehydrated instance so a task action can proceed.
-// Trigger-ABSENT (ADR-007 v.2 §2.3): a human task is not an event firing
+// Trigger-ABSENT (ADR-007, §2.3): a human task is not an event firing
 // through the node, it is a wait the instance must simply be PRESENT for — so
 // the woken track re-enters its node and re-parks, and the caller's Take or
 // Complete then travels the normal in-instance path. The rebuild starts pinned

@@ -25,7 +25,7 @@ import (
 
 // commitTask builds an in-process task committing name=value at its activity
 // boundary — the commit-diff signal a conditional subscription re-evaluates
-// on (ADR-011 v.6 §2.9.4 → ADR-006 v.3 §2.7).
+// on (ADR-011, §2.9.4 → ADR-006, §2.7).
 func commitTask(
 	t *testing.T, taskName, dataName string, value int,
 ) *activities.ServiceTask {

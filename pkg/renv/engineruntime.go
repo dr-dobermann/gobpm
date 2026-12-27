@@ -1,9 +1,9 @@
 // Package renv defines the public runtime-environment contracts: EngineRuntime
 // — the engine/server-level set of resolved extensions (the wired services) the
 // Thresher owns and shares with the things that run BPMN — and the per-execution
-// RuntimeEnvironment a node executes against (ADR-012 §2.3). Both expose only
+// RuntimeEnvironment a node executes against (ADR-012, §2.3). Both expose only
 // public types, so pkg/model implements/consumes them without importing
-// internal; the implementations live in internal/instance (ADR-002 §4.3).
+// internal; the implementations live in internal/instance (ADR-002, §4.3).
 package renv
 
 import (
@@ -22,7 +22,7 @@ import (
 // EngineRuntime exposes the engine's resolved extension set. The Thresher
 // implements it (from its assembled config) and injects it into instances and
 // the EventHub. Adapters receive it via the optional RuntimeAware hook (deferred
-// — ADR-002 §3.5/§8.3).
+// — ADR-002, §3.5 and §8.3).
 type EngineRuntime interface {
 	Logger() observability.Logger
 	Tracer() observability.Tracer
@@ -35,25 +35,25 @@ type EngineRuntime interface {
 	WorkerDispatcher() tasks.WorkerDispatcher
 
 	// RuleEngine returns the configured Business Rule Engine the Business
-	// Rule Task evaluates its decisions on (ADR-027 v.1 §2.1). Never nil —
+	// Rule Task evaluates its decisions on (ADR-027, §2.1). Never nil —
 	// absent an override, the bundled gorules decision registry is wired.
 	RuleEngine() rules.Engine
 
 	// ScriptEngine returns the script-engine routing surface the Script
-	// Task executes on (ADR-031 §2.1): the format-routed registry of every
+	// Task executes on (ADR-031, §2.1): the format-routed registry of every
 	// engine registered via WithScriptEngine. Never nil — with no
 	// registrations it is the empty "##None" registry, whose execution
 	// fails loud with the wire-an-adapter message.
 	ScriptEngine() script.Engine
 	// DataStores returns the engine-global Data Store registry a
 	// DataStoreReference resolves its store from by dataStoreRef (BPMN §10.4.1,
-	// ADR-030 §2.5). Each store outlives every instance and is shared across
+	// ADR-030, §2.5). Each store outlives every instance and is shared across
 	// them; a process may reference many distinct stores. Never nil — absent an
 	// override, an empty in-memory registry is wired (an unregistered ref then
 	// fails loud).
 	DataStores() datastore.Registry
 
-	// Reporter returns the engine's observable-event sink (ADR-013 v.2
+	// Reporter returns the engine's observable-event sink (ADR-013,
 	// §2.7): the single producer that writes the operator-log echo and fans
 	// every Fact out to the registered observers. Never nil — absent an
 	// explicit sink, an echo-only producer bound to Logger() is returned, so

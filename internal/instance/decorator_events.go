@@ -11,13 +11,13 @@ import (
 )
 
 // iterSubscription is one definition an iterated activity waits on, and the
-// iterations currently parked on it (ADR-006 §2.9.5).
+// iterations currently parked on it (ADR-006, §2.9.5).
 //
 // ONE entry per definition, never one per iteration. The hub sees a single
 // processor holding a single subscription — exactly what it sees for a plain
 // node — which is what keeps the iteration invisible to it: an entry per
 // iteration would need an ordinal to tell the entries apart, and an ordinal in
-// the hub's registry is iteration vocabulary in a driver (ADR-025 §2.13a).
+// the hub's registry is iteration vocabulary in a driver (ADR-025, §2.13a).
 type iterSubscription struct {
 	def flow.EventDefinition
 
@@ -42,7 +42,7 @@ type iterationDelivery struct {
 // by ID (`waiters/waiters.go:147`), so this value decides whether a second
 // registration joins the existing subscription or creates another. It must
 // therefore be STABLE across passes — a fresh id per pass would create one
-// subscription per pass, which is the N-subscriptions design ADR-006 §2.9.5
+// subscription per pass, which is the N-subscriptions design ADR-006, §2.9.5
 // rejects — and UNIQUE per process instance, because a snapshot clone
 // preserves element ids and two instances of one process would otherwise
 // present the same identity and unregister each other's waits (the reasoning
@@ -63,7 +63,7 @@ type eventSubs struct {
 	capParked map[int]bool
 
 	// taskIDs is each capability-parked iteration's own parked-work identity,
-	// keyed by ordinal (ADR-020 §2.12).
+	// keyed by ordinal (ADR-020, §2.12).
 	//
 	// The identity is what a person or a UI is holding, and what Withdraw and
 	// Complete both name. One slot per ACTIVITY would make N iterations
@@ -114,7 +114,7 @@ type eventSubs struct {
 	// the iteration it belongs to.
 	//
 	// ONE queue for the activity, not a channel per iteration, because the
-	// HOST applies them — serially, on its own goroutine (ADR-025
+	// HOST applies them — serially, on its own goroutine (ADR-025,
 	// §2.15a). The iterations are state it owns, not goroutines with mailboxes
 	// of their own, so what an arriving delivery needs is an ordinal and a
 	// place to wait its turn.
@@ -208,7 +208,7 @@ func (es *eventSubs) awaiting(def flow.EventDefinition, ord int) bool {
 // There is nothing to register with the hub: such a wait is addressed by a
 // task identity rather than an event definition, so the decorator only needs
 // to know the iteration is waiting, and to have somewhere to deliver its
-// outcome (ADR-025 §2.15a).
+// outcome (ADR-025, §2.15a).
 func (es *eventSubs) parking(ord int) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
@@ -325,7 +325,7 @@ func (es *eventSubs) busy() bool {
 }
 
 // taskIDSnapshot copies the live parked-work identities, keyed by ordinal, for
-// the checkpoint to record (ADR-020 §2.12).
+// the checkpoint to record (ADR-020, §2.12).
 //
 // A restore MUST give each iteration back the id it was announced under: the
 // task outlives the instance's residency in the distributor's inbox, so a
@@ -350,7 +350,7 @@ func (es *eventSubs) taskIDSnapshot() map[int]string {
 
 // dropTaskID forgets iteration ord's identity once its work is done, so a later
 // pass of the same activity mints its own rather than reusing a handle that
-// now names nothing (ADR-020 §2.12).
+// now names nothing (ADR-020, §2.12).
 func (es *eventSubs) dropTaskID(ord int) {
 	es.mu.Lock()
 	defer es.mu.Unlock()
@@ -512,7 +512,7 @@ type activitySubscriber interface {
 	busy() bool
 
 	// taskIDFor, adoptTaskID and dropTaskID own the parked-work identity of
-	// one iteration (ADR-020 §2.12); taskIDSnapshot hands the set to the
+	// one iteration (ADR-020, §2.12); taskIDSnapshot hands the set to the
 	// checkpoint so a restore returns each iteration the id it was announced
 	// under.
 	taskIDFor(ord int) string
@@ -521,7 +521,7 @@ type activitySubscriber interface {
 	taskIDSnapshot() map[int]string
 }
 
-// ProcessEvent is the hub's doorbell (ADR-006 §2.9.5): it runs on the HUB's
+// ProcessEvent is the hub's doorbell (ADR-006, §2.9.5): it runs on the HUB's
 // goroutine and does not deliver anything itself — it emits to the loop,
 // which owns routing and decides that exactly one runner receives a given
 // occurrence. Same contract as track.ProcessEvent, which is the point: the

@@ -57,7 +57,7 @@ const (
 	// refused is the default, and it is deliberately the zero value: an
 	// element that no parser table claims and no policy row names is
 	// reported as unsupported. Absence from the tables can therefore
-	// never mean silent acceptance (ADR-024 §2.9).
+	// never mean silent acceptance (ADR-024, §2.9).
 	refused dispositionKind = iota
 
 	// skipped swallows the element's subtree without a word. It is only
@@ -86,7 +86,7 @@ var refusalReasons = map[string]string{
 
 	tagAdHocSubProcess: "an ad-hoc container is entered by a host-supplied " +
 		"adhoc.Router — a Go value deciding which of its activities run and " +
-		"in what order (ADR-035 §2.1) — where the document carries only a " +
+		"in what order (ADR-035, §2.1) — where the document carries only a " +
 		"completion condition. A file cannot contain a Router, and inventing " +
 		"one would decide the container's execution order on the modeler's " +
 		"behalf. Build it programmatically with activities.WithAdHoc",
@@ -95,7 +95,7 @@ var refusalReasons = map[string]string{
 // annotations are the BPMN-namespace children carrying no execution
 // semantics, skipped in every context that can hold one. They are
 // near-universal in modeler output, so refusing them would reject files
-// whose flow graph is entirely supported (ADR-024 §2.6).
+// whose flow graph is entirely supported (ADR-024, §2.6).
 //
 // <documentation> left this list when the model gained a place to put it:
 // it is now parsed wherever a gobpm element can carry it (a process, a
@@ -153,8 +153,8 @@ const (
 )
 
 // sections pins the BPMN 2.0 § for elements the converter refuses, so the
-// UnsupportedElementError carries actionable modeler feedback (ADR-024
-// §2.7 / SAD-001 §5). A tag absent from the table yields an error
+// UnsupportedElementError carries actionable modeler feedback (ADR-024,
+// §2.7 / SAD-001, §5). A tag absent from the table yields an error
 // with no §.
 //
 // An element being importable does NOT retire its row. The tables claim
@@ -422,7 +422,7 @@ func parseContainerElem(p *parser, asm *assembly, se xml.StartElement) error {
 // The variants differ by one option each, and both are passed exactly as
 // the file wrote them. A <transaction triggeredByEvent="true"> therefore
 // reaches NewSubProcess carrying both, and is refused by the model, whose
-// message names the ADR clause (ADR-028 §2.6). Deciding here which of the
+// message names the ADR clause (ADR-028, §2.6). Deciding here which of the
 // two the author "meant" would be the converter holding a second copy of
 // a model rule (SRD-089.E §4.4).
 func buildSubProcess(
@@ -451,10 +451,10 @@ func buildSubProcess(
 }
 
 // buildCallActivity builds a Call Activity from calledElement, read as a
-// QName (SRD-096 FR-5, ADR-024 v.7 §2.13).
+// QName (SRD-096 FR-5, ADR-024, §2.13).
 //
 // The registry is NOT consulted, here or anywhere in the import: the
-// model resolves a callable at CALL time (ADR-023 §2.7), so the callable
+// model resolves a callable at CALL time (ADR-023, §2.7), so the callable
 // may be registered after the file is imported, or re-versioned later. An
 // import that failed because a callable was not yet registered would make
 // import order significant, which is the property call-time resolution
@@ -481,7 +481,7 @@ func buildCallActivity(
 }
 
 // resolveCalledElement splits a calledElement into the registry key and the
-// namespace that qualifies it, per ADR-024 v.7 §2.13's four dispositions.
+// namespace that qualifies it, per ADR-024, §2.13's four dispositions.
 //
 // The standard types calledElement a plain String and says nothing about a
 // prefix, so reading one is the converter's decision. It is taken because a
@@ -533,11 +533,11 @@ func resolveCalledElement(
 }
 
 // transactionOptions reads a <transaction>'s own attributes onto the model
-// verbatim (ADR-028 §2.7, SRD-095 FR-6). `method` is read by the model's
+// verbatim (ADR-028, §2.7, SRD-095 FR-6). `method` is read by the model's
 // own parser — the schema token ##Compensate, the metamodel spelling
 // compensate and the absent attribute all denote the built-in coordinator,
 // and any other identifier is carried for registration to judge — so the
-// converter keeps no value table of its own (ADR-024 §2.16). `protocol` is
+// converter keeps no value table of its own (ADR-024, §2.16). `protocol` is
 // carried as stated: nothing in the engine reads it, and a document that
 // states it round-trips whole.
 func transactionOptions(se xml.StartElement) options.Option {
@@ -1055,7 +1055,7 @@ func startAttrOptions(se xml.StartElement) []options.Option {
 // buildBusinessRuleTask builds a rule task around the decision reference
 // the document carries.
 //
-// The reference is OPAQUE here by design (ADR-024 §2.12): the
+// The reference is OPAQUE here by design (ADR-024, §2.12): the
 // converter parses no DMN and resolves nothing — the host's configured
 // rule engine does that. What the converter must not do is import a rule
 // task with no decision at all, which would fail at its first execution

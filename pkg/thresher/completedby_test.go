@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// approvalProcess models the pattern completedBy exists for (ADR-020 v.2 §1.4): a
+// approvalProcess models the pattern completedBy exists for (ADR-020, §1.4): a
 // task is performed, and a LATER node routes on who performed it. The second user
 // task's assignee is an expression over `approve_completedBy` — the record the engine
 // committed when the first task completed, read after that task is gone.
@@ -152,7 +152,7 @@ func stringOutput(t *testing.T, name, v string) []data.Data {
 	}
 }
 
-// TestCompletedByRoutesTheNextTask is the end-to-end proof of ADR-020 v.2 §2.4.2
+// TestCompletedByRoutesTheNextTask is the end-to-end proof of ADR-020, §2.4.2
 // (SRD-073 V10, V15, V16): completion records WHO performed the work, at the instance
 // root so the record outlives the task, and a later node routes on it.
 //

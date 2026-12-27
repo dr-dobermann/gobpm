@@ -1,4 +1,4 @@
-# ADR-009 — Per-instance node graph (node-owned runtime state)
+# ADR-009: Per-instance node graph (node-owned runtime state)
 
 | Field | Value |
 |---|---|

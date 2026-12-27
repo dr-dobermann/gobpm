@@ -506,10 +506,11 @@ make cover-check  # diff-coverage gate — changed lines must be >= COVER_MIN (r
 ### Requirements
 
 - Go (toolchain pinned to `go1.27.5` via `go.mod`; `make` pins `GOTOOLCHAIN` to it and fetches it automatically, whatever Go is installed)
-- Pinned Go dev tools via `make tools`: [mockery v3](https://github.com/vektra/mockery), [golangci-lint v2](https://golangci-lint.run/), [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), [covercheck](https://github.com/dr-dobermann/covercheck), and [linkcheck](https://github.com/dr-dobermann/linkcheck). Make targets reject missing or stale versions instead of failing later with incompatible flags or config.
+- Pinned Go dev tools via `make tools`: [mockery v3](https://github.com/vektra/mockery), [golangci-lint v2](https://golangci-lint.run/), [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), [covercheck](https://github.com/dr-dobermann/covercheck), [linkcheck](https://github.com/dr-dobermann/linkcheck), and [refcheck](https://github.com/dr-dobermann/refcheck). Make targets reject missing or stale versions instead of failing later with incompatible flags or config.
 - GNU `timeout` for the end-to-end example gate. Linux provides it as
-  `timeout`; on macOS install Homebrew coreutils once with
-  `brew install coreutils` (the Makefile automatically detects `gtimeout`).
+  `timeout`; on macOS run
+  `brew install coreutils bash git` once (the Makefile automatically detects
+  `gtimeout`; `ref-check` needs bash 4.4 or newer and a git with PCRE).
 
 ## Documentation
 

@@ -1,5 +1,5 @@
 // Command link-events demonstrates Link events — an intra-process GOTO
-// (ADR-006 v.4 §2.8, SRD-057). A Link is a static, name-paired connector: a
+// (ADR-006, §2.8, SRD-057). A Link is a static, name-paired connector: a
 // source Intermediate Throw hands the token to the same-name target
 // Intermediate Catch within one Process level. It is not a wait — there is no
 // broadcast, no correlation, no subscription; the throw simply redirects.

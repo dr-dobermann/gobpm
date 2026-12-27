@@ -1665,7 +1665,7 @@ func TestFirstRegistrationFailureLeavesNoTrace(t *testing.T) {
 // TestRollbackFailureJoinsTheCause is T-5's worst case: the registration fails
 // AND restoring the previous version's starters fails too. The caller must
 // learn both — that its registration did not land, and that the key is now
-// without auto-start (ADR-022 v.2 §2.2). Reporting only one of the two leaves
+// without auto-start (ADR-022, §2.2). Reporting only one of the two leaves
 // an operator repairing the wrong thing.
 func TestRollbackFailureJoinsTheCause(t *testing.T) {
 	th, hub, cancel := hookedWakeEngine(t, "engine-rollback-fails")

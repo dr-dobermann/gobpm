@@ -19,7 +19,7 @@ import (
 )
 
 // Outputs is a script's named results — each entry commits as its own
-// Ready datum (a script sets variables; ADR-031 §2.3).
+// Ready datum (a script sets variables; ADR-031, §2.3).
 type Outputs map[string]data.Value
 
 // Engine executes script bodies for the Script Task. An implementation

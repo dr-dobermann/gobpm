@@ -12,14 +12,14 @@ import (
 )
 
 // MessageProducer is a node that sends a message — a SendTask or a throw
-// message event (ADR-014 v.1 §2.2). Publish drives its choreography.
+// message event (ADR-014, §2.2). Publish drives its choreography.
 type MessageProducer interface {
 	// MessageToSend returns the message the node publishes.
 	MessageToSend() *bpmncommon.Message
 }
 
 // MessageConsumer is a node that waits for a message — a ReceiveTask or a catch
-// message event (ADR-014 v.1 §2.2). It captures the arrived payload (via
+// message event (ADR-014, §2.2). It captures the arrived payload (via
 // CaptureItem from ProcessEvent) and binds it into scope (via Bind from Exec).
 type MessageConsumer interface {
 	// ExpectedMessage returns the message the node waits for.
@@ -40,7 +40,7 @@ func Publish(
 	}
 
 	// A producer may declare the CorrelationKey to stamp on the message
-	// (ADR-016 v.1 §2.2); read it structurally so the seam needn't know the
+	// (ADR-016, §2.2); read it structurally so the seam needn't know the
 	// concrete producer type.
 	var key *bpmncommon.CorrelationKey
 	if kp, ok := p.(interface {

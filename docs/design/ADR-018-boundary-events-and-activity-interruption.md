@@ -1,4 +1,4 @@
-# ADR-018 — Boundary Events & Activity Interruption
+# ADR-018: Boundary Events & Activity Interruption
 
 | Field | Value |
 |---|---|

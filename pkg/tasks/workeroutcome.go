@@ -11,7 +11,7 @@ import (
 // parked ServiceTask track, bypassing the EventHub and correlation.
 const workerOutcomeTrigger flow.EventTrigger = "ServiceTaskWorkerOutcome"
 
-// OutcomeKind classifies a WorkerOutcome into one of the four ADR-021 §2.6 kinds.
+// OutcomeKind classifies a WorkerOutcome into one of the four ADR-021, §2.6 kinds.
 // The parked ServiceTask dispatches on it at resume (SRD-037 §3.5).
 type OutcomeKind uint8
 
@@ -49,7 +49,7 @@ func (k OutcomeKind) String() string {
 
 // WorkerOutcome is the synthetic event a worker's report rides back into the
 // instance loop: it implements flow.EventDefinition, so it flows through the
-// parked track's event channel exactly like a UserTask completion (ADR-021
+// parked track's event channel exactly like a UserTask completion (ADR-021,
 // §2.4, SRD-036 §3.2). Its Kind selects which field is meaningful. It never
 // reaches the EventHub or correlation, so its Type is an internal sentinel and it
 // exposes no ItemDefinitions.

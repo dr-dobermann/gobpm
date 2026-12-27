@@ -992,7 +992,7 @@ func TestAdHocCompletionConditionSugar(t *testing.T) {
 		)
 
 		// The Router would keep going; the condition is what stops it, through
-		// the same empty-answer path (ADR-035 v.1 §2.4).
+		// the same empty-answer path (ADR-035, §2.4).
 		r := &scriptedRouter{turns: [][]string{{"a"}, {"b"}, {"c"}}}
 
 		inst := adHocInstance(t, r, &mu, &log,

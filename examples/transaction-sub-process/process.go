@@ -17,7 +17,7 @@ import (
 // reserve and charge complete and enter the completion ledger; the Cancel End
 // Event then aborts the Transaction.
 //
-// txOpts are the Transaction's own BPMN attributes (ADR-028 §2.7): the abort
+// txOpts are the Transaction's own BPMN attributes (ADR-028, §2.7): the abort
 // method — compensate unless stated — and the coordination protocol, held
 // as stated and never read by the engine. The example prints what the model
 // holds so the read-back is visible.

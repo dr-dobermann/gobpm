@@ -279,7 +279,7 @@ func TestTaskDataErrorPaths(t *testing.T) {
 }
 
 // TestTaskStartGate covers the SRD-009 start-gate in task.LoadData: a required
-// input that is unavailable fails fast (gobpm never waits, ADR-011 v.2 §2.3);
+// input that is unavailable fails fast (gobpm never waits, ADR-011, §2.3);
 // an optional input may be absent; a pre-Ready required input passes.
 func TestTaskStartGate(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())

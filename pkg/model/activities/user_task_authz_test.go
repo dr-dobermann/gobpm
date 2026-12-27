@@ -315,7 +315,7 @@ func roleWithExpr(
 // TestUserTaskResolveEligibilityRoles — SRD-075 T-9/T-14: a declared
 // authorizing role joins the eligible set through the same resolution path the
 // triad uses; a declarative one does not; a task with no role behaves exactly
-// as before (ADR-020 v.3 §2.5.4).
+// as before (ADR-020, §2.5.4).
 func TestUserTaskResolveEligibilityRoles(t *testing.T) {
 	ctx := t.Context()
 	eng := fakeEngine{val: values.NewVariable([]string{"john", "reviewers"})}

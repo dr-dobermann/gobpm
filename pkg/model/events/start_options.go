@@ -26,7 +26,7 @@ type (
 )
 
 // WithCorrelationKey declares the CorrelationKey an instantiating message start
-// event correlates on (ADR-016 v.1 §2.2): the engine derives an incoming
+// event correlates on (ADR-016, §2.2): the engine derives an incoming
 // message's key from it to decide create-or-route-or-join. A nil key is
 // rejected.
 func WithCorrelationKey(key *bpmncommon.CorrelationKey) options.Option {

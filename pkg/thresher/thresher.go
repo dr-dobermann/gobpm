@@ -173,7 +173,7 @@ type Thresher struct {
 	// Guarded by m. Populated/cleared by taskDist as tasks are announced and
 	// withdrawn, and mutated in place by the ownership operations.
 	//
-	// It deliberately outlives its instance's residency (ADR-020 v.2 §2.1.1): a
+	// It deliberately outlives its instance's residency (ADR-020, §2.1.1): a
 	// claim, release or handover during a long human wait must not hydrate anything.
 	tasks    map[string]*taskRecord
 	taskDist interactor.TaskDistributor
@@ -183,7 +183,7 @@ type Thresher struct {
 	// engine-scope Observe registry.
 	producer *producer
 	id       string
-	// group is the engine's resolved group (SRD-078 FR-2, ADR-033 v.3
+	// group is the engine's resolved group (SRD-078 FR-2, ADR-033,
 	// §2.8): the configured WithEngineGroup/WithExistingEngineGroup
 	// name, or — the solo default — the engine id. Stamped on every
 	// record; recovery and claims are scoped to it.
@@ -284,7 +284,7 @@ func New(id string, opts ...Option) (*Thresher, error) {
 
 	cfg.scriptRegistry = reg
 
-	// the expression registry (ADR-032 §2.1): the batteries prepend unless
+	// the expression registry (ADR-032, §2.1): the batteries prepend unless
 	// suppressed, user engines append — a user engine claiming a battery
 	// language conflicts loudly instead of silently shadowing it.
 	exprEngines := cfg.exprEngines
@@ -337,7 +337,7 @@ func New(id string, opts ...Option) (*Thresher, error) {
 
 	// The EventHub receives the engine's resolved runtime (&t.cfg implements
 	// renv.EngineRuntime) so the waiters it builds reach Clock / ExpressionEngine
-	// (ADR-002 §4.3, Solution B). Built after t so it shares t's cfg pointer.
+	// (ADR-002, §4.3, Solution B). Built after t so it shares t's cfg pointer.
 	eh, err := eventhub.New(&t.cfg)
 	if err != nil {
 		return nil,
@@ -358,7 +358,7 @@ func New(id string, opts ...Option) (*Thresher, error) {
 
 // logStartupConfig prints the engine banner, build metadata and every resolved
 // engine-level extension on its own INFO line, so the full wiring is readable at
-// startup instead of crammed into one dense record (ADR-002 v.2 §4.4.1). The
+// startup instead of crammed into one dense record (ADR-002, §4.4.1). The
 // banner and the configuration dump are each suppressible (WithoutBanner /
 // WithoutStartupConfig); the closing separator prints only when a block did.
 func (t *Thresher) logStartupConfig() {
@@ -397,7 +397,7 @@ func (t *Thresher) logStartupConfig() {
 		log.Info(fmt.Sprintf("  %-22s %s", "expressionEngines:",
 			t.cfg.exprRegistry.Type()))
 
-		// the expression-language routing table (ADR-032 §2.1).
+		// the expression-language routing table (ADR-032, §2.1).
 		for _, lang := range t.cfg.exprRegistry.Languages() {
 			if e, ok := t.cfg.exprRegistry.EngineFor(lang); ok {
 				log.Info(fmt.Sprintf("  exprLanguage %s: %s",
@@ -411,7 +411,7 @@ func (t *Thresher) logStartupConfig() {
 		log.Info(fmt.Sprintf("  %-22s %s", "scriptEngines:",
 			t.cfg.scriptRegistry.Type()))
 
-		// the script-format routing table (ADR-031 §2.1): which engine
+		// the script-format routing table (ADR-031, §2.1): which engine
 		// answers which scriptFormat.
 		for _, f := range t.cfg.scriptRegistry.Formats() {
 			if e, ok := t.cfg.scriptRegistry.EngineFor(f); ok {
@@ -423,7 +423,7 @@ func (t *Thresher) logStartupConfig() {
 	}
 
 	// The separator closes the report only when a block printed; suppressing
-	// both blocks yields a fully silent startup (ADR-002 v.2 §4.4.1).
+	// both blocks yields a fully silent startup (ADR-002, §4.4.1).
 	if printed {
 		log.Info(separator)
 	}
@@ -682,7 +682,7 @@ func (t *Thresher) Run(ctx context.Context) error {
 			errs.E(err))
 	}
 
-	// Extension startup (ADR-002 §8.3, SRD-088 FR-2): every wired seam
+	// Extension startup (ADR-002, §8.3, SRD-088 FR-2): every wired seam
 	// implementing renv.Starter is started before the engine accepts work, in
 	// the order lifecycleSeams fixes. It precedes the migration hook below
 	// because an adapter that cannot start must not then be asked to prepare
@@ -697,7 +697,7 @@ func (t *Thresher) Run(ctx context.Context) error {
 			errs.E(err))
 	}
 
-	// The storage migration hook (SRD-078 FR-3, ADR-033 §2.7): a
+	// The storage migration hook (SRD-078 FR-3, ADR-033, §2.7): a
 	// Repository that implements renv.Migrator prepares its own objects
 	// BEFORE the group registry is touched and recovery lists anything —
 	// a half-created schema must never look like an empty store. Its
@@ -716,7 +716,7 @@ func (t *Thresher) Run(ctx context.Context) error {
 		}
 	}
 
-	// The engine group (SRD-078 FR-2, ADR-033 v.3 §2.8): establish it in
+	// The engine group (SRD-078 FR-2, ADR-033, §2.8): establish it in
 	// the repository's registry — or, under WithExistingEngineGroup,
 	// assert it is already established, so a misspelled group refuses
 	// here instead of silently minting a fresh partition. Only with a
@@ -752,12 +752,12 @@ func (t *Thresher) Run(ctx context.Context) error {
 	return nil
 }
 
-// Shutdown gracefully stops the engine (ADR-013 §2.5): it flips to the terminal
+// Shutdown gracefully stops the engine (ADR-013, §2.5): it flips to the terminal
 // Stopped state (rejecting further RegisterProcess/StartProcess/Run), cancels
 // the engine context — which cascade-terminates every running instance and
 // unblocks the hub Run — waits (bounded by ctx) for each instance to reach a
 // terminal state, then drains the EventHub's waiters (EventHub.Shutdown,
-// realizing ADR-006 §2.5). Idempotent; returns ctx.Err() if the deadline hits
+// realizing ADR-006, §2.5). Idempotent; returns ctx.Err() if the deadline hits
 // before all instances settle.
 func (t *Thresher) Shutdown(ctx context.Context) error {
 	// Claim the stop transition atomically. Idempotent: a second Shutdown that
@@ -823,7 +823,7 @@ func (t *Thresher) Shutdown(ctx context.Context) error {
 	// Drain the event machinery: stop waiters and wait for their goroutines.
 	hubErr := t.eventHub.Shutdown(ctx)
 
-	// Extension teardown (ADR-002 §8.3, SRD-088 FR-2), last and in reverse
+	// Extension teardown (ADR-002, §8.3, SRD-088 FR-2), last and in reverse
 	// start order. It follows the hub drain because waiters hold the broker's
 	// subscriptions, and it follows drainInstances because a draining instance
 	// still checkpoints through the Repository — stopping either first would
@@ -1020,7 +1020,7 @@ func (t *Thresher) RegisterProcess(
 	}
 
 	// Snapshot the process: an isolated, immutable version of the definition
-	// (ADR-019 §2.3). Re-registering the same key mints a NEW version rather than
+	// (ADR-019, §2.3). Re-registering the same key mints a NEW version rather than
 	// a silent no-op, so editing the process and registering again is meaningful.
 	s, err := snapshot.New(p)
 	if err != nil {
@@ -1038,7 +1038,7 @@ func (t *Thresher) RegisterProcess(
 	}
 
 	// Likewise a Transaction whose abort method no coordinator this engine has
-	// can perform (ADR-028 §2.7): the scope would bind to nothing when it
+	// can perform (ADR-028, §2.7): the scope would bind to nothing when it
 	// opened, long after registration reported success.
 	if err := t.validateTransactionCoverage(s); err != nil {
 		return nil, err
@@ -1062,7 +1062,7 @@ func (t *Thresher) RegisterProcess(
 	reg, prevLatest := t.appendVersionLocked(s, starters, rc.manualStart)
 
 	// The registry now holds a new latest version; if it displaced one, that
-	// prior latest is superseded (its auto-start stops — ADR-019 §2.5). A
+	// prior latest is superseded (its auto-start stops — ADR-019, §2.5). A
 	// registry fact, independent of whether the hub is wired yet (SRD-041 §3.4).
 	if prevLatest != nil {
 		t.reportProcessLifecycle(observability.PhaseVersionSuperseded,
@@ -1082,7 +1082,7 @@ func (t *Thresher) RegisterProcess(
 	// the two is visible to both, and without the claim both would wire it
 	// (FIX-036 §1.8).
 	if t.State() == Started && t.claimWiringLocked(reg) {
-		// Latest-supersedes (ADR-019 §2.5): the new version takes over auto-start,
+		// Latest-supersedes (ADR-019, §2.5): the new version takes over auto-start,
 		// so the previous latest's starters stop firing. A superseded version only
 		// finishes its already-running instances.
 		if prevLatest != nil {
@@ -1140,7 +1140,7 @@ func (t *Thresher) rollbackRegistration(
 
 	if err := t.registerStarters(prevLatest.starters); err != nil {
 		// A rollback failure JOINS the cause rather than replacing it
-		// (ADR-022 v.2 §2.2): the caller needs to know both that the
+		// (ADR-022, §2.2): the caller needs to know both that the
 		// registration failed and that the key is now without auto-start.
 		return errors.Join(cause, errs.New(
 			errs.M("couldn't restore the previous starters of %q after a"+
@@ -1165,7 +1165,7 @@ func (t *Thresher) rollbackRegistration(
 // superseded version has nothing on the hub to tear down. Removing the latest
 // version PROMOTES the now-newest remaining version to live auto-start, so the
 // invariant "latest registration == live starter set" keeps holding
-// (ADR-019 §2.5; promote-on-removal).
+// (ADR-019, §2.5; promote-on-removal).
 func (t *Thresher) UnregisterVersion(reg *ProcessRegistration) error {
 	if reg == nil {
 		return errs.New(
@@ -1277,7 +1277,7 @@ func (t *Thresher) registerStarters(starters []*instanceStarter) error {
 	for _, st := range starters {
 		if err := t.eventHub.RegisterPersistentEvent(st, st.eDef); err != nil {
 			// roll back the ones already subscribed in this call; a rollback
-			// failure joins the cause rather than being swallowed (ADR-022 v.1
+			// failure joins the cause rather than being swallowed (ADR-022,
 			// §2.2), so a partial-rollback leak is not silent.
 			var rollback error
 			for _, done := range applied {
@@ -1312,7 +1312,7 @@ func (t *Thresher) unregisterStarters(starters []*instanceStarter) error {
 	for _, st := range starters {
 		if err := t.eventHub.UnregisterEvent(st, st.eDef.ID()); err != nil {
 			// roll back the ones already unsubscribed in this call; a rollback
-			// failure joins the cause rather than being swallowed (ADR-022 v.1
+			// failure joins the cause rather than being swallowed (ADR-022,
 			// §2.2), so a partial-teardown leak is not silent.
 			var rollback error
 			for _, done := range applied {
@@ -1362,7 +1362,7 @@ func (t *Thresher) registerAllStarters() error {
 }
 
 // resolveAndLaunch performs the create-or-route-or-join decision per correlation
-// key (ADR-016 v.1 §2.3). An empty key always instantiates (name-match, no
+// key (ADR-016, §2.3). An empty key always instantiates (name-match, no
 // dedup — the M3 behavior). A non-empty key instantiates a new instance only if
 // it is unseen for this process, recording it so a subsequent same-key start
 // **joins** the existing instance (no duplicate) rather than spawning a second.
@@ -1409,7 +1409,7 @@ func (t *Thresher) resolveAndLaunch(
 // launchInstanceFromEvent creates a new instance born from an event-triggered
 // start (the persistent instance-starter fired): the start node is treated as
 // already fired and the message payload carried by eDef is bound into the new
-// instance, which then runs from the start node's outgoing flow(s) (ADR-015
+// instance, which then runs from the start node's outgoing flow(s) (ADR-015,
 // §2.2, SRD-015 §4.4). It mirrors launchInstance but uses instance.NewFromEvent.
 func (t *Thresher) launchInstanceFromEvent(
 	_ context.Context,

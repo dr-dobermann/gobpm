@@ -44,8 +44,8 @@ func (ls *loopState) reportEscalationThrown(ev trackEvent) {
 }
 
 // matchEscalationScopeChain walks the throwing track's enclosing composites,
-// innermost first (§10.5.6 — the innermost enclosing catcher; ADR-006 §2.6,
-// ADR-023 §2.6): at each open scope an Escalation boundary on the composite
+// innermost first (§10.5.6 — the innermost enclosing catcher; ADR-006, §2.6,
+// ADR-023, §2.6): at each open scope an Escalation boundary on the composite
 // host whose escalationRef code matches catches. Escalation is non-critical, so
 // a catch never faults the instance; and it is non-interrupting-capable
 // (ADR-018): an interrupting boundary cancels the scope as a unit and the

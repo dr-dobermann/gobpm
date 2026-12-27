@@ -97,7 +97,7 @@ func runMIBehavior(
 
 // TestMultiInstanceBehaviorThrows: the behavior modes throw the right event the
 // right number of times on each completion, for BOTH the sequential and the
-// parallel driver (ADR-025 §2.8, SRD-056.B FR-4). None throws on every completion,
+// parallel driver (ADR-025, §2.8, SRD-056.B FR-4). None throws on every completion,
 // One only on the first, Complex only when its condition holds, and All (the
 // default) throws nothing.
 func TestMultiInstanceBehaviorThrows(t *testing.T) {

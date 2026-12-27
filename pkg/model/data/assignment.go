@@ -13,7 +13,7 @@ import (
 // ============================================================================
 
 // Assignment is one from→to mapping of a data association (BPMN §10.4.2
-// rule 2, ADR-011 §2.4): from is evaluated for a value, to is the data path
+// rule 2, ADR-011, §2.4): from is evaluated for a value, to is the data path
 // that value is written to.
 //
 // The two halves are deliberately not the same kind of thing. from is an
@@ -22,7 +22,7 @@ import (
 // standard defines it as an Expression yielding "any element in context or
 // sub-element of it", which in the general case needs an evaluator that
 // returns a location rather than a value; a path addresses everything this
-// engine holds, and the narrowing is ADR-011 §2.4's engine choice.
+// engine holds, and the narrowing is ADR-011, §2.4's engine choice.
 //
 // The path is absolute: its head names the association's TARGET — the scope
 // datum on an output association, the activity's parameter on an input one —
@@ -56,7 +56,7 @@ func NewAssignment(
 	if to == "" {
 		return nil, errs.New(
 			errs.M("NewAssignment: a blank to path isn't allowed — "+
-				"an assignment writes at a path (ADR-011 §2.4)"),
+				"an assignment writes at a path (ADR-011, §2.4)"),
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 

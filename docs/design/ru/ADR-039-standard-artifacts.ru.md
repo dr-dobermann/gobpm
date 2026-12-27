@@ -1,4 +1,4 @@
-# ADR-039 — Стандартные артефакты: Association, Group и Text Annotation как model-only носители
+# ADR-039: Стандартные артефакты: Association, Group и Text Annotation как model-only носители
 
 | Поле | Значение |
 |---|---|

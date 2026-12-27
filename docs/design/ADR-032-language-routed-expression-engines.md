@@ -1,4 +1,4 @@
-# ADR-032 — Language-routed expression engines and the text-expression battery
+# ADR-032: Language-routed expression engines and the text-expression battery
 
 | Field | Value |
 |---|---|

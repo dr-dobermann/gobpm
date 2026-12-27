@@ -75,7 +75,7 @@ func ReservedNames() []string {
 //
 // The check is unconditional rather than scoped to models that iterate: the
 // names are engine-owned whether or not this particular process has a loop,
-// and a refusal at the line that wrote the name is the whole point (ADR-025
+// and a refusal at the line that wrote the name is the whole point (ADR-025,
 // §2.9.2). A model wanting a datum of its own with such a meaning names it
 // something else.
 func CheckReservedName(name, errorClass string) error {

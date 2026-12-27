@@ -1,6 +1,6 @@
 // Command gateway-routing demonstrates data-based branching with an Exclusive
 // (XOR) gateway: the order's "amount" property decides which single branch the
-// token takes (ADR-005 §2.8 — first-true condition, else the default flow).
+// token takes (ADR-005, §2.8 — first-true condition, else the default flow).
 //
 //	start ─> XOR ─┬─ amount > 1000 ─> manager review ─> end
 //	              └─ default        ─> auto-approve   ─> end

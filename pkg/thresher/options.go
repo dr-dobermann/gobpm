@@ -30,7 +30,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/tasks/localdispatcher"
 )
 
-// thresherConfig holds the resolved engine-level extensions (ADR-002 §4.3).
+// thresherConfig holds the resolved engine-level extensions (ADR-002, §4.3).
 // EventHub is NOT here — it stays internal and the Thresher builds it itself.
 type thresherConfig struct {
 	exprEngines       []expression.Engine
@@ -182,7 +182,7 @@ func WithMessageBroker(b messaging.MessageBroker) Option {
 }
 
 // WithTaskDistributor sets the human-task distributor boundary — the embedder's
-// surface for announcing/retracting parked UserTasks (ADR-020 §2.2). Default: a
+// surface for announcing/retracting parked UserTasks (ADR-020, §2.2). Default: a
 // no-op distributor (tasks still park and are completable by id).
 func WithTaskDistributor(d interactor.TaskDistributor) Option {
 	return func(c *thresherConfig) error {
@@ -198,7 +198,7 @@ func WithTaskDistributor(d interactor.TaskDistributor) Option {
 	}
 }
 
-// WithExpressionEngine registers an expression engine (ADR-032 §2.1). The
+// WithExpressionEngine registers an expression engine (ADR-032, §2.1). The
 // option is REPEATABLE — each call registers another engine; the language
 // claims fold into the routing registry at New, where a duplicate claim
 // fails construction loud. The batteries (goexpr — and lite, when it
@@ -222,7 +222,7 @@ func WithExpressionEngine(e expression.Engine) Option {
 // WithCallableResolver supplies the host contract that maps a Call Activity's
 // callable reference — a key, optionally qualified by the namespace of the
 // document that declared it — onto the key this engine's process registry
-// serves (ADR-023 v.5 §2.7).
+// serves (ADR-023, §2.7).
 //
 // It is consulted at call time for EVERY call, qualified or not, so a host
 // that maps keys by a convention of its own (a tenant prefix, a naming scheme)
@@ -251,7 +251,7 @@ func WithCallableResolver(r exec.CallableResolver) Option {
 
 // WithoutDefaultExpressionEngines starts the expression registry EMPTY:
 // no batteries are prepended, every engine registers explicitly — the
-// "remove it from the runtime if unused" posture (ADR-032 §2.1). A model
+// "remove it from the runtime if unused" posture (ADR-032, §2.1). A model
 // evaluating an expression whose language nobody claims then fails loud
 // with the registered claims listed.
 func WithoutDefaultExpressionEngines() Option {
@@ -309,7 +309,7 @@ func WithRuleEngine(e rules.Engine) Option {
 }
 
 // WithScriptEngine registers a script engine for the Script Task
-// (ADR-031 §2.1). The option is REPEATABLE — each call registers another
+// (ADR-031, §2.1). The option is REPEATABLE — each call registers another
 // engine; the format claims fold into the routing registry at New, where a
 // duplicate claim fails construction loud. Default: no engines (the
 // "##None" registry — Script Tasks fail with a wire-an-adapter error).
@@ -328,7 +328,7 @@ func WithScriptEngine(e script.Engine) Option {
 }
 
 // WithDataStore registers the engine-global Data Store a DataStoreReference
-// with dataStoreRef=ref reads and writes (BPMN §10.4.1, ADR-030 §2.5). Each
+// with dataStoreRef=ref reads and writes (BPMN §10.4.1, ADR-030, §2.5). Each
 // store outlives every instance and is shared across them; call it once per
 // distinct store. A store may be any datastore.DataStore — the in-memory
 // memstore, or a durable adapter. Registering an already-used ref replaces it.
@@ -397,7 +397,7 @@ func WithWorkerRetryPolicy(p tasks.RetryPolicy) Option {
 }
 
 // WithIncidentRetryPolicy sets the engine-wide default incident retry policy
-// (ADR-036 §2.3, SRD-079 §3.5), applied when a failing activity carries no
+// (ADR-036, §2.3, SRD-079 §3.5), applied when a failing activity carries no
 // activities.WithIncidentRetryPolicy of its own. Without either, every
 // incident waits for an operator — the deliberate conservative default.
 func WithIncidentRetryPolicy(p tasks.RetryPolicy) Option {
@@ -432,7 +432,7 @@ func WithWorkerTrustDefault(mode tasks.TrustMode) Option {
 }
 
 // WithoutBanner suppresses the startup banner block — the ASCII wordmark, the
-// product tagline, and the version / last-commit lines (ADR-002 v.2 §4.4.1).
+// product tagline, and the version / last-commit lines (ADR-002, §4.4.1).
 // The configuration dump still prints unless WithoutStartupConfig is also given.
 func WithoutBanner() Option {
 	return func(c *thresherConfig) error {
@@ -443,7 +443,7 @@ func WithoutBanner() Option {
 }
 
 // WithoutStartupConfig suppresses the startup configuration dump — the thresher
-// id, the "configuration:" header, and the per-extension lines (ADR-002 v.2
+// id, the "configuration:" header, and the per-extension lines (ADR-002,
 // §4.4.1). The banner still prints unless WithoutBanner is also given.
 func WithoutStartupConfig() Option {
 	return func(c *thresherConfig) error {
@@ -464,7 +464,7 @@ func (c *thresherConfig) Clock() clock.Clock                             { retur
 func (c *thresherConfig) Repository() repository.Repository              { return c.repository }
 
 // DefaultLeaseTTL is the default instance-ownership lease window
-// (ADR-033 §2.8) an armed engine stamps on every checkpoint.
+// (ADR-033, §2.8) an armed engine stamps on every checkpoint.
 const DefaultLeaseTTL = 30 * time.Second
 
 // DefaultWakeRetryBackoff is how long the engine waits before re-attempting a
@@ -502,7 +502,7 @@ func setEngineGroup(
 	return nil
 }
 
-// WithEngineGroup names the engine's group (SRD-078 FR-2, ADR-033 v.3
+// WithEngineGroup names the engine's group (SRD-078 FR-2, ADR-033,
 // §2.8): engines deliberately sharing a group name over one repository
 // form a cluster — they recover and claim each other's instances. The
 // group is established in the repository's group registry at Run if
@@ -574,7 +574,7 @@ func (c *thresherConfig) AuthorizationProvider() auth.AuthorizationProvider {
 
 func (c *thresherConfig) WorkerDispatcher() tasks.WorkerDispatcher { return c.dispatcher }
 
-// Reporter returns the engine's observable-event sink (ADR-013 v.2 §2.7).
+// Reporter returns the engine's observable-event sink (ADR-013, §2.7).
 // Absent an explicit sink, it returns an echo-only producer bound to the
 // configured logger — never nil, preserving the visible-by-default posture.
 func (c *thresherConfig) Reporter() observability.Reporter {
@@ -617,7 +617,7 @@ func defaultConfig() thresherConfig {
 		// The engine resolves an unqualified callable reference to itself
 		// and refuses a qualified one by name, so a host that never
 		// references another definitions document configures nothing
-		// (ADR-023 v.5 §2.7).
+		// (ADR-023, §2.7).
 		callableResolver: exec.DefaultCallableResolver{},
 		dataStores:       memstore.NewRegistry(),
 		taskDist:         interactor.NopDistributor(),

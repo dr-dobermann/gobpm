@@ -7,7 +7,7 @@ import (
 
 // iterationOwners records WHO did each iteration's work: for every iterated
 // activity, the ordinal that was completed and the actor who completed it
-// (ADR-025 §2.15, SRD-090.D FR-4).
+// (ADR-025, §2.15, SRD-090.D FR-4).
 //
 // It answers a question `COMPLETED_BY` cannot. That register keys by NODE, so
 // an iterated activity has one entry however many iterations ran and whoever
@@ -15,7 +15,7 @@ import (
 // are three pieces of work by three people, and "who approved item 2" has to
 // be answerable after the activity has gone.
 //
-// **The decorator is the source, not the engine's task registry.** ADR-025
+// **The decorator is the source, not the engine's task registry.** ADR-025,
 // §2.15 puts the completion account on the decorator — it is what holds which
 // assignees have completed — and the decorator lives in this package, so the
 // value is served without reaching across the boundary into `pkg/thresher`.

@@ -213,7 +213,7 @@ func (r *Runtime) AuthorizationProvider() auth.AuthorizationProvider { return r.
 // WorkerDispatcher returns the configured worker dispatcher.
 func (r *Runtime) WorkerDispatcher() tasks.WorkerDispatcher { return r.dispatcher }
 
-// Reporter returns the engine's observable-event sink (ADR-013 v.2 §2.7).
+// Reporter returns the engine's observable-event sink (ADR-013, §2.7).
 // Absent an explicit sink, it returns an echo-only producer bound to the current
 // logger, so the result is never nil and the visible-by-default posture holds.
 func (r *Runtime) Reporter() observability.Reporter {

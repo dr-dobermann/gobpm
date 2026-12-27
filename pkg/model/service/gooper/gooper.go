@@ -1,7 +1,7 @@
 // Package gooper provides the gobpm-native Go operation: a ServiceTask
 // Operation implemented by an in-process Go functor that reads through a
 // public data reader and, optionally, consumes/produces messages
-// (ADR-011 v.5 §2.6).
+// (ADR-011, §2.6).
 package gooper
 
 import (

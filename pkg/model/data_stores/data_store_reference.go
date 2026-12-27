@@ -1,5 +1,5 @@
 // Package datastores provides the BPMN Data Store Reference: the flow-scope
-// handle to the engine-global Data Store (BPMN §10.4.1, ADR-030 §2.6). Unlike a
+// handle to the engine-global Data Store (BPMN §10.4.1, ADR-030, §2.6). Unlike a
 // DataObject (a per-instance scope container), a DataStoreReference's data lives
 // in the engine-global datastore.DataStore, so it is shared across instances and
 // is never seeded into per-instance scope.
@@ -21,7 +21,7 @@ import (
 const errorClass = "DATA_STORES_ERROR"
 
 // DataStoreReference is a flow-scope ItemAwareElement that names an
-// engine-global Data Store (ADR-030 §2.6). Data flowing into/out of it flows
+// engine-global Data Store (ADR-030, §2.6). Data flowing into/out of it flows
 // into/out of the store named by its dataStoreRef, keyed by its Name(); it participates in
 // DataAssociations exactly like a DataObject, but its backing store is
 // engine-global, not scope-resident.

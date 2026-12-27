@@ -10,7 +10,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// The completion ledger (ADR-026 §2.1, SRD-059 FR-3): each open scope's ordered
+// The completion ledger (ADR-026, §2.1, SRD-059 FR-3): each open scope's ordered
 // record of the compensable activities that completed inside it, with the data
 // snapshot captured at each Completed (FR-4). Loop-owned — appended on the loop
 // goroutine at evMoved (a leaf) and completeScope (a composite), folded
@@ -32,10 +32,10 @@ type ledgerEntry struct {
 	// path at its Completed (FR-4) — the handler's future read surface.
 	snapshot []data.Data
 	// folded is a completed child Sub-Process's ledger, reparented here at the
-	// child scope's completion (ADR-026 §2.1).
+	// child scope's completion (ADR-026, §2.1).
 	folded []*ledgerEntry
 	// ordinal is the entry's 0-based completion order within its scope — the
-	// reverse-compensation order's authority (ADR-026 §2.4).
+	// reverse-compensation order's authority (ADR-026, §2.4).
 	ordinal         int
 	handlerEventSub bool
 }
@@ -69,7 +69,7 @@ func compensationBoundaryHandlerOf(node flow.Node) flow.ActivityNode {
 // machinery (an embedded Sub-Process) or runs a child instance (a Call
 // Activity) — both are excluded from the evMoved leaf hook: a Sub-Process is
 // ledgered at completeScope, and a Call Activity never enters a ledger
-// (ADR-026 §2.9, cross-instance compensation is out of scope).
+// (ADR-026, §2.9, cross-instance compensation is out of scope).
 func opensChildScope(node flow.Node) bool {
 	if _, ok := node.(interface{ IsEventSubProcess() bool }); ok {
 		return true
@@ -123,7 +123,7 @@ func (ls *loopState) recordLeafCompletion(ev trackEvent, departed flow.Node) {
 // every shape the off-loop decorators drive), so such an activity cannot be
 // compensated at all — a later throw finds nothing to address, silently.
 //
-// This used to cite "the ADR-025 §2.10 deferral", and that deferral no
+// This used to rest on a deferral in ADR-025, §2.10, and that deferral no
 // longer exists: §2.10 was refreshed in v.3 and hands MI compensation to
 // ADR-026, which states the per-instance rule, while §2.10 supplies the
 // ordinal addressability it consumes. Both halves are decided and neither
@@ -233,7 +233,7 @@ func (ls *loopState) appendLedgerEntry(
 
 // discardLedgers drops the ledgers of path and every scope under it — the
 // normal end of the eligibility window (the enclosing scope finished or was
-// canceled; ADR-006 §2.3). Every never-compensated entry is reported Discarded
+// canceled; ADR-006, §2.3). Every never-compensated entry is reported Discarded
 // so the observer stream accounts for where it went (NFR-3).
 func (ls *loopState) discardLedgers(path scope.DataPath) {
 	for p, book := range ls.ledgers {

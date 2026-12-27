@@ -9,7 +9,7 @@ import (
 )
 
 // Change is one entry of a commit-diff: a data path and how it changed
-// (ADR-011 v.7 §2.9.4). Path is rooted at the committed name and uses the
+// (ADR-011, §2.9.4). Path is rooted at the committed name and uses the
 // structural grammar ("order", "order.items[0].price", `order.rates["EUR"]`);
 // Type is the retargeted ChangeType vocabulary the observability DataChange
 // phases mirror.
@@ -19,7 +19,7 @@ type Change struct {
 }
 
 // DiffValues compares the old and new value graphs rooted at root and returns
-// one Change per changed path (ADR-011 v.6 §2.9.4, the commit-diff seam). A nil
+// one Change per changed path (ADR-011, §2.9.4, the commit-diff seam). A nil
 // old (or new) means the whole (sub)value was added (or deleted) — one Change
 // at its root, no per-leaf explosion; only within-shape differences descend.
 // Returns nil when nothing changed.

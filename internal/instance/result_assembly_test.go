@@ -194,7 +194,7 @@ func answerAll(
 }
 
 // TestADeclaredMapKeysByTheCompletingInstancesExpression (SRD-090.D T-11,
-// ADR-025 §2.6.1): the key is evaluated in the instance's OWN frame, at its
+// ADR-025, §2.6.1): the key is evaluated in the instance's OWN frame, at its
 // completion, so it can use something that instance produced.
 func TestADeclaredMapKeysByTheCompletingInstancesExpression(t *testing.T) {
 	s := resultProc(t, "rs-map",
@@ -263,8 +263,8 @@ func TestADuplicateResultKeyOverwritesUnlessDeclaredAFault(t *testing.T) {
 	})
 }
 
-// TestADeclaredResultIsInvisibleUntilCompletion (SRD-090.D T-13, ADR-025 §2.6
-// as extended by §2.6.1): the assembled collection publishes ONCE, at activity
+// TestADeclaredResultIsInvisibleUntilCompletion (SRD-090.D T-13, ADR-025, §2.6
+// and §2.6.1, which extends it): the assembled collection publishes ONCE, at activity
 // completion, never incrementally.
 //
 // The barrier is what lets a concurrent activity read the name at all: a
@@ -322,7 +322,7 @@ func TestADeclaredResultIsInvisibleUntilCompletion(t *testing.T) {
 		"and once every instance has contributed, it is there")
 }
 
-// TestAStandardLoopAssemblesItsPassesByOrdinal (SRD-090.D T-10, ADR-025
+// TestAStandardLoopAssemblesItsPassesByOrdinal (SRD-090.D T-10, ADR-025,
 // §2.6.1): slot i holds pass i's result.
 //
 // An ENGINE EXTENSION for this shape — BPMN gives a Standard Loop no output
@@ -402,7 +402,7 @@ func TestAStandardLoopAssemblesItsPassesByOrdinal(t *testing.T) {
 		"slot i holds pass i's result, in pass order")
 }
 
-// TestAnEmptyResultKeyRefuses (SRD-090.D T-11, ADR-025 §2.6.1): there is no
+// TestAnEmptyResultKeyRefuses (SRD-090.D T-11, ADR-025, §2.6.1): there is no
 // sensible slot for a result with no key.
 //
 // Silently dropping one instance's output is the failure the declared
@@ -449,7 +449,7 @@ func TestAnInstanceThatProducedNoResultLeavesItsSlotEmpty(t *testing.T) {
 	require.Empty(t, got)
 }
 
-// TestIterationIDIsStableAcrossARebuild (SRD-090.D T-6, ADR-025 §2.9.3):
+// TestIterationIDIsStableAcrossARebuild (SRD-090.D T-6, ADR-025, §2.9.3):
 // ITERATION_ID survives the instance being released and rebuilt, with nothing
 // stored for it.
 //

@@ -1,4 +1,4 @@
-# ADR-024 — Process Interchange: pluggable import/export converters (BPMN 2.0 first)
+# ADR-024: Process Interchange: pluggable import/export converters (BPMN 2.0 first)
 
 | Field | Value |
 |---|---|

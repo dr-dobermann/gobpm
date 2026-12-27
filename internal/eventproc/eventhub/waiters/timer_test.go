@@ -636,7 +636,7 @@ func durationOnlyEDef(
 
 // TestDurationOnlyTimerPlan pins the checkpoint plan for a duration-only timer
 // (SRD-077 T-8): the deadline is measured from now, and the cycle count is zero
-// because the timer is one-shot. ADR-033 §2.1 records that absolute deadline,
+// because the timer is one-shot. ADR-033, §2.1 records that absolute deadline,
 // which is what lets a restored duration timer resume instead of restarting.
 func TestDurationOnlyTimerPlan(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())

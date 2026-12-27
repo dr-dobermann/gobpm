@@ -19,7 +19,7 @@ import (
 // SignalWaiterError classifies signalWaiter failures.
 const SignalWaiterError = "SIGNAL_WAITER_ERROR"
 
-// signalWaiter catches a BPMN signal (ADR-006 v.1 §2.1, SRD-020). A signal is a
+// signalWaiter catches a BPMN signal (ADR-006, §2.1, SRD-020). A signal is a
 // broadcast publication with no correlation: a throw of signal name X fires
 // EVERY catcher of X. The waiter is **passive** — unlike the message (broker)
 // and timer (ticker) waiters it has no external source, so it spawns no service
@@ -28,7 +28,7 @@ const SignalWaiterError = "SIGNAL_WAITER_ERROR"
 // definitions have no CloneForInstance, so every instance catching the same
 // modeled node shares one eDef.ID() and so one waiter, with one processor per
 // catching track. It never removes itself — the hub is the sole owner
-// (ADR-006 v.1 §2.5).
+// (ADR-006, §2.5).
 type signalWaiter struct {
 	hub        eventproc.EventHub
 	rt         renv.EngineRuntime
@@ -198,7 +198,7 @@ func (sw *signalWaiter) Service(ctx context.Context) error {
 }
 
 // Process delivers a thrown signal to EVERY registered catcher — the broadcast
-// (ADR-006 v.1 §2.1, BPMN §10.5.1). It has no correlation filter. Delivery is
+// (ADR-006, §2.1, BPMN §10.5.1). It has no correlation filter. Delivery is
 // best-effort: one catcher's failure is logged and does not stop the signal
 // reaching the others. Each catching track self-unregisters as it resumes
 // (track.ProcessEvent), so the hub removes the emptied waiter afterwards.
@@ -261,7 +261,7 @@ func (sw *signalWaiter) State() eventproc.EventWaiterState {
 }
 
 // Done returns an already-closed channel: a passive waiter has no service
-// goroutine, so EventHub.Shutdown's drain completes immediately (ADR-006 §2.5).
+// goroutine, so EventHub.Shutdown's drain completes immediately (ADR-006, §2.5).
 func (sw *signalWaiter) Done() <-chan struct{} {
 	return sw.done
 }

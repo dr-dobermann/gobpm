@@ -23,7 +23,7 @@ const (
 	errorClass = "DTABLE"
 
 	// DTableType is the engine's implementation kind (the "##"-hint
-	// convention of ADR-027 §2.2).
+	// convention of ADR-027, §2.2).
 	DTableType = "##DTable"
 )
 
@@ -60,7 +60,7 @@ func value(
 
 // compare orders two values of the same supported type (int, int64,
 // float64, string): -1, 0 or 1. Differing or unsupported types are a
-// classified error — never a silent false (ADR-029 §2.2; deployed JSON
+// classified error — never a silent false (ADR-029, §2.2; deployed JSON
 // literals land as float64 and are deliberately not coerced).
 func compare(got, want any) (int, error) {
 	switch g := got.(type) {
@@ -247,7 +247,7 @@ func Pred(fn Condition) Condition {
 
 // IfPresent converts a failed datum READ inside c (an ErrAbsent-marked
 // failure) into a plain no-match — the DMN null-tolerant semantics, opted
-// into per condition (ADR-029 §2.5). Every other failure — a type
+// into per condition (ADR-029, §2.5). Every other failure — a type
 // mismatch, a failing Pred — stays loud: tolerance covers absence, not
 // broken conditions.
 func IfPresent(c Condition) Condition {

@@ -163,7 +163,7 @@ func TestUserTaskProcessEventAndExec(t *testing.T) {
 // TestUserTaskPriority — SRD-075 T-15: BPMN's Table 10.14 taskPriority is
 // readable off a UserTask. The reader is the conformance surface; the setter is
 // a documented engine extension, and the engine assigns the value no meaning —
-// so any int is accepted and the default is the typed zero (ADR-020 v.3 §2.11).
+// so any int is accepted and the default is the typed zero (ADR-020, §2.11).
 func TestUserTaskPriority(t *testing.T) {
 	tests := []struct {
 		name string

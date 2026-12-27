@@ -1,4 +1,4 @@
-# ADR-020 — Human-Interaction Execution Model (UserTask & ManualTask)
+# ADR-020: Human-Interaction Execution Model (UserTask & ManualTask)
 
 | Поле | Значение |
 |---|---|

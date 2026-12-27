@@ -18,7 +18,7 @@ import (
 
 var startTriggers = set.New[flow.EventTrigger](
 	flow.TriggerCompensation, // only for in-line Sub-Processes
-	// only for event Sub-Processes (ADR-006 v.3 §2.7): a top-level
+	// only for event Sub-Processes (ADR-006, §2.7): a top-level
 	// placement is rejected by process validation — Table 10.84 forbids a
 	// top-level start condition to reference process data.
 	flow.TriggerConditional,
@@ -33,8 +33,8 @@ var startTriggers = set.New[flow.EventTrigger](
 type StartEvent struct {
 	// correlationKey, when set, is the CorrelationKey an instantiating message
 	// start event correlates on: the engine derives the incoming message's key
-	// from this declaration to decide create-or-route-or-join (ADR-016 v.1
-	// §2.2/§2.3). nil = no key-based correlation (name-match only).
+	// from this declaration to decide create-or-route-or-join (ADR-016,
+	// §2.2 and §2.3). nil = no key-based correlation (name-match only).
 	correlationKey *bpmncommon.CorrelationKey
 
 	catchEvent
@@ -146,7 +146,7 @@ func (se *StartEvent) Clone() (flow.Node, error) {
 }
 
 // CorrelationKey returns the CorrelationKey this start event correlates on, or
-// nil for name-match only (ADR-016 v.1 §2.2). The engine reads it structurally
+// nil for name-match only (ADR-016, §2.2). The engine reads it structurally
 // to derive an incoming message's key for create-or-route-or-join.
 func (se *StartEvent) CorrelationKey() *bpmncommon.CorrelationKey {
 	return se.correlationKey

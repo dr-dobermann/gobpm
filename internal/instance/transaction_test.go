@@ -17,7 +17,7 @@ import (
 
 // SRD-061 M2 — the Transaction Sub-Process abort: a Cancel End Event inside a
 // Transaction compensates the completed activities, terminates the residuals,
-// and hands control out through the Cancel boundary (ADR-028 §2.3).
+// and hands control out through the Cancel boundary (ADR-028, §2.3).
 
 // buildCancelTx builds a Transaction Sub-Process "book": start → reserve →
 // cancel-end. When compensable, a Compensation boundary+handler guards reserve
@@ -78,7 +78,7 @@ func addCancelBoundary(
 
 // TestTransactionCancelAbort — the full abort: reserve completes, the Cancel End
 // aborts the Transaction, the reservation is compensated, and control exits the
-// Cancel boundary onto the "cancelled" path (ADR-028 §2.3, SRD-061 FR-5).
+// Cancel boundary onto the "cancelled" path (ADR-028, §2.3, SRD-061 FR-5).
 func TestTransactionCancelAbort(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 
@@ -133,7 +133,7 @@ func TestTransactionCancelAbort(t *testing.T) {
 
 // TestTransactionCancelNoBoundary — a Transaction with a Cancel End but no Cancel
 // boundary: the abort still compensates and tears the host down, and no token
-// continues (ADR-028 §2.4). The instance completes with the reservation undone.
+// continues (ADR-028, §2.4). The instance completes with the reservation undone.
 func TestTransactionCancelNoBoundary(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

@@ -15,7 +15,7 @@ import (
 // (CheckName, SRD-042 FR-6), so a path splits unambiguously.
 const structuralChars = ".["
 
-// Step is one navigation step of a structural path (ADR-011 v.7 §2.9.2): a
+// Step is one navigation step of a structural path (ADR-011, §2.9.2): a
 // field step (Field set) descends into a Record; a key step (Key set, the
 // `["key"]` form) descends into a Map; an index step (both empty, Index >= 0)
 // descends into a Collection. The discrimination is unambiguous — an empty
@@ -224,7 +224,7 @@ func ResolvePath(
 // the leading segment here is itself a step — a field or an index — because the
 // root value may be a record OR a list ("items[0].price" vs "[0].total"). An
 // empty path returns nil. It is the write-side (SetPath) counterpart of
-// SplitPath (ADR-011 v.6 §2.9.3).
+// SplitPath (ADR-011, §2.9.3).
 func ParsePath(path string) ([]Step, error) {
 	if path == "" {
 		return nil, nil
@@ -262,7 +262,7 @@ func ParsePath(path string) ([]Step, error) {
 // they are equal, or one is a segment-boundary prefix of the other ("order"
 // overlaps "order.items[0].price" in both directions; "order" and "orders"
 // do not). It is the intersection semantics of a dependency declaration
-// (DependencyLister, ADR-006 v.3 §2.7): a change at a path affects every
+// (DependencyLister, ADR-006, §2.7): a change at a path affects every
 // dependency on the path, its ancestors, and its descendants. A malformed
 // or empty path is a classified error — callers on the conditional sweep
 // fail toward re-evaluation, never toward a silent skip.

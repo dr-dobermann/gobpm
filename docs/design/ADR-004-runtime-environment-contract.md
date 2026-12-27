@@ -1,4 +1,4 @@
-# ADR-004 — Runtime Environment Contract
+# ADR-004: Runtime Environment Contract
 
 | Field | Value |
 |---|---|

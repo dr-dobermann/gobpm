@@ -85,7 +85,7 @@ const (
 	TrackWaitForEvent
 	// TrackAwaitingMerge represents a track that reached a synchronizing join,
 	// did not complete it, and whose goroutine has returned — it is retained as
-	// a record until the join fires (ADR-005 §2.4). Its token projects Alive.
+	// a record until the join fires (ADR-005, §2.4). Its token projects Alive.
 	TrackAwaitingMerge
 	// TrackAwaitSync is the reachability-join (OR-join) counterpart of
 	// TrackAwaitingMerge: the track parked at a converging InclusiveGateway and
@@ -104,7 +104,7 @@ const (
 	TrackFailed
 
 	// TrackDehydrated represents a track whose long wait was externalized and
-	// whose goroutine has RETURNED (ADR-007 v.2 §2.1) — terminal for the
+	// whose goroutine has RETURNED (ADR-007, §2.1) — terminal for the
 	// goroutine, NOT for the flow: the wait outlives the goroutine as the loop's
 	// bookkeeping and the checkpoint record, and a trigger re-materializes it as
 	// a continuation fork. Retained as a live record (like TrackAwaitingMerge);
@@ -112,14 +112,14 @@ const (
 	TrackDehydrated
 
 	// TrackIncident represents a track whose technical failure raised an
-	// incident (ADR-036 §2.2): terminal for the track — the incident record
+	// incident (ADR-036, §2.2): terminal for the track — the incident record
 	// carries the continuation, and a retry is a fresh track spawned from it,
 	// never a resumption. While the incident is open the node's token stays
 	// visible (SRD-079 FR-4) and the track's boundaries stay armed.
 	TrackIncident
 
 	// TrackIterating represents a track whose activity is running its node
-	// MORE THAN ONCE — a Multi-Instance or a Standard Loop (ADR-025
+	// MORE THAN ONCE — a Multi-Instance or a Standard Loop (ADR-025,
 	// §2.13b.1e). It is a live, working state, like TrackExecutingStep, and
 	// it exists because an activity is ONE step of its token however many
 	// instances run it: without it, each instance's execution reported a
@@ -134,9 +134,9 @@ const (
 
 	// TrackHostingScope represents a track whose activity has forked its
 	// token into a child scope and is waiting for that scope to drain — an
-	// embedded Sub-Process (ADR-025 §2.13b.1e).
+	// embedded Sub-Process (ADR-025, §2.13b.1e).
 	//
-	// It reads as EXECUTING today, which is the same defect ADR-025 §2.13
+	// It reads as EXECUTING today, which is the same defect ADR-025, §2.13
 	// named one level down and fixed only inside the runtime: "parked for a
 	// child's drain was, from outside the runner's own stack,
 	// indistinguishable from executing". The executor learned the
@@ -245,7 +245,7 @@ type track struct {
 	evtCh       chan flow.EventDefinition
 	taskID      string
 	scopePath   scope.DataPath
-	// receivedItem is THIS delivery's captured payload (ADR-006 v.5
+	// receivedItem is THIS delivery's captured payload (ADR-006,
 	// §2.9.1, SRD-085 FR-1): deliver() captures it from the fired
 	// definition on the track's own goroutine, the next node upload
 	// stages it into the execution frame and clears it. Track-goroutine
@@ -281,7 +281,7 @@ type track struct {
 	// compFrameSeed, on a compensation-handler track, is the ledger entry's
 	// data snapshot: seeded into each frame's INPUTS so reads are
 	// snapshot-first while Put/outputs still commit to the live scope
-	// (SRD-059 FR-4, ADR-026 §2.5). Set by the loop before spawn.
+	// (SRD-059 FR-4, ADR-026, §2.5). Set by the loop before spawn.
 	compFrameSeed []data.Data
 	// miSeed is a RESTORED own-iteration position (SRD-082 FR-3): the
 	// decorator resumes at the recorded pass with the recorded outputs
@@ -300,7 +300,7 @@ type track struct {
 
 	// parkedTaskIDs are the fan-out's parked-work identities as they stood
 	// at the moment the loop released the track, keyed by ordinal
-	// (ADR-020 §2.12).
+	// (ADR-020, §2.12).
 	//
 	// The capture cannot read them off the executor, because there is none
 	// left to read: the executor is cleared when executeStep returns, which
@@ -443,7 +443,7 @@ var trackPhase = map[trackState]observability.Phase{
 	TrackFailed:             observability.PhaseFailed,
 	TrackDehydrated:         observability.PhaseDehydrated,
 	TrackIncident:           observability.PhaseIncident,
-	// Both new states map onto the EXISTING executing phase (ADR-025
+	// Both new states map onto the EXISTING executing phase (ADR-025,
 	// §2.13b.1f): an iterating or scope-hosting token IS executing its
 	// activity, so no new value reaches a host and the added precision
 	// stays internal. A distinct phase is SRD-090.C's call, made with the
@@ -722,7 +722,7 @@ func (t *track) checkNodeTypeFor(
 }
 
 // iterationKey evaluates a catch's declared iteration correlation over
-// this execution's scope (SRD-085 FR-3, ADR-006 v.5 §2.9.3). A node
+// this execution's scope (SRD-085 FR-3, ADR-006, §2.9.3). A node
 // without the capability — or without message definitions — yields
 // ("", "").
 func (t *track) iterationKey(
@@ -774,7 +774,7 @@ func (t *track) iterationKey(
 // catch registers the Instance (it owns correlation), every other trigger
 // registers the track. A Conditional catch registers NOTHING — its trigger
 // source is the instance's own commits, so the subscription is loop-owned,
-// carried on the evWaiting emit (SRD-048 FR-7, ADR-006 v.3 §2.7). A wait the
+// carried on the evWaiting emit (SRD-048 FR-7, ADR-006, §2.7). A wait the
 // ENGINE can hold is handed over instead, so it survives dehydration
 // (SRD-071 FR-3).
 func (t *track) armWaiters(en flow.EventNode, defs []flow.EventDefinition) error {
@@ -782,7 +782,7 @@ func (t *track) armWaiters(en flow.EventNode, defs []flow.EventDefinition) error
 	// arms, so Definitions() is their union (SRD-071 FR-3a). The track counts as
 	// held only if EVERY one of them found a holder: releasing the instance
 	// while a single arm still depends on an in-process waiter would strand that
-	// arm — it could never fire again (ADR-007 v.2 §2.4, the per-arm guard). A
+	// arm — it could never fire again (ADR-007, §2.4, the per-arm guard). A
 	// conditional arm is never holdable at all (its trigger is the instance's own
 	// data), so an EBG carrying one always stays resident.
 	allHeld := true
@@ -884,7 +884,7 @@ func (t *track) activityOwner() activitySubscriber {
 // and re-ran a node. A reader that only wants to know whether an activity
 // owns waits must not be able to cause that.
 // seededTaskIDs returns the parked-work identities a RESTORED fan-out recorded
-// for the instances that still hold work, keyed by ordinal (ADR-020 §2.12).
+// for the instances that still hold work, keyed by ordinal (ADR-020, §2.12).
 //
 // Read from the seed rather than from an executor because there is none yet:
 // this runs on the loop goroutine before the track's own starts. The seed is
@@ -1039,7 +1039,7 @@ func iterationDataOf(e *nodeExec) []data.Data {
 
 // rememberTaskID records instance ord's parked-work identity as it is minted
 // or adopted, so the checkpoint records what each instance was announced under
-// (ADR-020 §2.12).
+// (ADR-020, §2.12).
 func (t *track) rememberTaskID(ord int, id string) {
 	if id == "" {
 		return
@@ -1111,7 +1111,7 @@ func (t *track) holdWait(d flow.EventDefinition) bool {
 }
 
 // dehydrationTimerThreshold is the minimum remaining time a timer wait must
-// carry to be worth releasing the instance's goroutines for (ADR-007 v.2 §2.4):
+// carry to be worth releasing the instance's goroutines for (ADR-007, §2.4):
 // a short wait is not worth a checkpoint + hydrate round-trip, so it stays
 // resident on an in-hub waiter. A deadline farther out than this dehydrates.
 const dehydrationTimerThreshold = time.Hour
@@ -1190,7 +1190,7 @@ func (t *track) releaseHolds() {
 	// delivered (SRD-090.B FR-2). ReleaseWaits withdraws every hold taken
 	// for this track, so releasing while a sibling still waits would leave
 	// that sibling with nothing able to wake a released instance — the
-	// sibling-teardown failure ADR-006 §2.9.5 names, one layer below the
+	// sibling-teardown failure ADR-006, §2.9.5 names, one layer below the
 	// hub.
 	if owner := t.activityOwner(); owner != nil && owner.anyWaiting() {
 		return
@@ -1387,7 +1387,7 @@ func (t *track) parkCallActivity(node flow.Node, atConstruction bool) error {
 func (t *track) parkHumanTask(e *nodeExec, node flow.Node) error {
 	taskID, ord := t.humanTaskIdentity(e)
 
-	// THIS execution is what is waiting (ADR-025 §2.13). A concurrent
+	// THIS execution is what is waiting (ADR-025, §2.13). A concurrent
 	// instance records it on itself, so the decorator's await is the
 	// conjunction over its instances rather than one instance's answer
 	// standing for all of them (§2.13b.1e).
@@ -1422,7 +1422,7 @@ func (t *track) parkHumanTask(e *nodeExec, node flow.Node) error {
 // An ITERATED activity's identity belongs to the INSTANCE, not to the track
 // they share: N instances parked at once must announce N addressable tasks, or
 // only one is reachable and the rest complete without anyone doing them
-// (ADR-020 §2.12). The decorator also learns the instance is parked, which is
+// (ADR-020, §2.12). The decorator also learns the instance is parked, which is
 // what opens its delivery box — a capability wait has no event definition to
 // open one as a side effect of.
 //
@@ -1604,7 +1604,7 @@ func (t *track) parkForDelivery(
 ) (*data.ItemDefinition, error) {
 	// AN INSTANCE OF A FAN-OUT DOES NOT WAIT HERE. Its wait is the
 	// DECORATOR's, which holds every instance's and applies their
-	// completions serially on its own goroutine (ADR-025 §2.15a) — by the
+	// completions serially on its own goroutine (ADR-025, §2.15a) — by the
 	// time this runs, the delivery has already arrived and is being applied.
 	//
 	// It waited here while each instance was a goroutine of its own, and
@@ -1643,7 +1643,7 @@ func (t *track) parkForDelivery(
 	}
 
 	// THE PAYLOAD IS THIS INSTANCE'S, and leaves the track with the unit
-	// that received it (ADR-006 §2.9.1: the receiving execution captures the
+	// that received it (ADR-006, §2.9.1: the receiving execution captures the
 	// item into its own frame).
 	//
 	// `deliver` stages it on the track, which is a single slot — fine while
@@ -1869,7 +1869,7 @@ func (t *track) discardOrFail(ctx context.Context, err error) {
 	t.updateState(TrackFailed)
 }
 
-// synchronize handles a synchronizing-join node (ADR-005 §2.4). For a node that
+// synchronize handles a synchronizing-join node (ADR-005, §2.4). For a node that
 // is not a synchronizing join, or has at most one incoming flow, it returns true
 // (proceed) immediately. Otherwise it calls the node's atomic Arrive with the
 // incoming flow this token arrived on:
@@ -1885,7 +1885,7 @@ func (t *track) discardOrFail(ctx context.Context, err error) {
 // represented by the absorbed tracks' own path entries — each terminating at
 // the join, Consumed — not by folding their ids into the survivor's parent slot.
 func (t *track) synchronize(step *stepInfo) (proceed bool) {
-	// A converging Complex gateway (ADR-005 v.3 §2.11) is an ActivationJoin, not a
+	// A converging Complex gateway (ADR-005, §2.11) is an ActivationJoin, not a
 	// SynchronizingJoin — handle it on its own path.
 	if aj, ok := step.node.(exec.ActivationJoin); ok &&
 		len(step.node.Incoming()) > 1 {
@@ -1941,7 +1941,7 @@ func (t *track) synchronize(step *stepInfo) (proceed bool) {
 	return false
 }
 
-// synchronizeActivation handles a converging Complex gateway (ADR-005 v.3 §2.11): it
+// synchronizeActivation handles a converging Complex gateway (ADR-005, §2.11): it
 // records this arrival and — unless the gateway already fired (a trailing token, then
 // consumed) — parks, like the OR-join. The fire/abort decision is the loop's recheck,
 // which owns reachability + guard evaluation and instance failure (a guard error or an
@@ -1984,7 +1984,7 @@ func (t *track) synchronizeActivation(
 // On succes it returns a list (probably empty) of outgoing sequence flows.
 // On failure it returns error.
 //
-// The execution runs on its own frame (ADR-010 §2.3): the consumer role
+// The execution runs on its own frame (ADR-010, §2.3): the consumer role
 // loads into it, the node executes against the per-execution environment,
 // the producer role fills it, and the frame commits atomically on success.
 // The deferred Discard is a no-op after a successful commit, so a failure at
@@ -1993,7 +1993,7 @@ func (t *track) executeNode(
 	ctx context.Context,
 	step *stepInfo,
 ) ([]*flow.SequenceFlow, error) {
-	// through a UNIT, not straight into the sequence (ADR-025 §2.13b). Its
+	// through a UNIT, not straight into the sequence (ADR-025, §2.13b). Its
 	// callers — a decorator's exit, a composite's exit — are running the
 	// node as the activity's single instance, which is precisely what a
 	// unit is, and routing them through it leaves ONE path from "execute
@@ -2003,7 +2003,7 @@ func (t *track) executeNode(
 
 // executeNodeAs runs the node as ONE instance of its activity.
 //
-// **The whole sequence belongs to the unit** (ADR-025 §2.13b) — opening the
+// **The whole sequence belongs to the unit** (ADR-025, §2.13b) — opening the
 // frame, seeding it, binding the instance's own data, loading the declared
 // inputs, running the node, the cancellation checkpoint, the commit — which
 // is why this reads as one function rather than as steps a caller strings
@@ -2029,7 +2029,7 @@ func (t *track) executeNodeAs(
 	// defect surviving the ownership change.
 	//
 	// Ahead of the frame open, because the delivery's payload is captured
-	// INTO that frame (ADR-006 §2.9.1): the receiving execution binds its own
+	// INTO that frame (ADR-006, §2.9.1): the receiving execution binds its own
 	// item, so it must have received it by the time the frame exists.
 	received, err := t.parkForDelivery(ctx, step, ai.exec)
 	if err != nil {
@@ -2037,7 +2037,7 @@ func (t *track) executeNodeAs(
 	}
 
 	// a fan-out's instance arrives with its payload already in hand: the
-	// decorator took the delivery and is applying it (ADR-025 §2.15a).
+	// decorator took the delivery and is applying it (ADR-025, §2.15a).
 	if received != nil {
 		ai.received = received
 	}
@@ -2074,7 +2074,7 @@ func (t *track) executeNodeAs(
 	defer f.Discard()
 
 	// A compensation-handler track reads the ledger entry's snapshot, not the
-	// current scope (SRD-059 FR-4, ADR-026 §2.5): the snapshot params are
+	// current scope (SRD-059 FR-4, ADR-026, §2.5): the snapshot params are
 	// seeded as frame INPUTS — resolved frame-first on reads, and never
 	// committed (Commit pushes only outputs and puts, so writes go live).
 	if t.compFrameSeed != nil {
@@ -2083,7 +2083,7 @@ func (t *track) executeNodeAs(
 		}
 	}
 
-	// ONE ITERATION of an activity carries its own data frame-local (ADR-025
+	// ONE ITERATION of an activity carries its own data frame-local (ADR-025,
 	// §2.2, SRD-090.A FR-4): binding it at the shared container scope is safe
 	// only while one iteration runs at a time, and a parallel Multi-Instance
 	// runs them at once. Bound before the node loads its inputs, which
@@ -2125,11 +2125,11 @@ func (t *track) executeNodeAs(
 }
 
 // activityIteration is what distinguishes ONE instance of an activity from its
-// siblings when a decorator drives several of them (ADR-025 §2.13).
+// siblings when a decorator drives several of them (ADR-025, §2.13).
 type activityIteration struct {
 	// exec is the EXECUTOR running this instance, when one owns it. It rides
 	// here so a park is recorded against the execution that is waiting rather
-	// than against the track its siblings share (ADR-025 §2.13: "a node
+	// than against the track its siblings share (ADR-025, §2.13: "a node
 	// executor … owns that node's wait").
 	//
 	// nil for a plain activity, whose track and execution are the same thing.
@@ -2138,7 +2138,7 @@ type activityIteration struct {
 	// capture, when set, is called with this execution's frame once the node
 	// has produced its outputs and BEFORE they commit to the shared
 	// container scope. It is how a decorator takes ONE instance's declared
-	// output for positional assembly (ADR-025 §2.6): with no
+	// output for positional assembly (ADR-025, §2.6): with no
 	// per-instance scope to read it from, concurrent siblings overwrite the
 	// output's name in the container scope, so the value has to be taken
 	// while it is still this instance's own.
@@ -2150,7 +2150,7 @@ type activityIteration struct {
 	// shared container scope (SRD-090.A FR-4).
 	// received is the payload THIS execution's delivery carried, taken off
 	// the track by parkForDelivery and bound into this instance's own frame
-	// (ADR-006 §2.9.1, SRD-090.B M5a). nil for a node that did not wait.
+	// (ADR-006, §2.9.1, SRD-090.B M5a). nil for a node that did not wait.
 	received *data.ItemDefinition
 
 	local []data.Data
@@ -2178,7 +2178,7 @@ func (t *track) prepareNodeExecution(
 //
 // It is false exactly while the track is ITERATING: an activity is one step
 // of its token however many instances run it, so the instances fall below
-// the state machine's granularity (ADR-025 §2.13b.1e). Reporting each one
+// the state machine's granularity (ADR-025, §2.13b.1e). Reporting each one
 // would say a five-instance activity was five step executions, and the
 // history entry is a read-copy-store over an atomic pointer rather than a
 // CAS — so concurrent instances would drop entries rather than miscount
@@ -2250,7 +2250,7 @@ func (t *track) announceGatewayDecision(
 // stage, runs the producer role and commits the execution frame — the only
 // moment the node's results reach the container scope, as one atomic batch.
 //
-// The track transitions to TrackProcessStepResults here so the ADR-001 §4.2
+// The track transitions to TrackProcessStepResults here so the ADR-001, §4.2
 // state machine (… → TrackExecutingStep → TrackProcessStepResults → …) is
 // real and observable in the token history, not just a declared constant. The
 // stage projects TokenAlive (the token still sits on the node until the
@@ -2284,7 +2284,7 @@ func (t *track) finalizeNodeExecution(
 	}
 
 	// take this instance's own output before the commit makes the name a
-	// shared one (ADR-025 §2.6).
+	// shared one (ADR-025, §2.6).
 	if ai.capture != nil {
 		if cerr := ai.capture(f); cerr != nil {
 			return cerr
@@ -2451,7 +2451,7 @@ func (t *track) unregisterEvent(n flow.Node) error {
 		// subscription, the withdrawal is due only once none of its
 		// instances waits on the definition any more. Withdrawing on the
 		// first instance to finish would take its siblings' wait with it —
-		// the failure ADR-006 §2.9.5 names, and the reason the entry's
+		// the failure ADR-006, §2.9.5 names, and the reason the entry's
 		// lifetime is stated as "while any instance awaits" rather than
 		// per-pass.
 		proc := eventproc.EventProcessor(t)
@@ -2557,7 +2557,7 @@ func (t *track) deliver(
 	}
 
 	// THIS delivery's payload is captured by the receiving execution —
-	// never by the shared node (ADR-006 v.5 §2.9.1, SRD-085 FR-1). The
+	// never by the shared node (ADR-006, §2.9.1, SRD-085 FR-1). The
 	// node's ProcessEvent stays a notification seam.
 	//
 	// A CONCURRENT instance takes it on ITSELF. The track's slot is one

@@ -56,7 +56,7 @@ func newSource(t *testing.T, vv map[string]data.Value) *testSource {
 	return &testSource{dd: dd}
 }
 
-// adrSource builds the ADR-032 §2.3 worked-examples fixture set: single
+// adrSource builds the ADR-032, §2.3 worked-examples fixture set: single
 // values of every kind, an array, a nested record and a map.
 func adrSource(t *testing.T) *testSource {
 	t.Helper()

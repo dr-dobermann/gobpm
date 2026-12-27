@@ -40,7 +40,7 @@ func Opposite(dir Direction) Direction {
 // BPMN types.
 //
 // A Parameter carries its own role within the activity's single input/output
-// set (ADR-011 v.2): it is required unless flagged optional, and whileExecuting
+// set (ADR-011): it is required unless flagged optional, and whileExecuting
 // marks the niche parameters the standard evaluates during execution rather than
 // at start/completion. The InputOutputSpecification owns its parameters directly;
 // there is no separate Set type.
@@ -57,7 +57,7 @@ type Parameter struct {
 type ParameterOption func(p *Parameter)
 
 // Optional marks the Parameter as optional: a required input must be available
-// when the activity starts, an optional one may be absent (ADR-011 v.2 §2.2).
+// when the activity starts, an optional one may be absent (ADR-011, §2.2).
 func Optional() ParameterOption {
 	return func(p *Parameter) {
 		p.optional = true
@@ -155,7 +155,7 @@ func (p *Parameter) IsWhileExecuting() bool {
 
 // RequiredItemIDs returns the set of ItemDefinition ids of the parameters that
 // gate an activity's start or completion — those that are neither optional nor
-// while-executing (ADR-011 v.2 §2.2). It is keyed by ItemDefinition id, the form
+// while-executing (ADR-011, §2.2). It is keyed by ItemDefinition id, the form
 // the execution frame instances and data associations match on, so a runtime
 // availability gate can look a parameter up by the id it already has in hand.
 func RequiredItemIDs(defs []*Parameter) map[string]bool {

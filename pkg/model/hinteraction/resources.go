@@ -17,7 +17,7 @@ import (
 // resourceRef resolved by a query into an organizational directory, or a
 // resourceAssignmentExpression evaluated against the process data. gobpm
 // executes the second; the first is refused at registration, since the engine
-// has no directory to query (ADR-020 v.3 §2.5.4).
+// has no directory to query (ADR-020, §2.5.4).
 type ResourceRole struct {
 	foundation.BaseElement
 
@@ -97,7 +97,7 @@ func newRole(
 	// An authorizing role must name somebody. With neither a resourceRef nor an
 	// assignment expression it resolves to the empty set by construction — a
 	// declaration that looks like authorization and grants none, which is the
-	// defect the role model exists to remove (ADR-020 v.3 §2.5.4). A declarative
+	// defect the role model exists to remove (ADR-020, §2.5.4). A declarative
 	// kind may carry a name alone: there it is a label, not a broken promise.
 	if kind.Authorizes() && res == nil && assignExpr == nil {
 		return nil,
@@ -289,7 +289,7 @@ type ResourceAssignmentExpression struct {
 	// It is a FormalExpression rather than the natural-language data.Expression:
 	// the standard defines the latter as "not executable and considered
 	// underspecified", so an engine could never evaluate it. Only the formal
-	// variant reaches an expression engine (ADR-020 v.3 §2.5.4).
+	// variant reaches an expression engine (ADR-020, §2.5.4).
 	//
 	// It precedes the embedded BaseElement to satisfy fieldalignment: an
 	// interface is two pointer words, and leading with it keeps the struct's

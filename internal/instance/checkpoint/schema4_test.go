@@ -110,7 +110,7 @@ func TestEncodeDecodeValue(t *testing.T) {
 }
 
 // TestEncodeValueRefusesUncodable: an unserializable element is a loud
-// checkpoint error, never a silent skip (ADR-033 §2.1.3).
+// checkpoint error, never a silent skip (ADR-033, §2.1, item 3).
 func TestEncodeValueRefusesUncodable(t *testing.T) {
 	_, err := EncodeValue(t.Context(), "test",
 		values.NewArray[any](make(chan int)))

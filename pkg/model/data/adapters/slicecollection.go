@@ -170,7 +170,7 @@ func (s *sliceCollection) Unlock() { s.mu.Unlock() }
 func (s *sliceCollection) Type() string { return s.typ }
 
 // Clone returns a DETACHED copy of the collection over its own storage and mutex:
-// nothing a path can reach is shared with the live struct (ADR-011 v.11 §2.9.1).
+// nothing a path can reach is shared with the live struct (ADR-011, §2.9.1).
 func (s *sliceCollection) Clone() data.Value {
 	s.mu.Lock()
 	defer s.mu.Unlock()

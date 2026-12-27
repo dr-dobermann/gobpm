@@ -139,7 +139,7 @@ func TestTimerEvents(t *testing.T) {
 		require.NoError(t, err)
 
 		// Propagating with no registered waiter is a logged no-op, not an
-		// error (ADR-006 §2.4, SRD-020).
+		// error (ADR-006, §2.4, SRD-020).
 		err = hub.PropagateEvent(context.Background(), timerEvent)
 		require.NoError(t, err)
 	})

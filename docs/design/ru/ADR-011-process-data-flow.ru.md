@@ -1,4 +1,4 @@
-# ADR-011 — Process Data Flow
+# ADR-011: Process Data Flow
 
 | Поле | Значение |
 |---|---|

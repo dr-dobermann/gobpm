@@ -9,7 +9,7 @@ import (
 
 // dataChangePhase maps the commit-diff's change-kind vocabulary onto the
 // observability DataChange phases — the two sets carry the same wire names by
-// design (ADR-013 v.2 mirrors data.ChangeType).
+// design (ADR-013 mirrors data.ChangeType).
 var dataChangePhase = map[data.ChangeType]observability.Phase{
 	data.ValueAdded:   observability.PhaseValueAdded,
 	data.ValueUpdated: observability.PhaseValueUpdated,
@@ -17,7 +17,7 @@ var dataChangePhase = map[data.ChangeType]observability.Phase{
 }
 
 // reportDataChanges publishes one DataChange fact per committed changed path
-// (SRD-044 FR-4, ADR-011 v.6 §2.9.4): the activity-boundary change signal a
+// (SRD-044 FR-4, ADR-011, §2.9.4): the activity-boundary change signal a
 // node's frame commit produced, attributed to the committing node. DataChange
 // is observer-only (no operator-log echo — the kindNoEcho flood guard);
 // Instance.report's no-listener guard keeps the no-observer path cheap.

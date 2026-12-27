@@ -1,10 +1,10 @@
 // Package authtest publishes the AuthorizationProvider conformance suite
-// (ADR-003 §4.2): every provider — the bundled allow-all default, or an
+// (ADR-003, §4.2): every provider — the bundled allow-all default, or an
 // adapter over a real IAM — proves the same decision contract by calling
 // Conformance from a one-line test.
 //
 // AuthorizationProvider has one method, which shapes what a suite can say
-// about it. ADR-003 §4.2 excuses the single-method sinks (Logger, Tracer,
+// about it. ADR-003, §4.2 excuses the single-method sinks (Logger, Tracer,
 // MetricsRecorder) from conformance suites for exactly that reason, yet lists
 // authtest anyway — and the difference is real: those sinks SWALLOW a value
 // and cannot answer wrongly, while Authorize RETURNS a decision the engine

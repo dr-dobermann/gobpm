@@ -19,7 +19,7 @@ import (
 )
 
 // fanoutProc is a PARALLEL Multi-Instance over a User Task — three approvals
-// offered at once, which is the construct ADR-025 §2.15 exists for.
+// offered at once, which is the construct ADR-025, §2.15 exists for.
 func fanoutProc(t *testing.T, key string) *process.Process {
 	t.Helper()
 
@@ -61,7 +61,7 @@ func fanoutProc(t *testing.T, key string) *process.Process {
 	return p
 }
 
-// TestHumanFanOutIsThreeAddressableTasks (SRD-090.D FR-10, ADR-020 §2.12): a
+// TestHumanFanOutIsThreeAddressableTasks (SRD-090.D FR-10, ADR-020, §2.12): a
 // parallel Multi-Instance over a User Task announces ONE TASK PER INSTANCE,
 // each completable on its own, and the activity finishes only when every one
 // of them has actually been done.

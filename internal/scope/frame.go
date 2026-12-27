@@ -19,7 +19,7 @@ const (
 	frameDiscarded
 )
 
-// Frame is the working set of one node execution by one track (ADR-010
+// Frame is the working set of one node execution by one track (ADR-010,
 // §2.3, SRD-007 FR-2): per-execution parameter and property instances,
 // frame-first lookup with container walk-up, and an all-or-nothing commit.
 //
@@ -28,7 +28,7 @@ const (
 type Frame struct {
 	stores datastore.Registry
 	// exprEngine evaluates an association's transformation or assignment
-	// (ADR-011 §2.4); nil on a transient frame, where an expression-bearing
+	// (ADR-011, §2.4); nil on a transient frame, where an expression-bearing
 	// association fails fast.
 	exprEngine expression.Engine
 	plane      *Scope
@@ -38,7 +38,7 @@ type Frame struct {
 	puts       map[string]data.Data
 	// received is THIS delivery's payload item, staged by the receiving
 	// execution at delivery and bound by a catch node's UploadData
-	// (ADR-006 v.5 §2.9.1, SRD-085 FR-1) — per-frame, so concurrent
+	// (ADR-006, §2.9.1, SRD-085 FR-1) — per-frame, so concurrent
 	// deliveries can never observe each other's payloads.
 	received  *data.ItemDefinition
 	at        DataPath
@@ -102,7 +102,7 @@ func (f *Frame) DataStores() datastore.Registry {
 }
 
 // SetExpressionEngine wires the engine an association's transformation or
-// assignment evaluates through (ADR-011 §2.4). Wired beside the Data Store
+// assignment evaluates through (ADR-011, §2.4). Wired beside the Data Store
 // registry and for the same reason: both are engine-global seams the model
 // layer reaches only through the frame.
 func (f *Frame) SetExpressionEngine(ee expression.Engine) {
@@ -225,7 +225,7 @@ func (f *Frame) LoadProperties(defs []*data.Property) error {
 // 0-based loopCounter, the split input item) when the instances share a
 // container scope: binding those at the scope is safe only while one
 // instance runs at a time, and N concurrent instances would overwrite each
-// other's. The frame is the isolation (ADR-025 §2.2), and this is the
+// other's. The frame is the isolation (ADR-025, §2.2), and this is the
 // door into it.
 //
 // A repeated name overwrites, as Put does within one execution. The node's
@@ -280,7 +280,7 @@ func (f *Frame) Put(dd ...data.Data) error {
 }
 
 // GetData resolves name. A path-qualified name ("SOURCE/addr") is dispatched
-// to the named source with no container traversal (ADR-010 v.2 §2.7). A plain
+// to the named source with no container traversal (ADR-010, §2.7). A plain
 // name resolves frame-first — inputs, properties, puts (outputs are write
 // targets, not sources — see lookup) — and then walks the container scopes
 // from the frame's attachment point up to the plane's root.
@@ -302,8 +302,8 @@ func (f *Frame) GetData(name string) (data.Data, error) {
 	}
 
 	// A structural name ("order.items[0].price") resolves its head against the
-	// default scope, then walks the remaining steps into that value (ADR-011
-	// v.6 §2.9.2). A plain name has no steps and resolveHead returns it as
+	// default scope, then walks the remaining steps into that value (ADR-011,
+	// §2.9.2). A plain name has no steps and resolveHead returns it as
 	// today — the default-scope path is byte-identical to before.
 	return data.ResolvePath(context.Background(), name, f.resolveHead)
 }
@@ -362,8 +362,8 @@ func (f *Frame) GetDataByID(id string) (data.Data, error) {
 
 // Commit flushes the frame's outputs and puts into the container scope as
 // one atomic Scope batch and seals the frame. A frame commits at most once
-// and never after Discard (ADR-010 §2.3). It returns the scope's committed
-// changed-path set (ADR-011 v.6 §2.9.4, SRD-044) — the activity-boundary
+// and never after Discard (ADR-010, §2.3). It returns the scope's committed
+// changed-path set (ADR-011, §2.9.4, SRD-044) — the activity-boundary
 // change signal its track caller turns into DataChange facts.
 func (f *Frame) Commit() ([]data.Change, error) {
 	if err := f.checkOpen("Commit"); err != nil {
@@ -395,7 +395,7 @@ func (f *Frame) Commit() ([]data.Change, error) {
 }
 
 // Discard seals the frame leaving the container scope untouched — the
-// failure-path contract: a failed execution commits nothing (ADR-010 §2.3).
+// failure-path contract: a failed execution commits nothing (ADR-010, §2.3).
 // Discard is idempotent and is a no-op on an already-sealed frame, so it is
 // safe to defer unconditionally.
 func (f *Frame) Discard() {

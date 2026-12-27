@@ -104,7 +104,7 @@ func parseGroupElem(p *parser, asm *assembly, se xml.StartElement) error {
 }
 
 // parseCategoryElem reads one definitions-level <category> as resolution
-// input (ADR-039 §2.3): each <categoryValue>'s value joins the document
+// input (ADR-039, §2.3): each <categoryValue>'s value joins the document
 // lookup a group's categoryValueRef resolves through. No model element is
 // created — the value a group represents is embedded in the group itself.
 func parseCategoryElem(p *parser, se xml.StartElement) (*assembly, error) {
@@ -270,6 +270,6 @@ func attachArtifact(
 func groupRefLoss(ref string) string {
 	return "its categoryValueRef " + strconv.Quote(ref) +
 		" names no <categoryValue> declared in this document, and the value " +
-		"is the group's meaning (ADR-039 §2.3) — the group is dropped, the " +
+		"is the group's meaning (ADR-039, §2.3) — the group is dropped, the " +
 		"rest of the file imports"
 }

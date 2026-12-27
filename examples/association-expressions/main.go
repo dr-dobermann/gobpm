@@ -1,5 +1,5 @@
 // Command association-expressions demonstrates BPMN's two expression shapes
-// on a data association (§10.4.2 rules 1 and 2, ADR-011 §2.4, SRD-097): a
+// on a data association (§10.4.2 rules 1 and 2, ADR-011, §2.4, SRD-097): a
 // TRANSFORMATION whose result replaces the target, and an ASSIGNMENT that
 // writes at a path inside it.
 package main

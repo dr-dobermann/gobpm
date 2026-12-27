@@ -182,7 +182,7 @@ func DecodeData(
 }
 
 // encErr builds the classified codec error naming where the payload
-// lives — never a silent skip (ADR-033 §2.1.3).
+// lives — never a silent skip (ADR-033, §2.1, item 3).
 func encErr(scopePath, name, msg string) error {
 	return errs.New(
 		errs.M("checkpoint codec: "+msg),

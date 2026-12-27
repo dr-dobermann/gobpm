@@ -23,7 +23,7 @@ func keyExpr(t *testing.T) data.FormalExpression {
 		})
 }
 
-// TestAnActivityDeclaresOneResultStrategy (SRD-090.D T-14, ADR-025 §2.6.1):
+// TestAnActivityDeclaresOneResultStrategy (SRD-090.D T-14, ADR-025, §2.6.1):
 // the three are alternative READINGS of the same instances' results, not
 // stages of one pipeline.
 //
@@ -66,7 +66,7 @@ func TestAResultStrategyNeedsSomewhereToPublish(t *testing.T) {
 }
 
 // TestAnAssemblingStrategyNeedsTheItemItCollects: an activity may declare more
-// than one output, so which of them is assembled is not derivable — ADR-025
+// than one output, so which of them is assembled is not derivable — ADR-025,
 // §2.6 states the assembly as "that instance's outputDataItem into slot
 // loopCounter of the loopDataOutputRef collection", and both halves are named.
 //

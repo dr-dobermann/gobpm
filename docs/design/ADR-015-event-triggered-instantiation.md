@@ -1,4 +1,4 @@
-# ADR-015 — Event-triggered instantiation
+# ADR-015: Event-triggered instantiation
 
 | Field | Value |
 |---|---|

@@ -1,5 +1,5 @@
 // Package datastore defines the engine-global Data Store port (BPMN §10.4.1,
-// ADR-030 §2.5): item-aware data that outlives the Process instance and is
+// ADR-030, §2.5): item-aware data that outlives the Process instance and is
 // shared across instances within the running engine. The default in-memory
 // adapter lives in the memstore subpackage; durability is a swappable adapter
 // behind this interface (the future Persistence & State workstream).
@@ -23,7 +23,7 @@ type DataStore interface {
 	Put(ctx context.Context, name string, d data.Data) error
 
 	// Capacity reports the store's nominal item capacity (BPMN §10.4.1). It is
-	// advisory in the in-memory adapter (ADR-030 §2.6) — a durable adapter may
+	// advisory in the in-memory adapter (ADR-030, §2.6) — a durable adapter may
 	// enforce it.
 	Capacity() int
 

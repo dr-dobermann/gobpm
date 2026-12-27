@@ -1,8 +1,8 @@
 // Package repositorytest publishes the Repository conformance suite
-// (ADR-002 §8.4, ADR-003 §4.2): every Repository implementation — the
+// (ADR-002, §8.4, ADR-003, §4.2): every Repository implementation — the
 // in-memory default and any durable adapter — proves the same contract
 // by calling Conformance from a one-line test. The suite covers the
-// CAS discipline, the ADR-033 §2.8 group scoping, lease and tenant
+// CAS discipline, the ADR-033, §2.8 group scoping, lease and tenant
 // round-trips, payload isolation and the recovery-listing filters.
 package repositorytest
 

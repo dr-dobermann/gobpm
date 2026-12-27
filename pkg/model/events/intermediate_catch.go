@@ -26,7 +26,7 @@ var intermediateCatchTriggers = set.New[flow.EventTrigger](
 // IntermediateCatchEvent is a mid-flow catch event: it waits for its event
 // definition (via the EventHub waiter the track registers) and, on arrival,
 // binds any payload into scope before emitting its outgoing flows. For a
-// message trigger it is the event-shaped peer of a ReceiveTask (ADR-014 v.1).
+// message trigger it is the event-shaped peer of a ReceiveTask (ADR-014).
 type IntermediateCatchEvent struct {
 	catchEvent
 }
@@ -83,7 +83,7 @@ var dehydratableCatchTriggers = set.New[flow.EventTrigger](
 // pure wait — arbitrarily long and entirely externally driven — so a message or
 // signal catch releases unconditionally; a TIMER additionally weighs its
 // deadline at arm time (a short one is not worth a checkpoint + rebuild round
-// trip, ADR-007 v.2 §2.4), where the value is known.
+// trip, ADR-007, §2.4), where the value is known.
 func (ice *IntermediateCatchEvent) Dehydratable(
 	_ context.Context, _ renv.RuntimeEnvironment,
 ) bool {

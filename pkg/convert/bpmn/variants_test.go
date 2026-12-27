@@ -112,7 +112,7 @@ func TestTriggeredByEventReadsXSDBoolean(t *testing.T) {
 
 // TestTransactionAndEventSubProcessIsTheModelsRefusal is T-7: the
 // converter passes both options and the model names the conflict. A
-// converter-side check would be a second copy of ADR-028 §2.6.
+// converter-side check would be a second copy of ADR-028, §2.6.
 func TestTransactionAndEventSubProcessIsTheModelsRefusal(t *testing.T) {
 	_, err := importEventDoc(t,
 		variantDoc(`<bpmn:transaction id="sub" name="Both" triggeredByEvent="true">`))
@@ -128,7 +128,7 @@ func TestTransactionAndEventSubProcessIsTheModelsRefusal(t *testing.T) {
 // TestTransactionMethodDispositions is SRD-095 T-6: the absent attribute
 // and both standard spellings read as compensate, every other identifier is
 // carried verbatim for registration to judge, and nothing is reported —
-// the converter keeps no value table of its own (ADR-024 §2.16).
+// the converter keeps no value table of its own (ADR-024, §2.16).
 func TestTransactionMethodDispositions(t *testing.T) {
 	tests := map[string]struct {
 		attr string
@@ -248,7 +248,7 @@ func TestCancelBecomesReachable(t *testing.T) {
 // TestNestedTransactionIsTheModelsRefusal is SRD-089.E §6 T-7c, and it
 // is the same delegation T-7a/T-7b test from the other side: the
 // converter builds whatever the file contains and lets the model judge
-// the shape (ADR-028 v.2 §2.8 puts a nested Transaction out of scope).
+// the shape (ADR-028, §2.8 puts a nested Transaction out of scope).
 //
 // A model unit test already covers a nested Transaction built in Go, but
 // it never crosses the import path — so nothing proved the converter
@@ -273,7 +273,7 @@ func TestNestedTransactionIsTheModelsRefusal(t *testing.T) {
       <bpmn:sequenceFlow id="if2" sourceRef="inner" targetRef="ie"/>`))
 	if err == nil {
 		t.Fatal("a <transaction> nested in a <transaction> imported; " +
-			"ADR-028 v.2 §2.8 puts that shape out of scope, so the model " +
+			"ADR-028, §2.8 puts that shape out of scope, so the model " +
 			"must refuse it and the converter must let it")
 	}
 

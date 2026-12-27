@@ -52,7 +52,7 @@ func assocLabel(a *dataAssocSpec) string {
 }
 
 // wireDataAssoc resolves and wires one association, or refuses it by its
-// ADR-024 §2.16 class (SRD-089.G §4.6, §4.7).
+// ADR-024, §2.16 class (SRD-089.G §4.6, §4.7).
 func wireDataAssoc(
 	p *parser, asm *assembly, s *nodeSpec, a *dataAssocSpec,
 ) error {
@@ -241,7 +241,7 @@ func paramLocal(a *dataAssocSpec) string {
 }
 
 // assocElement resolves the association's data-element end: a data
-// object (a reference retargets to its object, SAD-001 §14.1 rule 2), a
+// object (a reference retargets to its object, SAD-001, §14.1 rule 2), a
 // data store reference — or the refusals for a property (#331) and for
 // anything the document never declared.
 func assocElement(
@@ -427,7 +427,7 @@ func elemRefAttr(a *dataAssocSpec) string {
 // document (§10.4.2 rules 1 and 2, SRD-097 FR-7): a <transformation>
 // becomes data.WithTransformation, each <assignment> a data.Assignment
 // under data.WithAssignments. The model owns what the shapes mean — the
-// converter only maps them (ADR-024 §2.16).
+// converter only maps them (ADR-024, §2.16).
 func assocShape(
 	a *dataAssocSpec, docLang, label, targetName string,
 ) (data.FormalExpression, []options.Option, error) {
@@ -487,7 +487,7 @@ func buildAssignment(
 			errs.InvalidObject, err)
 	}
 
-	// The head must name the association's own target (ADR-011 §2.4): one
+	// The head must name the association's own target (ADR-011, §2.4): one
 	// association writes one element, and its availability gate, its report
 	// and its movement fact all name that element. A <to> that is an
 	// expression rather than a path fails here — nothing else it could be
@@ -496,7 +496,7 @@ func buildAssignment(
 		return nil, errs.New(
 			errs.M("bpmn: %s: <assignment> #%d writes at <to> %q, which "+
 				"doesn't name the association's target %q — an assignment "+
-				"writes inside its own target at a path (ADR-011 §2.4); "+
+				"writes inside its own target at a path (ADR-011, §2.4); "+
 				"compute the value in <from> instead",
 				label, idx, as.to, targetName),
 			errs.C(errorClass, errs.InvalidObject))

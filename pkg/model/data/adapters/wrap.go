@@ -9,7 +9,7 @@ import (
 )
 
 // Wrap wraps a live pointer-to-struct as a navigable data.Value satisfying
-// data.Record (ADR-011 v.6 §2.9.5 — wrap, not convert): reads, writes, path
+// data.Record (ADR-011, §2.9.5 — wrap, not convert): reads, writes, path
 // walks, and diffs go through the LIVE value. The type's adapter is built on
 // the first Wrap of that type and cached; a Register-ed custom factory
 // pre-empts the builder. A nil, non-pointer, pointer-to-non-struct

@@ -9,7 +9,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/rules"
 )
 
-// JSONDecoder is the batteries Decoder (ADR-029 §2.6): a structure-only
+// JSONDecoder is the batteries Decoder (ADR-029, §2.6): a structure-only
 // JSON artifact wiring named Go behavior from a Vocabulary. The artifact
 // carries the table name, the hit policy and the rule grid; every "when"
 // cell references a registered Condition by name and outputs are either

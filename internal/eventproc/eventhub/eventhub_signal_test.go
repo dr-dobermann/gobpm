@@ -25,7 +25,7 @@ func signalDef(t *testing.T, name string) *events.SignalEventDefinition {
 
 // TestBroadcastSignalFanOut verifies a thrown signal is matched to catchers by
 // NAME, not eDef.ID(): a throw with a DIFFERENT signal definition of the same
-// name reaches the registered catcher (ADR-006 §2.1, SRD-020).
+// name reaches the registered catcher (ADR-006, §2.1, SRD-020).
 func TestBroadcastSignalFanOut(t *testing.T) {
 	hub, err := eventhub.New(enginert.Default())
 	require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestBroadcastSignalFanOut(t *testing.T) {
 // TestBroadcastSignalNameIndex (SRD-027 §6 T-4): a broadcast reaches every catcher of the
 // name via the O(1) signal-name index (FR-6). Two catchers (distinct definitions / distinct
 // catch nodes, same name) both fire; after one unregisters only the other fires; after the
-// last unregisters the broadcast is a benign no-op (ADR-006 v.1 §2.4).
+// last unregisters the broadcast is a benign no-op (ADR-006, §2.4).
 func TestBroadcastSignalNameIndex(t *testing.T) {
 	hub, err := eventhub.New(enginert.Default())
 	require.NoError(t, err)

@@ -152,7 +152,7 @@ func TestSendTaskExec(t *testing.T) {
 }
 
 // TestSendTaskCorrelationKey covers WithCorrelationKey on a SendTask (SRD-015
-// M5b-producer / ADR-016 §2.2): the option sets the key, the accessor returns
+// M5b-producer / ADR-016, §2.2): the option sets the key, the accessor returns
 // it, and it survives Clone. The default is nil.
 func TestSendTaskCorrelationKey(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())

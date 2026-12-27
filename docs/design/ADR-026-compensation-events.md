@@ -1,4 +1,4 @@
-# ADR-026 — Compensation: undoing completed work by throw-triggered handlers
+# ADR-026: Compensation: undoing completed work by throw-triggered handlers
 
 | Field | Value |
 |---|---|

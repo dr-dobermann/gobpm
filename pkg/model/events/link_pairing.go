@@ -11,7 +11,7 @@ import (
 
 // ValidateLinkPairing checks the Link throw/catch nodes of a SINGLE
 // flow-elements container (one Process level) for well-formed name-pairing
-// (ADR-006 v.4 §2.8, SRD-057 §3.3): every Link name must have exactly one
+// (ADR-006, §2.8, SRD-057 §3.3): every Link name must have exactly one
 // target (catch) and at least one source (throw). It is called from
 // Process.Validate and SubProcess.Validate over that container's own node
 // list, so the "cannot link a parent Process with a Sub-Process" rule holds by

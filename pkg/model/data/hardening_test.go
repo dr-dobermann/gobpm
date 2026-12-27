@@ -78,7 +78,7 @@ func TestAssociationErrorPaths(t *testing.T) {
 	require.Error(t, err)
 
 	// Find refuses a source that is not Ready — the availability gate an
-	// expression reads through (ADR-011 §2.4).
+	// expression reads through (ADR-011, §2.4).
 	aNR, err := data.NewAssociation(newTarget(),
 		data.WithSource(src("nr", 7, data.UndefinedSrcState)))
 	require.NoError(t, err)

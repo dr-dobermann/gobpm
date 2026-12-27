@@ -6,7 +6,7 @@ import (
 )
 
 // ResultKind names how an iteration's instances' results are assembled
-// (ADR-025 §2.6.1).
+// (ADR-025, §2.6.1).
 type ResultKind string
 
 const (
@@ -37,7 +37,7 @@ const (
 
 // ResultStrategy is a declared reading of an iteration's results.
 //
-// Nil means the default of ADR-025 §2.6.1: last write wins, which is a fold
+// Nil means the default of ADR-025, §2.6.1: last write wins, which is a fold
 // for a sequential shape and order-dependent for a parallel one. The declared
 // strategies exist so a model that needs every instance's result can say so
 // and get a deterministic one.
@@ -50,7 +50,7 @@ type ResultStrategy struct {
 
 	// item is the per-instance value that goes into it, by name.
 	//
-	// Both halves are needed and neither is derivable: ADR-025 §2.6 states the
+	// Both halves are needed and neither is derivable: ADR-025, §2.6 states the
 	// assembly as "the engine writes that instance's outputDataItem into slot
 	// loopCounter of the loopDataOutputRef collection", and an activity may
 	// declare more than one output. Empty for reduce, which assembles nothing
@@ -122,7 +122,7 @@ func newResultStrategy(
 			errs.C(errorClass, errs.InvalidParameter, errs.EmptyNotAllowed))
 	}
 
-	// THE ENGINE OWNS ITS OWN NAMES (ADR-025 §2.9.2). A strategy publishes its
+	// THE ENGINE OWNS ITS OWN NAMES (ADR-025, §2.9.2). A strategy publishes its
 	// assembled value into the enclosing scope by name, so a model declaring
 	// one of the engine's would be writing where the engine writes — the same
 	// collision a property or a data object is refused for, arriving by a

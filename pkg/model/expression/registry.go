@@ -15,11 +15,11 @@ const (
 
 	// NoneType is the empty Registry's kind: no engine is registered and
 	// every evaluation fails loud (the WithoutDefaultExpressionEngines
-	// posture, ADR-032 §2.1).
+	// posture, ADR-032, §2.1).
 	NoneType = "##None"
 )
 
-// Registry is the core expression-engine router (ADR-032 §2.1):
+// Registry is the core expression-engine router (ADR-032, §2.1):
 // registered engines' language claims fold into a language→engine map at
 // construction, and the Registry is itself an Engine — every runtime
 // consumer (conditions, timers, MI, correlation, the dispatcher binder)
@@ -119,7 +119,7 @@ func (reg *Registry) EngineFor(language string) (Engine, bool) {
 // Evaluate routes expr to the engine claiming its Language(). A nil or
 // language-less expression, the empty registry and an unclaimed language
 // are classified errors — the latter lists the languages actually
-// registered, so the failure explains itself (ADR-032 §2.1: the empty
+// registered, so the failure explains itself (ADR-032, §2.1: the empty
 // language is loud; the Definitions-level default-language inheritance
 // rides interchange).
 func (reg *Registry) Evaluate(

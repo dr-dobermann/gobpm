@@ -7,14 +7,14 @@ import (
 )
 
 // RuntimeEnvironment is the environment a node executes against. It is built
-// PER EXECUTION by the track (ADR-010 §2.4, SRD-007 FR-3): the engine-level
+// PER EXECUTION by the track (ADR-010, §2.4, SRD-007 FR-3): the engine-level
 // extension set and instance identity are shared, while the data surface is
 // backed by the execution's own frame — reads resolve frame-first and walk the
 // instance's container scopes; results go to the frame and reach the container
 // scope only at the frame commit.
 //
 // It is the public, runtime-facing peer of the read-only service.DataReader
-// (ADR-012 §2.3): it embeds the read half and adds write (Put), identity, the
+// (ADR-012, §2.3): it embeds the read half and adds write (Put), identity, the
 // event producer, and the interaction registrator. The implementation lives in
 // internal/instance; pkg/model depends only on this interface.
 type RuntimeEnvironment interface {
@@ -45,7 +45,7 @@ type RuntimeEnvironment interface {
 	Terminate()
 
 	// Escalate raises a non-critical escalation with the given code (an
-	// Escalation Intermediate Throw or End Event, BPMN §10.5.6, ADR-006 §2.6):
+	// Escalation Intermediate Throw or End Event, BPMN §10.5.6, ADR-006, §2.6):
 	// the engine walks the throwing execution's scope chain to the innermost
 	// matching Escalation catcher (a boundary or an event-sub-process start).
 	// Unlike Terminate the throwing token is NOT torn down — it continues (throw)
@@ -64,7 +64,7 @@ type RuntimeEnvironment interface {
 	Compensate(activityRef string, wait bool)
 
 	// Cancel aborts the enclosing Transaction Sub-Process (a Cancel End Event,
-	// BPMN §10.7, ADR-028 §2.3): the engine compensates the Transaction scope's
+	// BPMN §10.7, ADR-028, §2.3): the engine compensates the Transaction scope's
 	// completed activities in reverse completion order, terminates the ones still
 	// running, and hands control out through the Transaction's Cancel boundary.
 	// A Cancel End Event is legal only directly inside a Transaction (enforced at

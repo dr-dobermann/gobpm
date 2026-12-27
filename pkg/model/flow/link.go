@@ -2,7 +2,7 @@ package flow
 
 // LinkEventNode is implemented by an intermediate Link throw/catch event so the
 // graph wiring can pair a Link source (throw) to its target (catch) by name
-// within one container (ADR-006 v.4 §2.8, SRD-057). A node that carries no Link
+// within one container (ADR-006, §2.8, SRD-057). A node that carries no Link
 // event definition returns "" from LinkName.
 type LinkEventNode interface {
 	Node
@@ -26,7 +26,7 @@ type LinkSource interface {
 }
 
 // resolveLinkEdges pairs every Link throw source in nodes to its same-name
-// catch target and records the resolved target on the throw (ADR-006 v.4 §2.8,
+// catch target and records the resolved target on the throw (ADR-006, §2.8,
 // SRD-057). It runs as the last WireClonedGraph step, so it fires at every
 // container level — the snapshot's top-level graph and each Sub-Process inner
 // graph — with the pairing confined to that level's node set. Pairing is

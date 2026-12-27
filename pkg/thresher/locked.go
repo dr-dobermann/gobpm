@@ -251,7 +251,7 @@ func (t *Thresher) releaseKeyLocked(nsKey string) {
 // a wake (FIX-036 §1.2). seenKeys is in-memory bookkeeping, so without this a
 // live conversation comes back unreserved and the next message carrying its key
 // starts a DUPLICATE instance beside it. The keys are the conversation values
-// the checkpoint carries (ADR-033 §2.1's ConvKeys), which are the same values
+// the checkpoint carries (ADR-033, §2.1's ConvKeys), which are the same values
 // the instance-starter reserved when it first created the conversation.
 func (t *Thresher) rebindKeysLocked(
 	processID, instanceID string,
@@ -392,7 +392,7 @@ func (t *Thresher) latestSnapshotLocked(key string) *snapshot.Snapshot {
 // like snapshotForVersionLocked). ok is false when no matching registration
 // exists — the caller turns that into a classified call-resolution error. The
 // resolved version is returned because a latest-at-launch call must record which
-// concrete version it actually bound (the KindCall audit point, ADR-023 §6).
+// concrete version it actually bound (the KindCall audit point, ADR-023, §6).
 func (t *Thresher) resolveCallLocked(
 	key string,
 	version int,

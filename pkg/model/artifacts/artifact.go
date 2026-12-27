@@ -25,8 +25,8 @@ const errorClass = "ARTIFACT_ERRORS"
 // *****************************************************************************
 
 // Artifact is one of the standard's three artifacts a container carries: an
-// Association, a TextAnnotation, or a Group (ADR-039 §2.2). Artifacts are
-// model-only (SAD-001 §14): parsed and preserved for BPMN loading, never
+// Association, a TextAnnotation, or a Group (ADR-039, §2.2). Artifacts are
+// model-only (SAD-001, §14): parsed and preserved for BPMN loading, never
 // executed — no engine decision reads one. The unexported marker keeps the
 // set closed to this package's kinds: the engine cannot re-emit an artifact
 // kind it does not know, so an open set would admit inert values that die at

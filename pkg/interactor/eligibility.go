@@ -27,7 +27,7 @@ type ResolvedSlot struct {
 }
 
 // Eligibility is a UserTask's assignment triad resolved to identifier sets when
-// the task was distributed (ADR-020 v.2 §2.7). It is the frozen input to every
+// the task was distributed (ADR-020, §2.7). It is the frozen input to every
 // later authorization check: it never re-resolves, so an actor's right to act
 // cannot be revoked by an unrelated data change while the task waits, and an
 // owner cannot lose the ability to finish work it already holds.
@@ -41,7 +41,7 @@ type Eligibility struct {
 
 	// Roles is the union of every authorizing-kind ResourceRole declared on the
 	// task (HumanPerformer, PotentialOwner), resolved to identifiers alongside
-	// the triad (ADR-020 v.3 §2.5.4).
+	// the triad (ADR-020, §2.5.4).
 	//
 	// Unlike the triad slots it is NOT user-vs-group typed. BPMN's expressions
 	// return "Users or Groups" and a ResourceRole has nowhere to record which,
@@ -65,7 +65,7 @@ func DeniedEligibility() Eligibility {
 	return Eligibility{Assignee: ResolvedSlot{Declared: true}}
 }
 
-// Authorize reports whether actor may act on taskID, applying ADR-020 v.2 §2.5's
+// Authorize reports whether actor may act on taskID, applying ADR-020, §2.5's
 // verdict to the frozen sets:
 //
 //   - no triad member declared — the task is open to any actor (BPMN's

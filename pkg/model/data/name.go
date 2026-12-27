@@ -8,12 +8,12 @@ import (
 
 // PathSeparator is the reserved data-path separator. It must not appear in a
 // data element's name so a path-qualified read ("SOURCE/addr") splits
-// unambiguously on its first occurrence (ADR-010 v.2 §2.7).
+// unambiguously on its first occurrence (ADR-010, §2.7).
 const PathSeparator = "/"
 
 // reservedNameChars are the characters a data element's name must not
-// contain: the provider separator '/' (ADR-010 v.2 §2.7) and the structural
-// path characters '.', '[', ']' (ADR-011 v.6 §2.9.2, SRD-042 FR-6) — so a
+// contain: the provider separator '/' (ADR-010, §2.7) and the structural
+// path characters '.', '[', ']' (ADR-011, §2.9.2, SRD-042 FR-6) — so a
 // structural path ("order.items[0].price") is never ambiguous with a name.
 const reservedNameChars = PathSeparator + ".[]"
 

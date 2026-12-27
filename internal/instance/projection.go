@@ -37,7 +37,7 @@ func (inst *Instance) GetTokens() []Token {
 	}
 
 	// Incident tokens project from the open incident RECORDS, not from the
-	// (terminal, unpersisted) incident tracks (ADR-036 §2.2): the projection
+	// (terminal, unpersisted) incident tracks (ADR-036, §2.2): the projection
 	// then survives a restore, where the track no longer exists but the
 	// incident does.
 	views := inst.IncidentViews()

@@ -351,7 +351,7 @@ func TestProcessElementsNodesRemove(t *testing.T) {
 }
 
 // TestStartConditionalRejected — the SRD-048 top-level placement gate
-// (ADR-006 v.3 §2.7): a Conditional trigger on a Start Event of a
+// (ADR-006, §2.7): a Conditional trigger on a Start Event of a
 // top-level Process fails Validate (Table 10.84 — the condition may not
 // reference process data), while the StartEvent itself stays
 // constructible with it (the future event-sub-process surface).
@@ -601,7 +601,7 @@ func TestProcessIOSpec(t *testing.T) {
 }
 
 // TestProcessIONameSpace — SRD-093 T-3: the root scope has one namespace
-// (ADR-040 §2.6) — a parameter named like a property, a data object, or a
+// (ADR-040, §2.6) — a parameter named like a property, a data object, or a
 // parameter of the other direction fails Validate naming both parties.
 func TestProcessIONameSpace(t *testing.T) {
 	t.Run("a parameter named like a property", func(t *testing.T) {

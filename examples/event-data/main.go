@@ -1,4 +1,4 @@
-// Command event-data demonstrates event data attachment (ADR-040 v.2 §2.7,
+// Command event-data demonstrates event data attachment (ADR-040, §2.7,
 // SRD-094): a message START EVENT's output association fills a declared
 // process input from the message payload, the same payload lands in a data
 // object, and a message END EVENT's input association sources a declared

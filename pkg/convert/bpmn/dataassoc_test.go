@@ -83,7 +83,7 @@ func TestOutputAssociationWires(t *testing.T) {
 	}
 }
 
-// TestAssociationThroughAReference is T-9: SAD-001 §14.1 rule 2 — a
+// TestAssociationThroughAReference is T-9: SAD-001, §14.1 rule 2 — a
 // sourceRef naming a <dataObjectReference> retargets to its object.
 func TestAssociationThroughAReference(t *testing.T) {
 	_, err := importEventDoc(t, assocDoc("",

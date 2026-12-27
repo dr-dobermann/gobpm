@@ -48,7 +48,7 @@ func TestServiceTaskWithTimeoutCompletes(t *testing.T) {
 // TestServiceTaskWithTimeoutTimesOut: an operation that overruns the timeout
 // faults the task with a self-identifying error whose message carries the
 // "goroutine may still be running" nuance — folded in from the former Warn, so
-// the failure is reported once (ADR-022 v.1 §2.1), by the error at its fault
+// the failure is reported once (ADR-022, §2.1), by the error at its fault
 // boundary, not logged-and-returned (FR-2, NFR-1).
 func TestServiceTaskWithTimeoutTimesOut(t *testing.T) {
 	st, err := activities.NewServiceTask("slow",

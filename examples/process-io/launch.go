@@ -48,7 +48,7 @@ func launchBound(
 // launchRefused shows the boundary holding: with a contract declared, a
 // launch that leaves a required input unbound, or delivers a datum the
 // contract does not name, is refused BEFORE the instance exists — the
-// process never waits for data that was not supplied (ADR-040 §2.2).
+// process never waits for data that was not supplied (ADR-040, §2.2).
 func launchRefused(engine *thresher.Thresher, quote string) error {
 	_, err := engine.StartLatest(quote)
 	if err == nil {

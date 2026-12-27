@@ -351,7 +351,7 @@ func TestSnapshotCorrelationKeys(t *testing.T) {
 // TestSnapshotNewIsolatesFromModel verifies that New takes its own copy of the
 // definition's graph: editing the source process after registration — here,
 // adding a node — does not reach the already-taken snapshot. This is the
-// isolation that lets the process model stay mutable without a freeze (ADR-019
+// isolation that lets the process model stay mutable without a freeze (ADR-019,
 // §2.3, SRD-031.A FR-1), and it closes the audit §3.3 leak where the snapshot
 // shared the model's nodes by reference.
 func TestSnapshotNewIsolatesFromModel(t *testing.T) {
@@ -570,7 +570,7 @@ func TestOnlyTheAmbiguousIteratedWaitIsRefused(t *testing.T) {
 		require.NoError(t, build(t, "wl-ut-par", ut),
 			"a human fan-out builds: each instance classifies and parks its "+
 				"own node, mints its own identity and is completed on it "+
-				"(ADR-025 §2.15, ADR-020 §2.12). It was refused while the "+
+				"(ADR-025, §2.15, ADR-020, §2.12). It was refused while the "+
 				"instances shared ONE identity, because N of them then "+
 				"announced a single task and the rest completed without "+
 				"anyone doing the work")

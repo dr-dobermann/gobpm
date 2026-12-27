@@ -13,13 +13,13 @@ import (
 )
 
 // The association's two expression shapes (BPMN §10.4.2 rules 1 and 2,
-// ADR-011 §2.4). A transformation's result REPLACES the target; each
+// ADR-011, §2.4). A transformation's result REPLACES the target; each
 // assignment writes its own result at its own path inside the target. The
 // third shape — a plain single-source copy — needs none of this and takes
 // the untouched branch in dataflow.go.
 
 // frameSource adapts the execution frame to data.Source, which is what an
-// expression evaluates against (ADR-011 §2.4): names resolve through the
+// expression evaluates against (ADR-011, §2.4): names resolve through the
 // frame, so an expression reads the association's sources, the node's own
 // data and structural paths into any of them, by the one resolver every
 // other consumer reads through (§2.9.2).
@@ -47,7 +47,7 @@ type frameSource struct {
 // Inputs need no fallback here for the same reason: the frame already
 // answers for them.
 //
-// The lookup walks the same path resolver everything else does (ADR-011
+// The lookup walks the same path resolver everything else does (ADR-011,
 // §2.9.2), so "note.code" reaches into an output exactly as
 // "order.total" reaches into a data object.
 func (s frameSource) Find(ctx context.Context, name string) (data.Data, error) {
@@ -194,7 +194,7 @@ func unreadySource(f exec.Frame, a *data.Association) string {
 // from each other.
 //
 // targetName is what the association's target is called; an assignment's to
-// path is absolute, and its head must name that target (ADR-011 §2.4) — an
+// path is absolute, and its head must name that target (ADR-011, §2.4) — an
 // assignment writing anywhere else would make the association's own
 // availability gate, report and movement fact lie about what it touched.
 func applyShape(
@@ -244,7 +244,7 @@ func applyAssignment(
 		return errs.New(
 			errs.M("assignment #%d of %s writes at %q, but the association's "+
 				"target is %q — an assignment writes inside its own "+
-				"association's target (ADR-011 §2.4)",
+				"association's target (ADR-011, §2.4)",
 				idx, owner, as.To(), targetName),
 			errs.C(errorClass, errs.InvalidObject))
 	}
@@ -255,7 +255,7 @@ func applyAssignment(
 	}
 
 	// A head-only to replaces the whole value; SetPath refuses an empty
-	// path for exactly that reason (ADR-011 §2.9.3).
+	// path for exactly that reason (ADR-011, §2.9.3).
 	if rest == "" {
 		if err := data.CopyValue(ctx, target, v); err != nil {
 			return opErr("couldn't write assignment #"+strconv.Itoa(idx)+" of "+owner+" into "+targetName, err)

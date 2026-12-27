@@ -1,4 +1,4 @@
-# ADR-030 — BPMN Data Elements: Data Object scope integration + Data Store port
+# ADR-030: BPMN Data Elements: Data Object scope integration + Data Store port
 
 | Field | Value |
 |---|---|

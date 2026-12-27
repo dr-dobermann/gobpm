@@ -9,7 +9,7 @@ import (
 )
 
 // SetPath sets v at the structural path within root — a path relative to root,
-// "items[0].price" or "[0].total" (ADR-011 v.6 §2.9.3). It walks to the parent
+// "items[0].price" or "[0].total" (ADR-011, §2.9.3). It walks to the parent
 // of the last step, creating missing intermediate records/lists on a permissive
 // dynamic target (a following ".field" → a values.Record, a following "[i]" → a
 // values.Array), then sets the last step via Record.SetField or

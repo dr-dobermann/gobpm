@@ -15,7 +15,7 @@ import (
 // WithCheckpointing arms the instance's consistent-cut checkpoints
 // (SRD-070 FR-4): owner is the engine id the ownership lease names,
 // group the engine's group every record is stamped with (SRD-078 FR-2,
-// ADR-033 §2.8 — never empty for a grouped write), ttl the lease's
+// ADR-033, §2.8 — never empty for a grouped write), ttl the lease's
 // validity window. Without this option the instance runs volatile,
 // exactly as before — the engine wires it when a Repository is meant
 // to hold the state of record. An empty owner/group or non-positive
@@ -34,7 +34,7 @@ func WithCheckpointing(owner, group string, ttl time.Duration) Option {
 }
 
 // checkpointTransitions lists the trackEvent kinds that close an
-// observable lifecycle transition — the persist points (ADR-033 §2.2;
+// observable lifecycle transition — the persist points (ADR-033, §2.2;
 // the loop checkpoints AFTER applying one of these).
 var checkpointTransitions = map[trackEventKind]bool{
 	evEnded:       true,
@@ -62,7 +62,7 @@ var liveTrackStates = map[trackState]bool{
 	TrackExecutingStep:      true,
 	TrackProcessStepResults: true,
 	TrackWaitForEvent:       true,
-	// An iterating or scope-hosting track is live and working (ADR-025
+	// An iterating or scope-hosting track is live and working (ADR-025,
 	// §2.13b.1e): its activity is mid-flight, so the document must carry it
 	// or a restore would lose the token altogether.
 	TrackIterating:    true,
@@ -401,7 +401,7 @@ func (ls *loopState) callRecords() []checkpoint.CallRecord {
 // FR-6): one record per live handler run — the parked thrower (or the
 // Transaction host), the remaining queue in run order, and the entry
 // being undone, which RE-RUNS on restore (a handler is an effect;
-// at-least-once per ADR-033 §2.3). Everything read is loop-owned.
+// at-least-once per ADR-033, §2.3). Everything read is loop-owned.
 func (ls *loopState) sweepRecords(
 	ctx context.Context,
 ) ([]checkpoint.SweepRecord, string) {
@@ -543,7 +543,7 @@ func recordIteration(
 
 // withTaskIDs stamps each instance with the parked-work identity it was
 // announced under, so a restore returns it rather than minting a new one
-// (ADR-020 §2.12).
+// (ADR-020, §2.12).
 //
 // Read at CAPTURE rather than posted at launch, because an instance mints its
 // id when it parks — after the position is posted, and only if it parks at
@@ -610,7 +610,7 @@ func persistedStatus(s State) repository.Status {
 }
 
 // persistedStatusOf is the incident-aware persisted status (SRD-079 FR-5,
-// ADR-036 §2.5): an in-flight instance with open incidents persists as
+// ADR-036, §2.5): an in-flight instance with open incidents persists as
 // StatusActiveIncidents, so "what needs an operator" is answerable from the
 // store without loading payloads. The runtime State vocabulary is untouched —
 // the condition is a predicate, not a state (SRD-079 §4.2). Loop goroutine

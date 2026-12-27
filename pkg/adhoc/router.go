@@ -85,7 +85,7 @@ type State struct {
 	//
 	// It is a SET, not an order: which of them may run is the Router's answer,
 	// and routing is never inferred from the order elements were added
-	// (ADR-035 §2.9). The roster is how a Router names an activity before
+	// (ADR-035, §2.9). The roster is how a Router names an activity before
 	// anything has run — at scope open both counters above are empty.
 	Activities []string
 }

@@ -1,4 +1,4 @@
-# ADR-034 — Data-Layer Generics Policy
+# ADR-034: Data-Layer Generics Policy
 
 | Field | Value |
 |---|---|

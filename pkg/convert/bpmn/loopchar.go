@@ -272,7 +272,7 @@ func miOutputOpts(
 
 // loopCollectionName resolves a collection IDREF to the scope-datum NAME
 // the model wants (§4.4): the id resolves through the data-element specs
-// — a reference retargeting to its object (SAD-001 §14.1 rule 2) — and
+// — a reference retargeting to its object (SAD-001, §14.1 rule 2) — and
 // the target must be a data object, the extract's own constraint ("MUST
 // be linked to a process-scope DataObject",
 // semantics/multi-instance.md:108).

@@ -32,7 +32,7 @@ func hostAwaitingScope(t *testing.T, inst *Instance, tr *track) {
 	e.parked.Store(true)
 	tr.exec.Store(&execHandle{e: e, node: e.step.node})
 
-	// what a real host reads as while its body runs (ADR-025 §2.13b.1e) —
+	// what a real host reads as while its body runs (ADR-025, §2.13b.1e) —
 	// the fixture has to say so, because newTrack on a UserTask node leaves
 	// the track parked in TrackWaitForEvent, which is a different arm of the
 	// residency switch entirely.
@@ -47,7 +47,7 @@ func hostAwaitingScope(t *testing.T, inst *Instance, tr *track) {
 // parked for its body's drain does not pin its instance. The body's parked,
 // held wait is what decides — and when it releases, the host goes with it.
 //
-// This is the case ADR-007 v.2.1 exists for: an iterated Sub-Process holding
+// This is the case ADR-007 exists for: an iterated Sub-Process holding
 // parked User Tasks used to pin its process instance in memory for as long as
 // the approvals took, because the host reached dehydratableParked's default
 // arm — "live but not a long wait" — and disqualified the whole instance.
@@ -80,7 +80,7 @@ func TestIteratedHostReleasesWithItsBody(t *testing.T) {
 // TestAHostIsNeverTheReasonAnInstanceReleases (T-7, SRD-090.A FR-8): a scope
 // host rides along with the body's waits; it cannot BE one.
 //
-// ADR-007 §2.4 is per-WAIT, and a host holds none: nothing external can wake
+// ADR-007, §2.4 is per-WAIT, and a host holds none: nothing external can wake
 // it, because what it waits for — its body's drain — arrives from inside. An
 // instance released on a host alone would park on a drain that was about to
 // happen and would never be woken by anything. Found by the existing restore

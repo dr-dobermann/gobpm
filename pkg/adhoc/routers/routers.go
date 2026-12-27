@@ -1,5 +1,5 @@
 // Package routers ships ready-made Ad-Hoc Routers for the shapes that need no
-// host decision code (ADR-035 §2.9).
+// host decision code (ADR-035, §2.9).
 //
 // Every one of them is attached explicitly. The engine applies no Router by
 // default and never infers routing — least of all from the order in which

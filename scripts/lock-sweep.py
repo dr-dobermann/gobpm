@@ -52,7 +52,7 @@ PATTERNS = {
     # renv: reaching the runtime's variables runs host-registered accessors
     "RuntimeVar",
     # exec.CallableResolver: the host maps a callable reference onto a
-    # registry key, and may call back into the engine to do it (ADR-023 v.5
+    # registry key, and may call back into the engine to do it (ADR-023,
     # §2.7 puts the call outside every lock for exactly that reason)
     "ResolveCallable",
 }

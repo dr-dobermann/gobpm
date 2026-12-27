@@ -42,7 +42,7 @@ func taxTask() (*activities.ServiceTask, error) {
 // stampTask publishes an engine runtime variable through the contract: a
 // RUNTIME/… variable never leaves an instance by itself, so the task reads
 // STARTED_AT by its path and writes it under the declared "started_at"
-// output (ADR-040 §2.3a). It also reads the child's "total" back, so the
+// output (ADR-040, §2.3a). It also reads the child's "total" back, so the
 // example can assert the round trip.
 func stampTask(got *seen) (*activities.ServiceTask, error) {
 	op, err := gooper.New("stamp",

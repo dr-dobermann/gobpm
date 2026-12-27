@@ -15,7 +15,7 @@ import (
 //
 // That refusal said the family was waiting on a registry of callable
 // definitions. The registry it was waiting for turned out to be the process
-// registry, which has always existed — ADR-023 v.5 §2.7 decides a global task
+// registry, which has always existed — ADR-023, §2.7 decides a global task
 // IS a callable process — so each member now imports as one (SRD-096 FR-6),
 // and the file that used to be refused is read whole.
 func TestGlobalTaskFamilyImports(t *testing.T) {

@@ -61,7 +61,7 @@ func (a failActor) UserID() string   { return a.id }
 func (a failActor) Groups() []string { return a.groups }
 
 // TestRuntimeVarCompletedBy covers the performer register's exposure through the
-// reserved RUNTIME subtree (ADR-020 v.2 §2.4.2): one map-valued variable, node name →
+// reserved RUNTIME subtree (ADR-020, §2.4.2): one map-valued variable, node name →
 // the user who completed that task, so the runtime name set stays closed as tasks
 // complete.
 func TestRuntimeVarCompletedBy(t *testing.T) {

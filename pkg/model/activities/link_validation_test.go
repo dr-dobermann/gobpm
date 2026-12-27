@@ -12,7 +12,7 @@ import (
 
 // TestSubProcessValidatesLinkPairing proves SubProcess.Validate runs the Link
 // pairing check over its OWN container only — so a Link never pairs across the
-// parent/sub-process boundary (SRD-057 T-3, FR-3; ADR-006 v.4 §2.8 single-level).
+// parent/sub-process boundary (SRD-057 T-3, FR-3; ADR-006, §2.8 single-level).
 func TestSubProcessValidatesLinkPairing(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

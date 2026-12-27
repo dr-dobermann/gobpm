@@ -281,7 +281,7 @@ func settleGoroutines(t *testing.T) {
 		"the goroutine count never settled")
 }
 
-// TestDehydrationShortTimerStaysResident covers the ADR-007 §2.4 threshold: a
+// TestDehydrationShortTimerStaysResident covers the ADR-007, §2.4 threshold: a
 // SHORT timer is not worth a checkpoint + hydrate round-trip, so it keeps its
 // in-hub waiter and the instance stays resident — and still fires normally.
 func TestDehydrationShortTimerStaysResident(t *testing.T) {
@@ -644,7 +644,7 @@ func countingTimerProc(
 	return p
 }
 
-// TestResidencyFactDetails covers SRD-071 T-10 (FR-10, ADR-007 v.2 §2.7): the
+// TestResidencyFactDetails covers SRD-071 T-10 (FR-10, ADR-007, §2.7): the
 // two residency facts must carry the detail an operator groups and counts by —
 // "how many of my instances are dehydrated, and on WHAT" is the question they
 // exist to answer, so a bare transition is not enough.

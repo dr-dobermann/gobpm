@@ -158,6 +158,7 @@ GOLANGCI_VERSION    := v2.16.0
 GOVULNCHECK_VERSION := v1.11.0
 COVERCHECK_VERSION  := v0.2.0
 LINKCHECK_VERSION   := v0.1.3
+REFCHECK_VERSION    := v0.2.0
 
 define require-go-tool
 @tool_bin="$$(command -v "$(1)" 2>/dev/null)" || { \
@@ -192,6 +193,7 @@ tools:
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 	$(GO) install github.com/dr-dobermann/covercheck/cmd/covercheck@$(COVERCHECK_VERSION)
 	$(GO) install github.com/dr-dobermann/linkcheck/cmd/linkcheck@$(LINKCHECK_VERSION)
+	$(GO) install github.com/dr-dobermann/refcheck/cmd/refcheck@$(REFCHECK_VERSION)
 .PHONY: tools
 
 # ---------------------------------------------------------------------------
@@ -294,7 +296,7 @@ test_coverage:
 .PHONY: test_coverage
 
 # BPMN_SPEC_SHA is the tree hash of the vendored spec extract the tag is cut
-# against. SAD-001 §14 requires each released version to be pinned to a
+# against. SAD-001, §14 requires each released version to be pinned to a
 # BPMN-spec snapshot "so conformance claims are reproducible" — the extract is
 # vendored and it changes (a §10.3.4.1 erratum was corrected in it), so
 # "v0.11.0 implements the element set" is ambiguous without saying WHICH
@@ -305,7 +307,7 @@ BPMN_SPEC_SHA = $(shell git rev-parse HEAD:docs/bpmn-spec)
 # `tag` cuts the CORE module's tag, which is why VERSION is a bare `vX.Y.Z`.
 #
 # The other modules are tagged by PATH-PREFIXED semver, the convention Go's
-# module resolver requires for a submodule (ADR-003 §4.4, §5):
+# module resolver requires for a submodule (ADR-003, §4.4, §5):
 #
 #	runtime/v0.2.0            → the runtime module
 #	adapters/postgres/v0.1.0  → one adapter module
@@ -373,6 +375,17 @@ link-check:
 	$(call require-go-tool,linkcheck,github.com/dr-dobermann/linkcheck,$(LINKCHECK_VERSION))
 	linkcheck -root .
 .PHONY: link-check
+
+# Reference gate: a reference from code to a SAD or an ADR must name a
+# section that exists. The step also shows the code that refers to a section
+# changed since COVER_BASE, and passes: whether the code still fits is for the
+# author to check. scripts/refcheck.sh comes from the refcheck release that
+# REFCHECK_VERSION names; internal/lintcfg's TestRefcheckScriptMatchesPin fails
+# when only one of the two is updated.
+ref-check:
+	$(call require-go-tool,refcheck,github.com/dr-dobermann/refcheck,$(REFCHECK_VERSION))
+	./scripts/refcheck.sh $(COVER_BASE)
+.PHONY: ref-check
 
 mock-check:
 	$(call require-go-tool,mockery,github.com/vektra/mockery/v3,$(MOCKERY_VERSION))
@@ -593,18 +606,19 @@ examples-module-check:
 	if [ -n "$$missing" ]; then \
 		echo "example directories without a go.mod — these are NEVER run by 'make run-examples':"; \
 		for d in $$missing; do echo "    $$d"; done; \
-		echo "each example is its own module (SAD-001 §9); add a go.mod with:"; \
+		echo "each example is its own module (SAD-001, §9); add a go.mod with:"; \
 		echo "    replace github.com/dr-dobermann/gobpm => ../.."; \
 		exit 1; \
 	fi; \
 	echo "example-module check: all $(words $(EXAMPLE_DIRS)) example directories are modules"
 
-# The eleven core steps, in the order the REQUIRED CI job runs them. The
-# workflow runs each as its own job step, so the list exists in two places;
+# The twelve core steps, in the order a local run takes them. The REQUIRED CI
+# job runs the same steps in an order of its own, each as a step of the
+# workflow, so the list exists in two places;
 # workflow-check below compares them rather than leaving the comment to assert
 # it.
-CI_CORE_STEPS = workflow-check mock-check link-check examples-module-check \
-                tidy-check-core lint-core build-core consumer-smoke test-core \
+CI_CORE_STEPS = workflow-check mock-check link-check ref-check \
+                examples-module-check tidy-check-core lint-core build-core consumer-smoke test-core \
                 cover-check vuln-core
 
 # The core gate. It runs through scripts/ci-run.sh, which announces each step
@@ -618,7 +632,7 @@ CI_CORE_STEPS = workflow-check mock-check link-check examples-module-check \
 #
 # On GitHub each of these steps is its own workflow step (check.yml), so CI
 # already names and times them; this driver is what gives the same information
-# to a local run, where all eleven happen inside one process.
+# to a local run, where all twelve happen inside one process.
 # workflow-check keeps CI_CORE_STEPS and .github/workflows/check.yml in step.
 # The workflow invokes each core step separately (`run: make <step>`), so the
 # list is duplicated by necessity — and a duplicated list that nothing compares
@@ -650,7 +664,7 @@ ci-core:
 # Umbrella target that runs the full local-equivalent of CI (BOTH CI jobs).
 # Use this before pushing to catch regressions before GitHub runs them.
 # test-core writes coverage.txt; cover-check consumes it (single test run).
-# One run, one verdict: `ci` drives all fifteen steps through a SINGLE driver
+# One run, one verdict: `ci` drives all sixteen steps through a SINGLE driver
 # invocation rather than calling ci-core and ci-examples in turn. Two
 # invocations would write $(CI_DIR)/last-run.json twice, and the second would
 # overwrite the first — leaving a file that describes half the run while

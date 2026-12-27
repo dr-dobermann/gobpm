@@ -6,7 +6,7 @@ import (
 )
 
 // FieldInfo describes one field or element at a level of a value's shape
-// (ADR-011 v.7 §2.9.1). Kind is "scalar" | "list" | "record" | "map"; Type
+// (ADR-011, §2.9.1). Kind is "scalar" | "list" | "record" | "map"; Type
 // carries the Go type name for a scalar only.
 type FieldInfo struct {
 	Name string
@@ -21,7 +21,7 @@ const kindScalar = "scalar"
 // has fields, a Collection is a list, a Map is a data-keyed dictionary,
 // anything else is a scalar leaf. The probe order (Record, Collection, Map)
 // is fixed and documented; a Value implements at most one structural
-// capability (ADR-011 v.7 §2.9.1), so the order never decides a kind.
+// capability (ADR-011, §2.9.1), so the order never decides a kind.
 //
 // A Record without a field whose Get isn't a map is a host struct no path can
 // enter, such as time.Time: a scalar. An empty dynamic record gives a map.

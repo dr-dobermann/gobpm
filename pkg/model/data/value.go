@@ -7,7 +7,7 @@ import (
 // Value interface provides methods for data manipulation and locking.
 type Value interface {
 	// Get returns a copy of the whole value: the payload of a scalar, a slice
-	// for a list, a map for a map or a dynamic record (ADR-011 v.11 §2.9.8). It
+	// for a list, a map for a map or a dynamic record (ADR-011, §2.9.8). It
 	// never panics: an empty list gives an empty slice.
 	Get(ctx context.Context) any
 
@@ -27,7 +27,7 @@ type Value interface {
 	Type() string
 
 	// Clone creates a clone of the Value that shares nothing with the original
-	// that a path can reach (ADR-011 v.11 §2.9.1).
+	// that a path can reach (ADR-011, §2.9.1).
 	Clone() Value
 }
 
@@ -58,7 +58,7 @@ type Collection interface {
 	// reports. Any other error means that the read failed, and stops a commit.
 	GetAt(ctx context.Context, index any) (any, error)
 
-	// SetAt sets the element at index, the counterpart of GetAt (ADR-011 v.6
+	// SetAt sets the element at index, the counterpart of GetAt (ADR-011,
 	// §2.9.3, the collection's index write). An index in [0, len) replaces;
 	// index == len appends; index > len is an error.
 	SetAt(ctx context.Context, index, value any) error
@@ -70,7 +70,7 @@ type Collection interface {
 	Delete(ctx context.Context, index any) error
 }
 
-// Record is the optional structural capability of a Value (ADR-011 v.6
+// Record is the optional structural capability of a Value (ADR-011,
 // §2.9.1): a string-keyed, heterogeneous, insertion-ordered set of fields. A
 // Value that implements Record is navigable by ".field" path steps; a value's
 // kind (scalar / list / record) is discovered by type assertion, exactly as
@@ -92,7 +92,7 @@ type Record interface {
 	SetField(ctx context.Context, name string, v Value) error
 }
 
-// Map is the optional dictionary capability of a Value (ADR-011 v.7 §2.9.7):
+// Map is the optional dictionary capability of a Value (ADR-011, §2.9.7):
 // homogeneous values under data keys. Where a Record's keys are its schema, a
 // Map's keys are data — arbitrary NON-EMPTY strings produced at run time — so
 // entry writes are permissive on the key and deletion is first-class. A Value
@@ -123,9 +123,9 @@ type Map interface {
 }
 
 // ChangeType classifies a committed data change. It is the commit-diff's
-// change-kind vocabulary (ADR-011 v.6 §2.9.4, wired in the S3 slice): each
+// change-kind vocabulary (ADR-011, §2.9.4, wired in the S3 slice): each
 // diff entry is a (path, ChangeType) pair. The string values are mirrored by
-// the observability DataChange phases (ADR-013 v.2), so the wire names stay
+// the observability DataChange phases (ADR-013), so the wire names stay
 // aligned across both.
 type ChangeType string
 

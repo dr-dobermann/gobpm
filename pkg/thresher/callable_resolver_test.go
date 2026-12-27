@@ -403,7 +403,7 @@ func TestResolverMayReEnterTheEngine(t *testing.T) {
 	st, werr := h.WaitCompletion(wctx)
 	require.NoError(t, werr,
 		"a resolver that calls back into the engine must not deadlock — the "+
-			"resolution runs outside every engine lock (ADR-023 v.5 §2.7)")
+			"resolution runs outside every engine lock (ADR-023, §2.7)")
 	require.Equal(t, thresher.StateCompleted, st)
 	require.True(t, reentered.Load(), "the resolver did re-enter the engine")
 	require.EqualValues(t, 42, saw.Load())

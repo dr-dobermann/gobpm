@@ -18,7 +18,7 @@ import (
 
 // ScriptTask is a BPMN script task (the extract's §ScriptTask clause): on
 // activation the associated script is invoked on the Script Engine claiming
-// the task's scriptFormat (ADR-031 §2.1 — the format routes between the
+// the task's scriptFormat (ADR-031, §2.1 — the format routes between the
 // registered engines); on the script's completion the task completes,
 // committing the script's named outputs to process data. The script body is
 // opaque to the model — the wired interpreter (e.g. adapters/lua) executes
@@ -113,7 +113,7 @@ func (st *ScriptTask) TaskType() flow.TaskType {
 // Exec routes the script by its format to the registered Script Engine,
 // runs it against the task's own read surface and commits the script's
 // named outputs — each as its own Ready datum, in sorted name order
-// (deterministic; ADR-031 §2.3). A routing miss or a script failure fails
+// (deterministic; ADR-031, §2.3). A routing miss or a script failure fails
 // the task through the ordinary fault machinery.
 func (st *ScriptTask) Exec(
 	ctx context.Context,

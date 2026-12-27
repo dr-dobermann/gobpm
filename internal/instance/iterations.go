@@ -19,7 +19,7 @@ type iterationFact struct {
 }
 
 // iterations records what each iterated activity of this iteration did —
-// BPMN's counts outliving the activation they describe (ADR-025 §2.9.2).
+// BPMN's counts outliving the activation they describe (ADR-025, §2.9.2).
 //
 // It is engine-published, so it is served through the reserved read-only
 // RUNTIME subtree rather than committed into the data plane: a process must be

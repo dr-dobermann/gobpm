@@ -409,7 +409,7 @@ func TestLocalDispatcherBindLogger(t *testing.T) {
 //
 // The branch matters because it is the engine's last word about a job whose
 // outcome was lost: without it the fault vanishes silently. Its record is also
-// the one place ADR-022 v.2 §2.5 sanctions a SECOND error key — it carries two
+// the one place ADR-022, §2.5 sanctions a SECOND error key — it carries two
 // genuinely distinct errors (the job's fault and the reporting failure), which
 // is the documented exception to "the error travels under error".
 func TestWorkerPoolLogsWhenFailReportFails(t *testing.T) {

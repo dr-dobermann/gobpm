@@ -67,7 +67,7 @@ func WithImplementation(impl string) SrvTaskOption {
 }
 
 // WithTimeout bounds the in-process Operation execution to d and makes it
-// context-cancellable (ADR-021 v.1 §2.9, SRD-035). When d is positive, Exec
+// context-cancellable (ADR-021, §2.9, SRD-035). When d is positive, Exec
 // runs the Operation in a sub-goroutine and returns as soon as the operation
 // finishes, the context is canceled (a boundary interrupt or an instance
 // abort), or d elapses — whichever comes first; a timeout faults the task.
@@ -88,7 +88,7 @@ func WithTimeout(d time.Duration) SrvTaskOption {
 	}
 }
 
-// WithWorker makes the ServiceTask an EXTERNAL-worker wait node (ADR-021 §2.1,
+// WithWorker makes the ServiceTask an EXTERNAL-worker wait node (ADR-021, §2.1,
 // SRD-036): instead of running its Operation in-process, the engine enqueues a
 // job on topic and parks the task until a worker fetches, executes, and reports
 // the outcome. Valid only on a message-operation ServiceTask — a Go operation
@@ -104,7 +104,7 @@ func WithWorker(topic string) SrvTaskOption {
 }
 
 // WithErrorMapper sets the per-service ErrorMapper that classifies a worker's raw
-// fault into a Business Error / Business Status / technical outcome (ADR-021 §2.6,
+// fault into a Business Error / Business Status / technical outcome (ADR-021, §2.6,
 // SRD-037). A nil mapper is rejected. Governs the worker outcome, so it is valid
 // only on a worker-dispatched ServiceTask (checked at NewServiceTask).
 func WithErrorMapper(m tasks.ErrorMapper) SrvTaskOption {
@@ -122,7 +122,7 @@ func WithErrorMapper(m tasks.ErrorMapper) SrvTaskOption {
 }
 
 // WithRetryPolicy sets the per-service RetryPolicy that governs technical-fault
-// retries for the worker-dispatched task (ADR-021 §2.7, SRD-038). A nil policy is
+// retries for the worker-dispatched task (ADR-021, §2.7, SRD-038). A nil policy is
 // rejected. Overrides the engine-wide WithWorkerRetryPolicy default; absent both,
 // the engine's DefaultRetryPolicy applies. Valid only on a worker-dispatched
 // ServiceTask (checked at NewServiceTask).
@@ -142,7 +142,7 @@ func WithRetryPolicy(p tasks.RetryPolicy) SrvTaskOption {
 
 // WithWorkerTrust sets the per-service trust mode — where the worker outcome's
 // policy bundle (output mapping, classification, retry) executes: WorkerTrusted
-// (the worker) or EngineAuthoritative (the engine's dispatcher) (ADR-021 §2.6,
+// (the worker) or EngineAuthoritative (the engine's dispatcher) (ADR-021, §2.6,
 // SRD-039). An invalid mode is rejected. Overrides the engine-wide
 // WithWorkerTrustDefault; absent both, WorkerTrusted (the ADR default) applies.
 // Valid only on a worker-dispatched ServiceTask (checked at NewServiceTask).
@@ -162,7 +162,7 @@ func WithWorkerTrust(mode tasks.TrustMode) SrvTaskOption {
 }
 
 // WithStatus names the task-scoped variable a Business Status outcome writes, and
-// whether it may overwrite an existing one (ADR-021 §2.6, SRD-037 FR-5). An empty
+// whether it may overwrite an existing one (ADR-021, §2.6, SRD-037 FR-5). An empty
 // name is rejected. overwrite=false makes a pre-existing variable a runtime
 // collision fault (no silent clobber). Valid only on a worker-dispatched
 // ServiceTask (checked at NewServiceTask).
@@ -182,7 +182,7 @@ func WithStatus(statusName string, overwrite bool) SrvTaskOption {
 }
 
 // WithOutputMapping shapes a worker's raw Complete response body into the
-// ServiceTask's output via {body-path → output variable} rules (ADR-021 §2.5,
+// ServiceTask's output via {body-path → output variable} rules (ADR-021, §2.5,
 // SRD-037 FR-7). Absent a mapping, the Complete payload is taken as the output
 // directly. Each rule needs a non-nil Path and a non-empty Var. Valid only on a
 // worker-dispatched ServiceTask (checked at NewServiceTask).

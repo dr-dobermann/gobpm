@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `make vuln-core` every Monday against master's real `go.mod` files, without
   relying on GitHub's dependency graph (which a failed Dependabot graph
   update had just left a version behind).
+- **A check of the references from code to the design documents.** `make ref-check`,
+  a new step of the required gate, fails on a reference to a section of a SAD or an
+  ADR that does not exist, and shows the code that refers to a changed one. It needs
+  bash 4.4 or newer and a git with PCRE. (#403)
 
 ### Changed
 
@@ -53,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   while it writes: a concurrent `Get` may see some fields new and others old.
 - **`Variable.Type` takes the lock of the variable**, as `Get` does. Don't call it
   while you hold that lock.
+- **Error texts that name an ADR have a comma before the section and no version**:
+  `(ADR-028, §2.8)` instead of `(ADR-028 §2.8)`. The classes of the errors stay.
+  (#403)
 
 - **Contributions must agree to a future Apache-2.0 license.** gobpm is
   LGPL-3.0 and intends to move to Apache-2.0 (#386). Contributors keep the

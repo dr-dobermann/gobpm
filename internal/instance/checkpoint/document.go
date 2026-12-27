@@ -9,7 +9,7 @@ import (
 )
 
 // CurrentSchema is the checkpoint document's wire-schema version
-// (ADR-033 §2.1: the document carries it for forward migration; an
+// (ADR-033, §2.1: the document carries it for forward migration; an
 // unknown schema fails loud, never a guess).
 //
 // 1 → 2 (SRD-071 FR-9a) added the armed-boundary set. The bump is ADDITIVE:
@@ -74,13 +74,13 @@ type Document struct {
 	StartedAt string `json:"started_at,omitempty"`
 
 	// CompletedBy records who completed each human task — node name → user id
-	// (ADR-020 v.2 §2.4.2). It rides the checkpoint because a human task is the
+	// (ADR-020, §2.4.2). It rides the checkpoint because a human task is the
 	// wait most likely to dehydrate, so without it the record would vanish exactly
 	// in the case it exists for: a LATER node asking who performed an earlier task.
 	CompletedBy map[string]string `json:"completed_by,omitempty"`
 
 	// IterationOwners records who completed each INSTANCE of an iterated
-	// activity — activity id → (ordinal → user id) (ADR-025 §2.15,
+	// activity — activity id → (ordinal → user id) (ADR-025, §2.15,
 	// SRD-090.D FR-4). It rides the checkpoint for CompletedBy's reason, and
 	// more so: a fan-out over human work exists because N approvals take
 	// days, so dehydration is its ordinary state rather than an edge one. A
@@ -95,7 +95,7 @@ type Document struct {
 	IterationOwners map[string]map[string]string `json:"iteration_owners,omitempty"`
 
 	// Iterations records what each iterated activity DID — activity id →
-	// its account (ADR-025 §2.9.2, SRD-090.D FR-4). It rides the checkpoint
+	// its account (ADR-025, §2.9.2, SRD-090.D FR-4). It rides the checkpoint
 	// for IterationOwners' reason: the register answers a question asked
 	// AFTER the activity finished, by a node that may well be running in a
 	// rebuilt instance, and one rebuilt empty would report an activity that
@@ -123,10 +123,10 @@ type Document struct {
 	Boundaries []BoundaryRecord `json:"boundaries,omitempty"`
 	// Incidents is the incident table (Schema 3, SRD-079 FR-5) — open AND
 	// closed: a dead-lettered incident's record is the durable dead letter
-	// (ADR-036 §2.5), so closing never removes it.
+	// (ADR-036, §2.5), so closing never removes it.
 	Incidents []IncidentRecord `json:"incidents,omitempty"`
 	// Calls are the in-flight Call Activities (Schema 4, SRD-082 FR-1,
-	// ADR-033 v.4 §2.1 item 7): the awaited child instance, the call
+	// ADR-033, §2.1, item 7): the awaited child instance, the call
 	// node and the parked caller track. The child is its own record —
 	// this is the parent's half of the symmetric link (§2.10).
 	Calls []CallRecord `json:"calls,omitempty"`
@@ -148,14 +148,14 @@ type Document struct {
 	// SRD-083 FR-1): completed counts, a manual container's pending
 	// offer, and the stopped flag. Running counts are NOT recorded —
 	// they derive from the track table's AdHocActivity assignments
-	// (ADR-033 §2.1 minimality).
+	// (ADR-033, §2.1 minimality).
 	AdHoc []AdHocRecord `json:"adhoc,omitempty"`
 
 	Schema  int `json:"schema"`
 	Version int `json:"version"` // the FR-1 pin
 }
 
-// IncidentRecord is one durable incident (ADR-036 §2.1, SRD-079 §3.3): the
+// IncidentRecord is one durable incident (ADR-036, §2.1, SRD-079 §3.3): the
 // failure the model did not handle, with everything a future attempt needs —
 // the node, the scope binding, the lineage of the failed track, the cause,
 // the attempt history and the failure-time data snapshot.
@@ -265,7 +265,7 @@ type TrackRecord struct {
 }
 
 // CallRecord is one in-flight Call Activity (Schema 4, SRD-082 FR-1):
-// the parent's half of the parent↔child link (ADR-033 v.4 §2.10).
+// the parent's half of the parent↔child link (ADR-033, §2.10).
 type CallRecord struct {
 	ChildID string `json:"child_id"`
 	NodeID  string `json:"node_id"`
@@ -294,11 +294,11 @@ type MIRecord struct {
 //
 // Frames are deliberately absent: the split item is the collection
 // element at the ordinal and the counter IS the ordinal, both recomputed
-// (ADR-025 §2.4 fixes cardinality once, so the collection cannot
+// (ADR-025, §2.4 fixes cardinality once, so the collection cannot
 // shift underneath).
 type IterationEntry struct {
 	// Eligible is the verdict this iteration's announcement RESOLVED — who
-	// may act on its task (ADR-020 §2.7).
+	// may act on its task (ADR-020, §2.7).
 	//
 	// It rides the checkpoint because eligibility is assessed ONCE, at the
 	// announcement, in the data context of the iteration being announced. A
@@ -317,7 +317,7 @@ type IterationEntry struct {
 
 	// TaskID is this instance's parked-work identity, when it is waiting on
 	// a capability rather than an event — a human task, an external worker
-	// (ADR-020 §2.12).
+	// (ADR-020, §2.12).
 	//
 	// Recorded per INSTANCE because the identity is per instance: a fan-out
 	// holds N of them, and the track's single slot can carry only one. The id
@@ -345,7 +345,7 @@ type ActivityIteration struct {
 }
 
 // TaskEligibility is a resolved assignment triad, as the announcement froze it
-// (ADR-020 §2.7). Identifier sets only — the expressions that produced them are
+// (ADR-020, §2.7). Identifier sets only — the expressions that produced them are
 // the model's and are not persisted.
 type TaskEligibility struct {
 	Assignee        []string `json:"assignee,omitempty"`
@@ -405,7 +405,7 @@ type MIGroupRecord struct {
 // FR-1): the parked thrower, the Transaction host when the sweep
 // drives an abort, the scope it collects for, the REMAINING queue in
 // run order and the entry being undone — which re-runs on restore
-// (a handler is an effect; at-least-once per ADR-033 §2.3).
+// (a handler is an effect; at-least-once per ADR-033, §2.3).
 type SweepRecord struct {
 	ThrowerTrack string         `json:"thrower_track"`
 	TxHostTrack  string         `json:"tx_host_track,omitempty"`

@@ -238,7 +238,7 @@ func processParam(asm *assembly, id string) *paramSpec {
 }
 
 // bindProcessEnd wires an association whose data end is a process
-// parameter through the process's own Associate* (ADR-040 v.2 §2.7): a
+// parameter through the process's own Associate* (ADR-040, §2.7): a
 // Start Event's output association may target a process input, an End
 // Event's input association may source a process output — the two
 // positions the standard names (§10.4.2 p224) — and nothing else.

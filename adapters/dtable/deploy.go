@@ -9,7 +9,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/rules"
 )
 
-// Decoder is the pluggable definition-format seam (ADR-029 §2.6): it
+// Decoder is the pluggable definition-format seam (ADR-029, §2.6): it
 // translates a serialized decision artifact into an executable Table. The
 // engine owns the deployment mechanics; the format lives here — the
 // batteries JSONDecoder wires named Go functors, a future DMN-XML decoder
@@ -40,7 +40,7 @@ func WithDecoder(d Decoder) Option {
 // decoder and installs the resulting table under its decision name.
 // Deployment is a lifecycle operation: a redeploy of an existing decision
 // REPLACES its table (programmatic Register keeps rejecting duplicates —
-// ADR-029 §2.6). The swap is a map-entry replacement under the write lock:
+// ADR-029, §2.6). The swap is a map-entry replacement under the write lock:
 // an in-flight evaluation that already resolved the old table finishes on
 // it.
 func (e *Engine) Deploy(_ context.Context, definition []byte) error {

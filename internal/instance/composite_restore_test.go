@@ -638,7 +638,7 @@ func TestRestoredScopeWithoutHostFailsLoud(t *testing.T) {
 	require.NoError(t, restored.Run(ctx))
 
 	// fail() is phase-only: State() reports Terminated while the loud
-	// half is the InstanceState/Failed fact (ADR-022 §2.4).
+	// half is the InstanceState/Failed fact (ADR-022, §2.4).
 	require.Eventually(t, func() bool {
 		return restored.State() == Terminated
 	}, 3*time.Second, 5*time.Millisecond,
@@ -903,7 +903,7 @@ func TestSequentialMIRestoreAtPassZero(t *testing.T) {
 }
 
 // TestCaptureDefersOnUncodableStaging: an unserializable staged output
-// defers the checkpoint loudly at capture (ADR-033 §2.1.3) instead of
+// defers the checkpoint loudly at capture (ADR-033, §2.1, item 3) instead of
 // writing a torn record.
 func TestCaptureDefersOnUncodableStaging(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())

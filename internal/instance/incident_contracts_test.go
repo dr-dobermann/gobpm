@@ -1,6 +1,6 @@
 package instance
 
-// SRD-079 M6 — the interaction contracts (ADR-036 §2.4) as tests: the
+// SRD-079 M6 — the interaction contracts (ADR-036, §2.4) as tests: the
 // compensation ledger records completions only (T-12), and a Multi-Instance
 // incident belongs to one inner instance — never the set (T-13).
 

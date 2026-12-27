@@ -3,7 +3,7 @@
 // routing); the EventHub interface joins this package in M3. The in-memory
 // MessageBroker default lives in the membroker sibling subpackage. The
 // production correlation contract is owned by a dedicated messaging adapter ADR
-// (ADR-001 v.4 §9); this is the minimal skeleton contract.
+// (ADR-001, §9); this is the minimal skeleton contract.
 package messaging
 
 import "context"
@@ -40,7 +40,7 @@ type Subscription interface {
 // undelivered ones in a (bounded, in the default) inbox. Delivery is
 // most-specific: a keyed subscription (one whose key-set contains the message's
 // correlation key) is preferred over a wildcard subscription (SRD-017,
-// ADR-016 §2.3).
+// ADR-016, §2.3).
 type MessageBroker interface {
 	// Publish submits an incoming message for delivery or buffering.
 	Publish(ctx context.Context, msg Envelope) error

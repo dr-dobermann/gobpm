@@ -34,7 +34,7 @@ type Snapshot struct {
 	// IOSpec is the process's declared I/O contract (ADR-040), nil for a
 	// contract-less process. Shared by reference across clones: a
 	// declaration whose parameters are per-execution templates
-	// (ADR-010 §2.3), not per-instance state.
+	// (ADR-010, §2.3), not per-instance state.
 	IOSpec *data.InputOutputSpecification
 	// CorrelationKeys are the process's declared correlation keys (the Key of
 	// each CorrelationSubscription). An in-instance receiver derives them from
@@ -107,7 +107,7 @@ func New(
 	// Clone the process properties and data objects into the snapshot so the
 	// frozen template owns private instances — like the node graph cloned below
 	// — and a process edit after registration can't reach the registered version
-	// (FIX-016, ADR-019 §2.3; SRD-063 FR-2 for data objects).
+	// (FIX-016, ADR-019, §2.3; SRD-063 FR-2 for data objects).
 	props, dobjs, err := cloneProcessData(p)
 	if err != nil {
 		return nil, err
@@ -131,7 +131,7 @@ func New(
 
 	// srcNodes keeps the original process nodes for wireClonedGraph's boundary
 	// rebind; s.Nodes gets their clones so the snapshot owns an isolated graph
-	// (ADR-019 §2.3) — edits to the process after registration can't reach it.
+	// (ADR-019, §2.3) — edits to the process after registration can't reach it.
 	srcNodes := make(map[string]flow.Node, len(p.Nodes()))
 
 	for _, n := range p.Nodes() {
@@ -339,9 +339,9 @@ func cloneAfterCheck(n flow.Node) (flow.Node, error) {
 // checkUncorrelatedParallelMessage refuses the ONE iterated waiting shape
 // that is ambiguous in the model rather than merely unimplemented: a PARALLEL
 // Multi-Instance over a Message catch that declares no iteration correlation
-// (SRD-090.B FR-4, ADR-006 §2.9.5).
+// (SRD-090.B FR-4, ADR-006, §2.9.5).
 //
-// A Message is point-to-point — one envelope reaches one receiver (ADR-006
+// A Message is point-to-point — one envelope reaches one receiver (ADR-006,
 // §2.9.2) — so N instances waiting at once need something that says which
 // envelope belongs to which. With a declared key the decorator routes by it;
 // without one, any choice is arbitrary. "The first still waiting in ordinal

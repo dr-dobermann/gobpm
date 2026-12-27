@@ -1,4 +1,4 @@
-# ADR-006 — Events & Subscriptions
+# ADR-006: Events & Subscriptions
 
 | Field | Value |
 |---|---|
@@ -555,8 +555,9 @@ frame each, and a scope only where the activity is itself a scope host). This
 subsection decides how a delivery reaches the right waiter and carries its
 payload there intact.
 
-**2.9.1 The payload is a property of the delivery, never of the node.** A
-fired event definition carries its own item. The consumer of that item is
+#### 2.9.1 The payload is a property of the delivery, never of the node.
+
+A fired event definition carries its own item. The consumer of that item is
 the **receiving execution**: at delivery it captures the item from the
 definition it was handed and stages it in its **own execution frame**; the
 catch node binds outputs from that frame. A node is a *definition*,
@@ -567,7 +568,9 @@ payload. (This sharpens ADR-014 v.1 §2.5's "the waiter carries the arrived
 payload to the node": the payload's destination is the **delivery**; the
 node only declares which outputs exist.)
 
-**2.9.2 Multiplicity per kind.** When several executions of one instance
+#### 2.9.2 Multiplicity per kind.
+
+When several executions of one instance
 wait on a matching definition at the same node, an occurrence serves them
 by the kind's own semantics — stated as contract, not left to mechanism:
 
@@ -585,7 +588,9 @@ behind it)") and is **silent** on selection among tokens inside it;
 first realizing correlation's intent at the finer grain, the second the
 publication semantics quoted above.
 
-**2.9.3 Iteration-granular message correlation.** Each concurrently-waiting
+#### 2.9.3 Iteration-granular message correlation.
+
+Each concurrently-waiting
 execution's subscription carries a **correlation key derived from its
 iteration's split input item** (the datum ADR-025 v.3 §2.6 binds per
 instance); the message waiter matches an envelope to **exactly one**
@@ -596,7 +601,9 @@ identical subscriptions delivery is genuinely ambiguous, and a loud
 modeling error beats an arbitrary pick (the uncaught-events posture —
 nothing routes silently).
 
-**2.9.5 For an iterated node, the subscriber is the decorator (v.6).** §2.9.1–
+#### 2.9.5 For an iterated node, the subscriber is the decorator (v.6).
+
+§2.9.1–
 §2.9.4 decide how a delivery finds the right *execution*; they left open who
 the hub knows as the **subscriber**, and the answer had been "whichever runtime
 object happened to be executing" — an execution, or the instance itself. For an
@@ -682,7 +689,9 @@ key (`WithIterationCorrelation`) or the engine refuses the construct.
 **Scope.** This governs activities with loop characteristics. A plain node's
 registration is unchanged: it has one execution, which is its own subscriber.
 
-**2.9.4 The queue owns the waiter's life.** A waiter serves a **queue of
+#### 2.9.4 The queue owns the waiter's life.
+
+A waiter serves a **queue of
 subscriptions** — registration appends a (subscriber, definition) pair,
 unregistration removes exactly that pair, and the waiter tears down only
 when its queue **empties** — never on first fire. (This sharpens §2.5's

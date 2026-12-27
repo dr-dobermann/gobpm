@@ -16,7 +16,7 @@ import (
 
 // instanceStarter is the definition-level collaborator that turns an
 // event-triggered start (a message or signal StartEvent; an instantiate
-// ReceiveTask) into a new process instance (ADR-015 §2.2; signals SRD-026 §4.2).
+// ReceiveTask) into a new process instance (ADR-015, §2.2; signals SRD-026 §4.2).
 // It is registered on the engine EventHub as a persistent EventProcessor — one
 // per instantiating start trigger of a process — so it fires for every matching
 // message or signal broadcast and is never removed after a single fire. It owns
@@ -39,7 +39,7 @@ func (s *instanceStarter) ID() string {
 
 // ProcessEvent is the EventProcessor entry point invoked by the persistent
 // waiter on a matching message: it derives the incoming message's correlation
-// key from the payload (ADR-016 v.1 §2.2) and asks the Thresher to resolve
+// key from the payload (ADR-016, §2.2) and asks the Thresher to resolve
 // create-or-route-or-join by that key (§2.3), launching a new instance born
 // from the event when the key is unseen.
 func (s *instanceStarter) ProcessEvent(
@@ -60,7 +60,7 @@ func (s *instanceStarter) ProcessEvent(
 	if key == "" && parallelStart(s.startNode) {
 		// A non-conformant message that correctly does not instantiate is a
 		// standard-mandated (BPMN §10.6.6) expected no-op, not a degradation —
-		// Debug with the reason, not Warn (ADR-022 v.1 §2.4 corollary).
+		// Debug with the reason, not Warn (ADR-022, §2.4 corollary).
 		s.thr.cfg.logger.Debug(
 			"instance-starter: message can't populate the Parallel-start "+
 				"gate's correlation key — not instantiating (BPMN §10.6.6)",
@@ -89,7 +89,7 @@ func (s *instanceStarter) ProcessEvent(
 // deriveKey computes the incoming message's composite correlation key from the
 // fired event's payload, or "" when the starter declares no CorrelationKey (or
 // the key can't be fully resolved — an underivable key correlates nothing, so
-// the message instantiates without dedup, ADR-016 v.1 §2.2; a Parallel-start
+// the message instantiates without dedup, ADR-016, §2.2; a Parallel-start
 // gate is the exception: ProcessEvent refuses to instantiate on an empty key,
 // SRD-033 FR-3).
 func (s *instanceStarter) deriveKey(

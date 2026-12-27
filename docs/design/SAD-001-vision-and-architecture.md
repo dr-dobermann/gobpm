@@ -1,4 +1,4 @@
-# SAD-001 — goBpm Vision & Architecture
+# SAD-001: goBpm Vision & Architecture
 
 | Field | Value |
 |---|---|

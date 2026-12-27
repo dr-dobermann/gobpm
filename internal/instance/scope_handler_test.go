@@ -163,7 +163,7 @@ func condEventSub(t *testing.T, name string, ran *atomic.Int32) *activities.SubP
 }
 
 // TestConditionalStartHandlerFires (SRD-052 FR-9): a Conditional-start Event
-// Sub-Process — the conditional START ADR-006 v.3 deferred to here — arms as a
+// Sub-Process — the conditional START ADR-006 deferred to here — arms as a
 // loop-local subscription and fires on its true edge (here, at arm time).
 func TestConditionalStartHandlerFires(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())

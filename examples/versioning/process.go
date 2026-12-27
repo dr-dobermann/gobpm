@@ -14,7 +14,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
 )
 
-// processKey is the shared versioning key — the process id (ADR-019 §2.1: the
+// processKey is the shared versioning key — the process id (ADR-019, §2.1: the
 // key is the BPMN id, not the display name). Every build below carries this
 // same id, so successive registrations become versions v1, v2, … of ONE
 // definition rather than separate unrelated processes.

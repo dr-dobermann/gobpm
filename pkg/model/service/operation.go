@@ -37,7 +37,7 @@ type Implementor interface {
 }
 
 // An Operation is a ServiceTask's executable contract. It is polymorphic
-// (ADR-011 v.4 §2.6): a canonical message operation (BPMN inMessage→outMessage,
+// (ADR-011, §2.6): a canonical message operation (BPMN inMessage→outMessage,
 // decoupled — see messageOperation) and a gobpm-native Go operation (reads
 // through a DataReader and returns its result — see package gooper) both
 // implement it.
@@ -66,7 +66,7 @@ type Operation interface {
 	// it, returning the bound input item (nil if the operation has no input
 	// message). A worker-dispatched ServiceTask uses it to build the job payload:
 	// the worker is the executor, so the operation contributes only its input
-	// contract (ADR-021 §2.5, SRD-036).
+	// contract (ADR-021, §2.5, SRD-036).
 	BindInputOnly(
 		ctx context.Context, r DataReader,
 	) (*data.ItemDefinition, error)

@@ -1,4 +1,4 @@
-// Command conditional-events demonstrates conditional events (ADR-006 v.3
+// Command conditional-events demonstrates conditional events (ADR-006,
 // §2.7, SRD-048): an intermediate conditional catch parks a branch until a
 // sibling task's committed change flips its condition false→true — data-driven
 // waiting without polling. The condition declares its read paths

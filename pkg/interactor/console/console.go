@@ -3,7 +3,7 @@
 // (pkg/model/hinteraction/consinp): on announcement it Takes the task, renders
 // its form to collect the outputs, and Completes it. It is a reference/checking
 // implementation — wire it via thresher.WithTaskDistributor and UserTasks are
-// completed from the console (ADR-020 §2.2).
+// completed from the console (ADR-020, §2.2).
 package console
 
 import (
@@ -120,7 +120,7 @@ func (d *Driver) drive(ctx context.Context, taskID string) {
 
 // printf writes a best-effort progress line. The Driver IS the output channel
 // and has no logger to report a write failure to, so the error is deliberately
-// ignored per the ADR-022 v.1 §2.3 logger-less carve-out — progress output must
+// ignored per the ADR-022, §2.3 logger-less carve-out — progress output must
 // never fail the interaction.
 func (d *Driver) printf(format string, a ...any) {
 	// deliberate ignore (carve-out above): no logger, nothing to fall back to.

@@ -40,7 +40,7 @@ type loopState struct {
 	// FR-2): one keyless entry routes directly (the single-waiter
 	// case); several entries route by the iteration-correlation match,
 	// and a second entry is refused outright when either is keyless —
-	// ambiguous delivery is a loud modeling error (ADR-006 v.5 §2.9.3).
+	// ambiguous delivery is a loud modeling error (ADR-006, §2.9.3).
 	// A track-less Message evDeliver (from Instance.ProcessEvent) is resolved through it; it is
 	// seeded alongside waiting (by evWaiting / spawn) and a track is cleared from it the moment
 	// it flips out of waiting or ends, so an index entry never outlives its track.
@@ -99,7 +99,7 @@ type loopState struct {
 	// drained by the terminal-event accounting, closed + host-resumed at
 	// zero.
 	scopes map[scope.DataPath]*scopeEntry
-	// ledgers is the per-scope compensation completion ledger (ADR-026 §2.1,
+	// ledgers is the per-scope compensation completion ledger (ADR-026, §2.1,
 	// SRD-059 FR-3): completion-ordered compensable entries with their data
 	// snapshots, keyed by the scope path they completed in (the root path
 	// included — it has no scopeEntry but its completions ledger the same way).
@@ -116,7 +116,7 @@ type loopState struct {
 	iter map[string]*iterMirror
 	// conds is the loop-owned armed-conditional registry (SRD-048 FR-8): a SLICE,
 	// because arming order is the multi-fire contract (fires from one commit apply
-	// in arming order — ADR-006 v.3 §2.7). Armed by evWaiting / recordBornWaiter,
+	// in arming order — ADR-006, §2.7). Armed by evWaiting / recordBornWaiter,
 	// swept on evDataCommit, torn down when the owning track flips out of waiting,
 	// ends, or fails (flipNotParked → clearConds).
 	conds []*condWatch
@@ -363,10 +363,10 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 
 	// the enclosing scope of every remaining ledger — the instance itself — is
 	// finishing: the eligibility window closes, remaining entries discard
-	// (ADR-006 §2.3, SRD-059 FR-3/NFR-3).
+	// (ADR-006, §2.3, SRD-059 FR-3/NFR-3).
 	ls.discardLedgers(inst.sc.root)
 
-	// The result, at the one moment after the last token ended (ADR-040
+	// The result, at the one moment after the last token ended (ADR-040,
 	// §2.9): a normal completion reads the declared outputs; a required one
 	// the flow never produced faults the instance here, in the existing
 	// terminal shape — Terminated, LastErr set, no result (SRD-093 §4.5).
@@ -648,7 +648,7 @@ func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 	case evAwaiting:
 		// the track reached a synchronizing join, did not complete it, and its
 		// goroutine returned — no longer active, but retained as awaiting until the
-		// join fires (ADR-005 §2.4). Clear any index entry so it never outlives the track.
+		// join fires (ADR-005, §2.4). Clear any index entry so it never outlives the track.
 		// Its token is still Alive at the join, so it STAYS in position (not in parked —
 		// AwaitingMerge is a Parallel join, not the AwaitSync reachability park). SRD-028 FR-6.
 		ls.active--
@@ -684,7 +684,7 @@ func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 
 	case evScopeHandlerFire:
 		// a scope-armed Event Sub-Process handler's trigger fired — the
-		// scope-level peer of evBoundary (ADR-023 v.2 §2.10, SRD-052 FR-7).
+		// scope-level peer of evBoundary (ADR-023, §2.10, SRD-052 FR-7).
 		ls.fireScopeHandler(ctx, ev)
 
 	case evEscalate, evCompensate:
@@ -733,7 +733,7 @@ func (ls *loopState) applyMoved(ctx context.Context, ev trackEvent) {
 // Terminate kills only its own scope while the parent continues (§13.5.6,
 // SRD-049 FR-11); a Transaction Cancel aborts its enclosing Transaction —
 // compensate the completed activities, terminate the residuals, exit via the
-// Cancel boundary (ADR-028 §2.3, SRD-061 FR-5). Called only by apply, on the
+// Cancel boundary (ADR-028, §2.3, SRD-061 FR-5). Called only by apply, on the
 // loop goroutine.
 func (ls *loopState) applyScopeAbort(ctx context.Context, ev trackEvent) {
 	switch ev.kind {
@@ -824,7 +824,7 @@ type msgSub struct {
 // FR-2/FR-4). Ambiguity refuses loud: a SECOND subscription for one
 // definition when either entry is keyless leaves delivery with no rule
 // to pick by — a modeling error the instance faults on rather than an
-// arbitrary pick (ADR-006 v.5 §2.9.3). Runs on the loop goroutine.
+// arbitrary pick (ADR-006, §2.9.3). Runs on the loop goroutine.
 func (ls *loopState) addMsgSub(id string, t *track) {
 	subs := ls.msgIdx[id]
 
@@ -861,7 +861,7 @@ func (ls *loopState) addMsgSub(id string, t *track) {
 }
 
 // resolveMsgSub picks the ONE subscription an arriving message serves
-// (SRD-085 FR-2, ADR-006 v.5 §2.9.2): a single keyless subscription
+// (SRD-085 FR-2, ADR-006, §2.9.2): a single keyless subscription
 // routes directly (the pre-SRD-085 contract); keyed subscriptions
 // route by deriving the declared key's envelope-side value and
 // matching it — no match leaves every waiter parked for the next
@@ -934,7 +934,7 @@ func (ls *loopState) dispatchToParked(ctx context.Context, ev trackEvent) {
 }
 
 // dispatchToIterations routes one occurrence to the instances of an iterated
-// activity waiting for it (SRD-090.B FR-3, ADR-006 §2.9.2).
+// activity waiting for it (SRD-090.B FR-3, ADR-006, §2.9.2).
 //
 // The multiplicity is the KIND's, stated as contract rather than left to
 // mechanism: a Signal reaches every waiting instance (publication fan-out),
@@ -953,7 +953,7 @@ func (ls *loopState) dispatchToIterations(tr *track, ev trackEvent) {
 
 	// EXACTLY ONE INSTANCE, the first still waiting in ordinal order.
 	//
-	// A Message is point-to-point (ADR-006 §2.9.2), and a Message is the
+	// A Message is point-to-point (ADR-006, §2.9.2), and a Message is the
 	// only trigger an iterated leaf can carry: `ReceiveTask` is the sole
 	// iterable activity that is a `flow.EventNode`, and its one definition
 	// is a message. A UserTask and an external-worker ServiceTask park
@@ -962,7 +962,7 @@ func (ls *loopState) dispatchToIterations(tr *track, ev trackEvent) {
 	//
 	// So the broadcast half of the rule — a Signal or Timer serving EVERY
 	// waiting instance — has no expressible case today. It stays decided in
-	// ADR-006 §2.9.2 rather than written here as code nothing can exercise;
+	// ADR-006, §2.9.2 rather than written here as code nothing can exercise;
 	// the slice that makes such a wait expressible implements it against a
 	// test that can fail.
 	//
@@ -1075,7 +1075,7 @@ func trackEndKind(t *track) trackEventKind {
 // cases (Go spec), so a canceled — and therefore permanently ready — done can
 // lose every turn while evEnded drives ls.active to zero; the loop would then
 // exit with ls.stopping false and settle Completed for an instance that was
-// torn down (ADR-001 v.6 §7, FIX-033 §2.1). Returns nil once canceled, so the
+// torn down (ADR-001, §7, FIX-033 §2.1). Returns nil once canceled, so the
 // check costs nothing afterwards.
 func (ls *loopState) drainCancel(done <-chan struct{}) <-chan struct{} {
 	if done == nil {
@@ -1115,7 +1115,7 @@ func (ls *loopState) loopPreflight() bool {
 	return ls.pendingRetries() > 0
 }
 
-// parkOnIncidents is the loop's incident exit (ADR-036 §2.2, SRD-079 §3.2):
+// parkOnIncidents is the loop's incident exit (ADR-036, §2.2, SRD-079 §3.2):
 // when every remaining continuation is an open incident, the instance is not
 // finishing — it is waiting for a retry or an operator. Like the dehydration
 // exit: no settle, no handler teardown, no ledger discard; the incident
@@ -1161,7 +1161,7 @@ func (ls *loopState) spawnForks(ctx context.Context, ev trackEvent) {
 		if err != nil {
 			// A fork target that can't be built is a genuine instance fault —
 			// route it through fail() (the single logging fault boundary,
-			// ADR-022 v.1 §2.3) instead of storing lastErr silently, mirroring
+			// ADR-022, §2.3) instead of storing lastErr silently, mirroring
 			// failFromTrack / armBoundaries. fail() also cancels the ctx.
 			ls.inst.fail(err)
 			ls.stopAll()
@@ -1225,7 +1225,7 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 	if !caught {
 		ls.reportUncaught(ev.track)
 
-		// The failure taxonomy (ADR-036 §2.1, SRD-079 §3.2): an invariant
+		// The failure taxonomy (ADR-036, §2.1, SRD-079 §3.2): an invariant
 		// violation denies the engine's own state; an Error End Event's
 		// uncaught throw is the model's own verdict; and a CHILD instance
 		// propagates every uncaught failure across the call boundary — to
@@ -1251,7 +1251,7 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 
 	ls.active--
 
-	// An open incident pins its scope (ADR-036 §2.2): retry re-enters against
+	// An open incident pins its scope (ADR-036, §2.2): retry re-enters against
 	// that data, so the scope must not drain while the incident holds it. The
 	// deferred release is part of the incident's close (the resolution slice).
 	if !incident {
@@ -1261,7 +1261,7 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 	ls.flipNotParked(ev.track)
 
 	// An incident-holding node keeps its recorded position and its armed
-	// boundaries (ADR-036 §2.4): the node was entered and did not complete, so
+	// boundaries (ADR-036, §2.4): the node was entered and did not complete, so
 	// an SLA timer must keep ticking against it and an interrupting boundary
 	// may still overtake it.
 	if !incident {
@@ -1374,7 +1374,7 @@ func (ls *loopState) recheckJoin(node flow.Node) {
 
 	switch j := node.(type) {
 	case exec.ActivationJoin:
-		// Complex gateway (ADR-005 v.3 §2.11 / SRD-023): the loop owns the
+		// Complex gateway (ADR-005, §2.11 / SRD-023): the loop owns the
 		// fire/abort decision (with guard evaluation). A death can only make the
 		// activation unsatisfiable — never newly fire it — so the abort path lives
 		// here; firing resumes the parked survivor via fireOrJoin.
@@ -1464,7 +1464,7 @@ func (ls *loopState) maybeDehydrate(ctx context.Context) {
 		return
 	}
 
-	// An OPEN INCIDENT owns the park (SRD-090.A T-17, ADR-036 §2.2). The
+	// An OPEN INCIDENT owns the park (SRD-090.A T-17, ADR-036, §2.2). The
 	// loop's tail tries dehydration before parkOnIncidents, so the two exits
 	// are not mutually exclusive by position — they were only ever
 	// mutually exclusive because a failing track ends TrackIncident, which
@@ -1490,7 +1490,7 @@ func (ls *loopState) maybeDehydrate(ctx context.Context) {
 }
 
 // dehydrationDetails describes the residency transition for the operator
-// (SRD-071 FR-10, ADR-007 v.2 §2.7): WHAT the instance is waiting on and how
+// (SRD-071 FR-10, ADR-007, §2.7): WHAT the instance is waiting on and how
 // many waits, plus the point of the whole feature — it now holds zero
 // goroutines. "How many of my instances are dehydrated, and on what" is the
 // question this fact exists to answer, so counting transitions is not enough.
@@ -1618,7 +1618,7 @@ func (ls *loopState) dehydratableParked(ctx context.Context) []*track {
 			// the arms above. Before this, such a host fell to the default
 			// arm and disqualified its whole instance, so an iterated
 			// Sub-Process holding parked User Tasks pinned it for as long
-			// as the approvals took — the case ADR-007 v.2.1 exists for.
+			// as the approvals took — the case ADR-007 exists for.
 			//
 			// Its boundaries still have to be held, for the same reason a
 			// parked track's do: an unheld boundary dies with the released
@@ -1629,7 +1629,7 @@ func (ls *loopState) dehydratableParked(ctx context.Context) []*track {
 			}
 
 			// Released, but NOT counted as a reason to release. A host
-			// holds no wait — ADR-007 §2.4 is per-WAIT — so nothing
+			// holds no wait — ADR-007, §2.4 is per-WAIT — so nothing
 			// external can wake it, and an instance whose only "wait" is
 			// a scope host would park on a drain that was about to
 			// arrive from inside. It rides along with the body's waits
@@ -1670,7 +1670,7 @@ func (ls *loopState) waitReleasable(ctx context.Context, t *track) bool {
 		return true
 	}
 
-	// The element SAYS it may be released but nothing can wake it (ADR-007 v.2
+	// The element SAYS it may be released but nothing can wake it (ADR-007,
 	// §2.4). Staying resident is the safe answer — never a lost trigger — but
 	// it is silent by nature: the instance simply never releases, and an
 	// operator has no way to tell a deliberate choice from a missing holder.

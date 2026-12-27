@@ -15,7 +15,7 @@ import (
 // (§13.1, a non-operational element). Per Process Execution Conformance the
 // engine MAY treat it as a no-op pass-through, and gobpm does: on activation the
 // token flows straight to the outgoing sequence flow(s) with no distribution and
-// no wait (ADR-020 §2.10).
+// no wait (ADR-020, §2.10).
 type ManualTask struct {
 	task
 }

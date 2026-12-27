@@ -102,7 +102,7 @@ func (a *activity) checkCondition(
 	}
 
 	// A non-boolean condition is a modeling error, and data.As names both the
-	// held and the wanted type instead of panicking (ADR-034 v.1 §5).
+	// held and the wanted type instead of panicking (ADR-034, §5).
 	val, err := data.As[bool](ctx, res)
 	if err != nil {
 		return false, errs.New(

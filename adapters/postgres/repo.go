@@ -14,7 +14,7 @@ import (
 // flag-designated default tenant row on first use. The FLAG is the
 // designation (the partial unique index enforces one per group); the
 // id is only a convenience name, never reserved — an operator may
-// flip is_default to any other row (ADR-033 v.3 §2.7).
+// flip is_default to any other row (ADR-033, §2.7).
 const defaultTenantID = "default"
 
 // Save stores the record with compare-and-set semantics (SRD-078
@@ -200,7 +200,7 @@ func (r *Repo) Delete(ctx context.Context, id string) error {
 
 // ListInFlight returns the IDs of the CLAIMABLE in-flight instances of
 // the given engine group — not terminal, not suspended, with no live
-// lease at now — ordered by id for determinism (ADR-033 v.3 §2.8).
+// lease at now — ordered by id for determinism (ADR-033, §2.8).
 func (r *Repo) ListInFlight(
 	ctx context.Context, group string, now time.Time,
 ) ([]string, error) {

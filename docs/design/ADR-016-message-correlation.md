@@ -1,4 +1,4 @@
-# ADR-016 — Message correlation
+# ADR-016: Message correlation
 
 | Field | Value |
 |---|---|

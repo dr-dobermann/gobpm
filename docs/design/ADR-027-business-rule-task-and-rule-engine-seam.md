@@ -1,4 +1,4 @@
-# ADR-027 — The Business Rule Task and the pluggable rule-engine seam
+# ADR-027: The Business Rule Task and the pluggable rule-engine seam
 
 | Field | Value |
 |---|---|

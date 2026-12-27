@@ -25,7 +25,7 @@ func callDoc(call string) string {
 // TestCallActivityKeepsItsKeyVerbatim is FR-4. The key reaches the model
 // exactly as the file wrote it, and NOTHING is resolved at import: the
 // callable may be registered afterwards, or re-versioned, because the
-// model resolves at call time (ADR-023 §2.7).
+// model resolves at call time (ADR-023, §2.7).
 func TestCallActivityKeepsItsKeyVerbatim(t *testing.T) {
 	res, err := importEventDoc(t,
 		callDoc(`<bpmn:callActivity id="ca" name="Check" calledElement="credit-check"/>`))
@@ -110,7 +110,7 @@ func qnameDoc(nsAttrs, imports, call string) string {
 }
 
 // TestCalledElementIsReadAsAQName covers SRD-096 T-9 through T-12: the four
-// dispositions of ADR-024 v.7 §2.13.
+// dispositions of ADR-024, §2.13.
 //
 // The converter resolves the PREFIX and never the callable — which
 // registration a foreign namespace maps onto is the host's decision, through

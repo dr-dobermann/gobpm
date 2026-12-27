@@ -8,7 +8,7 @@ import (
 )
 
 // In this file is what a list, a record and a map share about the data.Values
-// they hold (ADR-011 v.11 §2.9.1): a clone shares nothing with its original, and
+// they hold (ADR-011, §2.9.1): a clone shares nothing with its original, and
 // a value does not contain itself.
 
 // IsNil reports whether the Array is a nil pointer.

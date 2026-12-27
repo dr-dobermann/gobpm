@@ -8,7 +8,7 @@
 //
 // The engine still models them, because "non-operational" governs execution,
 // not representation. §2.3.2 obliges a tool to support import of Process
-// diagrams, and the converter guarantees a semantic round-trip (ADR-024 v.3
+// diagrams, and the converter guarantees a semantic round-trip (ADR-024,
 // §2.8) that export cannot deliver for a structure the model never stored —
 // import a diagram with lanes, export it, and a model without lanes would have
 // silently discarded the modeler's organization. So: parse and preserve,

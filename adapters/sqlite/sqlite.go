@@ -4,7 +4,7 @@
 // contract — CAS saves, ownership leases, the group registry and the
 // group-scoped recovery listing — and declares itself NOT cluster-safe
 // (renv.ClusterAware), because a single-file database cannot honor the
-// lease semantics ADR-033 §2.8 gives a store shared between engines.
+// lease semantics ADR-033, §2.8 gives a store shared between engines.
 //
 // The driver is modernc.org/sqlite: a pure-Go translation, so the adapter
 // needs no CGo and no C toolchain, and cross-compiles like the rest of the
@@ -62,7 +62,7 @@ const probeTimeout = 2 * time.Second
 //
 //   - foreign_keys makes the schema's REFERENCES real. Without it the DDL
 //     parses and enforces nothing, and a record naming an unregistered group
-//     is accepted — the exact rule ADR-033 §2.8 asks the store to guarantee.
+//     is accepted — the exact rule ADR-033, §2.8 asks the store to guarantee.
 //   - journal_mode=WAL lets readers proceed while a writer holds the write
 //     lock, which is what makes concurrent engine work tolerable at all.
 //   - busy_timeout makes a contended writer WAIT rather than fail instantly;
@@ -353,11 +353,11 @@ func acceptableJournalMode(mode string) bool {
 // ClusterCompatibility declares the adapter unsafe to share between engines
 // (renv.ClusterAware).
 //
-// SQLite permits one writer at a time over a local file; ADR-033 §2.8's
+// SQLite permits one writer at a time over a local file; ADR-033, §2.8's
 // claim-first recovery assumes a store several engines write to concurrently.
 // An operator wanting cluster mode selects a different Repository adapter.
 func (r *Repo) ClusterCompatibility() (bool, string) {
-	return false, "embedded single-writer SQLite database; ADR-033 §2.8 " +
+	return false, "embedded single-writer SQLite database; ADR-033, §2.8 " +
 		"cluster semantics need a shared store — use adapters/postgres"
 }
 

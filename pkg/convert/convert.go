@@ -40,7 +40,7 @@ type Exporter interface {
 
 // Registry state is package-global, keyed by Format and mutated only by the
 // Register... functions (typically from a converter package's init) — the
-// image.RegisterFormat idiom (ADR-024 §2.2), a deliberate deviation from the
+// image.RegisterFormat idiom (ADR-024, §2.2), a deliberate deviation from the
 // functional-options norm because convert is engine-independent.
 var (
 	mu        sync.RWMutex
@@ -122,7 +122,7 @@ func isNil(v any) bool {
 }
 
 // RegisterImporterAtInit registers imp for f from a converter package's init(),
-// the blank-import self-registration idiom (ADR-024 §2.2).
+// the blank-import self-registration idiom (ADR-024, §2.2).
 //
 // An init() has no caller to return an error to, so a failure is recorded
 // against f and returned by Import and Export for that format. The only

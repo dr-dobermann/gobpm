@@ -166,7 +166,7 @@ func TestExclusiveGatewayExec(t *testing.T) {
 			require.Contains(t, flows, nf)
 		})
 
-	// ADR-005 v.2 §2.8: first-true wins, short-circuit — overlapping true
+	// ADR-005, §2.8: first-true wins, short-circuit — overlapping true
 	// conditions are NOT an error (the old >1 error path is gone).
 	t.Run("first true wins on overlap",
 		func(t *testing.T) {
@@ -188,7 +188,7 @@ func TestExclusiveGatewayExec(t *testing.T) {
 			require.Contains(t, flows, first)
 		})
 
-	// ADR-005 v.2 §2.3/§2.8: a converging merge (single outgoing) passes
+	// ADR-005, §2.3 and §2.8: a converging merge (single outgoing) passes
 	// through unconditionally — no condition eval, no "no outgoing flow" error.
 	t.Run("converging merge passes through",
 		func(t *testing.T) {

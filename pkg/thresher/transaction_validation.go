@@ -12,8 +12,8 @@ import (
 )
 
 // registeredTransactionMethods lists the abort coordinators this engine
-// provides (ADR-028 §2.7). Compensate is built in; until a coordination seam
-// exists (ADR-028 §2.8) it is the only entry.
+// provides (ADR-028, §2.7). Compensate is built in; until a coordination seam
+// exists (ADR-028, §2.8) it is the only entry.
 var registeredTransactionMethods = map[activities.TransactionMethod]struct{}{
 	activities.TransactionCompensate: {},
 }
@@ -23,7 +23,7 @@ var registeredTransactionMethods = map[activities.TransactionMethod]struct{}{
 //
 // The model carries any method identifier — the schema's tTransactionMethod
 // is open — and the executing unit binds a Transaction scope to its
-// coordinator by that identifier when the scope opens (ADR-028 §2.1). A
+// coordinator by that identifier when the scope opens (ADR-028, §2.1). A
 // method nothing coordinates must therefore be caught here, at registration,
 // while the caller still holds an error return and nothing has run: the same
 // obligation validateScriptCoverage meets for a script format no engine
@@ -68,7 +68,7 @@ func (t *Thresher) validateTransactionCoverage(s *snapshot.Snapshot) error {
 	return errs.New(
 		errs.M("no transaction coordinator is registered for %d "+
 			"transaction(s): %s — this engine coordinates %s only "+
-			"(ADR-028 §2.7); model the undo as compensation handlers",
+			"(ADR-028, §2.7); model the undo as compensation handlers",
 			len(unmet), strings.Join(unmet, "; "), strings.Join(have, ", ")),
 		errs.C(errorClass, errs.InvalidObject),
 		errs.D("registered_transaction_methods", strings.Join(have, ", ")))

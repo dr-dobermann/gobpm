@@ -11,11 +11,11 @@ import (
 
 // observerBuffer is the per-observer Fact-channel depth. A slower observer than
 // this many buffered Facts drops the excess (Subscription.Dropped) rather than
-// blocking the engine (ADR-013 §2.2; the buffer size is an SRD-018 choice).
+// blocking the engine (ADR-013, §2.2; the buffer size is an SRD-018 choice).
 const observerBuffer = 64
 
 // Observer is the canonical observation receiver — a type alias of
-// observability.Observer (ADR-013 v.2 §2.8). A host implements it once (OnFact)
+// observability.Observer (ADR-013, §2.8). A host implements it once (OnFact)
 // and registers it on an instance handle (InstanceHandle.Observe) or the engine
 // (Thresher.Observe); the alias keeps the historical thresher.Observer spelling.
 // The event vocabulary is observability.Kind / KindXxx — there is one canonical
@@ -36,7 +36,7 @@ func (s *Subscription) Dropped() uint64 {
 }
 
 // Panicked reports how many times this observer's OnFact panicked and was
-// contained (ADR-013 v.2 §5). Best-effort, monotonic — the companion to
+// contained (ADR-013, §5). Best-effort, monotonic — the companion to
 // Dropped(), and the two mean different things: a non-zero Dropped means the
 // engine outran the observer, a non-zero Panicked means the observer itself is
 // broken and its Facts were never processed.
@@ -50,7 +50,7 @@ func (s *Subscription) Cancel() {
 	s.cancel()
 }
 
-// Observe registers o on the instance's Fact stream (SRD-018, ADR-013 §2.8).
+// Observe registers o on the instance's Fact stream (SRD-018, ADR-013, §2.8).
 // Delivery is best-effort and lossy: Facts are buffered per observer and drained
 // by one goroutine; if the observer is slower than the buffer, the excess is
 // dropped (Subscription.Dropped) and the engine never blocks. A panicking OnFact
@@ -66,7 +66,7 @@ func (h *InstanceHandle) Observe(o Observer) *Subscription {
 	// The logger is engine-level and stable across an instance rebuild, so it is
 	// captured once here rather than re-read from the (swappable) instance on
 	// every delivery. It is never nil: WithLogger rejects nil and the default is
-	// slog.Default() (ADR-002 v.2's visible-by-default posture).
+	// slog.Default() (ADR-002's visible-by-default posture).
 	log := h.current().Logger()
 
 	go func() {
@@ -77,7 +77,7 @@ func (h *InstanceHandle) Observe(o Observer) *Subscription {
 		}
 	}()
 
-	// The instance-scope visibility filter (ADR-013 §2.11): the policy is
+	// The instance-scope visibility filter (ADR-013, §2.11): the policy is
 	// per-recipient with no scope carve-out, so it gates handle observers too.
 	// Asserted once here at registration; absent ⇒ pass-through.
 	filter, _ := h.current().AuthorizationProvider().(observability.ObservationFilter)
@@ -152,7 +152,7 @@ func (h *InstanceHandle) Observe(o Observer) *Subscription {
 }
 
 // deliver calls the observer, containing any panic so one bad observer cannot
-// crash the drain goroutine or affect others (ADR-013 v.2 §5), and RETURNING
+// crash the drain goroutine or affect others (ADR-013, §5), and RETURNING
 // what it recovered so the caller can report it. A nil recovered value means
 // OnFact returned normally. Since Go 1.21 a panic(nil) is recovered as a
 // non-nil *runtime.PanicNilError unless the panicnil GODEBUG setting is on, and
@@ -187,13 +187,13 @@ func deliver(
 }
 
 // deliverObserved calls o.OnFact under panic containment and records any panic,
-// completing ADR-013 v.2 §5's drop-with-WARNING (the recover and the drop landed
+// completing ADR-013, §5's drop-with-WARNING (the recover and the drop landed
 // with SRD-018; the warning did not, so a broken observer was indistinguishable
 // from a working one).
 //
 // The FIRST panic per subscription logs at Warn with a stack; later ones log at
 // Debug; every one increments panicked, which Subscription.Panicked() exposes.
-// Two ADR-022 v.1 §2.4 rules fix that shape: Error is reserved for failures that
+// Two ADR-022, §2.4 rules fix that shape: Error is reserved for failures that
 // affected ENGINE state, and a contained observer panic affects none — Warn is
 // the "degraded but continuing" level. And its hot-path corollary forbids any
 // per-event record above Debug, so bounding the Warn to one per subscription is

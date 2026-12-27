@@ -17,7 +17,7 @@ import (
 
 // SRD-087 — recovery affinity: a call tree recovers as a UNIT, so two
 // engines of one group can never split a parent from the child it
-// awaits (ADR-033 v.5 §2.10).
+// awaits (ADR-033, §2.10).
 
 // reorderRepo serves ListInFlight in a chosen order, so a test can pin
 // that the listing order does NOT decide who claims what.

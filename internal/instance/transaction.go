@@ -16,7 +16,7 @@ import (
 // sweep as the ACID-like barrier before teardown. All state is loop-owned.
 
 // cancelTransaction aborts the Transaction Sub-Process enclosing the track that
-// reached a Cancel End Event (ADR-028 §2.3, SRD-061 FR-5). Step 1 runs first and
+// reached a Cancel End Event (ADR-028, §2.3, SRD-061 FR-5). Step 1 runs first and
 // on its own: a wait-mode, scope-wide compensation sweep over the Transaction
 // scope's ledger, so every compensation handler completes BEFORE the abort
 // proceeds — the teardown in finalizeTransaction discards the very ledger the
@@ -24,7 +24,7 @@ import (
 // residual track draining to zero mid-sweep does not resume the host normally
 // (decScope); the finalize owns the teardown, driven off the sweep's completion.
 //
-// The abort is dispatched on the scope's transaction binding (ADR-028 §2.1,
+// The abort is dispatched on the scope's transaction binding (ADR-028, §2.1,
 // SRD-095 FR-5): the compensate binding — the engine's own coordinator, and
 // the one a scope bound to nothing defaults to — runs the sweep below; any
 // other binding is an invariant violation, since registration refuses a
@@ -90,7 +90,7 @@ func (ls *loopState) cancelTransaction(ctx context.Context, t *track) {
 // host then leaves through the Cancel boundary — the boundary's outgoing flow
 // replaces the host's normal continuation. A Transaction without a Cancel
 // boundary simply ends there: the abort tears the host down and no token
-// continues (ADR-028 §2.4).
+// continues (ADR-028, §2.4).
 func (ls *loopState) finalizeTransaction(
 	ctx context.Context, sweep *compSweep,
 ) {
@@ -103,7 +103,7 @@ func (ls *loopState) finalizeTransaction(
 }
 
 // cancelBoundaryOn returns the Cancel boundary event attached to node, or nil.
-// A Transaction carries at most one always-interrupting Cancel boundary (ADR-028
+// A Transaction carries at most one always-interrupting Cancel boundary (ADR-028,
 // §2.4); it is the model-declared exit the abort routes control to.
 func cancelBoundaryOn(node flow.Node) flow.BoundaryEvent {
 	host, ok := node.(boundaryHoster)

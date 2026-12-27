@@ -90,6 +90,11 @@ jobs:
       - name: Documentation link check
         run: make link-check
 
+      # Reference gate: references from code to a SAD or an ADR must
+      # name a section that exists. Needs the full history of the checkout.
+      - name: Design reference check
+        run: make ref-check
+
       # Example-module gate: every examples/* directory must be its own module,
       # or it is invisible to EXAMPLE_MODULES and the parallel examples job
       # never RUNS it (it is only compiled here). Guards that job's coverage

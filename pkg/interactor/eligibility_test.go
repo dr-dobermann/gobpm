@@ -22,7 +22,7 @@ func declared(ids ...string) interactor.ResolvedSlot {
 	return interactor.ResolvedSlot{Declared: true, IDs: ids}
 }
 
-// TestEligibilityAuthorize covers the ADR-020 v.2 §2.5 verdict over the frozen
+// TestEligibilityAuthorize covers the ADR-020, §2.5 verdict over the frozen
 // triad — the truth table UserTask.Authorize enforced before SRD-073 moved the
 // rule here (V1).
 func TestEligibilityAuthorize(t *testing.T) {
@@ -174,7 +174,7 @@ func TestEligibilityAuthorizeValidatesParameters(t *testing.T) {
 // TestEligibilityRoleSlot covers the fourth resolved slot SRD-075 adds: an
 // authorizing ResourceRole's identifiers, which — unlike a triad slot — match
 // either half of the actor's identity, because BPMN's role carries no
-// user-vs-group discriminator (ADR-020 v.3 §2.5.4).
+// user-vs-group discriminator (ADR-020, §2.5.4).
 func TestEligibilityRoleSlot(t *testing.T) {
 	tests := []struct {
 		name       string

@@ -187,7 +187,7 @@ func (c *capturingProducer) PropagateEvent(
 
 // TestBoundaryOnCompositeInterrupts — an interrupting signal boundary on a
 // sub-process cancels the whole scope (a blocked inner track dies) and
-// routes the exception flow (ADR-023 §2.5, SRD-049 FR-10).
+// routes the exception flow (ADR-023, §2.5, SRD-049 FR-10).
 func TestBoundaryOnCompositeInterrupts(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 
@@ -336,7 +336,7 @@ func chainProcess(
 }
 
 // TestErrorScopeChain — the §10.5.1 innermost-enclosing-catcher walk
-// (ADR-023 §2.6, SRD-049 FR-12).
+// (ADR-023, §2.6, SRD-049 FR-12).
 func TestErrorScopeChain(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

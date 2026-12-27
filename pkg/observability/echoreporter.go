@@ -56,10 +56,10 @@ func echoArgs(ev Fact) []any {
 	return args
 }
 
-// echoReporter is the default Reporter (ADR-013 v.2 §2.7): echo-only. It writes each
+// echoReporter is the default Reporter (ADR-013, §2.7): echo-only. It writes each
 // loggable event to the operator log and fans out to no observer — the observer
 // registry is layered on by the engine-scope producer in a later milestone. It
-// is never a silent no-op, so the visible-by-default posture (ADR-022 §2.6)
+// is never a silent no-op, so the visible-by-default posture (ADR-022, §2.6)
 // holds before any observer registers.
 type echoReporter struct {
 	log Logger

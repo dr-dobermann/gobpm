@@ -1,4 +1,4 @@
-# ADR-019 — Definition versioning and the registration handle
+# ADR-019: Definition versioning and the registration handle
 
 | Field | Value |
 |---|---|

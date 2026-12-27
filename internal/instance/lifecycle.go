@@ -16,7 +16,7 @@ import (
 type State uint32
 
 // Instance lifecycle states — the in-memory runtime lifecycle the instance
-// actually exercises (mirrors ADR-001 §4.2). The error branch and suspend are
+// actually exercises (mirrors ADR-001, §4.2). The error branch and suspend are
 // owned by their future ADRs, not this runtime, and are absent here.
 const (
 	// Created is a created instance, not yet running.
@@ -30,7 +30,7 @@ const (
 	// Terminated is an instance that finished via cancellation.
 	Terminated
 	// Dehydrated is an instance that released ALL its goroutines while every
-	// track is parked on a held, dehydratable wait (ADR-007 v.2, SRD-071). NOT
+	// track is parked on a held, dehydratable wait (ADR-007, SRD-071). NOT
 	// terminal — a trigger hydrates it back to Active; its checkpoint is the
 	// hydration source.
 	Dehydrated

@@ -20,7 +20,7 @@ var errDehydrated = errors.New("the loop released this executor")
 
 // scopeExec is the sub-process realization of activityExec: it runs ONE
 // instance of a COMPOSITE activity, and an instance of a composite activity
-// is a child scope (ADR-025 §2.13, ADR-023 §2.4).
+// is a child scope (ADR-025, §2.13, ADR-023, §2.4).
 //
 // It executes no node. A composite's work IS its body, and the body's tokens
 // are ordinary tracks the loop seeds into the opened scope (FR-3) — so this
@@ -127,7 +127,7 @@ func (e *scopeExec) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	e.parked.Store(true)
 	defer e.parked.Store(false)
 
-	// the token says what it is doing (ADR-025 §2.13b.1e): this activity has
+	// the token says what it is doing (ADR-025, §2.13b.1e): this activity has
 	// forked into a child scope and is waiting for the body to drain — not
 	// executing, which is what it reported before, and not waiting for an
 	// event either, since nothing external will wake it.

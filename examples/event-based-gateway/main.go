@@ -1,4 +1,4 @@
-// Command event-based-gateway demonstrates the Event-Based gateway (ADR-005 §2.12)
+// Command event-based-gateway demonstrates the Event-Based gateway (ADR-005, §2.12)
 // as a deferred choice: the gate waits for an approval message OR a 10s timeout timer
 // and routes the token down whichever fires first, dropping the other subscription.
 // The demo publishes the approval message, so the approval arm wins; the timer is the

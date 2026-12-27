@@ -57,7 +57,7 @@ func (imp importer) Import(ctx context.Context, r io.Reader) (*process.Process, 
 		return nil, err
 	}
 
-	// THE process of the document (ADR-024 §2.15, SRD-089.I §4.2): a
+	// THE process of the document (ADR-024, §2.15, SRD-089.I §4.2): a
 	// single-process document returns it whatever isExecutable says —
 	// nothing existing breaks on a flag nobody sets — and a multi-process
 	// one returns the single process marked executable. Anything else is
@@ -321,7 +321,7 @@ type assembly struct {
 	artsByID map[string]artifacts.Artifact
 	// lanesByID are the built lanes and lane sets by declared id, for the
 	// same reason: a lane is model-held, so an association may end on it
-	// (ADR-039 §2.6 degrades only what the model does NOT hold).
+	// (ADR-039, §2.6 degrades only what the model does NOT hold).
 	lanesByID map[string]foundation.Identifyer
 	// spec is the buffered <process> itself, built first in pass 2 — see
 	// procSpec.
@@ -353,7 +353,7 @@ type parser struct {
 	rootDefs map[string]defSpec
 	// categoryValues is the document's categoryValue id → value lookup,
 	// read from the definitions-level <category> declarations. It is
-	// resolution input, not model state (ADR-039 §2.3): a group embeds
+	// resolution input, not model state (ADR-039, §2.3): a group embeds
 	// the value it resolves to, and nothing else ever reads a category.
 	// Document-level, like the catalog: a <category> may follow the
 	// <process> whose group refers to it.
@@ -369,7 +369,7 @@ type parser struct {
 	// see claimID.
 	ids map[string]string
 	// exprLanguage is <definitions expressionLanguage>, the default an
-	// expression that declares none inherits (ADR-024 §2.10).
+	// expression that declares none inherits (ADR-024, §2.10).
 	exprLanguage string
 	// owner is the id of the element currently being parsed, so a report
 	// about its <extensionElements> — which carries no id of its own —
@@ -391,7 +391,7 @@ type parser struct {
 	claimed map[string]bool
 	// dropped collects the recognized constructs the import did not map,
 	// so ImportDocument can hand them to the host instead of losing them
-	// (ADR-024 §2.14 rule 2).
+	// (ADR-024, §2.14 rule 2).
 	dropped []convert.Dropped
 }
 
@@ -561,7 +561,7 @@ func (p *parser) handleDefinitionsChild(
 ) (*assembly, error) {
 	if se.Name.Space != nsBPMN {
 		// Foreign namespace — diagram interchange, a vendor dialect — is
-		// out of execution scope and skipped whole (ADR-024 §2.7).
+		// out of execution scope and skipped whole (ADR-024, §2.7).
 		return nil, p.skipElement()
 	}
 
@@ -892,7 +892,7 @@ func constructProcess(p *parser, asm *assembly) error {
 		// Both options always, even with nothing in them: an explicit
 		// <ioSpecification> that declares no parameter is a STRICT empty
 		// contract — no data required to start, none promised to finish
-		// (ADR-040 §2.1) — not the contract-less process an absent element
+		// (ADR-040, §2.1) — not the contract-less process an absent element
 		// leaves.
 		opts = append(opts,
 			data.WithInputs(byDir[data.Input]...),
@@ -1733,7 +1733,7 @@ func (p *parser) parseDoc(se xml.StartElement) (docSpec, error) {
 //
 // The cost is visible on the way out: such an element re-exports carrying
 // name="<its id>", because the model has nowhere to record that the name
-// was synthesized. ADR-024 §2.8 makes the round-trip semantic rather than
+// was synthesized. ADR-024, §2.8 makes the round-trip semantic rather than
 // byte-lossless, and a name equal to the id asserts nothing the id did not.
 func fallbackName(id, name string) string {
 	if strings.TrimSpace(name) == "" {
@@ -2012,7 +2012,7 @@ func (p *parser) readText(se xml.StartElement) (string, error) {
 // unsupported builds the *convert.UnsupportedElementError for an unmapped
 // in-namespace element (SRD-051 §FR-3/§FR-7). An element whose refusal
 // has a record beyond itself — a capability row, or the right position —
-// additionally names it, per ADR-024 §2.16's rule that the record IS the
+// additionally names it, per ADR-024, §2.16's rule that the record IS the
 // refusal's content.
 func unsupported(se xml.StartElement) error {
 	return &convert.UnsupportedElementError{
@@ -2039,7 +2039,7 @@ const dataAssocNote = "a data association lives on the activity whose " +
 // plannedNotes names the record behind each refused data-family tag —
 // after SRD-089.G none of them is STAGED: a task's family imports, a
 // process's contract imports since SRD-093, and what remains is a
-// capability row (ADR-024 §2.16) or a position the standard reserves. A
+// capability row (ADR-024, §2.16) or a position the standard reserves. A
 // table rather than per-site wording so one family reads as one answer.
 var plannedNotes = map[string]string{
 	tagDataInput:       dataParamNote,

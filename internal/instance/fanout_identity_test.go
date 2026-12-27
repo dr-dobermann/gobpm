@@ -23,7 +23,7 @@ import (
 
 // fanOutSnapshot builds start → PARALLEL Multi-Instance over a User Task
 // (three items) → end: three approvals offered at once, which is the construct
-// ADR-025 §2.15 exists for.
+// ADR-025, §2.15 exists for.
 func fanOutSnapshot(t *testing.T, key string) *snapshot.Snapshot {
 	t.Helper()
 
@@ -156,12 +156,12 @@ func captureParkedFanOut(
 	}, 5*time.Second, 5*time.Millisecond),
 		"the capture must record an identity per instance — without them a "+
 			"restore mints fresh ids and every handle a person holds names "+
-			"nothing (ADR-020 §2.12)")
+			"nothing (ADR-020, §2.12)")
 
 	return doc
 }
 
-// TestARestoredFanOutIsCompletedOnTheIdentitiesItAnnounced (ADR-020 §2.12,
+// TestARestoredFanOutIsCompletedOnTheIdentitiesItAnnounced (ADR-020, §2.12,
 // SRD-071 FR-8): a released fan-out comes back holding the SAME three tasks,
 // each still completable on its own, and the activity finishes only when every
 // one of them has actually been done.
@@ -231,7 +231,7 @@ func TestARestoredFanOutIsCompletedOnTheIdentitiesItAnnounced(t *testing.T) {
 // must stop being offered.
 //
 // A task nobody will accept has to be withdrawn, or a person acts on work the
-// engine has already discarded (ADR-025 §2.15a).
+// engine has already discarded (ADR-025, §2.15a).
 func TestCancellingAnIterationEndsAnOutstandingFanOut(t *testing.T) {
 	s := fanOutSnapshot(t, "cr-fan-cancel")
 
@@ -266,7 +266,7 @@ func TestCancellingAnIterationEndsAnOutstandingFanOut(t *testing.T) {
 // The waits belong to the distributor's inbox, not to the engine — an activity
 // that sits for days waiting on people must not pin a process instance in
 // memory for them. The decorator unwinds on the release and the instance
-// resumes from its recorded position when somebody acts (ADR-007 v.2.1).
+// resumes from its recorded position when somebody acts (ADR-007).
 func TestAParkedFanOutReleasesItsGoroutines(t *testing.T) {
 	s := fanOutSnapshot(t, "cr-fan-rel")
 
@@ -295,7 +295,7 @@ func TestAParkedFanOutReleasesItsGoroutines(t *testing.T) {
 			"is working on is not a reason to stay resident")
 }
 
-// TestASequentialIteratedUserTaskIsCompletedPassByPass (ADR-025 §2.15): a
+// TestASequentialIteratedUserTaskIsCompletedPassByPass (ADR-025, §2.15): a
 // SEQUENTIAL Multi-Instance over a User Task offers ONE task at a time — the
 // shape the parallel fan-out was refused in favour of, and the one the
 // refusal's message still names.
@@ -424,7 +424,7 @@ func TestIterationOwnersRecordsNothingForNobody(t *testing.T) {
 	require.Equal(t, "alice", o.snapshot()["act"]["2"])
 }
 
-// TestAStandardLoopOverAUserTaskOffersATaskPerPass (ADR-025 §2.13, ADR-020
+// TestAStandardLoopOverAUserTaskOffersATaskPerPass (ADR-025, §2.13, ADR-020,
 // §2.12): a loop runs ONE pass at a time, so each pass parks as itself, is
 // announced as its own task, and its completion goes to the pass that is
 // parked on it — the track's own channel, since only one waits.
@@ -727,7 +727,7 @@ func perIterationAssigneeSnapshot(
 	return s
 }
 
-// TestARestoredFanOutKeepsTheEligibilityItAnnounced (ADR-020 §2.7, SRD-090.D
+// TestARestoredFanOutKeepsTheEligibilityItAnnounced (ADR-020, §2.7, SRD-090.D
 // FR-10): the three people holding these tasks can still complete them after a
 // release, and still only their own.
 //

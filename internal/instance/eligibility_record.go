@@ -5,7 +5,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/interactor"
 )
 
-// The frozen-eligibility record (ADR-020 §2.7, SRD-090.D FR-10).
+// The frozen-eligibility record (ADR-020, §2.7, SRD-090.D FR-10).
 //
 // Eligibility is assessed ONCE, when the iteration's task is announced, in the
 // data context of that iteration — and a restore cannot recompute it. The

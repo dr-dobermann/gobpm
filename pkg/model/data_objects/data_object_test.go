@@ -148,7 +148,7 @@ func TestSourceAssociations(t *testing.T) {
 			tran := mockdata.NewMockFormalExpression(t)
 			// Maybe: a model-only test carries the transformation, it does not
 			// evaluate it — a running process does that through the execution
-			// frame (pkg/model/dataflow, ADR-011 §2.4).
+			// frame (pkg/model/dataflow, ADR-011, §2.4).
 			tran.EXPECT().
 				Evaluate(mock.Anything, mock.Anything).
 				RunAndReturn(
@@ -283,7 +283,7 @@ func TestTargetAssociations(t *testing.T) {
 			tran := mockdata.NewMockFormalExpression(t)
 			// Maybe: a model-only test carries the transformation, it does not
 			// evaluate it — a running process does that through the execution
-			// frame (pkg/model/dataflow, ADR-011 §2.4).
+			// frame (pkg/model/dataflow, ADR-011, §2.4).
 			tran.EXPECT().
 				Evaluate(mock.Anything, mock.Anything).
 				RunAndReturn(

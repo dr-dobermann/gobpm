@@ -7,7 +7,7 @@ import (
 )
 
 // TransactionMethod names the coordinator that aborts a Transaction
-// Sub-Process (BPMN §10.7 `method`, ADR-028 §2.7). The set is open — the
+// Sub-Process (BPMN §10.7 `method`, ADR-028, §2.7). The set is open — the
 // schema's tTransactionMethod admits any URI — so the model carries whatever
 // a document names and registration decides whether this engine has a
 // coordinator for it.
@@ -28,7 +28,7 @@ var compensateSpellings = map[string]TransactionMethod{
 // ParseTransactionMethod reads a document's method attribute. An absent
 // (blank) value and both compensate spellings yield TransactionCompensate;
 // any other value is carried as is, trimmed, for registration to judge
-// (ADR-028 §2.7).
+// (ADR-028, §2.7).
 func ParseTransactionMethod(s string) TransactionMethod {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -43,7 +43,7 @@ func ParseTransactionMethod(s string) TransactionMethod {
 }
 
 // TransactionCharacteristics is what makes a Sub-Process a Transaction
-// (ADR-028 §2.1): the abort method and the coordination protocol the
+// (ADR-028, §2.1): the abort method and the coordination protocol the
 // document states. Immutable after construction and shared by clones, like
 // the Ad-Hoc spec; execution reads the method when it binds the scope to its
 // coordinator and never reads the protocol.
@@ -69,7 +69,7 @@ type TransactionOption func(*TransactionCharacteristics) error
 
 // WithTransactionMethod sets the abort method. Any non-blank identifier is
 // accepted here; whether this engine coordinates it is checked at process
-// registration (ADR-028 §2.7).
+// registration (ADR-028, §2.7).
 func WithTransactionMethod(m TransactionMethod) TransactionOption {
 	return func(tc *TransactionCharacteristics) error {
 		if strings.TrimSpace(string(m)) == "" {

@@ -77,7 +77,7 @@ func capRT() (*enginert.Runtime, *capHandler) {
 
 // TestMessageWaiterJoinsHubReportOnDeliveryFailure (FIX-022 §4.1.1, A3+E1): a
 // processor failure AND a failing WaiterFired both reach the goroutine-top Error
-// record via errors.Join — neither is swallowed (ADR-022 §2.2/§2.3).
+// record via errors.Join — neither is swallowed (ADR-022, §2.2 and §2.3).
 func TestMessageWaiterJoinsHubReportOnDeliveryFailure(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 
@@ -120,7 +120,7 @@ func TestMessageWaiterJoinsHubReportOnDeliveryFailure(t *testing.T) {
 
 // TestMessageWaiterFailFastOnHubReportError (FIX-022 §4.1.1, A4): the SUCCESS
 // path propagates a WaiterFired error (invariant-only failure = hub-state
-// divergence, ADR-022 §2.3 fail-fast) — the waiter stops and logs Error, rather
+// divergence, ADR-022, §2.3 fail-fast) — the waiter stops and logs Error, rather
 // than swallowing the report as nil.
 func TestMessageWaiterFailFastOnHubReportError(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
@@ -204,7 +204,7 @@ func TestTimerWaiterLogsRealFailureNotCompletion(t *testing.T) {
 		rt = rt.WithClock(clk)
 
 		// delivery succeeds, but the terminal WaiterFired reports hub-state
-		// divergence — fail-fast (ADR-022 §2.3): propagate, so E2 logs Error.
+		// divergence — fail-fast (ADR-022, §2.3): propagate, so E2 logs Error.
 		hub := mockeventproc.NewMockEventHub(t)
 		hub.EXPECT().WaiterFired(mock.Anything).
 			Return(fmt.Errorf("waiter isn't found")).Maybe()

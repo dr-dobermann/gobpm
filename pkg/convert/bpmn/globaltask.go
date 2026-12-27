@@ -10,7 +10,7 @@ import (
 // globalTaskTags maps each member of the GlobalTask family onto the
 // in-process tag whose reading it shares.
 //
-// The rewrite IS the mechanism (ADR-024 v.7 §2.13). A global task's body is
+// The rewrite IS the mechanism (ADR-024, §2.13). A global task's body is
 // the same body its in-process counterpart has — the same <script>, the same
 // <documentation>, the same dialect attributes — so pass 2 must build it with
 // the same builder, and the way to get that is to hand pass 2 the tag it
@@ -46,7 +46,7 @@ const (
 )
 
 // parseGlobalTaskElem parses one definitions-level GlobalTask into a process
-// of its own — the callable the registry serves (ADR-023 v.5 §2.7).
+// of its own — the callable the registry serves (ADR-023, §2.7).
 //
 // It RECORDS specs and builds nothing, which is what the importer's two-pass
 // shape requires: the item definitions an <ioSpecification> names may be

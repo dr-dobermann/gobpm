@@ -16,7 +16,7 @@ const (
 )
 
 // buildQuote assembles the message-started "quote" process and wires its
-// events' data (ADR-040 v.2 §2.7, the standard's Start/End special case):
+// events' data (ADR-040, §2.7, the standard's Start/End special case):
 //
 //	start[order placed] ──▶ process input "order" (and data object "received")
 //	price: reads order, writes total

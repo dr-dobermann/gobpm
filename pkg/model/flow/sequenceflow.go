@@ -192,7 +192,7 @@ func CloneFlow(
 	// dir is a valid constant and sf is non-nil, so AddFlow is not expected to
 	// fail — but pkg/model has no logger, so the error is propagated rather than
 	// discarded: if the invariant ever breaks it surfaces instead of vanishing
-	// (ADR-022 v.1 §2.3, logger-less carve-out).
+	// (ADR-022, §2.3, logger-less carve-out).
 	if err := src.AddFlow(&sf, data.Output); err != nil {
 		return nil, err
 	}

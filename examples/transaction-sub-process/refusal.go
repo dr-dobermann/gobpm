@@ -9,7 +9,7 @@ import (
 
 // showRefusal registers a second booking whose Transaction names the BPMN
 // method "##Store" — resource-manager coordination this engine has no
-// coordinator for (ADR-028 §2.7). The model carries any method a document
+// coordinator for (ADR-028, §2.7). The model carries any method a document
 // names; it is registration that refuses one nothing can perform, while the
 // caller still holds an error return and nothing has run. The refusal is the
 // modeler-facing message, so the example prints it once.

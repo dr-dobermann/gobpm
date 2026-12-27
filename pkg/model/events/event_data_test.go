@@ -264,7 +264,7 @@ func TestThrowAutoInputIsAssociationOnly(t *testing.T) {
 
 // TestThrowEventStartGate covers the SRD-009 start-gate in throwEvent.LoadData:
 // a required input that can't be filled fails fast (gobpm never waits for data,
-// ADR-011 v.2 §2.3), while an optional input may stay unavailable.
+// ADR-011, §2.3), while an optional input may stay unavailable.
 func TestThrowEventStartGate(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

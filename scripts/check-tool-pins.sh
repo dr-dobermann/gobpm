@@ -24,6 +24,7 @@ tools=(
 	"govulncheck|GOVULNCHECK_VERSION|golang.org/x/vuln"
 	"covercheck|COVERCHECK_VERSION|github.com/dr-dobermann/covercheck"
 	"linkcheck|LINKCHECK_VERSION|github.com/dr-dobermann/linkcheck"
+	"refcheck|REFCHECK_VERSION|github.com/dr-dobermann/refcheck"
 	"mkdocs-material|MKDOCS_MATERIAL_VERSION|pypi:mkdocs-material"
 	"mkdocs-awesome-nav|MKDOCS_AWESOME_NAV_VERSION|pypi:mkdocs-awesome-nav"
 )
@@ -88,6 +89,14 @@ for entry in "${tools[@]}"; do
 		exit 1
 	fi
 	echo "- \`$name\`: \`$cur\` → \`$new\`" >>"$notes"
+	# The script belongs to the release, and this bump changes only the pin.
+	if [ "$name" = refcheck ]; then
+		echo "  - **By hand:** take \`scripts/refcheck.sh\` over from" \
+			"\`$new\`, with the differences that its header names. Until then" \
+			"\`TestRefcheckScriptMatchesPin\` fails; after that" \
+			"\`TestRefcheckScriptIsTheRelease\` compares the copy with the" \
+			"release." >>"$notes"
+	fi
 	changed=1
 done
 

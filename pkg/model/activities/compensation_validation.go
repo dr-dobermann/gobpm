@@ -10,7 +10,7 @@ import (
 )
 
 // ValidateCompensationPlacement rejects an isForCompensation activity wired
-// into normal sequence flow (SRD-059 FR-2, ADR-026 §2.3): a compensation
+// into normal sequence flow (SRD-059 FR-2, ADR-026, §2.3): a compensation
 // handler lives outside the normal flow — it is reachable only through its
 // boundary's handler link and runs only when compensation is thrown. Called by
 // the container Validate hooks (Process and SubProcess), fail-fast at

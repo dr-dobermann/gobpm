@@ -1,7 +1,7 @@
 package tasks
 
 // TrustMode governs where a worker-dispatched ServiceTask's policy bundle (output
-// mapping, classification, retry) executes (ADR-021 §2.6). The zero value is
+// mapping, classification, retry) executes (ADR-021, §2.6). The zero value is
 // "unset" — an internal resolution sentinel; a resolved job is always one of the
 // two exported modes, defaulting to WorkerTrusted.
 type TrustMode uint8
@@ -11,10 +11,10 @@ const (
 	trustUnset TrustMode = iota
 	// WorkerTrusted (default) ships the policy to the worker, which maps its
 	// output, self-classifies its faults, and retries technical faults
-	// internally, reporting only a final verdict (ADR-021 §2.6).
+	// internally, reporting only a final verdict (ADR-021, §2.6).
 	WorkerTrusted
 	// EngineAuthoritative keeps the policy engine-side: the worker returns the raw
-	// {code, body} and the engine maps / classifies / retries (ADR-021 §2.6).
+	// {code, body} and the engine maps / classifies / retries (ADR-021, §2.6).
 	EngineAuthoritative
 )
 

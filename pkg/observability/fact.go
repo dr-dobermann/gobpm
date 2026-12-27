@@ -2,7 +2,7 @@ package observability
 
 import "time"
 
-// Kind classifies an observable engine event by object class (ADR-013 v.2
+// Kind classifies an observable engine event by object class (ADR-013,
 // §2.6). It is an OPEN vocabulary — a consumer must tolerate unknown values,
 // since kinds and their phases grow additively. A named type (not bare string)
 // so a wrong literal cannot compile into an event and the vocabulary is
@@ -38,7 +38,7 @@ const (
 	KindAdHoc            Kind = "AdHoc"            // ad-hoc routing decisions (ADR-035)
 )
 
-// Phase names the transition within a Kind (ADR-013 v.2 §2.6). Open and
+// Phase names the transition within a Kind (ADR-013, §2.6). Open and
 // additive, per-kind; a named type for the same reasons as Kind. The ⏳
 // reserved slots (Paused/Resumed, Incident) are declared where the ADR reserves
 // them, so listeners see stable names when the subsystems land.
@@ -98,7 +98,7 @@ const (
 	PhaseAnnounced Phase = "Announced" // TaskState
 	PhaseTaken     Phase = "Taken"
 	PhaseWithdrawn Phase = "Withdrawn"
-	// The ownership lifecycle (ADR-020 v.2 §2.5.2, SRD-073 FR-8): a task acquires,
+	// The ownership lifecycle (ADR-020, §2.5.2, SRD-073 FR-8): a task acquires,
 	// releases and transfers an actualOwner without leaving the Active activity
 	// state — ownership is an attribute of a parked task, not a node phase, so
 	// these ride the TaskState stream alongside NodeProgress, never in place of it.
@@ -119,7 +119,7 @@ const (
 	// fault's Uncaught, but execution continues; logged, never silently dropped.
 	PhaseUnresolved Phase = "Unresolved" // Escalation / Compensation
 
-	// The completion-ledger lifecycle (ADR-026 §2.7, SRD-059 NFR-3): an entry is
+	// The completion-ledger lifecycle (ADR-026, §2.7, SRD-059 NFR-3): an entry is
 	// recorded Eligible at its activity's Completed, Folded when a completed
 	// child scope's ledger reparents into the enclosing scope's, and Discarded
 	// when the enclosing scope finishes with the entry never compensated — the
@@ -128,7 +128,7 @@ const (
 	PhaseEligible  Phase = "Eligible" // Compensation
 	PhaseFolded    Phase = "Folded"
 	PhaseDiscarded Phase = "Discarded"
-	// Compensating/Compensated fill the ADR-013 v.2 reserved slots (SRD-059
+	// Compensating/Compensated fill the ADR-013 reserved slots (SRD-059
 	// FR-6): a handler invocation opens Compensating and closes Compensated —
 	// or the activity-side `Compensating → Failed` when the handler itself
 	// fails (a real Error-chain fault).
@@ -176,7 +176,7 @@ const (
 	PhaseDehydrated Phase = "Dehydrated" // InstanceState
 	PhaseHydrated   Phase = "Hydrated"
 
-	// An Ad-Hoc Sub-Process routing decision (ADR-035 v.1 §2.2, SRD-074 FR-12):
+	// An Ad-Hoc Sub-Process routing decision (ADR-035, §2.2, SRD-074 FR-12):
 	// PhaseOffered names the candidate set one Router answer produced,
 	// PhaseActivated the candidate that started and who selected it. The
 	// container's own outcome reuses Completed/Canceled — a settled container is
@@ -196,7 +196,7 @@ const (
 	PhaseWritten Phase = "Written" // DataObject / DataStore
 )
 
-// The canonical detail-attribute keys (ADR-022 v.1 §2.5 vocabulary, ADR-013 v.2
+// The canonical detail-attribute keys (ADR-022, §2.5 vocabulary, ADR-013,
 // §2.9). Untyped named string constants: one set of keys serves both an
 // Fact's Details map and a slog echo's key/value args — so the observer
 // stream and the operator log correlate on the same names.
@@ -223,7 +223,7 @@ const (
 	AttrTopic             = "topic"
 	AttrEventDefinitionID = "event_definition_id"
 	// AttrEventDefinitionType and AttrEventProcessorID were canonized by
-	// ADR-022 v.1 §2.5 but had no constant, so every call site retyped them as
+	// ADR-022, §2.5 but had no constant, so every call site retyped them as
 	// string literals — the vocabulary unenforced in the direction opposite to
 	// the unregistered keys (FIX-035 §1.2).
 	AttrEventDefinitionType = "event_definition_type"
@@ -262,7 +262,7 @@ const (
 	AttrDataPath    = "data_path"
 	AttrScopePath   = "scope_path"
 	// AttrTransactionMethod (SRD-095): the abort coordinator a Transaction
-	// scope is bound to (ADR-028 §2.1), on the abort's Thrown fact — and on
+	// scope is bound to (ADR-028, §2.1), on the abort's Thrown fact — and on
 	// the Failed fact a scope bound to no coordinator reports instead.
 	AttrTransactionMethod = "transaction_method"
 
@@ -313,7 +313,7 @@ const (
 	AttrObserverType = "observer_type"
 
 	// AttrIncidentID names the incident a fact or log record is about
-	// (ADR-036 v.2). AttrAction says what happened to it — raised, retried,
+	// (ADR-036). AttrAction says what happened to it — raised, retried,
 	// resolved — and AttrReason why an instance or task reached the state the
 	// fact reports.
 	AttrIncidentID = "incident_id"
@@ -344,14 +344,14 @@ const (
 	AttrDecisionName = "decision_name"
 )
 
-// Fact is the canonical observable engine event (ADR-013 v.2 §2.6/§2.9): a
+// Fact is the canonical observable engine event (ADR-013, §2.6 and §2.9): a
 // failure or a major-object lifecycle transition. It is the ONE event type
 // every emitter produces — engine, event hub, dispatcher, instance loop, and
 // pkg/model nodes — so there is no cross-package mapping between an internal and
 // a public shape.
 //
 // It carries identity, phase and timing only — never process payload values
-// (the masking rule, ADR-010/011). Kind-specific identifiers live in Details,
+// (the masking rule, ADR-010 and ADR-011). Kind-specific identifiers live in Details,
 // keyed by the Attr* vocabulary above.
 type Fact struct {
 	At       time.Time
@@ -362,14 +362,14 @@ type Fact struct {
 	NodeName string
 }
 
-// Reporter is the single producer behind every observable event (ADR-013 v.2
+// Reporter is the single producer behind every observable event (ADR-013,
 // §2.7): its Report writes the operator-log echo AND fans the event out to the
 // registered observers. Report MUST be non-blocking for the caller — it runs on
 // the execution hot path — so a slow observer drops events rather than stalling
 // the engine, and the log echo is a plain synchronous logger call.
 //
 // The engine's default sink is echo-only (NewEchoReporter) — never a silent no-op,
-// so the visible-by-default posture (ADR-022 §2.6) holds even before any
+// so the visible-by-default posture (ADR-022, §2.6) holds even before any
 // observer registers.
 type Reporter interface {
 	Report(ev Fact)

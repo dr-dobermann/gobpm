@@ -1,4 +1,4 @@
-// Command complex-gateway demonstrates the Complex gateway (ADR-005 §2.11) as a
+// Command complex-gateway demonstrates the Complex gateway (ADR-005, §2.11) as a
 // data-aware partial join: three approvers run in parallel and the Complex join
 // fires on the rule [(amount<1000, 2), (amount>=1000, 3)] — two approvals for a
 // small order, all three for a large one — consuming any later approval as a

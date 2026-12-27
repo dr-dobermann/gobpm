@@ -13,7 +13,7 @@ var valueIface = reflect.TypeFor[data.Value]()
 
 // buildAdapter is the reflection builder: it walks a struct type ONCE —
 // exported fields, gobpm tags, kind classification — and returns the cached
-// field table (ADR-011 v.6 §2.9.5). It is the only type walk in the package;
+// field table (ADR-011, §2.9.5). It is the only type walk in the package;
 // everything after it is cached-index access.
 func buildAdapter(t reflect.Type) (*typeAdapter, error) {
 	if t.Kind() != reflect.Struct {
@@ -110,7 +110,7 @@ func classifyType(t reflect.Type) fieldInfo {
 	}
 
 	// A string-keyed map is the map kind (SRD-047 §4.8); every other key type
-	// stays an opaque leaf (ADR-011 v.7 §2.8 — no key stringification). The
+	// stays an opaque leaf (ADR-011, §2.8 — no key stringification). The
 	// map view re-derives its element kind from the live field.
 	if t.Kind() == reflect.Map && t.Key().Kind() == reflect.String {
 		return fieldInfo{kind: kindMap, goType: t}

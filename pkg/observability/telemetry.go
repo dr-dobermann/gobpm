@@ -4,7 +4,7 @@ import "context"
 
 // Attr is a single telemetry attribute (a key/value pair). It mirrors the shape
 // of OpenTelemetry's attribute.KeyValue without importing OTel, so the
-// adapters/otel pass-through maps one to the other directly (ADR-002 §4.2).
+// adapters/otel pass-through maps one to the other directly (ADR-002, §4.2).
 type Attr struct {
 	Value any
 	Key   string

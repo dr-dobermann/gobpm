@@ -17,7 +17,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
 )
 
-// buildProcess assembles the Complex-gateway approval diamond (ADR-005 §2.11):
+// buildProcess assembles the Complex-gateway approval diamond (ADR-005, §2.11):
 //
 //	start → AND-split ─┬→ manager ─┐
 //	                   ├→ finance ─┼ Complex join → finalize → end

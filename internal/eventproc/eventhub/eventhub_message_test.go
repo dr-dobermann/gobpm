@@ -18,7 +18,7 @@ import (
 )
 
 // TestMessageEvents covers Message event support: since SRD-013 added the
-// MessageWaiter (ADR-014 v.1), registering a message event now succeeds — the
+// MessageWaiter (ADR-014), registering a message event now succeeds — the
 // hub builds a MessageWaiter that subscribes the broker. Event propagation to
 // the processor is covered by the waiters package (TestMessageWaiterDelivery)
 // and, end to end through a node, by the ReceiveTask tests.

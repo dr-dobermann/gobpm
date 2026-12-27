@@ -19,7 +19,7 @@ import (
 )
 
 // EventBasedGateway is a diverging Event-Based deferred choice (BPMN §13.4.4, WCP-16,
-// ADR-005 v.4 §2.12). Mid-flow it owns the wait: it subscribes to every arm's event and,
+// ADR-005, §2.12). Mid-flow it owns the wait: it subscribes to every arm's event and,
 // on the first to fire, routes that event into the winning arm; the other subscriptions
 // are dropped, and no token ever sits on an arm. With WithInstantiate it is a process
 // **start** instantiator (§2.12.4): Exclusive — each arm event creates a new instance;
@@ -31,7 +31,7 @@ type EventBasedGateway struct {
 	gwType      EventGatewayType
 }
 
-// EventGatewayType selects an instantiating gate's start policy (ADR-005 v.4 §2.12.4).
+// EventGatewayType selects an instantiating gate's start policy (ADR-005, §2.12.4).
 // It is meaningful only with WithInstantiate; a non-instantiating (mid-flow) gate is
 // always Exclusive (BPMN §10.6.6).
 type EventGatewayType uint8
@@ -72,7 +72,7 @@ func (o EventBasedOption) IsNil() bool {
 }
 
 // WithInstantiate marks the gate a process-start instantiator (no incoming flow): an
-// event fired at one of its arms starts a process instance (ADR-005 v.4 §2.12.4, BPMN
+// event fired at one of its arms starts a process instance (ADR-005, §2.12.4, BPMN
 // §10.5.6 / §13.2).
 func WithInstantiate() EventBasedOption {
 	return func(ec *eventBasedConfig) error {
@@ -95,7 +95,7 @@ func WithEventGatewayType(t EventGatewayType) EventBasedOption {
 // WithCorrelationKey declares the gate's CorrelationKey — one key whose
 // CorrelationProperty carries a per-arm-message retrieval expression, so the starter can
 // derive the same conversation key from whichever arm fires first and route the
-// remaining arms to that instance (Parallel-start, ADR-016 §2.3; BPMN §8.4.2: the gate's
+// remaining arms to that instance (Parallel-start, ADR-016, §2.3; BPMN §8.4.2: the gate's
 // message triggers "share the same correlation information"). nil is rejected.
 func WithCorrelationKey(key *bpmncommon.CorrelationKey) EventBasedOption {
 	return func(ec *eventBasedConfig) error {
@@ -182,7 +182,7 @@ func (g *EventBasedGateway) EventGatewayType() EventGatewayType {
 
 // ParallelStart reports whether the gate is a Parallel-start instantiator — the first
 // arm event creates one instance, the other arms re-arm as in-instance receivers, and
-// the instance completes only once every arm has fired (ADR-005 v.4 §2.12.4). The
+// the instance completes only once every arm has fired (ADR-005, §2.12.4). The
 // runtime detects it structurally to seed the born instance accordingly (SRD-025 M3).
 func (g *EventBasedGateway) ParallelStart() bool {
 	return g.instantiate && g.gwType == ParallelEvents
@@ -228,7 +228,7 @@ func (g *EventBasedGateway) arms() []flow.Node {
 
 // Definitions returns the union of all arms' event definitions, so the existing
 // wait-registration path (which loops a node's Definitions()) subscribes the gate to
-// every arm's event with the gate as the receiver (ADR-005 v.4 §2.12.1). Implements
+// every arm's event with the gate as the receiver (ADR-005, §2.12.1). Implements
 // part of flow.EventNode.
 func (g *EventBasedGateway) Definitions() []flow.EventDefinition {
 	var defs []flow.EventDefinition
@@ -303,7 +303,7 @@ func defMatches(d, fired flow.EventDefinition) bool {
 // ProcessEvent routes a fired event into its owning arm: it resolves the arm and
 // delegates to that arm's own catch/receive behavior, which binds the payload exactly
 // as a standalone catch event or Receive Task would. The runtime then advances the
-// track onto the arm's path and drops the other subscriptions (ADR-005 v.4 §2.12.1,
+// track onto the arm's path and drops the other subscriptions (ADR-005, §2.12.1,
 // SRD-024 §4.1). Implements eventproc.EventProcessor.
 func (g *EventBasedGateway) ProcessEvent(
 	ctx context.Context,
@@ -348,7 +348,7 @@ func (g *EventBasedGateway) Exec(
 }
 
 // Validate checks the gate's structure at registration, once its flows are linked
-// (ADR-005 v.4 §2.12.5). It is invoked by Process.Validate via the per-node validation
+// (ADR-005, §2.12.5). It is invoked by Process.Validate via the per-node validation
 // hook. All violations are collected and returned together.
 func (g *EventBasedGateway) Validate() error {
 	out := g.Outgoing()
@@ -397,7 +397,7 @@ func (g *EventBasedGateway) Validate() error {
 
 // validateArm checks a single outgoing arm flow and its target node, reporting whether
 // the arm is a Message intermediate catch event and whether it is a Receive Task (the
-// two that must not coexist, §10.6.6), plus any violations (ADR-005 v.4 §2.12.5 rules
+// two that must not coexist, §10.6.6), plus any violations (ADR-005, §2.12.5 rules
 // b–e). It is a helper of Validate.
 func (g *EventBasedGateway) validateArm(
 	of *flow.SequenceFlow,
@@ -440,7 +440,7 @@ func (g *EventBasedGateway) validateArm(
 			msgTrigger = true
 		case flow.TriggerTimer, flow.TriggerSignal, flow.TriggerConditional:
 			// supported: Timer/Signal since the ADR-005 slice, Conditional
-			// per ADR-006 v.3 §2.7 (armed like a catch; first fire wins)
+			// per ADR-006, §2.7 (armed like a catch; first fire wins)
 		default:
 			ee = append(ee, errs.New(
 				errs.M("event-based gateway: unsupported arm trigger "+
@@ -522,7 +522,7 @@ func (g *EventBasedGateway) validateStartGate() []error {
 	return ee
 }
 
-// validateParallelStartCorrelation enforces ADR-005 v.4 §2.12.5 rule 7 for a
+// validateParallelStartCorrelation enforces ADR-005, §2.12.5 rule 7 for a
 // Parallel-start gate (SRD-033): the gate must declare a CorrelationKey and
 // every arm's message must cover it — each key property declares a retrieval
 // expression for that message — so all arm messages correlate to the one
@@ -605,7 +605,7 @@ var (
 )
 
 // Dehydratable reports that an Event-Based Gateway releases the instance's
-// goroutines UNCONDITIONALLY (ADR-007 v.2 §2.4): the EBG is the wait node — a
+// goroutines UNCONDITIONALLY (ADR-007, §2.4): the EBG is the wait node — a
 // pure wait race over its arm events — so it always releases and ignores its
 // arm events' own policies. On the winning arm's trigger the wake fires that
 // arm and withdraws the sibling arm-holders.

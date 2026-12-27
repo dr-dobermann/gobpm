@@ -18,7 +18,7 @@ import (
 // the node's delivery notification stores NOTHING — a node is a
 // runtime-immutable definition shared by every execution of its
 // instance, and the payload rides the receiving execution's frame
-// instead (ADR-006 v.5 §2.9.1).
+// instead (ADR-006, §2.9.1).
 func TestCatchEventProcessEventIsStateless(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

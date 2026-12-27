@@ -1,4 +1,4 @@
-# ADR-021 — Service Task Execution Model (in-process & external workers)
+# ADR-021: Service Task Execution Model (in-process & external workers)
 
 | Поле | Значение |
 |---|---|

@@ -13,7 +13,7 @@ import (
 )
 
 // resultAssembly collects an iteration's iterations' results the way the model
-// declared they should be read (ADR-025 §2.6.1).
+// declared they should be read (ADR-025, §2.6.1).
 //
 // Nil for an undeclared activity, which keeps the last-wins default: each
 // iteration's writes land in the enclosing scope and a later one replaces an

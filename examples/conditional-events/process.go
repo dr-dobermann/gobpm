@@ -15,7 +15,7 @@ import (
 
 // commitTask builds an in-process task committing name=value at its activity
 // boundary — the committed change is what wakes a conditional subscription
-// (ADR-006 v.3 §2.7).
+// (ADR-006, §2.7).
 func commitTask(taskName, dataName string, value int) (*activities.ServiceTask, error) {
 	op, err := gooper.New(taskName,
 		func(_ context.Context, _ service.DataReader,

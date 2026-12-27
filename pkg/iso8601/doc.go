@@ -12,7 +12,7 @@
 //
 // It sits under pkg/ rather than internal/ because its consumers do: the
 // timer constructors live in pkg/model/events, which MUST NOT import internal
-// (ADR-003 §4.4, enforced by depguard), and the BPMN converter will need the
+// (ADR-003, §4.4, enforced by depguard), and the BPMN converter will need the
 // same grammars to read timer attributes out of XML. A parser of a stable
 // international standard is a safe thing to expose.
 //

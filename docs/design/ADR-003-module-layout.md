@@ -1,4 +1,4 @@
-# ADR-003 — Module Layout
+# ADR-003: Module Layout
 
 | Field | Value |
 |---|---|

@@ -99,7 +99,7 @@ func TestEventSubProcessE2E(t *testing.T) {
 }
 
 // TestEventSubConditionalStartE2E (SRD-052 §6): a Conditional-start interrupting
-// Event Sub-Process — the conditional START (ADR-006 v.3's deferred piece) —
+// Event Sub-Process — the conditional START (ADR-006's deferred piece) —
 // fires on a sibling task's committed data (false→true), cancels the scope, and
 // runs its handler.
 func TestEventSubConditionalStartE2E(t *testing.T) {

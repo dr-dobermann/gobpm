@@ -21,7 +21,7 @@ import (
 //
 //	{ id, total, items: [ {sku, price}, {sku, price} ] }
 //
-// a record of a scalar, a scalar, and a list of records (ADR-011 v.6 §2.9.1).
+// a record of a scalar, a scalar, and a list of records (ADR-011, §2.9.1).
 func orderRecord(total int) data.Value {
 	item := func(sku string, price int) data.Value {
 		return values.MustRecord(
@@ -127,7 +127,7 @@ func buildProcess(ran *pathSet, total int) (*process.Process, error) {
 }
 
 // orderTotalGt100 is the gateway condition — it reads the structural path
-// "order.total" and branches on it (ADR-011 v.6 §2.9.2).
+// "order.total" and branches on it (ADR-011, §2.9.2).
 func orderTotalGt100() data.FormalExpression {
 	return goexpr.Must(
 		nil,

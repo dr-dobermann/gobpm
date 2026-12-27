@@ -83,7 +83,7 @@ type TokenPath struct {
 	ParentID string // immediate parent track (fork origin); "" if root
 	// MergedInto is the survivor track this one was absorbed into at a
 	// synchronizing join ("" if not merged) — a forward, acyclic merge edge
-	// (the survivor's ParentID is untouched). See ADR-005 §2.4 / SRD-022 FR-8.
+	// (the survivor's ParentID is untouched). See ADR-005, §2.4 / SRD-022 FR-8.
 	MergedInto string
 	Steps      []StepVisit
 	Terminal   TokenState
@@ -105,10 +105,10 @@ func tokenStateFor(ts trackState) TokenState {
 		TrackProcessStepResults, TrackAwaitingMerge, TrackAwaitSync,
 		// Iterating / HostingScope are working states: the token sits on its
 		// activity while the activity runs its instances or its body
-		// (ADR-025 §2.13b.1e), exactly as ExecutingStep does.
+		// (ADR-025, §2.13b.1e), exactly as ExecutingStep does.
 		TrackIterating, TrackHostingScope:
 		// Created: a freshly created track already holds a position (its
-		// start node), so its token is Alive (ADR-001 §6) — not Invalid.
+		// start node), so its token is Alive (ADR-001, §6) — not Invalid.
 		// AwaitingMerge/AwaitSync: the token still sits at the join, not yet
 		// consumed (AwaitSync may yet resume as the survivor).
 		return TokenAlive

@@ -43,7 +43,7 @@ type UserTask struct {
 	outputs   *bpmncommon.Resource
 	renderers []hi.Renderer
 
-	// The authorization triad (ADR-020 §2.5): up to one Assignment per slot,
+	// The authorization triad (ADR-020, §2.5): up to one Assignment per slot,
 	// each either static identifiers or a FormalExpression. The single source of
 	// truth for who may read/complete the task; coexists with the generic
 	// activity Roles(). Read by Authorize (user_task_authz.go), never mutated
@@ -61,7 +61,7 @@ type UserTask struct {
 
 	// taskPriority is BPMN's Table 10.14 instance attribute. The standard gives
 	// it no scale, direction or default and nothing in §13 reads it, so the
-	// engine carries and reports it and acts on it nowhere (ADR-020 v.3 §2.11).
+	// engine carries and reports it and acts on it nowhere (ADR-020, §2.11).
 	// Immutable after construction, so copied by value on Clone. It trails every
 	// pointer-bearing field, including the embedded task, so it falls outside
 	// the prefix the GC must scan (fieldalignment).
@@ -90,7 +90,7 @@ type UserTask struct {
 //
 //   - RoleOption — WithRoles. A UserTask rejected this family until SRD-075,
 //     which is why a declared HumanPerformer / PotentialOwner could not reach
-//     the one task type whose eligibility they decide (ADR-020 v.3 §2.5.4).
+//     the one task type whose eligibility they decide (ADR-020, §2.5.4).
 //
 //   - foundation.BaseOption — WithID, WithDoc
 //
@@ -180,7 +180,7 @@ func (ut *UserTask) Renderers() []hi.Renderer {
 // The standard supplies no scale, no direction, no default and no behavior that
 // reads it, so the engine supplies none either: the value is reported to the
 // distributor on TaskInfo for an embedder to order its own inbox by, and drives
-// no engine decision (ADR-020 v.3 §2.11). Zero when unset.
+// no engine decision (ADR-020, §2.11). Zero when unset.
 func (ut *UserTask) TaskPriority() int {
 	return ut.taskPriority
 }
@@ -235,7 +235,7 @@ func (ut *UserTask) TaskType() flow.TaskType {
 // when the completion event reached the parked track — into the execution frame,
 // then advances onto the outgoing flow(s). A UserTask is a wait node: it parked
 // (checkNodeType marks it a human task), was announced to the TaskDistributor,
-// and resumed only on an authorized, validated Complete (ADR-020 §2.1, §2.4). So
+// and resumed only on an authorized, validated Complete (ADR-020, §2.1, §2.4). So
 // Exec is reached exactly once, after acceptance; it never blocks.
 func (ut *UserTask) Exec(
 	ctx context.Context,
@@ -260,7 +260,7 @@ func (ut *UserTask) Exec(
 // ProcessEvent receives the synthetic completion event the instance loop delivers
 // to the parked track and stores its outputs for Exec to bind. It runs on the
 // track goroutine (via deliver); the outputs were already authorized and
-// validated by the loop (ADR-020 §2.4), so it only records them.
+// validated by the loop (ADR-020, §2.4), so it only records them.
 func (ut *UserTask) ProcessEvent(
 	_ context.Context,
 	eDef flow.EventDefinition,
@@ -291,7 +291,7 @@ var (
 )
 
 // Dehydratable reports that a parked UserTask releases the instance's
-// goroutines (ADR-007 v.2 §2.4): a human task is a passive wait, often for
+// goroutines (ADR-007, §2.4): a human task is a passive wait, often for
 // hours or days, and its holder (the task distributor) can wake the instance.
 func (ut *UserTask) Dehydratable(context.Context, renv.RuntimeEnvironment) bool {
 	return true

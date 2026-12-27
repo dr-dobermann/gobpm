@@ -17,7 +17,7 @@ type startConfig struct {
 type StartOption func(*startConfig) error
 
 // WithStartInputs supplies the launch's input values by name — the host's
-// start request (ADR-040 §2.2). The engine binds them through the process's
+// start request (ADR-040, §2.2). The engine binds them through the process's
 // declared inputs, refusing the launch when a required input is missing or a
 // datum names no declared input; a contract-less process takes them as they
 // are. "Start" says which moment: data.WithInputs DECLARES a slot, this

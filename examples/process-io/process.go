@@ -17,7 +17,7 @@ const rateKey = "rate"
 
 // buildRate assembles the reusable child with its own contract: it takes
 // "amount" and promises "total". A caller reaches it only through these two
-// names — the declaration IS the call boundary (ADR-040 §2.4).
+// names — the declaration IS the call boundary (ADR-040, §2.4).
 func buildRate() (*process.Process, error) {
 	p, err := process.New("rate", foundation.WithID(rateKey),
 		data.WithInputs(param("amount", 0)),

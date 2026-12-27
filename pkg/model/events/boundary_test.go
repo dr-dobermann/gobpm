@@ -78,7 +78,7 @@ func (*fakeActivity) ActivityType() flow.ActivityType {
 }
 
 // conditionalDef builds a bool conditional event definition for boundary
-// tests (Conditional joined boundaryTriggers with SRD-048, ADR-006 v.3
+// tests (Conditional joined boundaryTriggers with SRD-048, ADR-006,
 // §2.7).
 func conditionalDef(t *testing.T) flow.EventDefinition {
 	t.Helper()
@@ -173,7 +173,7 @@ func TestNewBoundaryEventCatchEventError(t *testing.T) {
 }
 
 // T-2 — attachment populates the host and multiplicity is enforced per Event
-// Declaration (SRD-029 FR-3; ADR-018 §2.5).
+// Declaration (SRD-029 FR-3; ADR-018, §2.5).
 func TestBoundaryEventAttachmentAndMultiplicity(t *testing.T) {
 	data.CreateDefaultStates()
 

@@ -3,7 +3,7 @@ package convert
 import "fmt"
 
 // UnsupportedElementError reports an element of the source format that the
-// converter does not map into the executable-core subset — the SAD-001 §5
+// converter does not map into the executable-core subset — the SAD-001, §5
 // "clear feedback on unsupported elements" requirement (SRD-051 §FR-3).
 //
 // It is returned from Import (and Export) when the converter meets an

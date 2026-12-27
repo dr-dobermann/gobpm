@@ -11,7 +11,7 @@ import (
 )
 
 // BodyHolder is the capability a text-carrying FormalExpression implements
-// (ADR-032 §2.2): engines that interpret source text assert it to reach
+// (ADR-032, §2.2): engines that interpret source text assert it to reach
 // the body. The functor kind deliberately does not implement it — its
 // logic is the closure, not a text.
 type BodyHolder interface {
@@ -19,7 +19,7 @@ type BodyHolder interface {
 	Body() string
 }
 
-// TextExpression is the text FormalExpression kind (ADR-032 §2.2): it
+// TextExpression is the text FormalExpression kind (ADR-032, §2.2): it
 // carries a required language URI and source body for the routed
 // expression engine to interpret, and refuses self-evaluation — with the
 // engine registry owning interpretation, a text expression evaluated
@@ -78,7 +78,7 @@ func WithResultType(rt string) options.Option {
 // expression language. Both the language and the body are required — the
 // metamodel carries language as 0..1 for interchange inheritance, but a
 // programmatic text expression always knows its language (fail-fast,
-// ADR-032 §2.2).
+// ADR-032, §2.2).
 func NewTextExpression(
 	language, body string,
 	opts ...options.Option,
@@ -150,7 +150,7 @@ func (te *TextExpression) ResultType() string {
 }
 
 // Evaluate refuses self-evaluation: a text expression is interpreted by
-// the routed expression engine (ADR-032 §2.2) — evaluating it directly
+// the routed expression engine (ADR-032, §2.2) — evaluating it directly
 // would bypass language routing.
 func (te *TextExpression) Evaluate(context.Context, Source) (Value, error) {
 	return nil, errs.New(

@@ -10,7 +10,7 @@ import (
 )
 
 // TestDeclaredIntIsSatisfiable pins the SRD-089.H M3a fix: the evaluator
-// unifies every numeric to float64 (ADR-032 §2.3), so before the
+// unifies every numeric to float64 (ADR-032, §2.3), so before the
 // integral-coercion arm ANY declared-int expression faulted at
 // evaluation — while the Multi-Instance model guard REQUIRED the
 // declaration. An integral result now lands as the int the declaration

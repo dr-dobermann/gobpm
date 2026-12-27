@@ -166,7 +166,7 @@ func TestUnregisterEventFullChain(t *testing.T) {
 }
 
 // TestWaiterFired covers the hub-owned removal contract (SRD-015 FR-1,
-// ADR-006 v.1 §2.5): the EventHub is the sole remover and reaps a waiter
+// ADR-006, §2.5): the EventHub is the sole remover and reaps a waiter
 // only when it reports a terminal state. An empty id and an unknown waiter
 // are rejected; a terminal waiter (Ended/Failed) is removed; a still-running
 // one is kept.

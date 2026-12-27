@@ -263,7 +263,7 @@ func TestArmDisarmBoundaryWatch(t *testing.T) {
 // TestDisarmBoundariesUnregisterErrorIsLogged (FIX-022 A6): a boundary whose
 // hub UnregisterEvent errors (the idempotent "already gone" case) is best-effort
 // — disarm logs it at Debug and still clears the track's watcher entry, rather
-// than bare-discarding the error (ADR-022 v.1 §2.3(2)).
+// than bare-discarding the error (ADR-022, §2.3(2)).
 func TestDisarmBoundariesUnregisterErrorIsLogged(t *testing.T) {
 	ep := &recordingProducer{unregErr: errRegRejected}
 	inst, host, _, _, _ := guardedHostInstance(t, ep, nil)

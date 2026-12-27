@@ -4,7 +4,7 @@ package data
 // declare the data paths (structural grammar — "order", "order.items[0]")
 // its evaluation reads.
 //
-// The contract is the conditional-events granularity rule (ADR-006 v.3
+// The contract is the conditional-events granularity rule (ADR-006,
 // §2.7): an expression that does NOT carry the capability — or returns a
 // nil list — may read anything, so its conditional subscription re-evaluates
 // on every non-empty commit (the safe fallback: a missing statement costs

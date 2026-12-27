@@ -7,7 +7,7 @@ import (
 )
 
 // Vocabulary is the Go-registered behavior a deployed artifact wires by
-// name (ADR-029 §2.6): named Conditions for the "when" cells and named
+// name (ADR-029, §2.6): named Conditions for the "when" cells and named
 // YieldFuncs for computed "thenFn" outputs. Artifacts carry structure only;
 // every predicate stays compiled, reviewable Go.
 type Vocabulary struct {

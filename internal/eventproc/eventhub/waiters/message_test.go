@@ -168,7 +168,7 @@ func TestMessageWaiterDelivery(t *testing.T) {
 		t.Fatal("message was not delivered to the processor")
 	}
 
-	// The waiter is a pure forwarder (ADR-017 v.1 §2): it does not self-terminate
+	// The waiter is a pure forwarder (ADR-017, §2): it does not self-terminate
 	// on a fire. With a mock processor that never unregisters, it stays Runned —
 	// in production the hub removes it when the receiving track consumes and
 	// unregisters. Stop ends the service goroutine and closes Done (SRD-019).
@@ -272,7 +272,7 @@ func TestMessageWaiterKeyedDelivery(t *testing.T) {
 // it never reaches a terminal state on its own, so the hub keeps it (here the
 // mock processor never unregisters). Each fire still reports to the hub via
 // WaiterFired. Correlation mismatches are dropped by the receiving loop, not the
-// waiter (ADR-017 v.1 §2), so the waiter forwards unconditionally.
+// waiter (ADR-017, §2), so the waiter forwards unconditionally.
 func TestMessageWaiterPersistent(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

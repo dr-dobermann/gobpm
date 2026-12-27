@@ -21,7 +21,7 @@ type trackEvent struct {
 
 	// iterLocal is the ITERATION's own data, carried with an announcement so
 	// its eligibility is resolved in the data context that iteration runs in
-	// (ADR-025 §2.15, SRD-090.D FR-10).
+	// (ADR-025, §2.15, SRD-090.D FR-10).
 	//
 	// It has to travel: eligibility is assessed ONCE, when the task is
 	// announced, and at that moment the iteration has no frame — parking
@@ -34,7 +34,7 @@ type trackEvent struct {
 	msgDefIDs []string
 	condDefs  []*events.ConditionalEventDefinition
 	// iterProc names the DECORATOR a delivery arrived through, when the
-	// subscriber was an iterated activity rather than a track (ADR-006
+	// subscriber was an iterated activity rather than a track (ADR-006,
 	// §2.9.5). nil for every other delivery, which is every delivery today:
 	// the loop asks it which instances are waiting and dispatches to them
 	// (SRD-090.B FR-3), because routing is the single writer's and stays
@@ -42,7 +42,7 @@ type trackEvent struct {
 	iterProc iterProcessor
 	changes  []data.Change
 	// ord is the INSTANCE a capability wait belongs to, when the parking
-	// activity iterates (ADR-020 §2.12). Zero for a lone activity, which is
+	// activity iterates (ADR-020, §2.12). Zero for a lone activity, which is
 	// also instance 0's ordinal — the two are indistinguishable here and do
 	// not need distinguishing: a lone activity has exactly one execution, so
 	// "instance 0" names it correctly.
@@ -187,7 +187,7 @@ const (
 	// snapshot precomputed HasConditionals, so a conditional-free process never pays for it
 	// (SRD-048 FR-10/NFR-1). The loop sweeps its armed conditionals: re-evaluate those whose
 	// dependency statement is absent or overlaps the diff, fire on a false→true edge, apply
-	// fires in arming order (ADR-006 v.3 §2.7).
+	// fires in arming order (ADR-006, §2.7).
 	evDataCommit
 	// evScopeTerminate: a Terminate End Event was reached INSIDE a sub-process (ev.track is
 	// the terminating track; its scope path names the dying scope). The loop cancels only
@@ -197,7 +197,7 @@ const (
 	// evCallWaiting: a track reached a Call Activity and parked it (ev.node is the
 	// CallActivity). The loop resolves the declared inputs at the caller's scope, launches
 	// the child instance through the ProcessInvoker, records the call → track, and starts a
-	// watcher that reports the child's completion via a callReq to resume the track (ADR-023
+	// watcher that reports the child's completion via a callReq to resume the track (ADR-023,
 	// §2.7, SRD-050 FR-5/FR-6). It is the child-instance peer of evJobWaiting — a Call
 	// Activity registers no hub waiter and parks for a whole child instance, not one job.
 	evCallWaiting
@@ -205,7 +205,7 @@ const (
 	// (ev.node is the event-sub node, ev.eDef the fired definition). Emitted by a
 	// scopeHandlerWatch off the hub goroutine (or the loop-local conditional sweep).
 	// The loop cancels the enclosing scope and runs the handler in it — the
-	// scope-level peer of evBoundary (ADR-023 v.2 §2.10, SRD-052 FR-5/FR-7).
+	// scope-level peer of evBoundary (ADR-023, §2.10, SRD-052 FR-5/FR-7).
 	evScopeHandlerFire
 	// evEscalate: an escalation throw (Escalation Intermediate Throw or End
 	// Event) raised a non-critical escalation on ev.track (ev.escCode is the
@@ -229,7 +229,7 @@ const (
 	// evTransactionCancel: a Cancel End Event was reached inside a Transaction
 	// Sub-Process (ev.track is the aborting track). The loop aborts the enclosing
 	// Transaction scope — compensate completed activities, terminate residuals,
-	// exit via the Cancel boundary (BPMN §10.7, ADR-028 §2.3, SRD-061 FR-5).
+	// exit via the Cancel boundary (BPMN §10.7, ADR-028, §2.3, SRD-061 FR-5).
 	// Resolved loop-locally, never through the hub; mirrors evScopeTerminate.
 	evTransactionCancel
 	// evDehydrated: a track's run() returned in TrackDehydrated — its long-wait

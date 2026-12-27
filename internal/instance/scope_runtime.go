@@ -18,7 +18,7 @@ import (
 )
 
 // scopeHost is the runtime view of a composite node — an activity that
-// contains its own graph (the embedded Sub-Process, ADR-023 §2.2). The
+// contains its own graph (the embedded Sub-Process, ADR-023, §2.2). The
 // capability assert keeps the runtime free of model-package imports, the
 // boundaryHoster idiom.
 type scopeHost interface {
@@ -92,7 +92,7 @@ type scopeEntry struct {
 	// every other scope: the per-activity completed/running counts the Router
 	// decides on, and whether routing has already stopped.
 	adHoc *adHocProgress
-	// tx is the transaction binding (ADR-028 §2.1, SRD-095 FR-5): the
+	// tx is the transaction binding (ADR-028, §2.1, SRD-095 FR-5): the
 	// characteristics the executing unit bound this scope to when it opened,
 	// nil for every scope that is not a Transaction's. cancelTransaction
 	// dispatches the abort on it.
@@ -192,7 +192,7 @@ func scopeSegmentFor(host *track, node flow.Node, iterationSeg string) string {
 	return scopeSegment(node)
 }
 
-// seedScope spawns the inner entry tracks per the ADR-023 §2.3 validated
+// seedScope spawns the inner entry tracks per the ADR-023, §2.3 validated
 // shape: the unique None Start Event when present, otherwise every
 // flow-less inner activity/gateway. Runs on the loop goroutine — the
 // spawn path records born-parked inner waiters and arms boundaries as for
@@ -206,7 +206,7 @@ func (ls *loopState) seedScope(
 	// seeded normally: seed from the start's outgoing targets (the start
 	// treated as fired), so the handler's inner flow runs (SRD-052 FR-7).
 	// An Ad-Hoc scope has no entry shape: what runs first is its Router's first
-	// answer, not a rule over flow-less nodes (ADR-035 v.1 §2.2).
+	// answer, not a rule over flow-less nodes (ADR-035, §2.2).
 	if spec := adHocOf(sh); spec != nil {
 		ls.seedAdHoc(ctx, child, spec)
 
@@ -254,7 +254,7 @@ func scopeSeeds(sh scopeHost) []flow.Node {
 
 	for _, n := range sh.Nodes() {
 		// an Event Sub-Process is a scope-armed handler, not an entry
-		// (ADR-023 v.2 §2.10): it is armed when the scope opens, never seeded
+		// (ADR-023, §2.10): it is armed when the scope opens, never seeded
 		// (SRD-052 FR-3).
 		if isEventSubHandler(n) {
 			continue
@@ -287,7 +287,7 @@ func isEventSubHandler(node flow.Node) bool {
 }
 
 // adoptRestoredScopes derives the scope entries a checkpoint deliberately
-// does not carry (SRD-082 FR-5, ADR-033 v.4 §2.1 minimality): for every
+// does not carry (SRD-082 FR-5, ADR-033, §2.1 minimality): for every
 // open non-root scope path the document restored, the host track, its
 // composite node and the parent path all follow from the restored track
 // table — only the entry object needs rebuilding, so a drained scope
@@ -949,7 +949,7 @@ func underScope(p, path scope.DataPath) bool {
 			p[len(path)] == '/'
 }
 
-// cancelScope abandons a scope as a unit (ADR-023 §2.5): every live track
+// cancelScope abandons a scope as a unit (ADR-023, §2.5): every live track
 // under path (descendant scopes included) is stopped and its context
 // canceled — a parked inner track wakes through ctx.Done, a running one
 // hits the discard checkpoint — and its loop-registry state is cleared;
@@ -1008,7 +1008,7 @@ func (ls *loopState) cancelScope(path scope.DataPath, phase observability.Phase)
 		ls.disarmScopeHandlers(p)
 
 		// best-effort close: the subtree is being abandoned; a close error
-		// here cannot be acted on beyond logging (ADR-022 §2.3(2)).
+		// here cannot be acted on beyond logging (ADR-022, §2.3(2)).
 		if err := ls.inst.sc.plane.CloseScope(p); err != nil {
 			ls.inst.Logger().Debug("canceled-scope close failed",
 				observability.AttrScopePath, string(p), observability.AttrError, err.Error())

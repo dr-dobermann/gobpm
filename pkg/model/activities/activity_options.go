@@ -71,7 +71,7 @@ func (ac *activityConfig) newActivity() (*activity, error) {
 // declared parameters and returns its pointer on success or error on failure.
 // With withoutParams set (or no parameters declared) it returns an IOSpec with
 // empty input/output parameter lists — the activity needs and produces no data
-// (ADR-011 v.2: the empty input/output set).
+// (ADR-011: the empty input/output set).
 func createIOSpecs(ac *activityConfig) (*data.InputOutputSpecification, error) {
 	ioSpecs, err := data.NewIOSpec()
 	if err != nil {
@@ -99,7 +99,7 @@ func createIOSpecs(ac *activityConfig) (*data.InputOutputSpecification, error) {
 	return ioSpecs, nil
 }
 
-// WithIncidentRetryPolicy sets the activity's incident retry policy (ADR-036
+// WithIncidentRetryPolicy sets the activity's incident retry policy (ADR-036,
 // §2.3, SRD-079 §3.5): after an unhandled failure of this activity opens an
 // incident, the policy decides whether — and after what backoff — the engine
 // re-enters the node on its own before an operator is needed. Without it (and
@@ -178,7 +178,7 @@ func WithCompletionQuantity(qty int) ActivityOption {
 }
 
 // WithParameters declares the activity's input or output parameters for the
-// given direction (ADR-011 v.2: the single input/output set is the parameter
+// given direction (ADR-011: the single input/output set is the parameter
 // list; per-parameter optional/whileExecuting flags carry the role). Parameters
 // already present (by id) for the direction are skipped. May be called more than
 // once per direction; the lists accumulate.

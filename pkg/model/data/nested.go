@@ -12,7 +12,7 @@ import (
 // MaxDepth is the deepest nesting a walk over a value accepts. A view of a host
 // object is created anew on every read, so a walk can't recognize a value it has
 // already visited; a value nested deeper is refused, because it can't be told
-// from one that contains itself (ADR-011 v.11 §2.9.1).
+// from one that contains itself (ADR-011, §2.9.1).
 const MaxDepth = 1000
 
 // maxPathInError bounds the path a depth error quotes: at MaxDepth the whole one

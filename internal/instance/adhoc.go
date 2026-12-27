@@ -60,7 +60,7 @@ type adHocProgress struct {
 	stopReason string
 	// offered are the candidates a manual container is waiting on: the Router
 	// answered, and the container now holds them until a host activates one
-	// (ADR-035 v.1 §2.6). Empty in automatic mode, where an answer runs at once.
+	// (ADR-035, §2.6). Empty in automatic mode, where an answer runs at once.
 	offered []flow.Node
 	// stopped marks a container whose completion condition has fired — the
 	// standard's completion trigger. No further routing happens, and the scope
@@ -124,7 +124,7 @@ func copyCounts(src map[string]int) map[string]int {
 
 // seedAdHoc opens an Ad-Hoc scope by asking its Router what may run first: the
 // standard's "initially enabled" set is the Router's first answer, not a
-// hardcoded rule (ADR-035 v.1 §2.2). An empty first answer completes the
+// hardcoded rule (ADR-035, §2.2). An empty first answer completes the
 // container without running anything, which is a legitimate decision.
 func (ls *loopState) seedAdHoc(
 	ctx context.Context,
@@ -152,7 +152,7 @@ func (ls *loopState) seedAdHoc(
 // routeAdHoc asks the container's Router for the activities to run next and
 // spawns a track for each. An empty answer produces no work, so the asking
 // track simply ends; the container completes when its scope drains — completion
-// is the drain, not a separate mechanism (ADR-035 v.1 §2.3). Only the
+// is the drain, not a separate mechanism (ADR-035, §2.3). Only the
 // completion condition stops routing outright. Runs on the loop goroutine.
 func (ls *loopState) routeAdHoc(
 	ctx context.Context,
@@ -183,7 +183,7 @@ func (ls *loopState) routeAdHoc(
 		entry.adHoc.stopReason = reason
 
 		if reason != adHocStopCompletionCond {
-			// An empty ROUTER answer ends only the asking track (ADR-035 v.1
+			// An empty ROUTER answer ends only the asking track (ADR-035,
 			// §2.2). Sibling activities keep running and the Router is consulted
 			// again as each of them settles — §13.3.5's "the enabled set is
 			// updated" after every completion. A momentarily empty enabled set
@@ -214,7 +214,7 @@ func (ls *loopState) routeAdHoc(
 
 	// Manual selection offers the answer instead of running it: the container
 	// waits for a host to choose, and the wait costs no goroutine — the scope's
-	// host track is already parked (ADR-035 v.1 §2.6).
+	// host track is already parked (ADR-035, §2.6).
 	if spec.IsManual() {
 		entry.adHoc.offered = nodes
 
@@ -372,7 +372,7 @@ func (ls *loopState) askAdHocRouter(
 	ev := adHocEvaluator{inst: ls.inst, frame: frame}
 
 	// completionCondition is a decorator over the Router, never a competing
-	// mechanism (ADR-035 v.1 §2.4): evaluated after each inner completion, it
+	// mechanism (ADR-035, §2.4): evaluated after each inner completion, it
 	// answers empty when true and otherwise lets the Router decide. Not at scope
 	// open — the standard's condition governs when the container is *finished*,
 	// and a container that never started has completed nothing to judge.
@@ -407,7 +407,7 @@ func (ls *loopState) askAdHocRouter(
 
 	// Sequential ordering permits one live activity, so a multi-successor
 	// answer is a modeling error — reported, never truncated to the first
-	// (ADR-035 v.1 §2.5).
+	// (ADR-035, §2.5).
 	if spec.Ordering() == activities.AdHocSequential &&
 		len(ids)+entry.active > 1 {
 		return nil, "", errs.New(

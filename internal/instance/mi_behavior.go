@@ -8,11 +8,11 @@ import (
 )
 
 // throwMIBehavior throws the Multi-Instance's boundary-catchable behavior event for
-// one instance completion (ADR-025 §2.8): None on every completion, One on the
+// one instance completion (ADR-025, §2.8): None on every completion, One on the
 // first, Complex per matching condition; All (the default) throws nothing. Called
 // off the loop by both decorators (sequentialStep / parallelBarrierStep) after the
 // drain and BEFORE the activity completes, so the event's boundary fire is enqueued
-// while the host boundary is still armed (ADR-025 v.2 §2.12, SRD-056.B FR-6). The
+// while the host boundary is still armed (ADR-025, §2.12, SRD-056.B FR-6). The
 // throw rides Instance.PropagateEvent, which — on the runner goroutine, not the
 // loop — blocks only until the loop accepts the event, so the round trip cannot
 // self-deadlock. Runs on the runner goroutine.
@@ -37,7 +37,7 @@ func (t *track) throwMIBehavior(
 
 // throwComplexBehavior evaluates each ComplexBehaviorDefinition's condition at the
 // host scope and throws the definition's event when it holds — a single completion
-// may throw several (ADR-025 §2.8). Runs on the runner goroutine.
+// may throw several (ADR-025, §2.8). Runs on the runner goroutine.
 func (t *track) throwComplexBehavior(
 	ctx context.Context, mi multiInstance, node flow.Node,
 ) error {

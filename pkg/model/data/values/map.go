@@ -11,7 +11,7 @@ import (
 )
 
 // Map is the generic dynamic map value — the concrete of the fourth
-// structural kind (ADR-011 v.7 §2.9.7, SRD-047 FR-2): homogeneous T values
+// structural kind (ADR-011, §2.9.7, SRD-047 FR-2): homogeneous T values
 // under non-empty string data keys. It mirrors Array[T] — homogeneity is
 // enforced by the type parameter, Map[any] is the zero-setup dictionary for
 // engine-assembled data — and, unlike Collection, carries no iteration
@@ -78,8 +78,8 @@ func (m *Map[T]) snapshot() map[string]T {
 	return out
 }
 
-// Update REPLACES the whole entry set with the given map[string]T (ADR-011
-// v.7 §2.9.7 — replace, not merge, so Get/Update round-trip and a replace can
+// Update REPLACES the whole entry set with the given map[string]T (ADR-011,
+// §2.9.7 — replace, not merge, so Get/Update round-trip and a replace can
 // express deletion; per-entry surgery is SetEntry/DeleteEntry). Any other
 // payload shape and an empty-string key are classified errors. An entry that is
 // a data.Value is cloned.

@@ -6,7 +6,7 @@
 -- sets it in the DSN (Open) or verifies it (New) — see §3.3. Without that,
 -- this file's constraints parse and do nothing.
 
--- The engine-group registry (ADR-033 v.5 §2.8): records may reference
+-- The engine-group registry (ADR-033, §2.8): records may reference
 -- established groups only — the FKs below turn the rule into a database
 -- guarantee.
 CREATE TABLE groups (
@@ -14,7 +14,7 @@ CREATE TABLE groups (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
--- Tenants (ADR-033 v.5 §2.7): keyed per engine group. The default tenant is
+-- Tenants (ADR-033, §2.7): keyed per engine group. The default tenant is
 -- FLAG-designated, never a reserved id, and the partial unique index makes
 -- "one default per group" a database guarantee. name is the human-readable
 -- label; real tenant naming/management arrives with the Multi-tenancy ADR.

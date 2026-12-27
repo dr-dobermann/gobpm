@@ -65,7 +65,7 @@ func (e *evaluator) readRef(ctx context.Context, r refNode) (any, error) {
 }
 
 // normalize folds a raw datum value into an operand: the numeric family
-// unifies to float64 (ADR-032 §2.3); string, bool, time.Time and nil pass
+// unifies to float64 (ADR-032, §2.3); string, bool, time.Time and nil pass
 // through; anything else (a whole collection, a struct) is loud.
 func normalize(v any, path string, off int) (any, error) {
 	switch x := v.(type) {

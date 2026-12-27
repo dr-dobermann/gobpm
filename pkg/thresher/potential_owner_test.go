@@ -76,7 +76,7 @@ func potentialOwnerProcess(t *testing.T, id string) *process.Process {
 // TestPotentialOwnerAuthorizes — SRD-075 T-16: BPMN's own vocabulary decides who
 // may act. A UserTask declaring only a PotentialOwner authorizes its members and
 // refuses everyone else, through the standard's name for the concept rather than
-// the Camunda triad (ADR-020 v.3 §2.5.4).
+// the Camunda triad (ADR-020, §2.5.4).
 func TestPotentialOwnerAuthorizes(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 
@@ -144,7 +144,7 @@ func TestPotentialOwnerAuthorizes(t *testing.T) {
 
 // TestTaskPriorityReachesTheDistributor — SRD-075 T-15 (delivery half): the
 // Table 10.14 instance attribute travels to the distributor on TaskInfo, which
-// is the whole of what the engine does with it (ADR-020 v.3 §2.11).
+// is the whole of what the engine does with it (ADR-020, §2.11).
 func TestTaskPriorityReachesTheDistributor(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

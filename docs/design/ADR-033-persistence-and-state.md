@@ -1,4 +1,4 @@
-# ADR-033 — Persistence & State: checkpoints, hydration and recovery
+# ADR-033: Persistence & State: checkpoints, hydration and recovery
 
 | Field | Value |
 |---|---|

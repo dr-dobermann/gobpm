@@ -269,7 +269,7 @@ func getTimerExpression(t *testing.T, fName string) data.FormalExpression {
 	panic("invalid timer expression name: " + fName)
 }
 
-// TestStartEventCorrelationKey covers WithCorrelationKey (SRD-015 / ADR-016
+// TestStartEventCorrelationKey covers WithCorrelationKey (SRD-015 / ADR-016,
 // §2.2): the option sets the key, the accessor returns it, it survives Clone,
 // and a nil key is rejected.
 func TestStartEventCorrelationKey(t *testing.T) {

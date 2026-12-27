@@ -10,7 +10,7 @@ import (
 )
 
 // execEnv is the per-execution runtime environment the track hands a node
-// (ADR-010 §2.4): engine services and instance identity are delegated to the
+// (ADR-010, §2.4): engine services and instance identity are delegated to the
 // Instance; the data surface is backed by the execution's own frame.
 type execEnv struct {
 	*Instance
@@ -33,7 +33,7 @@ func newExecEnv(inst *Instance, f *scope.Frame, t *track) *execEnv {
 }
 
 // ReceivedItem returns THIS delivery's captured payload for the
-// executing node (ADR-006 v.5 §2.9.1, SRD-085 FR-1) — the capability a
+// executing node (ADR-006, §2.9.1, SRD-085 FR-1) — the capability a
 // message-consuming executor (ReceiveTask) probes to bind the payload
 // of ITS OWN delivery, never a node-resident slot. nil when this
 // execution carries none.
@@ -66,7 +66,7 @@ func (e *execEnv) Reporter() observability.Reporter {
 }
 
 // Terminate overrides the instance-level Terminate with the scoped
-// semantics (BPMN §13.5.6, ADR-023 §2.5): a Terminate End Event reached
+// semantics (BPMN §13.5.6, ADR-023, §2.5): a Terminate End Event reached
 // INSIDE a sub-process terminates only its enclosing scope — the loop
 // discards that scope's tokens and the parent continues; at the root (or
 // from a track-less frame) it keeps the whole-instance behavior.
@@ -81,7 +81,7 @@ func (e *execEnv) Terminate() {
 }
 
 // Escalate raises a non-critical escalation on the executing track (an
-// Escalation Intermediate Throw or End Event, BPMN §10.5.6, ADR-006 §2.6): it
+// Escalation Intermediate Throw or End Event, BPMN §10.5.6, ADR-006, §2.6): it
 // hands the loop an evEscalate carrying the escalation code, and the loop walks
 // the track's scope chain to the innermost matching catcher (SRD-058 FR-2).
 // Unlike Terminate the throwing token is not torn down — the loop only resolves
@@ -117,7 +117,7 @@ func (e *execEnv) Compensate(activityRef string, wait bool) {
 }
 
 // Cancel aborts the Transaction Sub-Process enclosing this execution (a Cancel
-// End Event, BPMN §10.7, ADR-028 §2.3): it hands the loop an evTransactionCancel
+// End Event, BPMN §10.7, ADR-028, §2.3): it hands the loop an evTransactionCancel
 // carrying the aborting track, and the loop compensates the Transaction scope,
 // terminates its residual tracks, and exits through the Cancel boundary (SRD-061
 // FR-4/FR-5). Unlike Terminate there is no root check — a Cancel End Event is

@@ -91,14 +91,14 @@ func (t *task) ActivityType() flow.ActivityType {
 // LoadData instantiates the Task's inputs, outputs and properties in the
 // execution frame and fills the input instances from the Task's incoming
 // data associations. The IoSpec definitions on the node stay untouched —
-// every execution works on its own instances (ADR-010 §2.3).
+// every execution works on its own instances (ADR-010, §2.3).
 func (t *task) LoadData(ctx context.Context, f exec.Frame) error {
 	if err := t.instantiateData(f); err != nil {
 		return err
 	}
 
 	// an input gates the activity's start unless it is optional or
-	// while-executing (ADR-011 v.2 §2.2). InputSet is the input parameter list.
+	// while-executing (ADR-011, §2.2). InputSet is the input parameter list.
 	gating := data.RequiredItemIDs(t.IoSpec.InputSet())
 
 	dii := f.Inputs()
@@ -242,7 +242,7 @@ func (t *task) owner() string {
 
 // updateOutputs checks the frame's output instances and fills every not-Ready
 // one from the frame's resolution (puts, inputs, container walk). It is the
-// completion-gate (ADR-011 v.2 §2.2): a required output that cannot be produced
+// completion-gate (ADR-011, §2.2): a required output that cannot be produced
 // is an error — gobpm never silently produces nothing — while an optional output
 // may be left Unavailable.
 func (t *task) updateOutputs(

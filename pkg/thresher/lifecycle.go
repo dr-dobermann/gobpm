@@ -153,7 +153,7 @@ func (t *Thresher) shareRuntime() {
 // HealthCheck asks every wired seam implementing renv.HealthChecker whether it
 // is presently usable, and joins what they report.
 //
-// It exists so a host has something to expose: ADR-002 v.2 §8.3 gives the
+// It exists so a host has something to expose: ADR-002, §8.3 gives the
 // readiness answer to the runtime layer, and a capability the engine never
 // consults would be another catalog entry nothing honors. Every seam is
 // asked even after one fails — a probe reporting the first problem and hiding

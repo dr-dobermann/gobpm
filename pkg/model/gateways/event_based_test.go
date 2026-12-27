@@ -355,7 +355,7 @@ func TestEventBasedGatewayValidate(t *testing.T) {
 
 	t.Run("conditional arm accepted", func(t *testing.T) {
 		// Conditional joined the supported arm triggers with SRD-048
-		// (ADR-006 v.3 §2.7) — the former rejection case flipped.
+		// (ADR-006, §2.7) — the former rejection case flipped.
 		g, err := gateways.NewEventBasedGateway()
 		require.NoError(t, err)
 
@@ -434,7 +434,7 @@ func TestEventBasedGatewayValidate(t *testing.T) {
 	})
 }
 
-// TestParallelStartRequiresCorrelationKey covers SRD-033 FR-1 (ADR-005 v.4
+// TestParallelStartRequiresCorrelationKey covers SRD-033 FR-1 (ADR-005,
 // §2.12.5 rule 7): a keyless Parallel-start gate is rejected at validation —
 // without a key every arm message would spawn its own stuck instance — while
 // the same gate with a covering key passes.

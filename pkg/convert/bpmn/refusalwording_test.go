@@ -26,7 +26,7 @@ const (
 )
 
 // TestRefusalsSayWhichKindTheyAre sweeps one refusal of each kind and checks
-// the WORDING, because the wording is the whole deliverable: ADR-024 §2.16
+// the WORDING, because the wording is the whole deliverable: ADR-024, §2.16
 // says the kinds must not read alike, and a reader who cannot tell them apart
 // either waits for something that is not coming, rebuilds something that is
 // already correct, or hunts for an engine bug in their own file.
@@ -46,7 +46,7 @@ func TestRefusalsSayWhichKindTheyAre(t *testing.T) {
 	}{
 		"ad-hoc sub-process": {
 			doc: laneDoc(`    <bpmn:adHocSubProcess id="ah" name="Free"/>`),
-			// ADR-035 §2.1: entered by a host-supplied Router.
+			// ADR-035, §2.1: entered by a host-supplied Router.
 			kind:  kindStanding,
 			wants: []string{"Router", "programmatically"},
 		},

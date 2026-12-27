@@ -1,7 +1,7 @@
 package data
 
 // SourceProvider is a read-only named data source registered on the data
-// plane (ADR-010 v.2 §2.7). A path-qualified read "SOURCE/addr" selects the
+// plane (ADR-010, §2.7). A path-qualified read "SOURCE/addr" selects the
 // provider by its segment and dispatches addr — the provider's own address
 // space, passed verbatim — to Get. It is public so an embedding application
 // can expose its own data (business objects, a JSON document, ...) as a named

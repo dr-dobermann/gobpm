@@ -20,7 +20,7 @@ const keyEUR = "EUR"
 
 // ratesTask builds an in-process task whose operation commits a data-keyed
 // rates map under the item id "rates" — committing it at the activity boundary
-// is what the commit-diff walks per entry (ADR-011 v.7 §2.9.4/§2.9.7).
+// is what the commit-diff walks per entry (ADR-011, §2.9.4 and §2.9.7).
 func ratesTask(name string, rates map[string]float64,
 ) (*activities.ServiceTask, error) {
 	op, err := gooper.New(name,

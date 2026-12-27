@@ -24,7 +24,7 @@ const errorClass = "DATAFLOW_ERRORS"
 // Ready — a DataInput filled by its association becomes available (BPMN
 // §10.4.2). A source that is absent or not Ready fills nothing: an input
 // that gates the owner's start (gating[item id]) then fails fast — gobpm
-// never waits for data (ADR-011 §2.3) — and an optional one stays
+// never waits for data (ADR-011, §2.3) — and an optional one stays
 // Unavailable. owner labels the errors ("task \"x\"[id]").
 func FillInput(
 	ctx context.Context,
@@ -34,7 +34,7 @@ func FillInput(
 	gating map[string]bool,
 	owner string,
 ) error {
-	// An association carrying an expression shape (ADR-011 §2.4) is filled by
+	// An association carrying an expression shape (ADR-011, §2.4) is filled by
 	// evaluating it, not by copying a source: its sources gate the fill, the
 	// expression produces the value, and neither half reads a source datum.
 	if shaped(ia) {
@@ -52,7 +52,7 @@ func FillInput(
 // target: the per-instance datum resolved by name from the frame (SRD-063
 // FR-5, Node → DataObject), updated in place, or the Data Store the
 // association names (SRD-068 FR-4). A src that is not Ready — an optional
-// output the owner did not produce — pushes nothing (ADR-011 §2.5: it simply
+// output the owner did not produce — pushes nothing (ADR-011, §2.5: it simply
 // does not flow). Each movement is recorded for observability.
 func PushOutput(
 	ctx context.Context,
@@ -118,7 +118,7 @@ func fillFromScope(
 	return nil
 }
 
-// fillByShape is FillInput's expression half (ADR-011 §2.4 rules 1 and 2):
+// fillByShape is FillInput's expression half (ADR-011, §2.4 rules 1 and 2):
 // the association's sources gate the fill and its expression produces the
 // value, which lands in the frame's input instance exactly as a copied one
 // does — the parameter is then Ready and gates the activity's start like any

@@ -597,7 +597,7 @@ func TestMIResolveActivationFrameError(t *testing.T) {
 }
 
 // TestDrivesOwnIteration: a looped composite drives its own off-loop iteration —
-// a Standard Loop or a SEQUENTIAL Multi-Instance (ADR-025 v.2 §2.12); a parallel
+// a Standard Loop or a SEQUENTIAL Multi-Instance (ADR-025, §2.12); a parallel
 // MI parks and fans out, and a plain composite / non-activity node do not iterate.
 func TestDrivesOwnIteration(t *testing.T) {
 	sl, err := activities.NewStandardLoop(loopCondLt(t, 1))
@@ -716,7 +716,7 @@ func TestMICounterSumInvariant(t *testing.T) {
 // The **terminal** state is where this is assertable at all. Mid-run the
 // table contradicts itself for a sequential activity — the `≤ 1` cap on
 // `numberOfActiveInstances` and the sum cannot both hold while instances are
-// still unstarted — and ADR-025 §2.9 records that the engine honours the cap.
+// still unstarted — and ADR-025, §2.9 records that the engine honours the cap.
 // Once nothing is running, every instance is completed or terminated and the
 // sum is exact.
 //
@@ -791,7 +791,7 @@ func TestSequentialMICountsTerminatedInstances(t *testing.T) {
 //
 // TrackIterating removes the flag by removing what it suppressed: while a
 // track iterates, an instance's execution is below the state machine's
-// granularity and cannot report a step of its own (ADR-025 §2.13b.1e).
+// granularity and cannot report a step of its own (ADR-025, §2.13b.1e).
 //
 // Asserted over BOTH kinds in one test — the property is that they agree,
 // and asserting them apart is how they drifted.

@@ -30,7 +30,7 @@ func (o SndTaskOption) IsNil() bool {
 }
 
 // WithCorrelationKey declares the CorrelationKey the SendTask correlates its
-// outgoing message on (ADR-016 v.1 §2.2): Send derives the key from the message
+// outgoing message on (ADR-016, §2.2): Send derives the key from the message
 // payload and stamps it onto the published Envelope so a keyed consumer can
 // correlate. A nil key is a no-op (name-match only).
 func WithCorrelationKey(key *bpmncommon.CorrelationKey) SndTaskOption {

@@ -110,16 +110,16 @@ func TestMonitoring(t *testing.T) {
 	require.ElementsMatch(t,
 		[]string{
 			instance.StartedAt, instance.CurrState, instance.TracksCount,
-			// The performer register (ADR-020 v.2 §2.4.2) — one map-valued name,
+			// The performer register (ADR-020, §2.4.2) — one map-valued name,
 			// deliberately not one name per completed task, so this set stays
 			// closed as human tasks complete.
 			instance.CompletedBy,
-			// The iteration register (ADR-025 §2.9.2) — one map-valued name
+			// The iteration register (ADR-025, §2.9.2) — one map-valued name
 			// keyed by activity id, for the same reason: the set stays closed
 			// however many activities iterate, and a key disambiguates two
 			// iterating at once where a flat name could not.
 			instance.Iterations,
-			// The completion account (ADR-025 §2.15) — who did each instance
+			// The completion account (ADR-025, §2.15) — who did each instance
 			// of an iterated activity. COMPLETED_BY keys by node, so it holds
 			// one answer however many instances ran; this keys by activity and
 			// then by ordinal, so three approvals keep three names.
