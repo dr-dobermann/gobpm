@@ -235,7 +235,8 @@ func TestAnInstanceThatLeavesTakesNoTrigger(t *testing.T) {
 // A trigger that was on its way when the step was retried names the former track.
 func TestATriggerFindsTheBoundaryOfARetriedStep(t *testing.T) {
 	inst, host, _, _, def := guardedHostInstance(t, &recordingProducer{}, nil)
-	inst.waitHolders = newFakeHolders()
+	holders := newFakeHolders()
+	inst.waitHolders = holders
 
 	ls := newLoopState(inst)
 	failed, again := bareTrack(t, inst, host), bareTrack(t, inst, host)
@@ -244,6 +245,8 @@ func TestATriggerFindsTheBoundaryOfARetriedStep(t *testing.T) {
 
 	require.Empty(t, ls.watchers[failed.ID()])
 	require.Len(t, ls.watchers[again.ID()], 1)
+	require.Equal(t, []string{inst.ID() + "|" + failed.ID() + "|" + again.ID()},
+		holders.moved, "the holds of the engine name the new track")
 
 	for _, tr := range []*track{failed, again} {
 		require.True(t, ls.watchers[again.ID()][0].stands(
@@ -291,12 +294,9 @@ func TestARecordOfAGoneBoundaryIsLeftOut(t *testing.T) {
 	}
 
 	require.Empty(t, ls.boundaryRecords())
-
-	_, planned := ended.timerPlanFor(nil)
-	require.False(t, planned)
 }
 
-// The boundary that woke the instance fires at once, and only then.
+// The boundary that woke the instance is named for its start only.
 func TestTheFiredArmIsForgotten(t *testing.T) {
 	inst, _, _, _, _ := guardedHostInstance(t, &recordingProducer{}, nil)
 	inst.firedArm = &heldArm{trackID: "t", defID: "d"}

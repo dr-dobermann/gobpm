@@ -112,7 +112,7 @@ can never corrupt a running run. The methods you reach for most:
 | Method | What it gives you |
 |---|---|
 | `ID() string` | the instance id (matches the `instance_id` in the log). |
-| `WaitCompletion(ctx) (InstanceState, error)` | block until terminal (`Completed`/`Terminated`), lost to another engine (`Detached`, with an `errs.NotOwner` error), or `ctx` done. |
+| `WaitCompletion(ctx) (InstanceState, error)` | block until terminal (`Completed`/`Terminated`), until another engine has the instance (an `errs.NotOwner` error, mostly with `Detached`), or `ctx` done. |
 | `State() InstanceState` | the current lifecycle state, sampled now. |
 | `Cancel(ctx) (InstanceState, error)` | request termination of the instance. |
 

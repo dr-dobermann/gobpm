@@ -698,6 +698,18 @@ type flakyRepo struct {
 	*memrepo.Repo
 	failList bool
 	ghost    bool
+	// asked counts the loads of the record that is gone
+	asked atomic.Int32
+}
+
+func (fr *flakyRepo) Load(
+	ctx context.Context, id string,
+) (repository.InstanceRecord, bool, error) {
+	if id == "ghost-1" {
+		fr.asked.Add(1)
+	}
+
+	return fr.Repo.Load(ctx, id)
 }
 
 func (fr *flakyRepo) ListInFlight(
@@ -733,10 +745,10 @@ func TestRecoveryListingFaults(t *testing.T) {
 
 	t.Run("a record that is gone since the listing is nobody's failure",
 		func(t *testing.T) {
+			repo := &flakyRepo{Repo: memrepo.New(), ghost: true}
 			th, err := thresher.New("engine-x",
 				thresher.WithoutBanner(), thresher.WithoutStartupConfig(),
-				thresher.WithRepository(
-					&flakyRepo{Repo: memrepo.New(), ghost: true}))
+				thresher.WithRepository(repo))
 			require.NoError(t, err)
 
 			fw := &factWatch{}
@@ -747,6 +759,7 @@ func TestRecoveryListingFaults(t *testing.T) {
 			defer cancel()
 
 			require.NoError(t, th.Run(ctx))
+			require.Positive(t, repo.asked.Load())
 
 			require.Never(t, func() bool {
 				return fw.saw(observability.KindInstanceState,

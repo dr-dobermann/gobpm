@@ -43,12 +43,17 @@ the instance. It appears only where several engines share a store, or where a re
 deleted. An engine that couldn't reach the store for longer than its lease finds out, at
 its next save, that another one has taken the instance over. And an engine that still
 holds the waits of an instance out of memory finds out, when one of them fires or when
-`WaitCompletion` looks at the record, that another one has finished it. The engine cancels the steps it runs, reports no end,
-and withdraws nothing that the new owner needs, such as a human task or a called
-instance. `WaitCompletion`, `Cancel`, the incident operations and the actions on a task
-of the instance return an error of the class `errs.NotOwner`, whose detail `owner_engine_id` names
-the engine that has it now. The outcome is in the store. `Forget` accepts a detached
-instance, and `StageSettled` lists it.
+`WaitCompletion` looks at the record, that another one has finished it. The engine
+cancels the steps it runs, reports no end, and withdraws nothing that the new owner
+needs, such as a human task or a called instance. `WaitCompletion`, `Cancel`, the
+incident operations and the actions on a task of the instance return an error of the
+class `errs.NotOwner`, whose detail `owner_engine_id` names the engine that has it now.
+The outcome is in the store. `Forget` accepts a detached instance, and `StageSettled`
+lists it.
+
+An instance out of memory that another engine has merely woken isn't detached: its state
+stays `Dehydrated`, because this engine still holds its waits and may bring it back.
+`WaitCompletion` returns `errs.NotOwner` for it as well.
 
 An engine also detaches an instance that it has claimed and can't bring back from the
 record. It gives the lease back, so that another engine may try, and the error holds the

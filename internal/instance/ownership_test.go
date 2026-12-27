@@ -69,6 +69,8 @@ func TestSaveRecord(t *testing.T) {
 		saves    int
 		deferred bool
 		owner    string
+		// second is the version that the second save was written over
+		second int64
 	}{
 		"accepted": {
 			store: scriptedStore{saves: []error{nil}}, version: 6, saves: 1},
@@ -93,11 +95,11 @@ func TestSaveRecord(t *testing.T) {
 		"an earlier save had arrived": {
 			store: scriptedStore{saves: []error{stale, nil},
 				stored: at(2, 6, repository.StatusActive)},
-			version: 7, saves: 2},
+			version: 7, saves: 2, second: 6},
 		"refused twice": {
 			store: scriptedStore{saves: []error{stale, stale},
 				stored: at(2, 6, repository.StatusActive)},
-			want: saveUndecided, version: 6, saves: 2, deferred: true},
+			want: saveUndecided, version: 6, saves: 2, deferred: true, second: 6},
 		"the record can't be read": {
 			store: scriptedStore{saves: []error{stale}, loadErr: down},
 			want:  saveUndecided, version: 5, saves: 1, deferred: true},
@@ -116,6 +118,12 @@ func TestSaveRecord(t *testing.T) {
 				repository.InstanceRecord{ID: inst.ID()}))
 			require.Equal(t, tc.version, inst.cpRecVersion)
 			require.Len(t, tc.store.saved, tc.saves)
+			require.EqualValues(t, 5, tc.store.saved[0].RecVersion)
+
+			if tc.saves == 2 {
+				require.Equal(t, tc.second, tc.store.saved[1].RecVersion)
+			}
+
 			require.Equal(t, tc.deferred,
 				sink.has(observability.PhaseCheckpointDeferred))
 			require.Equal(t, tc.owner, inst.newOwner)

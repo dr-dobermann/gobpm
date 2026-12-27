@@ -204,7 +204,7 @@ instance.
 
 | Handle method | Role |
 |---|---|
-| `WaitCompletion(ctx) (InstanceState, error)` | block until terminal (`Completed`/`Terminated`), or until another engine of the group has the instance (`Detached`, with an `errs.NotOwner` error); backed by a never-dropped done signal — no manual channel or grace sleep. |
+| `WaitCompletion(ctx) (InstanceState, error)` | block until terminal (`Completed`/`Terminated`), or until another engine of the group has the instance (an `errs.NotOwner` error, mostly with `Detached`); backed by a never-dropped done signal — no manual channel or grace sleep. |
 | `State() InstanceState` | the instance's current state. |
 | `ID() string` | the instance id. |
 | `Data() service.DataReader` | read the instance's data by name. |

@@ -39,6 +39,7 @@ type recordingProducer struct {
 	watch        *boundaryWatch
 	regIDs       []string
 	unreg        []string
+	unregBy      []string
 	propagated   []flow.EventDefinition
 	regErr       error
 	unregErr     error
@@ -64,12 +65,13 @@ func (r *recordingProducer) RegisterEvent(
 }
 
 func (r *recordingProducer) UnregisterEvent(
-	_ eventproc.EventProcessor, defID string,
+	p eventproc.EventProcessor, defID string,
 ) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	r.unreg = append(r.unreg, defID)
+	r.unregBy = append(r.unregBy, p.ID())
 
 	return r.unregErr
 }

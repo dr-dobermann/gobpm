@@ -83,6 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   start**, so one that is restarted right after a crash gets its own back. (#405)
 - **`WaitCompletion` returns `errs.NotOwner`** within one lease window if another engine
   has woken an instance that is out of memory here. (#405)
+- **The worker dispatcher conformance suite checks a job that is enqueued again.** The
+  queue keeps the one it has. Run it against your own dispatcher. (#405)
 - **The repository conformance suite checks a lease that is renewed and released.** Run it
   against your own store. (#405)
 - **`exec.WaitHolders` has a new method, `MoveWaits`.** Your own implementation

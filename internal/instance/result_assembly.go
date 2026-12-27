@@ -322,6 +322,18 @@ func (t *track) restoreIteration(
 
 	if passesInTurn(node) {
 		t.loopCounter = 0
+
+		// a record of an earlier engine names the task and not its pass, which is the
+		// first one that isn't done
+		switch {
+		case rec.Pass != nil:
+
+		case rec.Iteration != nil:
+			t.loopCounter = rec.Iteration.Completed
+
+		case rec.MI != nil:
+			t.loopCounter = rec.MI.Completed
+		}
 	}
 
 	// a pass that the position already counts as done isn't running

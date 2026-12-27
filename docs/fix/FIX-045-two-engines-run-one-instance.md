@@ -429,7 +429,7 @@ that the answer is an error.
 #### §3.3.5 `pkg/thresher/recovery.go`
 
 - A second listing runs one lease window after the first, in the context of the
-  engine. Both skip the instances that this engine has and that are not
+  engine. Both skip the instances that this engine has (but see §3.3.6) and that are not
   detached. A detached one that is claimed again keeps its handle, as after a
   dehydration; a call of `WaitCompletion` that has already returned the error is
   not repeated.
@@ -439,7 +439,22 @@ that the answer is an error.
   this engine, or the engine that ran the child would take the end for its own.
   What the child has called ends with it, whatever the order of the listing.
 
-#### §3.3.6 Documents
+#### §3.3.6 What the review of the branch added
+
+- **A renewal writes the checkpoint that the store has missed.** An instance that only
+  waits has no other occasion to save it (`renewLease`).
+- **An outdated copy doesn't keep an instance away.** This engine has it out of memory,
+  and another one has claimed it since: the second listing and a caller that comes back
+  claim it like one that this engine doesn't have (`recoverOutdated`, `checkHeldChild`).
+- **A correlation key stays with its conversation.** A start with the key joins an
+  instance that goes on elsewhere, and asks the store whether it does (`freeEndedKey`).
+- **A discarded instance withdraws its messages as well.** The instance is subscribed to
+  them, and not the track (`Discard`).
+- **A record of an earlier engine keeps the task of its running pass** in a sequential
+  Multi-Instance (`restoreIteration`).
+- `pkg/tasks/taskstest`: a case for a job that is enqueued again.
+
+#### §3.3.7 Documents
 
 - `docs/guides/operating/persistence.md`: effects are at-least-once; sharing one
   store; the end of *Dehydration*.
@@ -464,7 +479,7 @@ that the answer is an error.
 ## §4 Verification
 
 T-1 to T-19 run engines of one group over one store, working and with access to it,
-unless a row says otherwise. T-20 to T-28 are about one engine. The test sets the clocks.
+unless a row says otherwise. T-20 to T-29 are about one engine. The test sets the clocks.
 
 ### §4.1 Regression tests
 
@@ -498,6 +513,9 @@ unless a row says otherwise. T-20 to T-28 are about one engine. The test sets th
 | T-26 | §1.8; a gateway with a near timer and a message, and the timer wins | nothing wakes the instance; no subscription is left |
 | T-27 | a cancel and an incident operation that wait for a wake, and that wake finishes the instance | the final record stands; `Cancel` returns `Completed`, the operation is refused |
 | T-28 | a restored step with a signal boundary fails | the engine holds the subscription, and the signal wakes the instance |
+| T-29 | the store fails to take a checkpoint of an instance that only waits | the next renewal writes it; if that fails too, the lease is renewed alone |
+| T-30 | another engine has claimed an instance that is out of memory here, and has left it; the same for a called instance | the listing, or the recovery of the caller, claims it again |
+| T-31 | a start with the key of an instance that has gone on elsewhere, and of one that has ended there | it joins; it starts a new instance |
 
 T-1, T-3 to T-6 and T-20 to T-28 fail before the change. The tests of
 `claimForWake` in `wake_internal_test.go` and
@@ -582,6 +600,9 @@ one group are safe only as far as the older one is.
 - **Tests and an example that showed a crash by leaving an engine alone** proved the
   absence of the renewal. They cut the engine off from the store now.
   `examples/restart-recovery` proved nothing before: its engines were in two groups.
+- **A copy that is out of date blocks an instance.** The rule that an engine skips what it
+  already has met an instance that another engine had moved on: nothing here could wake it,
+  and its caller would have waited for ever. The review of the branch found it.
 - **Two defects next to the change** are fixed here: a rebuilt instance got a new start
   time, and an instance was registered after it had started.
 

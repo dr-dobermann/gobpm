@@ -206,6 +206,16 @@ func (l *storeLink) Load(
 	return l.Repository.Load(ctx, id)
 }
 
+func (l *storeLink) ListInFlight(
+	ctx context.Context, group string, now time.Time,
+) ([]string, error) {
+	if l.cut.Load() {
+		return nil, errStoreCut
+	}
+
+	return l.Repository.ListInFlight(ctx, group, now)
+}
+
 var errStoreCut = errors.New("the engine has crashed")
 
 // bndEngine boots a checkpoint-armed engine with a task distributor and the

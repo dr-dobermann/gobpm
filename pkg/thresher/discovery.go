@@ -54,6 +54,9 @@ type InstanceQuery struct {
 	Stage     InstanceStage
 }
 
+// endStates are the states of an instance that has finished.
+var endStates = set.New(instance.Completed, instance.Terminated)
+
 // overStates are the states of an instance that this engine has nothing more to do
 // for: it has finished, or it belongs to another engine.
 var overStates = set.New(

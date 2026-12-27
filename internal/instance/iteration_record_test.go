@@ -96,6 +96,8 @@ func TestTheRunningPassIsTakenFromTheRecord(t *testing.T) {
 		rec  checkpoint.TrackRecord
 		want int
 		id   string
+		// task is the id that the next pass finds
+		task string
 	}{
 		"running": {rec: checkpoint.TrackRecord{Pass: pass}, want: 2, id: "t-2"},
 		"done": {
@@ -104,13 +106,26 @@ func TestTheRunningPassIsTakenFromTheRecord(t *testing.T) {
 			},
 		},
 		"earlier engine": {rec: checkpoint.TrackRecord{LoopCounter: 2}},
+		"earlier engine, with a position": {
+			rec: checkpoint.TrackRecord{LoopCounter: 1, TaskID: "t-1",
+				Iteration: &checkpoint.IterationRecord{Completed: 1}},
+			want: 1, task: "t-1",
+		},
+		"still earlier engine": {
+			rec: checkpoint.TrackRecord{LoopCounter: 1, TaskID: "t-1",
+				MI: &checkpoint.MIRecord{Completed: 1}},
+			want: 1, task: "t-1",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			tr := &track{loopCounter: tc.rec.LoopCounter}
+			tr := &track{loopCounter: tc.rec.LoopCounter, taskID: tc.rec.TaskID}
 
 			require.NoError(t, tr.restoreIteration(loopedTask(t), &tc.rec))
 			require.Equal(t, tc.want, tr.loopCounter)
 			require.Equal(t, tc.id, tr.taskIDRegister()[2])
+
+			tr.setLoopCounter(tc.want)
+			require.Equal(t, tc.task, tr.taskID)
 		})
 	}
 }

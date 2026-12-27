@@ -157,6 +157,10 @@ type loopState struct {
 	// saveDue asks for a checkpoint after any event: a track was born on a waiting
 	// node, which sends no event of its own, or a checkpoint has waited for a fork.
 	saveDue bool
+
+	// unsaved says that the store has failed to take the last checkpoint. The next
+	// renewal of the lease writes one again.
+	unsaved bool
 }
 
 // newLoopState builds the loop's empty registry state over its instance.
@@ -430,9 +434,10 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 	ls.finish(ctx)
 }
 
-// finish brings the instance to its end. The record comes first and the report after
-// it, so nobody is told of an end that the store doesn't know. If the record belongs to
-// another engine, the instance hasn't finished here at all (ADR-033, §2.8).
+// finish brings the instance to its end. The end is reported after the attempt to save
+// it. If the record belongs to another engine, the instance hasn't finished here at all.
+// If the store fails, the end is reported all the same, and so is the failure (ADR-033,
+// §2.8).
 func (ls *loopState) finish(ctx context.Context) {
 	inst := ls.inst
 

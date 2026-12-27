@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -66,6 +67,66 @@ func TestRenewLease(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A renewal finds a record that is gone. If the instance has never been saved, there was
+// none yet.
+func TestARenewalWithoutARecord(t *testing.T) {
+	for _, saved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("saved %t", saved), func(t *testing.T) {
+			inst, ls, _ := newArmedInstance(t)
+			store := &scriptedStore{saves: []error{nil}}
+			inst.EngineRuntime = scriptedRuntime{
+				EngineRuntime: inst.EngineRuntime, repo: store}
+			inst.cpTried = inst.now().Add(-inst.cpTTL)
+
+			if saved {
+				inst.cpRecVersion = 3
+			}
+
+			ls.renewLease(t.Context())
+			require.Equal(t, saved, ls.detached)
+			require.Equal(t, saved, inst.State() == Detached)
+
+			if !saved {
+				require.Len(t, store.saved, 1)
+				require.NotEmpty(t, store.saved[0].Payload)
+			}
+		})
+	}
+}
+
+// An instance that only waits writes the checkpoint that the store has missed with the
+// next renewal. If that fails too, the lease is renewed alone and the checkpoint is
+// still owed (ADR-033, §2.8).
+func TestARenewalWritesWhatTheStoreMissed(t *testing.T) {
+	down := errors.New("the store is down")
+	inst, ls, _ := newArmedInstance(t)
+	store := &scriptedStore{
+		stored: &repository.InstanceRecord{ID: inst.ID(), Payload: []byte("old")},
+		saves:  []error{down, down, nil, nil, nil},
+	}
+	inst.EngineRuntime = scriptedRuntime{
+		EngineRuntime: inst.EngineRuntime, repo: store}
+
+	renew := func() []byte {
+		inst.cpTried = inst.now().Add(-inst.cpTTL)
+		ls.renewLease(t.Context())
+
+		return store.saved[len(store.saved)-1].Payload
+	}
+
+	ls.checkpointNow(t.Context())
+	require.Len(t, store.saved, 1)
+
+	require.Equal(t, []byte("old"), renew(), "it fails again, the lease doesn't")
+	require.Len(t, store.saved, 3)
+
+	require.NotEqual(t, []byte("old"), renew())
+	require.Len(t, store.saved, 4)
+
+	require.Equal(t, []byte("old"), renew(), "nothing is owed any more")
+	require.Len(t, store.saved, 5)
 }
 
 // An engine that stops still releases the instances that leave memory.

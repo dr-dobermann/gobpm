@@ -98,8 +98,8 @@ func (ls *loopState) armRenewal() {
 }
 
 // renewLease writes the lease alone, unless a checkpoint has done it since the timer was
-// set. The document of the record stays as it is: between two transitions there is
-// nothing new to save.
+// set. The document of the record stays as it is, because between two transitions there is
+// nothing new to save, unless the store has failed to take the last one.
 func (ls *loopState) renewLease(ctx context.Context) {
 	inst := ls.inst
 	defer ls.armRenewal()
@@ -113,6 +113,15 @@ func (ls *loopState) renewLease(ctx context.Context) {
 
 	// a step may take long to notice that the instance is being stopped
 	ctx = context.WithoutCancel(ctx)
+
+	// an instance that only waits has no other occasion to write what the store missed
+	if ls.unsaved {
+		ls.checkpointNow(ctx)
+
+		if !ls.unsaved || ls.detached {
+			return
+		}
+	}
 
 	rec, found, err := inst.Repository().Load(ctx, inst.ID())
 

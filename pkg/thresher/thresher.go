@@ -1393,6 +1393,8 @@ func (t *Thresher) resolveAndLaunch(
 
 	nsKey := nsKeyFor(s.ProcessID, key)
 
+	t.freeEndedKey(ctx, nsKey)
+
 	if !t.reserveKeyLocked(nsKey) {
 		t.cfg.logger.Debug("instance-starter: joined existing instance (key seen)",
 			observability.AttrProcessID, s.ProcessID, observability.AttrCorrelationValue, key)
@@ -1412,6 +1414,31 @@ func (t *Thresher) resolveAndLaunch(
 		observability.AttrProcessID, s.ProcessID, observability.AttrCorrelationValue, key)
 
 	return nil
+}
+
+// freeEndedKey gives a correlation key up if the instance that has it is over, and this
+// engine can't know that by itself: the instance has left memory here, and another engine
+// may have finished it. One that goes on elsewhere keeps its key, because the conversation
+// goes on.
+func (t *Thresher) freeEndedKey(ctx context.Context, nsKey string) {
+	inst := t.keyOwnerLocked(nsKey)
+	if inst == nil || !t.cfg.repoSet || endStates.Has(inst.State()) ||
+		!loopEnded(inst) && inst.State() != instance.Detached {
+		return
+	}
+
+	rec, found, err := t.cfg.Repository().Load(ctx, inst.ID())
+	if err != nil {
+		t.cfg.logger.Warn("can't tell whether a conversation goes on",
+			observability.AttrInstanceID, inst.ID(),
+			observability.AttrError, err.Error())
+
+		return
+	}
+
+	if !found || rec.Status.IsTerminal() {
+		t.freeKeyLocked(nsKey, inst.ID())
+	}
 }
 
 // launchInstanceFromEvent creates a new instance born from an event-triggered

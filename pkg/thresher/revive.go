@@ -134,18 +134,17 @@ func (ct *callTree) claim(
 func (ct *callTree) claimChild(ctx context.Context, id string) error {
 	t := ct.thr
 
-	if t.hasInstance(id) {
-		return t.checkHeldChild(ctx, id)
-	}
-
 	if err := t.awaitClaim(ctx, id, "call tree"); err != nil {
 		return err
 	}
 
 	ct.latched = append(ct.latched, id)
 
-	if t.hasInstance(id) {
-		return t.checkHeldChild(ctx, id)
+	if inst, err := t.instanceByID(id); err == nil && t.hasInstance(id) {
+		outdated, err := t.checkHeldChild(ctx, inst)
+		if err != nil || !outdated {
+			return err
+		}
 	}
 
 	err := ct.claim(ctx, id, claimToRecover, nil)
@@ -167,19 +166,34 @@ func (ct *callTree) claimChild(ctx context.Context, id string) error {
 }
 
 // checkHeldChild refuses a called instance that this engine has and another one runs:
-// this one hasn't noticed the loss yet. A finished one needs no check.
-func (t *Thresher) checkHeldChild(ctx context.Context, id string) error {
-	_, err := t.claimableRecord(ctx, id, claimToWake)
+// this one hasn't noticed the loss yet. It reports whether the instance here is outdated:
+// another engine has run it since and has left it, so it is to be claimed like one that
+// this engine doesn't have. A finished one needs no check. The caller has the wake latch.
+func (t *Thresher) checkHeldChild(
+	ctx context.Context, inst *instance.Instance,
+) (outdated bool, err error) {
+	id := inst.ID()
+
+	rec, err := t.claimableRecord(ctx, id, claimToWake)
 
 	switch refusedFor(err) {
 	case finishedAlready:
-		return nil
+		return false, nil
 
 	case heldElsewhere:
-		return splitTree(id, ownerOf(err))
+		return false, splitTree(id, ownerOf(err))
 	}
 
-	return err
+	if err != nil || inst.Incarnation() >= rec.Lease.Incarnation {
+		return false, err
+	}
+
+	if !loopEnded(inst) {
+		return false, claimErr("the called instance "+strconv.Quote(id)+
+			" was taken over, and this engine still runs it", nil)
+	}
+
+	return true, nil
 }
 
 // splitTree is the error for a called instance that runs on another engine.

@@ -160,7 +160,7 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 		return saveUndecided
 	}
 
-	return inst.saveRecord(ctx, repository.InstanceRecord{
+	res := inst.saveRecord(ctx, repository.InstanceRecord{
 		ID:      inst.ID(),
 		Status:  persistedStatusOf(inst, st),
 		Payload: payload,
@@ -170,6 +170,9 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 		Group: inst.cpGroup,
 		Lease: ls.lease(),
 	})
+	ls.unsaved = res == saveUndecided
+
+	return res
 }
 
 // lease is what the next record says about the owner. An instance that leaves memory

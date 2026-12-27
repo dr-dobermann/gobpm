@@ -145,7 +145,6 @@ func TestALongStepKeepsItsLease(t *testing.T) {
 	require.EqualValues(t, 1, runs.Load())
 }
 
-// A renewal that fails is repeated within the window.
 // A step may take long to notice that its instance is canceled.
 func TestACanceledInstanceKeepsItsLease(t *testing.T) {
 	repo, _, clk, h, _, gate, _ := longStep(t)
@@ -169,6 +168,7 @@ func TestACanceledInstanceKeepsItsLease(t *testing.T) {
 	requireStatus(t, repo, h.ID(), repository.StatusTerminated)
 }
 
+// A renewal that fails is repeated within the window.
 func TestAFailedRenewalIsRepeated(t *testing.T) {
 	repo, cord, clk, h, _, gate, _ := longStep(t)
 	fw := &factWatch{}

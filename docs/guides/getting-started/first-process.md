@@ -105,7 +105,7 @@ Each call maps to one stage of the lifecycle:
 | `RegisterProcess(proc)` | validate the definition and snapshot it into an immutable launch template; returns a `*ProcessRegistration`. |
 | `Run(ctx)` | bring up the engine's event-processing goroutine. |
 | `StartLatest(proc.ID())` | launch an instance of the newest registered version, keyed by the process id; returns an `*InstanceHandle`. |
-| `WaitCompletion(ctx)` | block until the instance reaches a terminal state (`Completed`/`Terminated`) or `ctx` is done; return the `InstanceState`. With several engines on one store it can also return `Detached` with an error: another engine has the instance. |
+| `WaitCompletion(ctx)` | block until the instance reaches a terminal state (`Completed`/`Terminated`) or `ctx` is done; return the `InstanceState`. With several engines on one store it can also return an error of the class `errs.NotOwner`: another engine has the instance. |
 
 > `StartLatest` is the "just run the current one" path. To pin an exact version,
 > hold the `reg` from `RegisterProcess` and call `engine.StartProcess(reg)`.

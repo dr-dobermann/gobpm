@@ -330,7 +330,9 @@ func TestAnInterruptedCascadeEndsTheWholeTree(t *testing.T) {
 	defer cancel()
 
 	top := callingRecords(t, th, "A", "B")
-	low := callingRecords(t, th, "B", "C", "D")
+	low := callingRecords(t, th, "B", "D", "C")
+	fw := &failureWatch{}
+	t.Cleanup(th.Observe(fw).Cancel)
 
 	root := top["A"]
 	root.Status = repository.StatusTerminated
@@ -354,6 +356,188 @@ func TestAnInterruptedCascadeEndsTheWholeTree(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, repository.StatusTerminated, rec.Status, id)
 	}
+
+	require.Eventually(t, func() bool { return fw.failed("D") },
+		5*time.Second, time.Millisecond, "the operator learns of the broken one")
+}
+
+// failureWatch collects the instances whose failure is reported.
+type failureWatch struct {
+	m   sync.Mutex
+	ids []string
+}
+
+func (w *failureWatch) OnFact(f observability.Fact) {
+	if f.Phase != observability.PhaseFailed {
+		return
+	}
+
+	w.m.Lock()
+	defer w.m.Unlock()
+
+	w.ids = append(w.ids, f.Details[observability.AttrInstanceID])
+}
+
+func (w *failureWatch) failed(id string) bool {
+	w.m.Lock()
+	defer w.m.Unlock()
+
+	return slices.Contains(w.ids, id)
+}
+
+// claimedElsewhere is what remains of an instance that another engine has run in the
+// meantime and has left.
+func claimedElsewhere(t *testing.T, th *Thresher, id string) int64 {
+	t.Helper()
+
+	changeRecord(t, th, id, func(r *repository.InstanceRecord) {
+		r.Lease = repository.Lease{Incarnation: r.Lease.Incarnation + 1}
+	})
+
+	return leaseOf(t, th, id).Incarnation
+}
+
+// Another engine has run the instance since this one had it, and has crashed. The copy
+// here may hold no wait that is still in the record, so nothing would ever wake it.
+func TestAnOutdatedInstanceIsRecovered(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-od")
+	defer cancel()
+
+	rec := waitingRecord(t, th, "i-od")
+	longWait(t, &rec)
+	require.NoError(t, th.cfg.Repository().Save(t.Context(), rec))
+	parkedHere(t, th, "i-od")
+
+	own := leaseOf(t, th, "i-od").Incarnation
+	require.NoError(t, th.recoverListed(t.Context(), "i-od"))
+	require.Equal(t, own, leaseOf(t, th, "i-od").Incarnation,
+		"its own is left alone")
+
+	since := claimedElsewhere(t, th, "i-od")
+	th.ReleaseWaits("i-od", "t-1")
+	require.Zero(t, HeldWaits(th))
+
+	require.NoError(t, th.recoverListed(t.Context(), "i-od"))
+	leavesMemory(t, th, "i-od")
+	require.Equal(t, since+1, leaseOf(t, th, "i-od").Incarnation)
+	require.Equal(t, 1, HeldWaits(th))
+}
+
+// A caller that comes back needs a called instance that somebody can wake.
+func TestAnOutdatedCallComesBackWithItsCaller(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-oc")
+	defer cancel()
+
+	callWithParkedChild(t, th)
+	since := claimedElsewhere(t, th, "C")
+
+	require.NoError(t, th.recoverListed(t.Context(), "C"))
+	require.Equal(t, since, leaseOf(t, th, "C").Incarnation,
+		"a called instance never comes back alone")
+
+	tree := &callTree{thr: th, seen: map[string]struct{}{}}
+	require.NoError(t, tree.claimChild(t.Context(), "C"))
+	tree.releaseLatches()
+	require.Len(t, tree.claims, 1)
+	require.Equal(t, since+1, leaseOf(t, th, "C").Incarnation)
+}
+
+// An engine that still runs what another one has taken over can't take it once more.
+func TestACallThatRunsHereOutdatedIsRefused(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-or")
+	defer cancel()
+
+	id := residentCall(t, th).ID()
+	claimedElsewhere(t, th, id)
+
+	tree := &callTree{thr: th, seen: map[string]struct{}{}}
+	require.ErrorContains(t, tree.claimChild(t.Context(), id), "still runs it")
+	tree.releaseLatches()
+}
+
+// deafRepo is a store that can't be read.
+type deafRepo struct{ repository.Repository }
+
+func (deafRepo) Load(
+	context.Context, string,
+) (repository.InstanceRecord, bool, error) {
+	return repository.InstanceRecord{}, false, errors.New("the store is down")
+}
+
+// A conversation goes on as long as its instance does, wherever that is, and a start with
+// its key joins it. It is over when the record says so.
+func TestAKeyStaysWithItsConversation(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-ky")
+	defer cancel()
+
+	rec := waitingRecord(t, th, "i-ky")
+	longWait(t, &rec)
+	require.NoError(t, th.cfg.Repository().Save(t.Context(), rec))
+	parkedHere(t, th, "i-ky")
+	th.bindKeyLocked("k", "i-ky")
+
+	free := func() bool {
+		th.freeEndedKey(t.Context(), "k")
+
+		return th.keyOwnerLocked("k") == nil
+	}
+
+	require.False(t, free(), "it waits here")
+	require.False(t, th.reserveKeyLocked("k"))
+
+	th.freeEndedKey(t.Context(), "nobody's")
+	th.freeKeyLocked("k", "another")
+	require.False(t, free())
+
+	inst, err := th.instanceByID("i-ky")
+	require.NoError(t, err)
+	inst.Lose("engine-9")
+	require.False(t, free(), "it goes on elsewhere")
+	require.False(t, th.reserveKeyLocked("k"))
+
+	changeRecord(t, th, "i-ky", func(r *repository.InstanceRecord) {
+		r.Status = repository.StatusCompleted
+	})
+
+	repo := th.cfg.Repository()
+	require.NoError(t, WithRepository(deafRepo{repo})(&th.cfg))
+	require.False(t, free(), "a store that gives no answer frees nothing")
+	require.NoError(t, WithRepository(repo)(&th.cfg))
+
+	require.True(t, free())
+	require.True(t, th.reserveKeyLocked("k"))
+}
+
+// A start asks the store before it joins an instance that is out of memory.
+func TestAStartDoesNotJoinWhatHasEndedElsewhere(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-ks")
+	defer cancel()
+
+	rec := waitingRecord(t, th, "i-ks")
+	longWait(t, &rec)
+	require.NoError(t, th.cfg.Repository().Save(t.Context(), rec))
+	parkedHere(t, th, "i-ks")
+
+	s := th.snapshotForVersionLocked("i-ks-proc", 1)
+	require.NotNil(t, s)
+
+	node, ok := s.NodeByID("i-ks-proc-wait")
+	require.True(t, ok)
+	th.bindKeyLocked(nsKeyFor(s.ProcessID, "K"), "i-ks")
+
+	start := func() error {
+		return th.resolveAndLaunch(t.Context(), s, node, wakeTimerDef(t),
+			"key", "K")
+	}
+
+	require.NoError(t, start())
+	require.Equal(t, 1, instanceCount(th), "it joins")
+
+	changeRecord(t, th, "i-ks", func(r *repository.InstanceRecord) {
+		r.Status = repository.StatusCompleted
+	})
+	require.NoError(t, start())
+	require.Equal(t, 2, instanceCount(th))
 }
 
 // A called instance that comes back while its caller gives it up is given up as it is

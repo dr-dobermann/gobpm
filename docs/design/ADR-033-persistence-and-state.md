@@ -324,7 +324,8 @@ with the Distribution & Scale ADR (§5). The model:
   checkpoint write renews it. If nothing is written for a third of the
   lease window, the engine renews the lease alone, without a new
   checkpoint, so a step longer than the window doesn't lose the
-  instance. A renewal that fails is repeated after another third; one
+  instance. If the store has failed to take the last checkpoint, the renewal
+  writes a checkpoint. A renewal that fails is repeated after another third; one
   that is refused is a refused save (below). A write is *refused* if the
   store answers that the version of the record has changed; it *fails*
   if anything else goes wrong.
@@ -410,7 +411,9 @@ with the Distribution & Scale ADR (§5). The model:
   primitive this layer needs. An engine lists the claimable instances
   when it starts and once more one lease window later, because the
   leases of an engine that has just crashed, itself included, are still
-  valid at the first listing. It skips those it already has. Lease reclaim
+  valid at the first listing. It skips those it already has, unless
+  another engine has claimed one since: the waits that this engine still holds
+  for it may be over. Lease reclaim
   is observable (an operator-visible fact naming both engines).
 - **A step may still run twice.** Without a connection to the store an
   engine goes on working and learns of the loss from its first refused

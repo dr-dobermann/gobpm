@@ -53,7 +53,7 @@ func (t *Thresher) recoverLater(ctx context.Context, due <-chan time.Time) {
 // §2.10). It is ended here if its caller has finished.
 func (t *Thresher) recoverListed(ctx context.Context, id string) error {
 	if t.hasInstance(id) {
-		return nil
+		return t.recoverOutdated(ctx, id)
 	}
 
 	rec, err := t.claimableRecord(ctx, id, claimToRecover)
@@ -71,6 +71,30 @@ func (t *Thresher) recoverListed(ctx context.Context, id string) error {
 	}
 
 	return t.finishOrphanedChild(ctx, rec, doc)
+}
+
+// recoverOutdated brings an instance back that this engine has out of memory, if another
+// engine has run it since: the waits that this one holds may be over, and then nothing
+// here would ever wake it.
+func (t *Thresher) recoverOutdated(ctx context.Context, id string) error {
+	inst, err := t.instanceByID(id)
+	if err != nil || inst.ParentID() != "" || !loopEnded(inst) {
+		return nil //nolint:nilerr // an instance that has just been dropped is no failure
+	}
+
+	return t.recoverTree(ctx, id)
+}
+
+// outdated reports whether another engine has claimed the instance since this one ran it.
+// The caller has the wake latch.
+func (t *Thresher) outdated(ctx context.Context, inst *instance.Instance) bool {
+	if !loopEnded(inst) {
+		return false
+	}
+
+	rec, found, err := t.cfg.Repository().Load(ctx, inst.ID())
+
+	return err == nil && found && inst.Incarnation() < rec.Lease.Incarnation
 }
 
 // finishOrphanedChild ends a child whose caller has finished. A child of an unfinished
@@ -109,7 +133,8 @@ func (t *Thresher) recoverTree(ctx context.Context, id string) error {
 	defer t.releaseWake(id)
 
 	// a request may have brought it back meanwhile
-	if t.hasInstance(id) {
+	if inst, err := t.instanceByID(id); err == nil &&
+		t.hasInstance(id) && !t.outdated(ctx, inst) {
 		return nil
 	}
 

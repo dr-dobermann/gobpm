@@ -190,6 +190,8 @@ func (c claimCase) bed(t *testing.T) *claimBed {
 	require.Eventually(t, func() bool { return thresher.LoopEnded(h) },
 		5*time.Second, 5*time.Millisecond)
 
+	b.listedAgain(t)
+
 	return b
 }
 
@@ -226,6 +228,17 @@ func (b *claimBed) raised(t *testing.T, c claimCase) error {
 		5*time.Second, time.Millisecond)
 
 	return err
+}
+
+// listedAgain lets the second listing of the engine pass, which would bring back an
+// instance that another engine has left.
+func (b *claimBed) listedAgain(t *testing.T) {
+	t.Helper()
+
+	before := b.repo.reads.Load()
+	b.clk.Advance(leaseWindow)
+	require.Eventually(t, func() bool { return b.repo.reads.Load() > before },
+		5*time.Second, time.Millisecond)
 }
 
 func (b *claimBed) neverFails(t *testing.T) {

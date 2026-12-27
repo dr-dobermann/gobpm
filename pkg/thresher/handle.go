@@ -356,11 +356,14 @@ func (h *InstanceHandle) Incidents() []IncidentView {
 // across as many dehydration/hydration cycles as the instance goes through
 // (ADR-007, §2.4).
 //
-// If another engine has taken the instance over, WaitCompletion returns StateDetached
-// and an error of the class errs.NotOwner, which names that engine (ADR-033, §2.8).
-// The instance is over here only, and its outcome is in the store. An instance that has
-// left memory may be woken by another engine without this one being told, so its record
-// is looked at once in a lease window; the state it has here stays then.
+// If another engine has the instance, WaitCompletion returns an error of the class
+// errs.NotOwner, which names that engine (ADR-033, §2.8). The state tells the two cases
+// apart:
+//   - StateDetached: the instance is over for this engine. Another one has taken it over
+//     or has finished it, or its record is gone.
+//   - StateDehydrated, or whatever state it left memory in: another engine has woken it.
+//     This one still holds its waits, and may bring it back later. The record is looked
+//     at once in a lease window, because nobody tells this engine.
 func (h *InstanceHandle) WaitCompletion(
 	ctx context.Context,
 ) (InstanceState, error) {

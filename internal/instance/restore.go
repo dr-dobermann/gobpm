@@ -128,8 +128,8 @@ func Restore(
 // are what may bring it back later.
 func (inst *Instance) Discard() {
 	for _, t := range inst.tracks {
-		n := t.currentStep().node
-		if _, ok := n.(flow.EventNode); !ok {
+		n, ok := t.currentStep().node.(flow.EventNode)
+		if !ok {
 			continue
 		}
 
@@ -137,6 +137,26 @@ func (inst *Instance) Discard() {
 			inst.Logger().Debug("discarding a rebuilt instance",
 				observability.AttrInstanceID, inst.ID(),
 				observability.AttrTrackID, t.ID(),
+				observability.AttrError, err.Error())
+		}
+
+		inst.discardMessages(t, n)
+	}
+}
+
+// discardMessages withdraws the messages of a track. The instance itself is subscribed to
+// them, once for all its tracks, so no single track may do it while the instance lives.
+func (inst *Instance) discardMessages(t *track, n flow.EventNode) {
+	for _, d := range n.Definitions() {
+		if d.Type() != flow.TriggerMessage {
+			continue
+		}
+
+		if err := inst.UnregisterEvent(inst, d.ID()); err != nil {
+			inst.Logger().Debug("discarding a rebuilt instance",
+				observability.AttrInstanceID, inst.ID(),
+				observability.AttrTrackID, t.ID(),
+				observability.AttrEventDefinitionID, d.ID(),
 				observability.AttrError, err.Error())
 		}
 	}
