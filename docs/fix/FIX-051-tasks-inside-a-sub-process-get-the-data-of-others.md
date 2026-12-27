@@ -119,6 +119,8 @@ T-2 and T-3 run the two paths inside a Sub-Process. T-1 holds the rule for every
   both in the process and in the Sub-Process now gets that of the Sub-Process.
 - An implementor of an operation that keeps the item it was given finds the value of its own
   call in it later. The item of the operation's message definition no longer changes.
+- Who calls `BindInput` and reads the message afterwards, and not the returned item, gets
+  the value of the definition without an error. The changelog says so.
 - No public signature changes.
 - Rollback: revert the commit.
 

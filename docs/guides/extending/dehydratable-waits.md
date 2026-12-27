@@ -96,8 +96,9 @@ live instance and after the rebuild in a released one.
 `WaitIteration` names the iteration that waits at a catch with an iteration
 correlation: the declared key, the value it waits for and its ordinals. The engine
 holds one wait for each parallel iteration, and a message wakes the one whose value it
-has; of several with the same value, the one with the lowest ordinals. For every other
-wait it is `nil`.
+has; of several with the same value, the one with the lowest ordinals. If the engine
+can't hold such a wait, the iteration gets an incident instead of a subscription of its
+own. For every other wait it is `nil`.
 
 **Implemented by the engine, consumed by the instance loop** — you do not
 implement this. It is documented because it explains the guarantee: at arm time

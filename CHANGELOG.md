@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `exec.WaitHolders.HoldSubscription` has a new parameter: the iteration that waits. It
   concerns only those who implement the interface themselves (#406).
+- **`service.BindInput` no longer writes into the message it is given** (#406). *The
+  compiler does not show this change.* The value of the execution is in the item that it
+  returns; `msg.Item()` keeps the value of the definition. An operation of your own that
+  calls `BindInput` and then reads `msg.Item()` has to use the returned item.
 - **`Get` and `Update` of a list work on the whole list** (ADR-011 v.11). *The
   compiler does not show this change: check every `Get` and `Update` of an
   `Array` or a wrapped slice.* `Get` returns a slice of all elements, `Update`
@@ -178,7 +182,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Of several iterations with the same value one gets the message** (#406). When
   parallel iterations waited for equal values of the iteration key, one message could
   complete more than one of them. Each message serves the waiting iteration with the
-  lowest ordinals.
+  lowest ordinals. If the broker refuses the subscription of such an iteration, the
+  iteration gets an incident; before, it subscribed in another way, and one message could
+  complete two iterations.
 - **A message that came before its iteration waits is not lost** (#406). The broker was
   told the key of a parallel iteration before the engine knew the wait, so a message that
   the broker had kept could be taken and given to nobody.

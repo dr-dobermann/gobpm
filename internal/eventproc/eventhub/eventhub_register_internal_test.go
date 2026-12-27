@@ -175,17 +175,19 @@ func TestWaiterFired(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("empty id rejected", func(t *testing.T) {
-		err := hub.WaiterFired("   ")
-		require.Error(t, err)
+		for _, ids := range [][2]string{{"   ", "w"}, {"def", "  "}} {
+			err := hub.WaiterFired(ids[0], ids[1])
+			require.Error(t, err)
 
-		var ae *errs.ApplicationError
+			var ae *errs.ApplicationError
 
-		require.ErrorAs(t, err, &ae)
-		require.True(t, ae.HasClass(errs.EmptyNotAllowed))
+			require.ErrorAs(t, err, &ae)
+			require.True(t, ae.HasClass(errs.EmptyNotAllowed))
+		}
 	})
 
 	t.Run("unknown waiter rejected", func(t *testing.T) {
-		err := hub.WaiterFired("nope")
+		err := hub.WaiterFired("nope", "w")
 		require.Error(t, err)
 
 		var ae *errs.ApplicationError
@@ -211,7 +213,7 @@ func TestWaiterFired(t *testing.T) {
 			hub.waiters["term"] = w
 			hub.m.Unlock()
 
-			require.NoError(t, hub.WaiterFired("term"))
+			require.NoError(t, hub.WaiterFired("term", "term"))
 
 			hub.m.RLock()
 			_, ok := hub.waiters["term"]
@@ -219,6 +221,24 @@ func TestWaiterFired(t *testing.T) {
 			require.False(t, ok, "a terminal waiter must be removed")
 		})
 	}
+
+	// FIX-049 T-22: a waiter that has been replaced tells of itself only
+	t.Run("the waiter in its place kept", func(t *testing.T) {
+		w := mockeventproc.NewMockEventWaiter(t)
+		w.EXPECT().State().Return(eventproc.WSEnded).Maybe()
+		w.EXPECT().ID().Return("second")
+
+		hub.m.Lock()
+		hub.waiters["replaced"] = w
+		hub.m.Unlock()
+
+		require.NoError(t, hub.WaiterFired("replaced", "first"))
+
+		hub.m.RLock()
+		_, ok := hub.waiters["replaced"]
+		hub.m.RUnlock()
+		require.True(t, ok, "the second one hasn't reported yet")
+	})
 
 	t.Run("running waiter kept", func(t *testing.T) {
 		w := mockeventproc.NewMockEventWaiter(t)
@@ -229,7 +249,7 @@ func TestWaiterFired(t *testing.T) {
 		hub.waiters["run"] = w
 		hub.m.Unlock()
 
-		require.NoError(t, hub.WaiterFired("run"))
+		require.NoError(t, hub.WaiterFired("run", "run"))
 
 		hub.m.RLock()
 		_, ok := hub.waiters["run"]

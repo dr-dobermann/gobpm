@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dr-dobermann/gobpm/generated/mockeventproc"
@@ -103,7 +104,7 @@ func TestJoiningProcessorBringsItsKey(t *testing.T) {
 	rt := enginert.Default()
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	first := newKeyedProcessor("iter-0", "a")
 
@@ -143,7 +144,7 @@ func TestKeyAddedBeforeSubscribeSurvives(t *testing.T) {
 	rt := enginert.Default()
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	// The processor answers to a key of its own, so the subscription is
 	// KEYED rather than a wildcard. A keyless processor leaves a wildcard
@@ -188,7 +189,7 @@ func TestLazyKeyReachesALiveSubscription(t *testing.T) {
 	rt := enginert.Default()
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	// keyed, so the subscription routes by key rather than matching
 	// everything — a wildcard would let this pass with the key dropped.
@@ -231,7 +232,7 @@ func TestJoinHalvesAreSeparable(t *testing.T) {
 	eDef := msgEventDef(t)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	var reached []string
 
@@ -277,7 +278,7 @@ func TestApplyProcessorKeysGuardsItsInput(t *testing.T) {
 	eDef := msgEventDef(t)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	broker := &messagingtest.FailingBroker{}
 	rt := brokerRT{EngineRuntime: enginert.Default(), broker: broker}
@@ -314,7 +315,7 @@ func TestApplyProcessorKeysRejectsAFailedWaiter(t *testing.T) {
 	eDef := msgEventDef(t)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	broker := &messagingtest.FailingBroker{
 		AddKeyErr:   messagingtest.ErrInjected,
@@ -358,7 +359,7 @@ func TestStopDoesNotHoldTheWaiterLock(t *testing.T) {
 	eDef := msgEventDef(t)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	var (
 		entered = make(chan struct{})
@@ -473,7 +474,7 @@ func TestFinishedWaiterRefusesALazyKey(t *testing.T) {
 			eDef := msgEventDef(t)
 
 			hub := mockeventproc.NewMockEventHub(t)
-			hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+			hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 			broker := &messagingtest.FailingBroker{
 				AddKeyErr:   messagingtest.ErrInjected,
@@ -513,7 +514,7 @@ func TestKeysReachTheBrokerOnce(t *testing.T) {
 	eDef := msgEventDef(t)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	broker := &messagingtest.FailingBroker{}
 	rt := brokerRT{EngineRuntime: enginert.Default(), broker: broker}
@@ -563,7 +564,7 @@ func TestPartialKeyFailureDiscardsTheSubscription(t *testing.T) {
 	eDef := msgEventDef(t)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	broker := &messagingtest.FailingBroker{
 		AddKeyErr:   messagingtest.ErrInjected,
@@ -632,7 +633,7 @@ func TestFirstKeyRefusalKeepsTheSubscription(t *testing.T) {
 	eDef := msgEventDef(t)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	broker := messagingtest.NewFailingBroker() // every AddKey refused
 	rt := brokerRT{EngineRuntime: enginert.Default(), broker: broker}
@@ -674,7 +675,7 @@ func TestKeyRefusedDuringSubscribeFailsTheWaiter(t *testing.T) {
 	eDef := msgEventDef(t)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	var w eventproc.EventWaiter
 
@@ -729,7 +730,7 @@ func TestJoinBeforeServiceSubscribesEachKeyOnce(t *testing.T) {
 	eDef := msgEventDef(t)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	broker := &messagingtest.FailingBroker{}
 	rt := brokerRT{EngineRuntime: enginert.Default(), broker: broker}

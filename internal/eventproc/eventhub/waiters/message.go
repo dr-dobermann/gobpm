@@ -682,7 +682,7 @@ func (mw *messageWaiter) processMessageEvent(
 		// waiter; report the fire so the hub removes it, and join that report so
 		// a hub-side failure surfaces too rather than being swallowed
 		// (ADR-022, §2.2). runMessageService logs the joined error and stops.
-		return errors.Join(err, mw.hub.WaiterFired(mw.eDef.ID()))
+		return errors.Join(err, mw.hub.WaiterFired(mw.eDef.ID(), mw.id))
 	}
 
 	// Success: report the fire so the hub removes the waiter iff terminal.
@@ -690,7 +690,7 @@ func (mw *messageWaiter) processMessageEvent(
 	// from the registry it registered into — i.e. hub-state divergence;
 	// propagate it (fail-fast, ADR-022, §2.3) so runMessageService stops the
 	// now-orphaned waiter. The normal nil lets the serve-loop continue.
-	err = mw.hub.WaiterFired(mw.eDef.ID())
+	err = mw.hub.WaiterFired(mw.eDef.ID(), mw.id)
 
 	// …unless the DELIVERY ITSELF stopped this waiter, in which case being
 	// absent is orderly, not divergent. A SRD-071 wait-holder wakes its
@@ -784,7 +784,7 @@ func (mw *messageWaiter) reportUntaken() {
 		return
 	}
 
-	if err := mw.hub.WaiterFired(mw.eDef.ID()); err != nil {
+	if err := mw.hub.WaiterFired(mw.eDef.ID(), mw.id); err != nil {
 		mw.rt.Logger().Debug("an ended message waiter isn't registered any more",
 			observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name,
 			observability.AttrError, err.Error())

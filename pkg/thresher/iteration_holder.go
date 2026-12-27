@@ -180,3 +180,36 @@ func sameIteration(a, b *exec.WaitIteration) bool {
 	return a.Key == b.Key && a.Value == b.Value &&
 		slices.Equal(a.Ordinals, b.Ordinals)
 }
+
+// checkIteration refuses an iteration that a message can't be compared with. Only the
+// message catch of a node tells its iterations apart (ADR-006, §2.9.3).
+func checkIteration(
+	eDef flow.EventDefinition, kind exec.WaitKind, iteration *exec.WaitIteration,
+) error {
+	if iteration == nil {
+		return nil
+	}
+
+	if iteration.Key == nil {
+		return errNoHold("HoldSubscription: an iteration without a key isn't allowed")
+	}
+
+	if kind != exec.WaitNode || eDef.Type() != flow.TriggerMessage {
+		return errNoHold("HoldSubscription: an iteration is allowed only for the " +
+			"message catch of a node")
+	}
+
+	return nil
+}
+
+// ownIteration copies it, so that the caller can use its own again.
+func ownIteration(it *exec.WaitIteration) *exec.WaitIteration {
+	if it == nil {
+		return nil
+	}
+
+	own := *it
+	own.Ordinals = slices.Clone(it.Ordinals)
+
+	return &own
+}

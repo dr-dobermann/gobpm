@@ -93,7 +93,9 @@ type WaitHolders interface {
 	// correlation, for a signal and for a boundary.
 	//
 	// An error means the hold was NOT taken and the caller must keep the wait
-	// resident (registering its own subscription) rather than lose the trigger.
+	// resident (registering its own subscription) rather than lose the trigger. A
+	// wait with an iteration fails instead: one message could go to two iterations
+	// if a holder served one of them and the instance another.
 	HoldSubscription(
 		instanceID, trackID string,
 		eDef flow.EventDefinition,

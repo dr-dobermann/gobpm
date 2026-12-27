@@ -474,17 +474,17 @@ func TestATrackStoppedBeforeItRunsDoesNotWait(t *testing.T) {
 func TestADroppedTrackTakesItsOwnTaskBack(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(tr *track)
-		want   int
+		want   []string
 	}{
-		"a restored one": {func(*track) {}, 1},
-		"a new one":      {func(tr *track) { tr.restored = false }, 0},
-		"no task":        {func(tr *track) { tr.taskID = "" }, 0},
+		"a restored one": {func(*track) {}, []string{"announced"}},
+		"a new one":      {func(tr *track) { tr.restored = false }, nil},
+		"no task":        {func(tr *track) { tr.taskID = "" }, nil},
 		"the task of a pass": {func(tr *track) {
 			tr.passSeed = &checkpoint.IterationEntry{TaskID: "announced"}
-		}, 0},
+		}, nil},
 		"a job": {func(tr *track) {
 			tr.steps[0].node = findNode(t, tr.instance.s, "start")
-		}, 0},
+		}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inst, tr, ls := userTaskArmed(t)
@@ -494,19 +494,19 @@ func TestADroppedTrackTakesItsOwnTaskBack(t *testing.T) {
 			c.change(tr)
 
 			ls.spawn(t.Context(), tr)
-			require.Equal(t, c.want, dist.n)
+			require.Equal(t, c.want, dist.ids)
 		})
 	}
 }
 
-// countingWithdrawals counts the tasks that are taken back.
+// countingWithdrawals keeps the tasks that are taken back.
 type countingWithdrawals struct {
 	failDist
-	n int
+	ids []string
 }
 
-func (d *countingWithdrawals) Withdraw(context.Context, string) error {
-	d.n++
+func (d *countingWithdrawals) Withdraw(_ context.Context, id string) error {
+	d.ids = append(d.ids, id)
 
 	return nil
 }

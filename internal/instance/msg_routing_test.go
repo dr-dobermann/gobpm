@@ -351,6 +351,33 @@ func TestAHoldBringsTheKeyOfItsIteration(t *testing.T) {
 	require.ElementsMatch(t, [][]string{{"a"}, {"b"}}, holders.keys)
 }
 
+// FIX-049 T-21: a refused hold of an iteration with a key fails its wait: a subscription of the
+// instance beside the holds of the others would give one message to two iterations.
+func TestARefusedHoldOfAnIterationFailsItsWait(t *testing.T) {
+	s, _ := routedMIProcess(t, "refused", make(chan string, 2), true)
+	holders, hub := newFakeHolders(), &recordingProducer{}
+	holders.decline = true
+
+	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
+		hub, nil, WithWaitHolders(holders))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, inst.Run(ctx))
+
+	require.Eventually(t, func() bool { return len(inst.IncidentViews()) == 2 },
+		5*time.Second, time.Millisecond, "each iteration has an incident")
+
+	for _, inc := range inst.IncidentViews() {
+		require.Contains(t, inc.Cause, "declined")
+	}
+
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	require.Empty(t, hub.regIDs, "the instance subscribes nothing")
+}
+
 // failingAdder is a parent EventProducer whose subscription-extension
 // capability always fails, counting the receivers it was asked about —
 // the extendNode degradation branch.

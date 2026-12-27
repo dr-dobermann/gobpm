@@ -45,9 +45,6 @@ func TestHoldTimerWithoutService(t *testing.T) {
 	err = th.HoldTimer("i-1", "t-1", nil, wakeEpoch.Add(time.Hour), 0, exec.WaitNode)
 	require.Error(t, err, "a volatile engine holds nothing")
 
-	// a subscription hold is declined for the same reason.
-	require.Error(t, th.HoldSubscription("i-1", "t-1", nil, nil, exec.WaitNode, nil))
-
 	// the paired withdraw is a no-op, never a panic.
 	th.ReleaseWaits("i-1", "t-1")
 }

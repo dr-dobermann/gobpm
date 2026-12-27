@@ -86,9 +86,10 @@ type EventHub interface {
 	// §2.5) — removes the waiter iff it has reached a terminal state, and keeps
 	// a still-running one (a persistent message waiter, or a timer mid-cycle).
 	// No waiter ever removes itself: it sets its own state and reports here.
-	// Takes the eventDefinition ID (not the waiter) for the same reflect-race
-	// reason as RemoveWaiter.
-	WaiterFired(eDefID string) error
+	// Takes the IDs of the eventDefinition and of the waiter (not the waiter) for
+	// the same reflect-race reason as RemoveWaiter. The waiter names itself, because
+	// another one may serve the definition by now, and that one stays.
+	WaiterFired(eDefID, waiterID string) error
 
 	// RegisterPersistentEvent registers a persistent (never single-shot)
 	// subscription for an event-triggered instance-starter (SRD-015): the

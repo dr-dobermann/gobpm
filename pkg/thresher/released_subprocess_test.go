@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -339,6 +341,42 @@ func recordedResults(t *testing.T, repo repository.Repository, id string) int {
 	return 0
 }
 
+// iterationOf reads from the record in which iteration of the Sub-Process body a task
+// waits.
+func iterationOf(t *testing.T, repo repository.Repository, id, taskID string) int {
+	t.Helper()
+
+	ord := -1
+
+	require.Eventually(t, func() bool {
+		rec, ok, err := repo.Load(context.Background(), id)
+		require.NoError(t, err)
+
+		if !ok {
+			return false
+		}
+
+		doc, err := checkpoint.Unmarshal(rec.Payload)
+		require.NoError(t, err)
+
+		for _, tr := range doc.Tracks {
+			if tr.TaskID != taskID {
+				continue
+			}
+
+			_, last, found := strings.Cut(tr.ScopePath, "/sp-body-")
+			require.True(t, found, tr.ScopePath)
+
+			ord, err = strconv.Atoi(last)
+			require.NoError(t, err)
+		}
+
+		return ord >= 0
+	}, 5*time.Second, time.Millisecond, "the task is recorded")
+
+	return ord
+}
+
 // FIX-049 T-8, T-9: the results of the iterations are at their ordinals after a
 // release and a restart between any two of them, and nothing is behind them.
 func TestTheResultsOfASubProcessSurviveARestart(t *testing.T) {
@@ -346,16 +384,16 @@ func TestTheResultsOfASubProcessSurviveARestart(t *testing.T) {
 
 	for name, c := range map[string]struct {
 		mi     []activities.MultiInstanceOption
-		answer []int
+		answer []int // the ordinals of the iterations, in the order of the answers
 	}{
-		"parallel":             {nil, []int{0, 0, 0}},
+		"parallel":             {nil, []int{0, 1, 2}},
 		"parallel, last first": {nil, []int{2, 1, 0}},
 		"sequential": {[]activities.MultiInstanceOption{
-			activities.WithSequential()}, []int{0, 0, 0}},
+			activities.WithSequential()}, []int{0, 1, 2}},
 		"sequential, ends early": {[]activities.MultiInstanceOption{
 			activities.WithSequential(),
 			activities.WithCompletionCondition(completedAtLeast(t, 2))},
-			[]int{0, 0}},
+			[]int{0, 1}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var (
@@ -373,7 +411,9 @@ func TestTheResultsOfASubProcessSurviveARestart(t *testing.T) {
 				humanNode(t, "ask"), answersByOrdinal(t, &kept)),
 				readsAll(t, &got))
 
-			for round, at := range c.answer {
+			want := make([]any, len(c.answer))
+
+			for round, ord := range c.answer {
 				dist := &annCollector{}
 				store := &storeLink{Repository: repo}
 				th, stop := waitEngine(t, fmt.Sprint("engine-", round), store, clk,
@@ -391,7 +431,18 @@ func TestTheResultsOfASubProcessSurviveARestart(t *testing.T) {
 					open = n - round
 				}
 
-				task := waitTasks(t, dist, open, done...)[at]
+				tasks := waitTasks(t, dist, open, done...)
+				task := tasks[0]
+
+				if c.mi == nil {
+					at := slices.IndexFunc(tasks, func(task string) bool {
+						return iterationOf(t, repo, id, task) == ord
+					})
+					require.GreaterOrEqual(t, at, 0)
+					task = tasks[at]
+				}
+
+				want[ord] = fmt.Sprint("a", round)
 				done = append(done, task)
 				answerTask(t, th, task, fmt.Sprint("a", round))
 
@@ -413,10 +464,9 @@ func TestTheResultsOfASubProcessSurviveARestart(t *testing.T) {
 			require.Eventually(t, func() bool { return got.Load() != nil },
 				5*time.Second, time.Millisecond)
 
-			want := make([]any, len(c.answer))
 			for i := range want {
-				want[i], _ = kept.Load(i)
-				require.NotNil(t, want[i], "the iteration %d has run", i)
+				answer, _ := kept.Load(i)
+				require.Equal(t, want[i], answer, "the answer to the iteration %d", i)
 			}
 
 			require.Equal(t, fmt.Sprint(want), got.Load())

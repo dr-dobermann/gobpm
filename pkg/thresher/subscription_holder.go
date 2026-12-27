@@ -95,8 +95,8 @@ func (t *Thresher) HoldSubscription(
 		return errNoHold("HoldSubscription: a nil EventDefinition isn't allowed")
 	}
 
-	if iteration != nil && iteration.Key == nil {
-		return errNoHold("HoldSubscription: an iteration without a key isn't allowed")
+	if err := checkIteration(eDef, kind, iteration); err != nil {
+		return err
 	}
 
 	// Without a repository there is no checkpoint to wake from, so holding a
@@ -117,7 +117,7 @@ func (t *Thresher) HoldSubscription(
 		trackID:     trackID,
 		eDef:        eDef,
 		kind:        kind,
-		iteration:   iteration,
+		iteration:   ownIteration(iteration),
 		convKeys:    append([]string{}, convKeys...),
 	}
 

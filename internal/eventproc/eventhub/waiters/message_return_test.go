@@ -161,7 +161,7 @@ func TestAnEndedWaiterReturnsMessages(t *testing.T) {
 
 			eDef := msgEventDef(t)
 			hub := mockeventproc.NewMockEventHub(t)
-			fired := hub.EXPECT().WaiterFired(eDef.ID()).Return(hubErr)
+			fired := hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(hubErr)
 
 			if tc.state == eventproc.WSEnded {
 				fired.Once() // the hub is told, or it would keep the waiter
@@ -225,7 +225,7 @@ func TestAMessageThatOneProcessorTakesIsDelivered(t *testing.T) {
 
 	eDef := msgEventDef(t)
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Times(2)
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Times(2)
 
 	taken := make(chan struct{}, 2)
 	gone, has := mockeventproc.NewMockEventProcessor(t),
@@ -267,7 +267,7 @@ func TestAProcessorThatJoinsDuringARefusalGetsTheMessage(t *testing.T) {
 
 	eDef := msgEventDef(t)
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	b := &fullBroker{ch: make(chan messaging.Envelope, 1)}
 	b.ch <- messaging.Envelope{Name: "order placed", Payload: 1}
@@ -335,7 +335,7 @@ func TestADeafBrokerDoesNotKeepTheWaiter(t *testing.T) {
 
 		eDef := msgEventDef(t)
 		hub := mockeventproc.NewMockEventHub(t)
-		hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Once()
+		hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Once()
 
 		p := mockeventproc.NewMockEventProcessor(t)
 		p.EXPECT().ID().Return("a").Maybe()

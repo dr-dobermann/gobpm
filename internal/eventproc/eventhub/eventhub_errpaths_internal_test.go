@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dr-dobermann/gobpm/generated/mockeventproc"
@@ -276,57 +277,64 @@ func TestAWaiterFiresBeforeItIsRegistered(t *testing.T) {
 		"it couldn't be started": {state: eventproc.WSFailed, startErr: errors.New("no")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			hub, err := New(enginert.Default())
-			require.NoError(t, err)
-			require.NoError(t, hub.Start(context.Background()))
-
-			def, err := events.NewTerminateEventDefinition()
-			require.NoError(t, err)
-
-			ep := mockeventproc.NewMockEventProcessor(t)
-			ep.EXPECT().ID().Return("ep").Maybe()
-
-			fired := make(chan error, 1)
-
-			w := mockeventproc.NewMockEventWaiter(t)
-			w.EXPECT().ID().Return("w").Maybe()
-			w.EXPECT().State().Return(c.state).Maybe()
-			w.EXPECT().EventDefinition().Return(def).Maybe()
-			w.EXPECT().Service(mock.Anything).RunAndReturn(
-				func(context.Context) error {
-					go func() { fired <- hub.WaiterFired(def.ID()) }()
-
-					select {
-					case err := <-fired:
-						t.Errorf("answered before the registration: %v", err)
-					case <-time.After(20 * time.Millisecond):
-					}
-
-					return c.startErr
-				})
-
-			err = hub.registerWaiter(ep, def, func(eventproc.EventHub,
-				eventproc.EventProcessor, flow.EventDefinition, renv.EngineRuntime,
-			) (eventproc.EventWaiter, error) {
-				return w, nil
+			synctest.Test(t, func(t *testing.T) {
+				firesEarly(t, c.state, c.startErr, c.known, c.kept)
 			})
-			require.Equal(t, c.startErr == nil, err == nil)
-
-			select {
-			case err = <-fired:
-				require.Equal(t, c.known, err == nil)
-			case <-time.After(5 * time.Second):
-				t.Fatal("the waiter gets no answer")
-			}
-
-			hub.m.Lock()
-			defer hub.m.Unlock()
-
-			_, kept := hub.waiters[def.ID()]
-			require.Equal(t, c.kept, kept)
-			require.Empty(t, hub.starting)
 		})
 	}
+}
+
+// firesEarly registers a waiter that fires while it is being started, in a bubble of
+// synctest.
+func firesEarly(
+	t *testing.T, state eventproc.EventWaiterState, startErr error, known, kept bool,
+) {
+	t.Helper()
+
+	hub, err := New(enginert.Default())
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	require.NoError(t, hub.Start(ctx))
+
+	def, err := events.NewTerminateEventDefinition()
+	require.NoError(t, err)
+
+	ep := mockeventproc.NewMockEventProcessor(t)
+	ep.EXPECT().ID().Return("ep").Maybe()
+
+	fired := make(chan error, 1)
+
+	w := mockeventproc.NewMockEventWaiter(t)
+	w.EXPECT().ID().Return("w").Maybe()
+	w.EXPECT().State().Return(state).Maybe()
+	w.EXPECT().EventDefinition().Return(def).Maybe()
+	w.EXPECT().Service(mock.Anything).RunAndReturn(
+		func(context.Context) error {
+			go func() { fired <- hub.WaiterFired(def.ID(), "w") }()
+
+			// until the report waits for the registration, or has its answer
+			synctest.Wait()
+			require.Empty(t, fired, "answered before the registration")
+
+			return startErr
+		})
+
+	err = hub.registerWaiter(ep, def, func(eventproc.EventHub,
+		eventproc.EventProcessor, flow.EventDefinition, renv.EngineRuntime,
+	) (eventproc.EventWaiter, error) {
+		return w, nil
+	})
+	require.Equal(t, startErr == nil, err == nil)
+	require.Equal(t, known, <-fired == nil)
+
+	hub.m.Lock()
+	defer hub.m.Unlock()
+
+	_, registered := hub.waiters[def.ID()]
+	require.Equal(t, kept, registered)
+	require.Empty(t, hub.starting)
 }
 
 // TestRemoveWaiterNotFound: removing a waiter that was never registered names

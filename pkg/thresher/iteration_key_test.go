@@ -3,6 +3,7 @@ package thresher_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -357,6 +358,10 @@ func drained(got <-chan string) []string {
 	}
 }
 
+// numbered is a message for the key k that can be told from the others. It has no key
+// of a conversation.
+func numbered(i int) string { return fmt.Sprint("k/?/", i) }
+
 // FIX-049 T-16: of the iterations with the same value the one with the lowest ordinals
 // gets the message, the outer ordinal first.
 func TestEqualValuesAreServedInOrder(t *testing.T) {
@@ -371,13 +376,13 @@ func TestEqualValuesAreServedInOrder(t *testing.T) {
 				return iterCorrOver(t, "equal", got, true,
 					[]string{"k#0", "k#1", "k#2"})
 			},
-			waits: 3, first: []string{"k#0=k", "k#1=k", "k#2=k"},
+			waits: 3, first: []string{"k#0", "k#1", "k#2"},
 		},
 		"nested": {
 			build: func(t *testing.T, got chan<- string) *process.Process {
 				return crossedRows(t, "crossed", got)
 			},
-			waits: 4, first: []string{"01=k", "10=k"}, rest: []string{"00", "11"},
+			waits: 4, first: []string{"01", "10"}, rest: []string{"00", "11"},
 		},
 	}
 
@@ -392,9 +397,9 @@ func TestEqualValuesAreServedInOrder(t *testing.T) {
 				got := make(chan string, 8)
 				done := waitingInstance(t, how, broker, tc.waits, build(got))
 
-				for _, want := range tc.first {
-					confirm(t, broker, "k", "k")
-					served(t, got, want)
+				for i, name := range tc.first {
+					confirm(t, broker, numbered(i), "k")
+					served(t, got, name+"="+numbered(i))
 				}
 
 				for _, value := range tc.rest {
@@ -411,24 +416,34 @@ func TestEqualValuesAreServedInOrder(t *testing.T) {
 				got := make(chan string, 8)
 				done := waitingInstance(t, how, broker, tc.waits, build(got))
 
-				all := append([]string{}, tc.rest...)
-				for range tc.first {
-					all = append(all, "k")
-				}
+				n := len(tc.first)
+				atOnce(t, n+len(tc.rest), func(i int) error {
+					payload, key := numbered(i), "k"
+					if i >= n {
+						key = tc.rest[i-n]
+						payload = key
+					}
 
-				atOnce(t, len(all), func(i int) error {
 					return broker.Publish(shortCtx(t), messaging.Envelope{
-						Name: "confirm", Payload: all[i], CorrelationKey: all[i]})
+						Name: "confirm", Payload: payload, CorrelationKey: key})
 				})
 
 				done()
 
-				want := append([]string{}, tc.first...)
-				for _, value := range tc.rest {
-					want = append(want, value+"="+value)
+				// each iteration once, each message once
+				var names, payloads, want []string
+
+				for _, pair := range drained(got) {
+					name, payload, _ := strings.Cut(pair, "=")
+					names, payloads = append(names, name), append(payloads, payload)
 				}
 
-				require.ElementsMatch(t, want, drained(got))
+				for i := range n {
+					want = append(want, numbered(i))
+				}
+
+				require.ElementsMatch(t, slices.Concat(tc.first, tc.rest), names)
+				require.ElementsMatch(t, append(want, tc.rest...), payloads)
 			})
 		}
 	}

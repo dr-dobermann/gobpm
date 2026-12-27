@@ -17,14 +17,17 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
-// ownerBroker counts the messages that carry the data of another sender.
+// ownerBroker counts the messages of one sender, and those that carry the data of
+// another.
 type ownerBroker struct {
 	messaging.MessageBroker
-	want int
-	bad  *atomic.Int32
+	want      int
+	sent, bad *atomic.Int32
 }
 
 func (b *ownerBroker) Publish(_ context.Context, e messaging.Envelope) error {
+	b.sent.Add(1)
+
 	if e.Payload != b.want {
 		b.bad.Add(1)
 	}
@@ -51,14 +54,15 @@ func TestEachSenderSendsItsOwnData(t *testing.T) {
 		values.NewVariable(0), foundation.WithID("i")))
 
 	var (
-		bad atomic.Int32
-		wg  sync.WaitGroup
+		bad  atomic.Int32
+		sent [8]atomic.Int32
+		wg   sync.WaitGroup
 	)
 
-	for g := range 8 {
+	for g := range sent {
 		re := &ownEnv{
 			d: readyParam("i", g+1),
-			b: &ownerBroker{want: g + 1, bad: &bad},
+			b: &ownerBroker{want: g + 1, sent: &sent[g], bad: &bad},
 		}
 
 		wg.Go(func() {
@@ -74,4 +78,8 @@ func TestEachSenderSendsItsOwnData(t *testing.T) {
 
 	wg.Wait()
 	require.Zero(t, bad.Load(), "messages with the data of another sender")
+
+	for g := range sent {
+		require.EqualValues(t, 5000, sent[g].Load(), "the messages of sender %d", g)
+	}
 }

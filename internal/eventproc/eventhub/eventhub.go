@@ -1006,17 +1006,26 @@ func (eh *EventHub) SignalCatchers(name string) int {
 	return total
 }
 
-// WaiterFired reports that the waiter for eDefID has fired. The EventHub is the
+// WaiterFired reports that the waiter waiterID of eDefID has fired. The EventHub is the
 // sole owner of waiter removal (ADR-006, §2.5): it removes the waiter iff it
 // has reached a terminal state (Ended/Failed) and keeps a still-running one (a
 // persistent message waiter, or a timer mid-cycle). A waiter never removes
-// itself — it sets its own state and reports here.
-func (eh *EventHub) WaiterFired(eDefID string) error {
+// itself — it sets its own state and reports here. If another waiter has taken its
+// place, the report says nothing about that one.
+func (eh *EventHub) WaiterFired(eDefID, waiterID string) error {
 	eDefID = strings.TrimSpace(eDefID)
 	if eDefID == "" {
 		return errs.New(
 			errs.M("event definition id is empty"),
 			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	waiterID = strings.TrimSpace(waiterID)
+	if waiterID == "" {
+		return errs.New(
+			errs.M("WaiterFired: the id of the waiter is empty"),
+			errs.C(errorClass, errs.EmptyNotAllowed),
+			errs.D(observability.AttrEventDefinitionID, eDefID))
 	}
 
 	eh.m.Lock()
@@ -1041,8 +1050,12 @@ func (eh *EventHub) WaiterFired(eDefID string) error {
 
 	eh.reportEventFlow(observability.PhaseFired, map[string]string{
 		observability.AttrEventDefinitionID: eDefID,
-		observability.AttrWaiterID:          w.ID(),
+		observability.AttrWaiterID:          waiterID,
 	})
+
+	if w.ID() != waiterID {
+		return nil
+	}
 
 	switch w.State() {
 	case eventproc.WSEnded, eventproc.WSFailed:

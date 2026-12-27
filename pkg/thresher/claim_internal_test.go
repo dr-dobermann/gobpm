@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -520,35 +521,55 @@ func TestAMessageWithoutAKeyWakesNobody(t *testing.T) {
 	require.Zero(t, leaseOf(t, th, "I"), "the instance isn't touched")
 }
 
-// FIX-049 T-19: requests that come together wait for their turn, however many there are.
+// FIX-049 T-19: requests that come together wait for their turn, however often others
+// come first.
 func TestACrowdTakesTheLatchInTurn(t *testing.T) {
-	th, cancel := armedWakeEngine(t, "engine-crowd")
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		th, err := New("engine-crowd", WithoutBanner(), WithoutStartupConfig())
+		require.NoError(t, err)
 
-	const n = 50
+		ctx, stop := context.WithCancel(t.Context())
+		require.NoError(t, th.Run(ctx))
 
-	got := make(chan error, n)
+		const n = 50
 
-	_, claimed := th.claimWake("I")
-	require.True(t, claimed)
+		got := make(chan error, n)
 
-	for range n {
-		go func() {
-			err := th.awaitClaim(t.Context(), "I", "test")
-			if err == nil {
-				th.releaseWake("I")
-			}
+		_, claimed := th.claimWake("I")
+		require.True(t, claimed)
 
-			got <- err
-		}()
-	}
+		for range n {
+			go func() {
+				err := th.awaitClaim(ctx, "I", "test")
+				if err == nil {
+					th.releaseWake("I")
+				}
 
-	time.Sleep(10 * time.Millisecond) // they wait
-	th.releaseWake("I")
+				got <- err
+			}()
+		}
 
-	for range n {
-		require.NoError(t, <-got)
-	}
+		// each time all of them wake up, and somebody else has the latch already
+		for range 2 * wakeDeliverAttempts {
+			synctest.Wait()
+
+			th.wakeMu.Lock()
+			close(th.waking["I"])
+			th.waking["I"] = make(chan struct{})
+			th.wakeMu.Unlock()
+		}
+
+		synctest.Wait()
+		require.Empty(t, got)
+		th.releaseWake("I")
+
+		for range n {
+			require.NoError(t, <-got)
+		}
+
+		stop()
+		synctest.Wait()
+	})
 }
 
 // A store that can't be read isn't a foreign message.
@@ -593,6 +614,47 @@ func TestAHoldStandsForOneIteration(t *testing.T) {
 	require.Equal(t, []int{7}, second.iteration.Ordinals)
 
 	require.Nil(t, hold(nil).iteration)
-	require.ErrorContains(t, th.HoldSubscription("I", "t-0", def, nil, exec.WaitNode,
-		&exec.WaitIteration{Value: "a"}), "without a key")
+}
+
+// Only the message catch of a node tells its iterations apart, by a key.
+func TestAnIterationThatCannotBeCompared(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-refuses")
+	defer cancel()
+
+	key, def := iterationKeyOf(t), wakeMessageDef(t, "ORDER")
+	it := &exec.WaitIteration{Key: key, Value: "a"}
+
+	for name, c := range map[string]struct {
+		def  flow.EventDefinition
+		kind exec.WaitKind
+		it   *exec.WaitIteration
+		text string
+	}{
+		"no key":     {def, exec.WaitNode, &exec.WaitIteration{Value: "a"}, "without a key"},
+		"a boundary": {def, exec.WaitBoundary, it, "only for the message catch"},
+		"a signal": {wakeSignalDef(t, "go"), exec.WaitNode, it,
+			"only for the message catch"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorContains(t,
+				th.HoldSubscription("I", "t-0", c.def, nil, c.kind, c.it), c.text)
+			require.Empty(t, th.subs)
+		})
+	}
+}
+
+// The caller may use its iteration again for another hold.
+func TestAHoldKeepsItsOwnIteration(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-own")
+	defer cancel()
+
+	def := wakeMessageDef(t, "ORDER")
+	it := &exec.WaitIteration{Key: iterationKeyOf(t), Value: "a", Ordinals: []int{0}}
+	require.NoError(t, th.HoldSubscription("I", "t-0", def, nil, exec.WaitNode, it))
+
+	it.Value, it.Ordinals[0] = "b", 7
+
+	held := th.subs[subKey{"I", "t-0", def.ID()}].iteration
+	require.Equal(t, "a", held.Value)
+	require.Equal(t, []int{0}, held.Ordinals)
 }

@@ -827,7 +827,12 @@ func (t *track) armWaiters(en flow.EventNode, defs []flow.EventDefinition) error
 			continue
 		}
 
-		if t.holdWait(d) {
+		held, err := t.holdWait(d)
+		if err != nil {
+			return registrationErr(en, d, err)
+		}
+
+		if held {
 			t.holding.Store(true)
 
 			continue
@@ -857,19 +862,26 @@ func (t *track) armWaiters(en flow.EventNode, defs []flow.EventDefinition) error
 		}
 
 		if err := t.instance.RegisterEvent(proc, d); err != nil {
-			return errs.New(
-				errs.M("couldn't register event definitions"),
-				errs.C(errorClass, errs.BulidingFailed),
-				errs.D(observability.AttrNodeID, en.ID()),
-				errs.D(observability.AttrNodeName, en.Name()),
-				errs.D(observability.AttrEventDefinitionID, d.ID()),
-				errs.E(err))
+			return registrationErr(en, d, err)
 		}
 	}
 
 	t.held.Store(allHeld && len(defs) > 0)
 
 	return nil
+}
+
+// registrationErr tells that a wait of en couldn't be registered.
+func registrationErr(
+	en flow.EventNode, d flow.EventDefinition, cause error,
+) error {
+	return errs.New(
+		errs.M("couldn't register event definitions"),
+		errs.C(errorClass, errs.BulidingFailed),
+		errs.D(observability.AttrNodeID, en.ID()),
+		errs.D(observability.AttrNodeName, en.Name()),
+		errs.D(observability.AttrEventDefinitionID, d.ID()),
+		errs.E(cause))
 }
 
 // activitySubscriber reports the executor that subscribes for this track's
@@ -1140,17 +1152,18 @@ func (t *track) ownerIfResolved() activitySubscriber {
 // subscription (FR-7). Declining (no registry, a sub-threshold or repeating
 // timer, a conditional) falls through to the in-hub waiter — today's behavior,
 // never a lost trigger. Whether the TRACK counts as held is armWaiters' call:
-// every one of its waits must be held, not just this one.
-func (t *track) holdWait(d flow.EventDefinition) bool {
+// every one of its waits must be held, not just this one. An error is a wait that can
+// neither be held nor stay resident (holdSubscription).
+func (t *track) holdWait(d flow.EventDefinition) (bool, error) {
 	switch {
 	case d.Type() == flow.TriggerTimer:
-		return t.holdTimer(d)
+		return t.holdTimer(d), nil
 
 	case holdableSubscriptions.Has(d.Type()):
 		return t.holdSubscription(d)
 	}
 
-	return false
+	return false, nil
 }
 
 // dehydrationTimerThreshold is the minimum remaining time a timer wait must
@@ -1259,10 +1272,14 @@ var holdableSubscriptions = set.New[flow.EventTrigger](
 // marked held so the idle detector may release the instance. It returns false
 // (register as before, stay resident) when there is no holder registry or the
 // holder declined — never losing the trigger.
-func (t *track) holdSubscription(d flow.EventDefinition) bool {
+//
+// The wait of an iteration that is told from others by its key fails instead. Beside
+// the holds of its siblings a subscription of the instance would be a second place that
+// chooses an iteration, and one message could go to two of them (ADR-006, §2.9.3).
+func (t *track) holdSubscription(d flow.EventDefinition) (bool, error) {
 	inst := t.instance
 	if inst.waitHolders == nil {
-		return false
+		return false, nil
 	}
 
 	// The holder subscribes to the conversation of the instance and to its own
@@ -1275,10 +1292,14 @@ func (t *track) holdSubscription(d flow.EventDefinition) bool {
 
 	if err := inst.waitHolders.HoldSubscription(
 		inst.ID(), t.ID(), d, keys, exec.WaitNode, iteration); err != nil {
-		return false
+		if iteration != nil {
+			return false, err
+		}
+
+		return false, nil
 	}
 
-	return true
+	return true, nil
 }
 
 // waitIteration names the iteration that waits for d, or gives nil if the catch

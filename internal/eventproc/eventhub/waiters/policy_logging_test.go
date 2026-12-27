@@ -85,7 +85,7 @@ func TestMessageWaiterJoinsHubReportOnDeliveryFailure(t *testing.T) {
 	eDef := msgEventDef(t)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).
 		Return(fmt.Errorf("hub report failed")).Maybe()
 
 	released := make(chan struct{})
@@ -129,7 +129,7 @@ func TestMessageWaiterFailFastOnHubReportError(t *testing.T) {
 	eDef := msgEventDef(t)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).
 		Return(fmt.Errorf("waiter isn't found")).Maybe()
 
 	delivered := make(chan struct{})
@@ -172,7 +172,7 @@ func TestTimerWaiterLogsRealFailureNotCompletion(t *testing.T) {
 		rt = rt.WithClock(clk)
 
 		hub := mockeventproc.NewMockEventHub(t)
-		hub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+		hub.EXPECT().WaiterFired(mock.Anything, mock.Anything).Return(nil).Maybe()
 
 		fired := make(chan struct{}, 1)
 		ep := mockeventproc.NewMockEventProcessor(t)
@@ -206,7 +206,7 @@ func TestTimerWaiterLogsRealFailureNotCompletion(t *testing.T) {
 		// delivery succeeds, but the terminal WaiterFired reports hub-state
 		// divergence — fail-fast (ADR-022, §2.3): propagate, so E2 logs Error.
 		hub := mockeventproc.NewMockEventHub(t)
-		hub.EXPECT().WaiterFired(mock.Anything).
+		hub.EXPECT().WaiterFired(mock.Anything, mock.Anything).
 			Return(fmt.Errorf("waiter isn't found")).Maybe()
 
 		fired := make(chan struct{}, 1)
@@ -240,7 +240,7 @@ func TestTimerWaiterLogsRealFailureNotCompletion(t *testing.T) {
 		rt = rt.WithClock(clk)
 
 		hub := mockeventproc.NewMockEventHub(t)
-		hub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+		hub.EXPECT().WaiterFired(mock.Anything, mock.Anything).Return(nil).Maybe()
 
 		fired := make(chan struct{}, 1)
 		ep := mockeventproc.NewMockEventProcessor(t)

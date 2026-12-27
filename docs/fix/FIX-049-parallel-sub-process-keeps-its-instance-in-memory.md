@@ -228,6 +228,10 @@ records without them. The model has them, so they are read from there.
   between. It is
   `nil` for a catch that declares no key, and for a boundary. It is data and no function,
   because a function would keep the released instance in memory.
+  If the hold of such a wait is refused, the wait fails, and its iteration gets an incident
+  that can be retried. Any other wait falls back to a subscription of the instance. Here
+  that would be a second place that chooses, beside the holds of the other iterations, and
+  one message could complete two of them.
 - **`pkg/thresher/iteration_holder.go` (new), `subscription_holder.go`.** A holder with an iteration key derives the
   key from the message and wakes its instance only if the values are equal. A message
   from which the key can't be derived is for none of them, as it is for an instance in
@@ -261,7 +265,9 @@ records without them. The model has them, so they are read from there.
   request ends or the engine stops.
 - **`internal/eventproc/eventhub/eventhub.go`.** The hub counts, by definition, the
   waiters that are started and not registered yet (`starting`). `WaiterFired` waits for
-  the end of a start before it answers that it doesn't know the waiter.
+  the end of a start before it answers that it doesn't know the waiter. The waiter names
+  itself in the report. If another one has taken its place meanwhile, that one stays, and
+  its own report is still to come.
 - **Documents.** `CHANGELOG.md`; `docs/guides/extending/dehydratable-waits.md` and
   `docs/guides/operating/persistence.md` where they show the signature and say what leaves
   memory.
@@ -292,6 +298,8 @@ records without them. The model has them, so they are read from there.
 | T-16 | §1.7: two iterations with the same value, with a repository and without, and after a restart when both are held again; one message, then another, also at once; the same in nested parallel activities, at the ordinals 0/1 and 1/0 | the first message completes the iteration with the lower ordinals, 0/1 before 1/0; the second the other |
 | T-17 | §1.8: the messages are published before the instance starts, with a repository and without | each iteration gets its own |
 | T-18 | §1.8: a waiter fires before it is registered: one that goes on, one that has ended, one whose start fails | the hub knows the first two; the first stays registered, the second is removed; the third is unknown |
+| T-21 | the hold of an iteration with a key is refused | the iteration gets an incident; the instance subscribes nothing |
+| T-22 | a waiter that has been replaced reports its fire | the one in its place stays registered |
 | T-20 | §1.10: a waiting track is stopped before its goroutine first runs, another one waits | the first is canceled, the instance is released |
 | T-19 | §1.9: fifty requests want one instance at once | each gets it in its turn |
 | T-13 | an engine starts with a record that has an iteration key among the conversation keys, as an earlier engine writes it; `b` comes through the broker | the message is taken; a message with a foreign value of another, true conversation key is still refused |
@@ -299,7 +307,7 @@ records without them. The model has them, so they are read from there.
 | T-15 | an engine restart while a parallel Sub-Process is released, and a second one | the rest of the iterations complete; no completed one runs again |
 
 T-1, T-2, T-5, T-6, T-8, T-11 to T-13, T-16 to T-20 fail before the change. T-3, T-4, T-7, T-9, T-10,
-T-14 and T-15 guard the change itself.
+T-14, T-15, T-21 and T-22 guard the change itself.
 
 `TestIterationCorrelatedRouting` and `TestIterationRoutingKillAndResume` wait for tracks
 in memory; they get to know the release. The fixtures of
