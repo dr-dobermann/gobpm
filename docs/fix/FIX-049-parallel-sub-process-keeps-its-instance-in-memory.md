@@ -165,13 +165,13 @@ records without them. The model has them, so they are read from there.
   (`active`); one that is already `TrackEnded` is among them until its `evEnded` is
   handled. `dehydratableParked` releases only if each of them is found waiting. The
   missing event is on its way, and the loop looks again after it.
-  `spawn` withdraws the tasks of a restored track that it drops: its own, and those of
-  its iterations.
-- **`internal/instance/tasks.go`.** The withdrawal of those tasks.
-- **`internal/instance/mi.go`.** `seedStaging` makes room before it writes by ordinal:
-  for a parallel activity one place for each iteration, completed or not, and the places
-  without a result stay empty; for a sequential one a place for each recorded result, so
-  the collection gets no trailing `nil`.
+  `spawn` withdraws the task of a restored track that it drops. The tasks of iterations are
+  registered before the tracks start, so the interruption withdraws them already.
+- **`internal/instance/tasks.go`.** The withdrawal of that task.
+- **`internal/instance/mi.go`.** `seedStaging` makes a place for each recorded one before
+  it writes by ordinal. A parallel activity has recorded a place for each iteration,
+  completed or not, and the places without a result stay empty; a sequential one has
+  recorded its results only, so the collection gets no trailing `nil`.
 - **`internal/instance/snapshot/snapshot.go`, `correlation.go`, `instance.go`.** The
   snapshot lists the names of the iteration keys of its nodes, those inside a container
   included. The correlator has them from the start, and `markIterationKeyName` goes away.

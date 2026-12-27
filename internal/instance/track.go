@@ -399,6 +399,10 @@ type track struct {
 	// §4.1).
 	woken bool
 	state trackState
+
+	// restored says that the track comes from a record. Its wait began before the
+	// instance left memory, so people may have its task.
+	restored bool
 }
 
 // record appends a track-state transition to the history, copy-on-write, and

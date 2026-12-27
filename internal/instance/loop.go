@@ -553,6 +553,7 @@ func (ls *loopState) spawn(ctx context.Context, t *track) {
 	if ls.stopping || t.interrupted {
 		// no end will be reported, so the holds of a restored wait go here
 		t.releaseHolds()
+		ls.withdrawRestoredTask(ctx, t)
 		t.stop()
 		t.updateState(TrackCanceled)
 
@@ -1822,6 +1823,13 @@ func (ls *loopState) dehydratableParked(ctx context.Context) []*track {
 	// back: a released instance wakes on a trigger, and only a held wait
 	// has one.
 	if len(parked) == 0 {
+		return nil
+	}
+
+	// a track that has ended reads as terminal before the loop has applied its
+	// end: until then its scope is open and its host waits in the record. The
+	// loop still counts it, and looks again after the event.
+	if ls.active != len(parked)+len(hosts) {
 		return nil
 	}
 

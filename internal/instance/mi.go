@@ -368,9 +368,9 @@ func (t *track) prepareIteration(
 		t.miState.staging = values.NewArray[any]()
 
 		if seed != nil && seed.Staging != nil {
-			if serr := seedStaging(ctx, t.miState.staging,
-				seed.Staging); serr != nil {
-				return 0, 0, serr
+			t.miState.staging, err = seedStaging(ctx, seed.Staging)
+			if err != nil {
+				return 0, 0, err
 			}
 		}
 	}
@@ -429,22 +429,25 @@ func (t *track) seedSequentialStart(
 	return start, nil
 }
 
-// seedStaging decodes a recorded staging array into the fresh staging
-// collection at its recorded positions (SRD-082 FR-3).
+// seedStaging decodes recorded results into a new collection, each at its
+// recorded position. A parallel activity has recorded a place for each iteration, and
+// one without a result stays empty; a sequential one appends behind the recorded.
 func seedStaging(
-	ctx context.Context, staging *values.Array[any], raw json.RawMessage,
-) error {
+	ctx context.Context, raw json.RawMessage,
+) (*values.Array[any], error) {
 	v, err := checkpoint.DecodeValue(ctx, raw)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	col, ok := v.(data.Collection)
 	if !ok {
-		return errs.New(
+		return nil, errs.New(
 			errs.M("restored Multi-Instance staging isn't a collection"),
 			errs.C(errorClass, errs.InvalidState))
 	}
+
+	staging := values.NewArray[any](make([]any, col.Count())...)
 
 	for i, el := range col.GetAll(ctx) {
 		// a recorded hole (a parallel slot not yet filled, or canceled):
@@ -461,11 +464,11 @@ func seedStaging(
 		}
 
 		if err := staging.SetAt(ctx, i, el); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
-	return nil
+	return staging, nil
 }
 
 // fansOut reports whether a node runs its iterations CONCURRENTLY — a

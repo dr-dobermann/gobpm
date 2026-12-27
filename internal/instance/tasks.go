@@ -715,6 +715,21 @@ func (ls *loopState) cleanupTask(ctx context.Context, tr *track) {
 	}
 }
 
+// withdrawRestoredTask takes back the task of a restored track that is dropped before
+// it starts: people have it since before the instance left memory, and the loop
+// registers it only when the track waits again. The tasks of iterations are
+// registered already (adoptRestoredTasks) and go with the others. A new track has
+// announced none.
+func (ls *loopState) withdrawRestoredTask(ctx context.Context, t *track) {
+	if !t.restored || t.taskID == "" || len(t.seededTaskIDs()) > 0 {
+		return
+	}
+
+	if _, human := t.currentStep().node.(interactor.HumanTask); human {
+		ls.inst.withdrawTask(ctx, t.taskID)
+	}
+}
+
 // withdrawTask retracts a task from the distributor, logging a distributor error
 // without failing the instance.
 func (inst *Instance) withdrawTask(ctx context.Context, taskID string) {

@@ -161,6 +161,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An instance that leaves memory loses and repeats nothing** (#406). A Sub-Process
+  that ended at the moment of the release sometimes ran again. A boundary that ended an
+  activity of a released instance left the human tasks inside it open. After a release or
+  a restart, the results of parallel iterations could move to other places in the output
+  collection.
 - **Results that arrive together stay with their iterations** (#406). In a parallel
   Sub-Process, one iteration could get the answer to a human task, the report of a
   worker or the failure of a called process that belonged to another one.

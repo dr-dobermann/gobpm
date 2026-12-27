@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
@@ -60,6 +61,7 @@ func TestIteratedHostReleasesWithItsBody(t *testing.T) {
 	require.NoError(t, err)
 
 	inst.tracks[host.ID()] = host
+	ls.active++
 	hostAwaitingScope(t, inst, host)
 
 	ls.maybeDehydrate(context.Background())
@@ -94,12 +96,14 @@ func TestAHostIsNeverTheReasonAnInstanceReleases(t *testing.T) {
 	require.NoError(t, err)
 
 	inst.tracks[host.ID()] = host
+	ls.active++
 	hostAwaitingScope(t, inst, host)
 
 	// the body's wait goes away — its track ended, as it does between the
 	// passes of a sequential composite. The host is now the only live track.
 	body.updateState(TrackEnded)
 	delete(ls.waiting, body.ID())
+	ls.active--
 
 	ls.maybeDehydrate(context.Background())
 
@@ -124,6 +128,7 @@ func TestAnUnholdableWaitAmongNKeepsTheInstanceResident(t *testing.T) {
 	require.NoError(t, err)
 
 	inst.tracks[host.ID()] = host
+	ls.active++
 	hostAwaitingScope(t, inst, host)
 
 	// nothing holds the body's wait.
@@ -159,6 +164,7 @@ func TestAnInstanceCarryingAnOpenIncidentDoesNotRelease(t *testing.T) {
 	require.NoError(t, err)
 
 	inst.tracks[host.ID()] = host
+	ls.active++
 	hostAwaitingScope(t, inst, host)
 
 	// a third track failed and its incident is open, awaiting a retry or an
@@ -203,6 +209,7 @@ func TestAnUnheldBoundaryOnTheHostKeepsTheInstanceResident(t *testing.T) {
 	require.NoError(t, err)
 
 	inst.tracks[host.ID()] = host
+	ls.active++
 	hostAwaitingScope(t, inst, host)
 
 	// a boundary guards the composite, and nothing took it.
@@ -398,6 +405,7 @@ func TestAnInstanceCarryingADeadLetterDoesNotRelease(t *testing.T) {
 	require.NoError(t, err)
 
 	inst.tracks[host.ID()] = host
+	ls.active++
 	hostAwaitingScope(t, inst, host)
 
 	failed, err := newTrack(body.currentStep().node, inst, nil)
@@ -415,4 +423,67 @@ func TestAnInstanceCarryingADeadLetterDoesNotRelease(t *testing.T) {
 
 	require.False(t, ls.dehydrating,
 		"a dead letter owns the park as much as an open incident does")
+}
+
+// FIX-049 T-5: a track that has ended while the loop hasn't applied its end keeps the
+// instance: its scope is still open, and a record would run it again.
+func TestAnEndThatIsNotAppliedKeepsTheInstance(t *testing.T) {
+	inst, waiting, ls := userTaskArmed(t)
+	inst.waitHeld = held
+
+	ending, err := newTrack(waiting.currentStep().node, inst, nil)
+	require.NoError(t, err)
+
+	inst.tracks[ending.ID()] = ending
+	ls.active++
+	ending.updateState(TrackEnded)
+
+	ls.maybeDehydrate(t.Context())
+	require.False(t, ls.dehydrating)
+
+	ls.apply(t.Context(), trackEvent{kind: evEnded, track: ending})
+
+	ls.maybeDehydrate(t.Context())
+	require.True(t, ls.dehydrating, "released once the end is applied")
+}
+
+// FIX-049 T-6: only the announced task of the dropped track itself is taken back.
+func TestADroppedTrackTakesItsOwnTaskBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(tr *track)
+		want   int
+	}{
+		"a restored one": {func(*track) {}, 1},
+		"a new one":      {func(tr *track) { tr.restored = false }, 0},
+		"no task":        {func(tr *track) { tr.taskID = "" }, 0},
+		"the task of a pass": {func(tr *track) {
+			tr.passSeed = &checkpoint.IterationEntry{TaskID: "announced"}
+		}, 0},
+		"a job": {func(tr *track) {
+			tr.steps[0].node = findNode(t, tr.instance.s, "start")
+		}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst, tr, ls := userTaskArmed(t)
+			dist := &countingWithdrawals{}
+			inst.td = dist
+			tr.taskID, tr.restored, tr.interrupted = "announced", true, true
+			c.change(tr)
+
+			ls.spawn(t.Context(), tr)
+			require.Equal(t, c.want, dist.n)
+		})
+	}
+}
+
+// countingWithdrawals counts the tasks that are taken back.
+type countingWithdrawals struct {
+	failDist
+	n int
+}
+
+func (d *countingWithdrawals) Withdraw(context.Context, string) error {
+	d.n++
+
+	return nil
 }

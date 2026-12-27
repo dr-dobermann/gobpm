@@ -258,7 +258,14 @@ func (a *resultAssembly) restore(
 	ctx context.Context, rec *checkpoint.ResultRecord,
 ) error {
 	if a.byOrdinal != nil {
-		return seedStaging(ctx, a.byOrdinal, rec.Values)
+		restored, err := seedStaging(ctx, rec.Values)
+		if err != nil {
+			return err
+		}
+
+		a.byOrdinal = restored
+
+		return nil
 	}
 
 	v, err := checkpoint.DecodeValue(ctx, rec.Values)

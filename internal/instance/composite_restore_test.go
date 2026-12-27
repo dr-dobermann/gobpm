@@ -718,17 +718,15 @@ func TestIncidentPinHoldsRestoredScope(t *testing.T) {
 // non-collection encoding loud (SRD-082 FR-3, NFR-2).
 func TestSeedStagingRefusals(t *testing.T) {
 	ctx := t.Context()
-	staging := values.NewArray[any]()
 
-	require.Error(t,
-		seedStaging(ctx, staging, json.RawMessage(`{broken`)),
-		"undecodable staging must refuse")
+	_, err := seedStaging(ctx, json.RawMessage(`{broken`))
+	require.Error(t, err, "undecodable staging must refuse")
 
 	scalar, err := checkpoint.EncodeValue(ctx, "test",
 		values.NewVariable("not-a-collection"))
 	require.NoError(t, err)
 
-	err = seedStaging(ctx, staging, scalar)
+	_, err = seedStaging(ctx, scalar)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "isn't a collection")
 }
