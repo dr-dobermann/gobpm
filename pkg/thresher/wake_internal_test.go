@@ -779,6 +779,21 @@ func TestWakeFromSubscriptionDropsAForeignConversation(t *testing.T) {
 		"a real wake failure stays loud")
 }
 
+// FIX-048 T-21: a wake that the stop interrupts is no failure of the instance.
+func TestAStopIsNoFailedWake(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-stop")
+
+	sink := &wakeFactSink{}
+	sub := th.Observe(sink)
+
+	defer sub.Cancel()
+
+	cancel()
+	th.reportWakeFailure("i-stop", wakeErr("interrupted", nil))
+
+	require.Never(t, sink.sawFailed, 100*time.Millisecond, 5*time.Millisecond)
+}
+
 // TestHoldTaskGuards covers the human-task hold (SRD-071 FR-8): a volatile
 // engine declines it (no checkpoint to wake from), an armed one records which
 // TRACK the task parks so an action can wake that instance, and ReleaseWaits

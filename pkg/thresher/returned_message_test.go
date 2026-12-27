@@ -15,6 +15,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
 	"github.com/dr-dobermann/gobpm/pkg/repository/memrepo"
 	"github.com/dr-dobermann/gobpm/pkg/thresher"
@@ -144,41 +145,76 @@ func TestAWaitThatIsHeldAgainDuringARefusalStays(t *testing.T) {
 	b.done(t, "message")
 }
 
-// stopStore stops the engine in the middle of a reading.
+// stopStore stops the engine at the next access to the store: before a reading, which
+// fails then or not, or after a save.
 type stopStore struct {
 	repository.Repository
-	stop atomic.Pointer[context.CancelFunc]
+	stop      atomic.Pointer[context.CancelFunc]
+	fails     bool
+	afterSave bool
 }
 
 func (s *stopStore) Load(
 	ctx context.Context, id string,
 ) (repository.InstanceRecord, bool, error) {
-	if stop := s.stop.Load(); stop != nil {
+	if stop := s.stop.Load(); stop != nil && !s.afterSave {
 		(*stop)()
 
-		return repository.InstanceRecord{}, false, context.Canceled
+		if s.fails {
+			return repository.InstanceRecord{}, false, context.Canceled
+		}
 	}
 
 	return s.Repository.Load(ctx, id)
 }
 
+func (s *stopStore) Save(ctx context.Context, rec repository.InstanceRecord) error {
+	err := s.Repository.Save(ctx, rec)
+
+	if stop := s.stop.Load(); stop != nil {
+		(*stop)()
+	}
+
+	return err
+}
+
 // FIX-048 T-21: the engine stops while the message wakes the instance. Another engine
-// can still take the message.
+// can still take the message and the instance, whether the store notices the stop or not.
 func TestAMessageInHandAtTheStopIsReturned(t *testing.T) {
-	repo, broker := &stopStore{Repository: memrepo.New()}, membroker.New()
-	p := claimCases()["message"].build(t, &atomic.Int32{})
-	th, stop := waitEngine(t, "engine-1", repo, clocktest.New(dehydrationEpoch),
-		broker, &annCollector{}, p)
+	for name, repo := range map[string]*stopStore{
+		"the store fails":    {fails: true},
+		"the store goes on":  {},
+		"the claim has come": {afterSave: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo.Repository = memrepo.New()
+			broker := membroker.New()
+			p := claimCases()["message"].build(t, &atomic.Int32{})
+			th, stop := waitEngine(t, "engine-1", repo,
+				clocktest.New(dehydrationEpoch), broker, &annCollector{}, p)
 
-	h, err := th.StartLatest(p.ID())
-	require.NoError(t, err)
-	require.Eventually(t, func() bool { return thresher.LoopEnded(h) },
-		5*time.Second, time.Millisecond)
+			fw := &factWatch{}
+			sub := th.Observe(fw)
+			t.Cleanup(sub.Cancel)
 
-	repo.stop.Store(&stop)
-	require.NoError(t, broker.Publish(context.Background(),
-		messaging.Envelope{Name: "cl-msg", Payload: "x"}))
-	getsOne(t, subscriber(t, broker))
+			h, err := th.StartLatest(p.ID())
+			require.NoError(t, err)
+			require.Eventually(t, func() bool { return thresher.LoopEnded(h) },
+				5*time.Second, time.Millisecond)
+
+			repo.stop.Store(&stop)
+			require.NoError(t, broker.Publish(context.Background(),
+				messaging.Envelope{Name: "cl-msg", Payload: "x"}))
+			getsOne(t, subscriber(t, broker))
+
+			rec, _, err := repo.Repository.Load(context.Background(), h.ID())
+			require.NoError(t, err)
+			require.Equal(t, repository.StatusActive, rec.Status)
+			require.Empty(t, rec.Lease.Owner, "another engine may take it")
+			require.False(t, fw.saw(observability.KindInstanceState,
+				observability.PhaseFailed), "a stop is no failure")
+		})
+	}
 }
 
 // FIX-048 T-4: an engine that has had the instance gets the message for a boundary first.

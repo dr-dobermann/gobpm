@@ -137,6 +137,11 @@ is the last of them. It returns it also if the stop of the engine has interrupte
 the wake. The holder logs then at Debug that the message goes back. For a signal nothing
 changes, the warning included.
 
+**A stop during a wake.** An engine that is being stopped brings no instance back. It
+checks this before the rebuilt instances run, and gives the claim back. Otherwise the instance would be terminated at once by
+the stop, and its end saved, though another engine could go on with it. The interrupted
+wake is logged and not reported as a failure of the instance.
+
 **The waiter of a message.** What it does with the answers of its processors:
 
 | Answers, the first row that fits decides | What the waiter does |
@@ -229,8 +234,8 @@ be repeated and a broken invariant use it.
 | `internal/eventproc/eventhub/waiters/message.go` | the table of answers; returning |
 | `pkg/thresher/subscription_holder.go` | the answer of the holder; the subscription hold is given up |
 | `pkg/messaging/messagebroker.go`, `membroker/membroker.go` | the contract in words |
-| `pkg/thresher/wake.go` | a trigger for an instance that is over here is refused, not dropped |
-| `internal/instance/restore.go`, `pkg/thresher/revive.go` | a rebuilt instance knows when the lease of its claim ends |
+| `pkg/thresher/wake.go` | a trigger for an instance that is over here is refused, not dropped; a stop is no failure |
+| `internal/instance/restore.go`, `pkg/thresher/revive.go` | a rebuilt instance knows when the lease of its claim ends; nothing comes back during a stop |
 | `docs/design/ADR-033`, `ADR-006`, `ADR-007` | the decisions |
 | `internal/instance/last_save.go` (new), `loop.go`, `ownership.go`, `checkpoint_capture.go`, `instance.go` | the repeated last save; the unsaved end; the option |
 | `internal/instance/error_class.go` (new), `incident.go`, `ownership.go`, `pkg/thresher/claim.go`, `tasks.go`, `subscription_holder.go` | the class of a wrapped error |
@@ -265,7 +270,7 @@ be repeated and a broken invariant use it.
 | T-18 | a timer of another instance fires on time during the repetitions |
 | T-19 | a processor that joins during a refusal gets the message, and an ended waiter is replaced |
 | T-20 | an instance that comes back during a refusal keeps its wait and gets the message |
-| T-21 | the engine stops while a message wakes an instance: the message is returned |
+| T-21 | the engine stops while a message wakes an instance, and the store fails, goes on or has taken the claim: the message is returned, and the instance stays free for another engine |
 
 Every rule is broken once to see a test fail. `internal/instance`, `pkg/thresher`
 and the waiters run 15 times under the race detector. Then `make ci`.

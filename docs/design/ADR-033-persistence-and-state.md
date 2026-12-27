@@ -450,6 +450,8 @@ with the Distribution & Scale ADR (§5). The model:
   instance of it is rebuilt. If a claim or a rebuild in it fails, the
   engine drops the instances of the tree that this attempt has rebuilt
   and releases all that it has claimed.
+  An engine that is being stopped brings no instance back: the stop would
+  end the instance, and another engine can go on with it.
 - **Orphan recovery is lease expiry.** A crashed engine's instances
   become claimable when their leases lapse — no coordinator, no
   membership protocol; the store's CAS is the only synchronization

@@ -60,6 +60,9 @@ type callTree struct {
 
 // revive claims an instance with its call tree and runs it. If the record is finished or
 // gone, the instance is lost here. The caller has the wake latch of the instance.
+//
+// An engine that is being stopped brings nothing back: the instance would be terminated
+// at once, and another engine can go on with it (ADR-033, §2.8).
 func (t *Thresher) revive(ctx context.Context, r revival) error {
 	tree := &callTree{thr: t, seen: map[string]struct{}{}}
 	defer tree.releaseLatches()
@@ -79,6 +82,16 @@ func (t *Thresher) revive(ctx context.Context, r revival) error {
 		tree.giveBack(ctx)
 
 		return err
+	}
+
+	if err := ctx.Err(); err != nil {
+		for _, built := range insts {
+			built.Discard()
+		}
+
+		tree.giveBack(ctx)
+
+		return claimErr("the engine has been stopped", err)
 	}
 
 	// called instances first, so that their callers find them
