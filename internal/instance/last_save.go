@@ -31,7 +31,7 @@ func (ls *loopState) saveEnd(ctx context.Context, final State) saveResult {
 		return saveDone // nothing is saved of an instance without checkpointing
 	}
 
-	// if no save has ever arrived, there is no lease to run out
+	// a new instance whose saves have all failed has no lease that could run out
 	until := inst.cpExpiry
 	if until.IsZero() {
 		until = inst.now().Add(inst.cpTTL)

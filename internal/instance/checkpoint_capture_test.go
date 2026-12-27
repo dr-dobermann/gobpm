@@ -408,7 +408,7 @@ func TestRestore(t *testing.T) {
 
 			restored, err := Restore(doc, s2, scope.EmptyDataPath,
 				enginert.Default(), ep, nil, nil,
-				WithCheckpointCursor(5, 2))
+				WithCheckpointCursor(5, 2, time.Now().Add(time.Hour)))
 			require.NoError(t, err)
 
 			require.Equal(t, inst.ID(), restored.ID(),

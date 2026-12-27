@@ -409,6 +409,8 @@ func newInstanceIdentity(restoredID string) (*foundation.BaseElement, error) {
 // normal instance (entry-node seeding); withBornEvent switches it to a
 // born-from-event instance (SRD-015).
 type newConfig struct {
+	// cpExpiry is when the lease of the claim runs out; zero for a new instance.
+	cpExpiry     time.Time
 	bornEvent    flow.EventDefinition
 	bornStartID  string
 	convKeyName  string
@@ -650,6 +652,7 @@ func New(
 		cpGroup:             cfg.cpGroup,
 		cpTTL:               cfg.cpTTL,
 		cpRecVersion:        cfg.cpRecVersion,
+		cpExpiry:            cfg.cpExpiry,
 		cpIncarnation:       cfg.cpIncarnation,
 	}
 	inst.state.Store(uint32(Created))

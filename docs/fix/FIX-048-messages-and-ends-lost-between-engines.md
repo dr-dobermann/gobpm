@@ -184,8 +184,8 @@ How it repeats:
   as long, up to a third of the window. A pause of a third from the start would
   delay every end by ten seconds after a failure that lasted one;
 - the loop stops at the cases of the table in ADR-033 v.7 §2.8. The end of the
-  lease is counted from the last save that arrived, or, if none has, from the
-  first attempt. The renewal has stopped with the loop of events, so the
+  lease is that of the last save that arrived, the claim included, or, if none
+  has, one window after the first attempt. The renewal has stopped with the loop of events, so the
   repetitions end within one lease window. The last attempt is made when the lease
   expires;
 - the pauses run on the engine's clock. A trigger or an event that comes in a pause
@@ -243,6 +243,7 @@ there is one. `Detached` stays the state of a lost instance. `childProcess` does
 | T-18 | a timer of another instance fires on time during the repetitions |
 | T-19 | a processor that joins during a refusal gets the message, and an ended waiter is replaced |
 | T-20 | an instance that comes back during a refusal keeps its wait and gets the message |
+| T-21 | the engine stops while a message wakes an instance: the message is returned |
 
 Every rule is broken once to see a test fail. `internal/instance`, `pkg/thresher`
 and the waiters run 15 times under the race detector. Then `make ci`.
@@ -274,7 +275,8 @@ ADR-033 v.7 §2.8 does so for each kind of trigger.
 Not changed:
 
 - a message whose wake fails for another reason, for example because the store
-  doesn't answer, is reported and lost;
+  doesn't answer, is reported and lost. Only the stop of the engine is no such
+  reason: a message whose wake it interrupts is returned;
 - a message that has been handed to an instance in memory which no longer waits
   for it is dropped by its loop. The loop doesn't answer the waiter (ADR-017), and
   an answer would touch every way a message is delivered: `ProcessEvent` of an

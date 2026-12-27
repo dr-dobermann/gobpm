@@ -7,10 +7,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dr-dobermann/gobpm/generated/mockeventproc"
+	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/clock"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
 )
 
@@ -38,6 +41,44 @@ func TestAnEndThatCannotBeWritten(t *testing.T) {
 
 	require.ErrorAs(t, inst.EndErr(), &ae)
 	require.True(t, ae.HasClass(errs.NotSaved))
+}
+
+// The state is captured, but the document can't be written.
+func TestADocumentThatCannotBeWritten(t *testing.T) {
+	inst, ls, _ := newArmedInstance(t)
+	store := &scriptedStore{}
+	inst.EngineRuntime = scriptedRuntime{inst.EngineRuntime, store}
+
+	// JSON has no form for such a year
+	inst.incidents["i"] = &incident{
+		firstAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}
+
+	_, reason := ls.captureDocument(t.Context())
+	require.Empty(t, reason)
+	require.Equal(t, saveImpossible, ls.saveEnd(t.Context(), Completed))
+	require.Empty(t, store.saved)
+}
+
+// A rebuilt instance has the lease of its claim, although it has saved nothing yet.
+func TestTheClaimBoundsTheLastSave(t *testing.T) {
+	expiry := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	val, evals := false, 0
+	def, err := events.NewConditionalEventDefinition(condExpr(t, &val, &evals))
+	require.NoError(t, err)
+
+	inst, err := New(condSnapshot(t, def), scope.EmptyDataPath, cpRuntime(t),
+		mockeventproc.NewMockEventProducer(t), nil,
+		WithCheckpointing(engineA, engineA, time.Minute),
+		WithCheckpointCursor(1, 4, expiry))
+	require.NoError(t, err)
+
+	store := &scriptedStore{saves: []error{errors.New("the store is down")}}
+	inst.EngineRuntime = scriptedRuntime{inst.EngineRuntime, store}
+
+	// the lease has expired, so there is one attempt
+	require.Equal(t, saveUndecided, newLoopState(inst).saveEnd(t.Context(), Completed))
+	require.Empty(t, store.saves)
 }
 
 // FIX-048 T-12: the error that stopped the instance is not hidden.

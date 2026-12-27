@@ -160,7 +160,13 @@ func TestAnEndedWaiterReturnsMessages(t *testing.T) {
 
 			eDef := msgEventDef(t)
 			hub := mockeventproc.NewMockEventHub(t)
-			hub.EXPECT().WaiterFired(eDef.ID()).Return(hubErr).Maybe()
+			fired := hub.EXPECT().WaiterFired(eDef.ID()).Return(hubErr)
+
+			if tc.state == eventproc.WSEnded {
+				fired.Once() // the hub is told, or it would keep the waiter
+			} else {
+				fired.Maybe()
+			}
 
 			log := &errorLog{Logger: enginert.Default().Logger()}
 			rt := loggedRT{brokerRT{enginert.Default(), b.w}, log}

@@ -296,15 +296,24 @@ func (t *Thresher) withdraw(instanceID, trackID string, h *subHolder) {
 //
 // A message that is refused because the instance or the wait isn't this engine's any
 // more is not dropped: the hold is given up, and the answer eventproc.ErrNotTaken makes
-// the waiter return the message to the broker (ADR-033, §2.8).
+// the waiter return the message to the broker (ADR-033, §2.8). So does a message whose
+// wake was interrupted by the stop of the engine.
 func (t *Thresher) wakeFromSubscription(
 	h *subHolder, eDef flow.EventDefinition,
 ) error {
 	for {
 		pending, again := t.pendingOf(h, eDef)
 		err := t.wakeInstance(h.instanceID, pending)
+		message := h.eDef.Type() == flow.TriggerMessage
 
-		if h.eDef.Type() != flow.TriggerMessage || refusedFor(err) == 0 {
+		// the stop has interrupted the wake: another engine may take the message
+		if message && err != nil && !correlationDrop(err) && t.stopping() {
+			t.reportReturned(h, pending, err)
+
+			return eventproc.ErrNotTaken
+		}
+
+		if !message || refusedFor(err) == 0 {
 			t.reportDropOrFailure(h, pending, eDef, again, err)
 
 			return nil
@@ -318,6 +327,20 @@ func (t *Thresher) wakeFromSubscription(
 
 		// the instance has come back meanwhile, and the message is for it
 	}
+}
+
+// stopping reports whether the engine doesn't run any more.
+func (t *Thresher) stopping() bool {
+	engCtx, running := t.engineContext()
+
+	return !running || engCtx.Err() != nil
+}
+
+// correlationDrop reports whether the trigger belongs to another conversation.
+func correlationDrop(err error) bool {
+	var ae *gerrs.ApplicationError
+
+	return errors.As(err, &ae) && ae.HasClass(correlationDropClass)
 }
 
 // reportReturned records a message that goes back to the broker. Nothing is lost, so
@@ -363,8 +386,7 @@ func (t *Thresher) reportDropOrFailure(
 		return
 	}
 
-	var ae *gerrs.ApplicationError
-	if errors.As(err, &ae) && ae.HasClass(correlationDropClass) {
+	if correlationDrop(err) {
 		t.cfg.logger.Debug("a wake trigger belongs to another conversation",
 			observability.AttrInstanceID, h.instanceID,
 			observability.AttrTrackID, pending.TrackID,

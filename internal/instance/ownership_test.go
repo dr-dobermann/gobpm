@@ -204,7 +204,7 @@ func TestAnAbandonedInstanceIsGivenBack(t *testing.T) {
 			resp := make(chan error, 1)
 			inst, err := Restore(doc, s, scope.EmptyDataPath, rt, laxEP(t), nil, nil,
 				WithCheckpointing(engineA, engineA, time.Hour),
-				WithCheckpointCursor(1, 4),
+				WithCheckpointCursor(1, 4, time.Now().Add(time.Hour)),
 				WithCallReattacher(func(string) (exec.ChildProcess, error) {
 					return nil, errors.New("no such child")
 				}), opt(resp))
@@ -240,7 +240,7 @@ func TestARestoredInstanceWithoutTracksIsFinished(t *testing.T) {
 
 	settled := make(chan struct{})
 	inst, err := Restore(doc, s, scope.EmptyDataPath, rt, laxEP(t), nil, nil,
-		WithCheckpointing(engineA, engineA, time.Hour), WithCheckpointCursor(1, 4),
+		WithCheckpointing(engineA, engineA, time.Hour), WithCheckpointCursor(1, 4, time.Now().Add(time.Hour)),
 		WithSettledSignal(settled))
 	require.NoError(t, err)
 	require.NoError(t, inst.Run(t.Context()))

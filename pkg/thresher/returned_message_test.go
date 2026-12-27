@@ -144,8 +144,85 @@ func TestAWaitThatIsHeldAgainDuringARefusalStays(t *testing.T) {
 	b.done(t, "message")
 }
 
-// FIX-048 T-4: two engines are subscribed for one non-interrupting boundary, and every
-// message fires it once.
+// stopStore stops the engine in the middle of a reading.
+type stopStore struct {
+	repository.Repository
+	stop atomic.Pointer[context.CancelFunc]
+}
+
+func (s *stopStore) Load(
+	ctx context.Context, id string,
+) (repository.InstanceRecord, bool, error) {
+	if stop := s.stop.Load(); stop != nil {
+		(*stop)()
+
+		return repository.InstanceRecord{}, false, context.Canceled
+	}
+
+	return s.Repository.Load(ctx, id)
+}
+
+// FIX-048 T-21: the engine stops while the message wakes the instance. Another engine
+// can still take the message.
+func TestAMessageInHandAtTheStopIsReturned(t *testing.T) {
+	repo, broker := &stopStore{Repository: memrepo.New()}, membroker.New()
+	p := claimCases()["message"].build(t, &atomic.Int32{})
+	th, stop := waitEngine(t, "engine-1", repo, clocktest.New(dehydrationEpoch),
+		broker, &annCollector{}, p)
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return thresher.LoopEnded(h) },
+		5*time.Second, time.Millisecond)
+
+	repo.stop.Store(&stop)
+	require.NoError(t, broker.Publish(context.Background(),
+		messaging.Envelope{Name: "cl-msg", Payload: "x"}))
+	getsOne(t, subscriber(t, broker))
+}
+
+// FIX-048 T-4: an engine that has had the instance gets the message for a boundary first.
+// The boundary fires once, on the engine that has the instance.
+func TestABoundaryFiresOnceOnTheOwner(t *testing.T) {
+	var lanes [2]atomic.Int32
+
+	repo, broker := memrepo.New(), membroker.New()
+	build := func(lane *atomic.Int32) *process.Process {
+		return guarded(t, "cl-own", humanNode(t, "cl-own-task").(flow.ActivityNode),
+			msgDef(t, "cl-msg"), false, lane, nil)
+	}
+
+	p := build(&lanes[0])
+	first, _ := waitEngine(t, "engine-1", repo, clocktest.New(dehydrationEpoch),
+		broker, &annCollector{}, p)
+	h, err := first.StartLatest(p.ID())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return thresher.LoopEnded(h) },
+		5*time.Second, time.Millisecond)
+
+	second, _ := waitEngine(t, "engine-2", repo, clocktest.New(dehydrationEpoch),
+		broker, &annCollector{}, build(&lanes[1]))
+	require.Eventually(t, func() bool {
+		own, ok := second.Instance(h.ID())
+
+		return ok && thresher.LoopEnded(own)
+	}, 5*time.Second, time.Millisecond)
+
+	wake, release := thresher.HoldWakeLatch(second, h.ID())
+	require.NoError(t, wake()) // and it stays in memory there
+	release()
+
+	require.NoError(t, broker.Publish(context.Background(),
+		messaging.Envelope{Name: "cl-msg", Payload: "x"}))
+	require.Eventually(t, func() bool {
+		return lanes[1].Load() == 1 && thresher.HeldSubscriptions(first) == 0
+	}, 5*time.Second, time.Millisecond)
+	require.Never(t, func() bool { return lanes[0].Load()+lanes[1].Load() != 1 },
+		50*time.Millisecond, 5*time.Millisecond)
+}
+
+// Two engines are subscribed for one non-interrupting boundary, and every message fires
+// it once, whoever wakes the instance.
 func TestEachMessageFiresABoundaryOnceInAGroup(t *testing.T) {
 	const messages = 5
 

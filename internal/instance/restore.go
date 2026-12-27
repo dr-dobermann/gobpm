@@ -24,11 +24,15 @@ import (
 // WithCheckpointCursor seeds the restored instance's CAS record version
 // and lease incarnation from the claimed record (SRD-070 FR-7) — the
 // engine passes what its claim advanced them to, so the instance's next
-// checkpoint continues the fencing chain.
-func WithCheckpointCursor(recVersion, incarnation int64) Option {
+// checkpoint continues the fencing chain. expiry is when the lease of the claim runs
+// out; it bounds the last save (ADR-033, §2.8).
+func WithCheckpointCursor(
+	recVersion, incarnation int64, expiry time.Time,
+) Option {
 	return func(cfg *newConfig) {
 		cfg.cpRecVersion = recVersion
 		cfg.cpIncarnation = incarnation
+		cfg.cpExpiry = expiry
 	}
 }
 

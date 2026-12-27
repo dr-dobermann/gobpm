@@ -156,7 +156,7 @@ func TestARebuiltInstanceKeepsItsStartTime(t *testing.T) {
 	}))
 
 	inst, err := Restore(doc, s, scope.EmptyDataPath, rt, laxEP(t), nil, nil,
-		WithCheckpointing(engineA, engineA, time.Hour), WithCheckpointCursor(1, 1))
+		WithCheckpointing(engineA, engineA, time.Hour), WithCheckpointCursor(1, 1, time.Now().Add(time.Hour)))
 	require.NoError(t, err)
 	require.NoError(t, inst.Run(t.Context()))
 	<-inst.Done()
