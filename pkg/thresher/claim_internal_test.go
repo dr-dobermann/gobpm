@@ -520,6 +520,37 @@ func TestAMessageWithoutAKeyWakesNobody(t *testing.T) {
 	require.Zero(t, leaseOf(t, th, "I"), "the instance isn't touched")
 }
 
+// FIX-049 T-19: requests that come together wait for their turn, however many there are.
+func TestACrowdTakesTheLatchInTurn(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-crowd")
+	defer cancel()
+
+	const n = 50
+
+	got := make(chan error, n)
+
+	_, claimed := th.claimWake("I")
+	require.True(t, claimed)
+
+	for range n {
+		go func() {
+			err := th.awaitClaim(t.Context(), "I", "test")
+			if err == nil {
+				th.releaseWake("I")
+			}
+
+			got <- err
+		}()
+	}
+
+	time.Sleep(10 * time.Millisecond) // they wait
+	th.releaseWake("I")
+
+	for range n {
+		require.NoError(t, <-got)
+	}
+}
+
 // A store that can't be read isn't a foreign message.
 func TestAnUnreadableRecordIsReported(t *testing.T) {
 	th, cancel := armedWakeEngine(t, "engine-unreadable")

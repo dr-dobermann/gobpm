@@ -262,6 +262,73 @@ func TestUnregisterEventOfAWaiterThatEndsMeanwhile(t *testing.T) {
 	}
 }
 
+// FIX-049 T-18: a waiter that fires before it is registered isn't unknown. One that
+// couldn't be started is.
+func TestAWaiterFiresBeforeItIsRegistered(t *testing.T) {
+	for name, c := range map[string]struct {
+		state    eventproc.EventWaiterState
+		startErr error
+		known    bool
+		kept     bool
+	}{
+		"it goes on":             {state: eventproc.WSRunned, known: true, kept: true},
+		"it has ended":           {state: eventproc.WSEnded, known: true},
+		"it couldn't be started": {state: eventproc.WSFailed, startErr: errors.New("no")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub, err := New(enginert.Default())
+			require.NoError(t, err)
+			require.NoError(t, hub.Start(context.Background()))
+
+			def, err := events.NewTerminateEventDefinition()
+			require.NoError(t, err)
+
+			ep := mockeventproc.NewMockEventProcessor(t)
+			ep.EXPECT().ID().Return("ep").Maybe()
+
+			fired := make(chan error, 1)
+
+			w := mockeventproc.NewMockEventWaiter(t)
+			w.EXPECT().ID().Return("w").Maybe()
+			w.EXPECT().State().Return(c.state).Maybe()
+			w.EXPECT().EventDefinition().Return(def).Maybe()
+			w.EXPECT().Service(mock.Anything).RunAndReturn(
+				func(context.Context) error {
+					go func() { fired <- hub.WaiterFired(def.ID()) }()
+
+					select {
+					case err := <-fired:
+						t.Errorf("answered before the registration: %v", err)
+					case <-time.After(20 * time.Millisecond):
+					}
+
+					return c.startErr
+				})
+
+			err = hub.registerWaiter(ep, def, func(eventproc.EventHub,
+				eventproc.EventProcessor, flow.EventDefinition, renv.EngineRuntime,
+			) (eventproc.EventWaiter, error) {
+				return w, nil
+			})
+			require.Equal(t, c.startErr == nil, err == nil)
+
+			select {
+			case err = <-fired:
+				require.Equal(t, c.known, err == nil)
+			case <-time.After(5 * time.Second):
+				t.Fatal("the waiter gets no answer")
+			}
+
+			hub.m.Lock()
+			defer hub.m.Unlock()
+
+			_, kept := hub.waiters[def.ID()]
+			require.Equal(t, c.kept, kept)
+			require.Empty(t, hub.starting)
+		})
+	}
+}
+
 // TestRemoveWaiterNotFound: removing a waiter that was never registered names
 // the definition it looked for.
 func TestRemoveWaiterNotFound(t *testing.T) {

@@ -295,10 +295,10 @@ func (t *Thresher) claimWake(instanceID string) (<-chan struct{}, bool) {
 	return nil, true
 }
 
-// awaitClaim takes the wake latch for instanceID, waiting for an in-flight wake
-// when the first attempt loses and retrying a bounded number of times. On a nil
+// awaitClaim takes the wake latch for instanceID, waiting while others have it. On a nil
 // return the caller OWNS the latch and must releaseWake. A request of the host waits no
-// longer than its ctx allows.
+// longer than its ctx allows. The number of attempts isn't limited: when many people
+// answer their tasks of one instance at once, each waits for its turn.
 //
 // It is the shared form of "I need to rebuild this instance, and someone else
 // may be rebuilding it right now" — the shape every rebuild path needs and only
@@ -306,7 +306,7 @@ func (t *Thresher) claimWake(instanceID string) (<-chan struct{}, bool) {
 func (t *Thresher) awaitClaim(
 	ctx context.Context, instanceID, op string,
 ) error {
-	for range wakeDeliverAttempts {
+	for {
 		done, claimed := t.claimWake(instanceID)
 		if claimed {
 			return nil
@@ -324,10 +324,6 @@ func (t *Thresher) awaitClaim(
 		// the engine has stopped, even if it has been started again since
 		return t.errEngineNotRunning(op)
 	}
-
-	return gerrs.New(
-		gerrs.M("%s: instance %q is being rebuilt concurrently", op, instanceID),
-		gerrs.C(errorClass, gerrs.OperationFailed))
 }
 
 // awaitWake blocks until the in-flight wake signaled by done completes, ctx ends, or

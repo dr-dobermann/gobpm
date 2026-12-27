@@ -56,8 +56,12 @@ type (
 		// waiter (SRD-027 FR-6). One entry per waiter (per catch eDef.ID()), not per
 		// processor; maintained under m alongside waiters at the register/remove sites.
 		signalIdx map[string][]eventproc.EventWaiter
-		events    []flow.EventDefinition
-		m         sync.RWMutex
+		// starting counts, by definition, the waiters that serve already and aren't
+		// registered yet. started says that one of them has been.
+		starting map[string]int
+		started  *sync.Cond
+		events   []flow.EventDefinition
+		m        sync.RWMutex
 		// state is read lock-free by Run/PropagateEvent and written by
 		// Start/Shutdown, so it lives in an atomic to stay race-free across those
 		// unsynchronized readers (registration/shutdown still serialize the map
@@ -76,13 +80,16 @@ func New(rt renv.EngineRuntime) (*EventHub, error) {
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
-	return &EventHub{
-			rt:        rt,
-			waiters:   map[string]eventproc.EventWaiter{},
-			signalIdx: map[string][]eventproc.EventWaiter{},
-			events:    []flow.EventDefinition{},
-		},
-		nil
+	eh := &EventHub{
+		rt:        rt,
+		waiters:   map[string]eventproc.EventWaiter{},
+		signalIdx: map[string][]eventproc.EventWaiter{},
+		starting:  map[string]int{},
+		events:    []flow.EventDefinition{},
+	}
+	eh.started = sync.NewCond(&eh.m)
+
+	return eh, nil
 }
 
 // getState reads the lock-free hub lifecycle state.
@@ -309,6 +316,8 @@ func (eh *EventHub) registerWaiter(
 		return nil
 	}
 
+	defer eh.endStart(eDef.ID())
+
 	// SLOW PATH — building and starting a waiter is FOREIGN work: a message
 	// waiter's Service subscribes to the host's broker, which may be remote and
 	// may block. Holding the hub's one lock across it stalled every
@@ -335,6 +344,20 @@ func (eh *EventHub) registerWaiter(
 	}
 
 	return eh.publishWaiter(ep, eDef, w)
+}
+
+// endStart ends what joinExistingWaiter has begun by not finding a waiter: the new one is
+// registered, or there is none.
+func (eh *EventHub) endStart(eDefID string) {
+	eh.m.Lock()
+	defer eh.m.Unlock()
+
+	eh.starting[eDefID]--
+	if eh.starting[eDefID] == 0 {
+		delete(eh.starting, eDefID)
+	}
+
+	eh.started.Broadcast()
 }
 
 // applyProcessorKeys is the foreign half of a join: it hands the joining
@@ -445,6 +468,8 @@ func (eh *EventHub) joinExistingWaiter(
 
 	w, ok := eh.waiters[eDef.ID()]
 	if !ok {
+		eh.starting[eDef.ID()]++
+
 		return false, nil, nil
 	}
 
@@ -452,6 +477,7 @@ func (eh *EventHub) joinExistingWaiter(
 	if errors.Is(err, eventproc.ErrWaiterOver) {
 		// it has ended and is about to say so
 		eh.dropWaiterLocked(eDef.ID(), w)
+		eh.starting[eDef.ID()]++
 
 		return false, nil, nil
 	}
@@ -997,6 +1023,15 @@ func (eh *EventHub) WaiterFired(eDefID string) error {
 	defer eh.m.Unlock()
 
 	w, ok := eh.waiters[eDefID]
+
+	// A waiter serves before it is registered, and the broker may have kept a message
+	// for it. It mustn't take its early event for a sign that it is unknown and stop.
+	for !ok && eh.starting[eDefID] > 0 {
+		eh.started.Wait()
+
+		w, ok = eh.waiters[eDefID]
+	}
+
 	if !ok {
 		return errs.New(
 			errs.M("waiter isn't found"),

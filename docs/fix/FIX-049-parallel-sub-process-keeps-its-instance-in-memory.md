@@ -25,7 +25,7 @@ ADR-020 v.4 §2.12.
 ## §1 Symptoms
 
 Each was reproduced by a throwaway test. §1.2 to §1.5 and §1.8 also happen on master without a
-parallel Sub-Process, or after a restart. §1.6 appears only when §1.1 is repaired.
+parallel Sub-Process, or after a restart. §1.6 and §1.9 appear only when §1.1 is repaired.
 
 ### §1.1 The instance is never released (#406)
 
@@ -84,6 +84,17 @@ Three parallel iterations wait for `a`, `b` and `c`, and the messages are publis
 the instance starts. The broker keeps them, yet an iteration sometimes waits for ever: 13
 runs of 160 on master. Found by the check of the milestone that repairs §1.6.
 
+### §1.9 An answer to a task is refused while others answer theirs
+
+Eight people answer the tasks of one released instance at once. One of them gets
+
+```
+hydrateForTask: instance "…" is being rebuilt concurrently
+```
+
+and has to answer again. The guide promises that the caller doesn't see a release. The cause is on master too, but
+80 runs with an iterated human task didn't show it there.
+
 ---
 
 ## §2 Root Cause Analysis
@@ -122,6 +133,13 @@ runs of 160 on master. Found by the check of the milestone that repairs §1.6.
   holder brings the keys of all iterations. In between the broker hands over the message
   and nobody is found for it. `ApplyProcessorKeys` names this order as the one that loses
   messages.
+  A second cause is in the hub. `registerWaiter` starts a waiter and registers it after
+  that. A message that the broker has kept fires it in between, `WaiterFired` answers that
+  the waiter isn't found, and the waiter stops. It is registered then all the same, and
+  the next messages come to nobody. A repeating timer that is due at once ends the same way.
+- **§2.9** (§1.9) `awaitClaim` tries to take the latch of an instance three times. Each
+  release wakes all who wait, one gets the latch, and a request that loses three times is
+  refused.
 - **Not caught**, because the tests of a release have one waiting place, or stop the
   engine instead of releasing the instance; and the tests of the iteration correlation
   use an activity that kept its instance in memory.
@@ -227,6 +245,11 @@ records without them. The model has them, so they are read from there.
   would hold up the message for one that may never come back.
   The holders of a boundary are outside this rule. Two tokens of one iteration at the same
   catch have the same ordinals; which of them is served isn't promised.
+- **`pkg/thresher/wake.go`.** `awaitClaim` waits for its turn until the context of the
+  request ends or the engine stops.
+- **`internal/eventproc/eventhub/eventhub.go`.** The hub counts, by definition, the
+  waiters that are started and not registered yet (`starting`). `WaiterFired` waits for
+  the end of a start before it answers that it doesn't know the waiter.
 - **Documents.** `CHANGELOG.md`; `docs/guides/extending/dehydratable-waits.md` and
   `docs/guides/operating/persistence.md` where they show the signature and say what leaves
   memory.
@@ -256,11 +279,13 @@ records without them. The model has them, so they are read from there.
 | T-12 | §1.6: a parallel one; `b` before `a`, both at once, `b` twice | each iteration gets its own message once |
 | T-16 | §1.7: two iterations with the same value, with a repository and without, and after a restart when both are held again; one message, then another, also at once; the same in nested parallel activities, at the ordinals 0/1 and 1/0 | the first message completes the iteration with the lower ordinals, 0/1 before 1/0; the second the other |
 | T-17 | §1.8: the messages are published before the instance starts, with a repository and without | each iteration gets its own |
+| T-18 | §1.8: a waiter fires before it is registered: one that goes on, one that has ended, one whose start fails | the hub knows the first two; the first stays registered, the second is removed; the third is unknown |
+| T-19 | §1.9: fifty requests want one instance at once | each gets it in its turn |
 | T-13 | an engine starts with a record that has an iteration key among the conversation keys, as an earlier engine writes it; `b` comes through the broker | the message is taken; a message with a foreign value of another, true conversation key is still refused |
 | T-14 | a message whose key can't be derived | nobody is woken; a later message with the key is taken |
 | T-15 | an engine restart while a parallel Sub-Process is released, and a second one | the rest of the iterations complete; no completed one runs again |
 
-T-1, T-2, T-5, T-6, T-8, T-11 to T-13, T-16 and T-17 fail before the change. T-3, T-4, T-7, T-9, T-10,
+T-1, T-2, T-5, T-6, T-8, T-11 to T-13, T-16 to T-19 fail before the change. T-3, T-4, T-7, T-9, T-10,
 T-14 and T-15 guard the change itself.
 
 `TestIterationCorrelatedRouting` and `TestIterationRoutingKillAndResume` wait for tracks

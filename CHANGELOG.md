@@ -163,6 +163,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A message or a repeating timer that comes at once doesn't stop its wait** (#406). An
+  event that arrived while its wait was being registered ended the wait silently, and later
+  events for it were lost.
+- **People who answer tasks of one released instance at once are all served** (#406). One
+  of several could get the error "is being rebuilt concurrently".
 - **Of several iterations with the same value one gets the message** (#406). When
   parallel iterations waited for equal values of the iteration key, one message could
   complete more than one of them. Each message serves the waiting iteration with the
