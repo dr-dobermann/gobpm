@@ -360,6 +360,7 @@ instance), #405.
 | `0e4de981` | fix: find the class of an error that is wrapped |
 | `a0ba19d5` | fix: bring no instance back while the engine stops |
 | `8dd90a25` | fix: keep a timer exact when the clock moves while it is set |
+| `5a1ad448` | fix: close the findings of the last review of FIX-048 |
 
 ### §8.2 What the plan did not have
 
@@ -380,7 +381,7 @@ instance), #405.
 ### §8.3 Verification
 
 `make ci` on the last commit that changes code: 16 of 16 steps, with PostgreSQL, diff
-coverage 96.1 %. Race runs of the instance, the thresher, the waiters and the hub: 15
+coverage 96.2 %. Race runs of the instance, the thresher, the waiters and the hub: 15
 each, all clean.
 
 ### §8.4 Backlog
