@@ -82,10 +82,10 @@ make docs-serve
 
 `make ci` runs the exact local-equivalent of GitHub CI (`.github/workflows/check.yml`),
 across all modules. Run it before pushing — if it's green, CI is green. The REQUIRED
-half is `ci-core`, and its eleven steps run in this order:
+half is `ci-core`, and its twelve steps run in this order:
 
-**workflow-check** → mock-check → **link-check** → **examples-module-check** → tidy-check → lint →
-build → consumer-smoke → race tests → **diff-coverage gate** → govulncheck
+**workflow-check** → mock-check → **link-check** → **ref-check** →
+**examples-module-check** → tidy-check → lint → build → consumer-smoke → race tests → **diff-coverage gate** → govulncheck
 
 Several of those are easy to meet for the first time as a red gate, so they are
 worth knowing before you push. The ones in bold have their own paragraphs below; two
@@ -136,6 +136,18 @@ dependency that reddens the gate for unrelated reasons.
 External URLs are therefore out of scope, and so are fenced and inline code spans —
 a Go generic like `values.NewArray[T](vals…)` is indistinguishable from a link.
 
+The **reference check** (`make ref-check`, FIX-044) fails when code refers to a
+section of a SAD or an ADR that does not exist, or in a form that cannot be read
+(*Design docs — references from code* below). It is
+[`dr-dobermann/refcheck`](https://github.com/dr-dobermann/refcheck), pinned by
+`REFCHECK_VERSION` and installed by `make tools`. When a section has changed since
+`origin/master`, the step prints its old and new text and the places that refer to
+it, and passes: **read those places and correct the code or the reference before
+the PR**, because nothing else will. `scripts/refcheck.sh` is the script of the
+same release with the differences its header names; the weekly pin bump does not
+touch it, so `TestRefcheckScriptMatchesPin` fails that PR until the script is
+taken over too.
+
 The **example-module check** (`make examples-module-check`) fails when a directory
 under `examples/` has no `go.mod`. `EXAMPLE_MODULES` is derived from
 `find -name go.mod`, so such a directory is invisible to the run sweep: the core
@@ -157,10 +169,10 @@ claims the two lists agree (FIX-042).
 alone did not survive the trip to whoever asked for it.
 
 ```
-[ 9/15] test-core              started 23:31:35 (typically 1m05s)
-[ 9/15] test-core              … 30s elapsed
-[ 9/15] test-core              ok 1m05s
-[full] verdict: PASS — 15/15 steps in 2m22s (see .ci/last-run.json)
+[10/16] test-core              started 23:31:35 (typically 1m05s)
+[10/16] test-core              … 30s elapsed
+[10/16] test-core              ok 1m05s
+[full] verdict: PASS — 16/16 steps in 2m22s (see .ci/last-run.json)
 ```
 
 **Judge a run by `.ci/last-run.json`, never by the exit code of whatever wrapped
@@ -184,16 +196,16 @@ names and times them; the driver gives a local run the same information.
 
 ```bash
 # One-time per machine: install the Go dev tools at the versions CI pins
-# (mockery, golangci-lint, govulncheck, covercheck). Versions live in Makefile.
+# (mockery, golangci-lint, govulncheck, covercheck, linkcheck, refcheck). Versions live in Makefile.
 make tools
 
 # Full pre-push gate (mirrors GitHub)
 make ci
 ```
 
-On macOS, install GNU coreutils once with `brew install coreutils`;
-`run-examples` detects its `gtimeout` command automatically. Linux already
-provides `timeout`.
+On macOS, run `brew install coreutils bash git` once: `run-examples` detects the
+`gtimeout` of coreutils automatically, and `ref-check` needs bash 4.4 or newer and
+a git with PCRE, which the system does not have. Linux already provides them.
 
 **Every per-module sweep runs in parallel** — the examples run
 (`scripts/run-examples.sh`, `EXAMPLE_JOBS`) and the tidy, lint, build and
@@ -457,6 +469,27 @@ Two carve-outs, because the rot argument does not apply to them:
   transcription does, and a `§`-less structural table has no symbol to name.
 - **A commit SHA plus a path** in an implementation summary — that names an
   immutable object, so `git show <sha>:path` always resolves.
+
+## Design docs — references from code
+
+Code names a SAD or an ADR as `ADR-006, §2.9.3`: the identifier, a comma, the
+place. `make ref-check` reads these references in every file that is not Markdown.
+
+- **No version.** The code follows the document as it is now. In Markdown a
+  reference keeps the version of its target.
+- **An item of a numbered list** is named after its section:
+  `ADR-033, §2.1, item 3`. The list stands directly in the section; an item inside
+  an item cannot be named.
+- **Several places** are separated by a comma or `and`: `ADR-026, §2.2 and §2.4`.
+  No slash and no range: name every place.
+- **A section of another source** always names the source, because a bare `§`
+  belongs to the document before it: `ADR-006, §2.1, BPMN §10.5.1`.
+- **The document's side:** the title is `# ADR-NNN: Title`, in the Russian twin
+  too, and a point that code refers to is a heading that starts with its number,
+  without `§`. A number stands in one document once.
+
+References to BPMN, an SRD or a FIX are not checked. What the check cannot see is
+listed in FIX-044 §5: a place that follows other words, for example.
 
 ## Design docs — an open case is settled in the document
 

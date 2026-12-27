@@ -44,6 +44,10 @@ Before pushing, run `make ci` locally. It runs the same checks GitHub Actions ru
   * `make link-check` — fails on any relative link in the repository's Markdown
     that does not resolve, reporting `file:line`. The checker is the pinned
     external tool `dr-dobermann/linkcheck`; `make tools` installs it
+  * `make ref-check` — fails when code refers to a section of a SAD or an ADR that
+    does not exist (`ADR-006, §2.9.3`), and shows the code that refers to a section
+    your change has edited: read those places before the pull request. It needs
+    bash 4.4 or newer and a git with PCRE; on macOS run `brew install bash git`
   * `make examples-module-check` — fails when a directory under `examples/` has
     no `go.mod`, since such an example is built but never run
   * `make tidy-check-all` — verifies every module's `go.mod` and `go.sum` are tidy

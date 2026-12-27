@@ -468,15 +468,85 @@ func TestPinBotCoversEveryPin(t *testing.T) {
 		filepath.Join(root, "scripts", "check-tool-pins.sh"))
 	require.NoError(t, err)
 
-	// Five Go tools and two docs packages today; fewer means a parser broke.
+	// Six Go tools and two docs packages today; fewer means a parser broke.
 	pins := makefilePin.FindAllString(string(mk), -1)
-	require.GreaterOrEqual(t, len(pins), 5, "found pins %v", pins)
+	require.GreaterOrEqual(t, len(pins), 8, "found pins %v", pins)
 
 	problems := pinTableProblems(string(mk), string(script))
 	require.Empty(t, problems,
 		"the Makefile's *_VERSION pins and scripts/check-tool-pins.sh's `tools` "+
 			"table must name the same variables, each pin as `NAME := value`:\n  %s",
 		strings.Join(problems, "\n  "))
+}
+
+// refcheckScriptHeader is the line of scripts/refcheck.sh that names the
+// release the script was taken from.
+var refcheckScriptHeader = regexp.MustCompile(
+	`(?m)^# This is scripts/refcheck\.sh of refcheck (\S+)$`)
+
+// refcheckProblem tells how the script and the Makefile's REFCHECK_VERSION
+// disagree; an empty text means that they name one release.
+func refcheckProblem(makefile, script string) string {
+	pin := regexp.MustCompile(`(?m)^REFCHECK_VERSION\s*:=\s*(\S+)$`).
+		FindStringSubmatch(makefile)
+	if pin == nil {
+		return "the Makefile has no `REFCHECK_VERSION := <version>` line"
+	}
+
+	headers := refcheckScriptHeader.FindAllStringSubmatch(script, -1)
+	if len(headers) != 1 {
+		return fmt.Sprintf("the script names its release %d times, want once",
+			len(headers))
+	}
+
+	if headers[0][1] != pin[1] {
+		return fmt.Sprintf("the script is of refcheck %s, the Makefile pins %s",
+			headers[0][1], pin[1])
+	}
+
+	return ""
+}
+
+// TestRefcheckProblem pins the comparison on synthetic files.
+func TestRefcheckProblem(t *testing.T) {
+	const (
+		pin    = "A_VERSION := v9.9.9\nREFCHECK_VERSION    := v0.2.0\n"
+		header = "# This is scripts/refcheck.sh of refcheck v0.2.0\n"
+	)
+
+	for _, tt := range []struct{ name, makefile, script, want string }{
+		{"one release", pin, "#!/bin/bash\n" + header, ""},
+		{"another release", pin,
+			"# This is scripts/refcheck.sh of refcheck v0.2.01\n",
+			"the script is of refcheck v0.2.01, the Makefile pins v0.2.0"},
+		{"no header", pin, "#!/bin/bash\n",
+			"the script names its release 0 times, want once"},
+		{"two headers", pin, header + header,
+			"the script names its release 2 times, want once"},
+		{"no pin", "A_VERSION := v0.2.0\n", header,
+			"the Makefile has no `REFCHECK_VERSION := <version>` line"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, refcheckProblem(tt.makefile, tt.script))
+		})
+	}
+}
+
+// TestRefcheckScriptMatchesPin keeps scripts/refcheck.sh at the release that
+// REFCHECK_VERSION pins (FIX-044 §3.3.5). The two are released together, but
+// the weekly bump changes only the pin.
+func TestRefcheckScriptMatchesPin(t *testing.T) {
+	root := repoRoot(t)
+
+	mk, err := os.ReadFile(filepath.Join(root, "Makefile"))
+	require.NoError(t, err)
+
+	script, err := os.ReadFile(filepath.Join(root, "scripts", "refcheck.sh"))
+	require.NoError(t, err)
+
+	require.Empty(t, refcheckProblem(string(mk), string(script)),
+		"take over scripts/refcheck.sh of the pinned refcheck release and put "+
+			"the local differences that its header names in again")
 }
 
 // dispatchProblems checks a bot workflow's comment-stripped lines for what

@@ -268,11 +268,14 @@ The first is skipped, with a hint to `make tools`, if `refcheck` is not in `PATH
 as `run_examples_test.go` does without `timeout`. The gate loses nothing by it:
 `ref-check` stands before the tests and fails without the utility.
 
-#### §3.3.6 `CLAUDE.md`, `CONTRIBUTING.md`, `CHANGELOG.md`
+#### §3.3.6 `CLAUDE.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, the READMEs
 
 - `CLAUDE.md`: the rule of §3.2; `ref-check` in the list of the core steps, with a
   paragraph on what to do with a shown section; twelve core steps, and sixteen in
   the example of a run.
+- The script needs bash 4.4 and a git with PCRE, and macOS comes with bash 3.2. The
+  advice for macOS in `CLAUDE.md`, `README.md` and `README.ru.md` becomes
+  `brew install coreutils bash git`.
 - `CONTRIBUTING.md`: `make ref-check` in the list of the checks.
 - `CHANGELOG.md`, `[Unreleased]`, *Changed*: error texts that name an ADR have a
   comma before the section and no version.
@@ -287,7 +290,11 @@ as `run_examples_test.go` does without `timeout`. The gate loses nothing by it:
 |---|---|
 | References to a section, to a section with a letter and to an item, all right, and one to an SRD that does not exist | code 0 |
 | A wrong section in `a.go`, which has not changed since the base | code 1, the file and the line are named |
+| A wrong section of the third level, `§2.1b.7`, below one that exists | code 1 |
 | A wrong section in `a_test.go` | code 1 |
+| A wrong section in a file of another kind, `a.sql` | code 1 |
+| A wrong section of a SAD | code 1 |
+| A wrong section in a file of `docs/design` that is not Markdown | code 0 |
 | A wrong section in a Markdown file | code 0 |
 | A twin in `docs/design/ru` with the same identifier | code 0 |
 | The base does not exist | code 2 |

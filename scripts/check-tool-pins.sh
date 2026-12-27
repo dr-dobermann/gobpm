@@ -24,6 +24,7 @@ tools=(
 	"govulncheck|GOVULNCHECK_VERSION|golang.org/x/vuln"
 	"covercheck|COVERCHECK_VERSION|github.com/dr-dobermann/covercheck"
 	"linkcheck|LINKCHECK_VERSION|github.com/dr-dobermann/linkcheck"
+	"refcheck|REFCHECK_VERSION|github.com/dr-dobermann/refcheck"
 	"mkdocs-material|MKDOCS_MATERIAL_VERSION|pypi:mkdocs-material"
 	"mkdocs-awesome-nav|MKDOCS_AWESOME_NAV_VERSION|pypi:mkdocs-awesome-nav"
 )

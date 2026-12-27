@@ -246,10 +246,11 @@ make cover-check  # diff-coverage gate — changed lines must be >= COVER_MIN (r
 ### Требования
 
 - Go (toolchain запинен на `go1.27.5` через `go.mod`; `make` фиксирует на нём `GOTOOLCHAIN` и сам его подтянет, какой бы Go ни был установлен)
-- Закреплённые Go dev-инструменты через `make tools`: [mockery v3](https://github.com/vektra/mockery), [golangci-lint v2](https://golangci-lint.run/), [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), [covercheck](https://github.com/dr-dobermann/covercheck) и [linkcheck](https://github.com/dr-dobermann/linkcheck). Make-цели отклоняют отсутствующие и устаревшие версии до запуска несовместимых флагов или конфигурации.
+- Закреплённые Go dev-инструменты через `make tools`: [mockery v3](https://github.com/vektra/mockery), [golangci-lint v2](https://golangci-lint.run/), [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), [covercheck](https://github.com/dr-dobermann/covercheck), [linkcheck](https://github.com/dr-dobermann/linkcheck) и [refcheck](https://github.com/dr-dobermann/refcheck). Make-цели отклоняют отсутствующие и устаревшие версии до запуска несовместимых флагов или конфигурации.
 - GNU `timeout` для сквозного прогона примеров. В Linux команда называется
-  `timeout`; в macOS один раз установите Homebrew coreutils:
-  `brew install coreutils` (Makefile автоматически обнаружит `gtimeout`).
+  `timeout`; в macOS один раз выполните
+  `brew install coreutils bash git` (Makefile автоматически обнаружит `gtimeout`;
+  `ref-check` нужны bash 4.4 или новее и git с PCRE).
 
 ## Документация
 

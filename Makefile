@@ -158,6 +158,7 @@ GOLANGCI_VERSION    := v2.16.0
 GOVULNCHECK_VERSION := v1.11.0
 COVERCHECK_VERSION  := v0.2.0
 LINKCHECK_VERSION   := v0.1.3
+REFCHECK_VERSION    := v0.2.0
 
 define require-go-tool
 @tool_bin="$$(command -v "$(1)" 2>/dev/null)" || { \
@@ -192,6 +193,7 @@ tools:
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 	$(GO) install github.com/dr-dobermann/covercheck/cmd/covercheck@$(COVERCHECK_VERSION)
 	$(GO) install github.com/dr-dobermann/linkcheck/cmd/linkcheck@$(LINKCHECK_VERSION)
+	$(GO) install github.com/dr-dobermann/refcheck/cmd/refcheck@$(REFCHECK_VERSION)
 .PHONY: tools
 
 # ---------------------------------------------------------------------------
@@ -373,6 +375,17 @@ link-check:
 	$(call require-go-tool,linkcheck,github.com/dr-dobermann/linkcheck,$(LINKCHECK_VERSION))
 	linkcheck -root .
 .PHONY: link-check
+
+# Reference gate (FIX-044): a reference from code to a SAD or an ADR must name a
+# section that exists. The step also shows the code that refers to a section
+# changed since COVER_BASE, and passes: whether the code still fits is for the
+# author to check. scripts/refcheck.sh comes from the refcheck release that
+# REFCHECK_VERSION names; internal/lintcfg's TestRefcheckScriptMatchesPin fails
+# when only one of the two is updated.
+ref-check:
+	$(call require-go-tool,refcheck,github.com/dr-dobermann/refcheck,$(REFCHECK_VERSION))
+	./scripts/refcheck.sh $(COVER_BASE)
+.PHONY: ref-check
 
 mock-check:
 	$(call require-go-tool,mockery,github.com/vektra/mockery/v3,$(MOCKERY_VERSION))
@@ -599,12 +612,12 @@ examples-module-check:
 	fi; \
 	echo "example-module check: all $(words $(EXAMPLE_DIRS)) example directories are modules"
 
-# The eleven core steps, in the order the REQUIRED CI job runs them. The
+# The twelve core steps, in the order the REQUIRED CI job runs them. The
 # workflow runs each as its own job step, so the list exists in two places;
 # workflow-check below compares them rather than leaving the comment to assert
 # it.
-CI_CORE_STEPS = workflow-check mock-check link-check examples-module-check \
-                tidy-check-core lint-core build-core consumer-smoke test-core \
+CI_CORE_STEPS = workflow-check mock-check link-check ref-check \
+                examples-module-check tidy-check-core lint-core build-core consumer-smoke test-core \
                 cover-check vuln-core
 
 # The core gate. It runs through scripts/ci-run.sh, which announces each step
@@ -618,7 +631,7 @@ CI_CORE_STEPS = workflow-check mock-check link-check examples-module-check \
 #
 # On GitHub each of these steps is its own workflow step (check.yml), so CI
 # already names and times them; this driver is what gives the same information
-# to a local run, where all eleven happen inside one process.
+# to a local run, where all twelve happen inside one process.
 # workflow-check keeps CI_CORE_STEPS and .github/workflows/check.yml in step.
 # The workflow invokes each core step separately (`run: make <step>`), so the
 # list is duplicated by necessity — and a duplicated list that nothing compares
@@ -650,7 +663,7 @@ ci-core:
 # Umbrella target that runs the full local-equivalent of CI (BOTH CI jobs).
 # Use this before pushing to catch regressions before GitHub runs them.
 # test-core writes coverage.txt; cover-check consumes it (single test run).
-# One run, one verdict: `ci` drives all fifteen steps through a SINGLE driver
+# One run, one verdict: `ci` drives all sixteen steps through a SINGLE driver
 # invocation rather than calling ci-core and ci-examples in turn. Two
 # invocations would write $(CI_DIR)/last-run.json twice, and the second would
 # overwrite the first — leaving a file that describes half the run while
