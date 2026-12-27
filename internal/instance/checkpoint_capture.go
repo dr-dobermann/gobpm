@@ -117,6 +117,18 @@ func (ls *loopState) checkpointNow(ctx context.Context) {
 	}
 }
 
+// moveOwed reports whether a track has made a move that the loop has yet to hear of and
+// that a record must not show alone. Its event is on the way, and the save follows it.
+func (ls *loopState) moveOwed() bool {
+	for _, t := range ls.inst.tracks {
+		if t.movesOwed.Load() > 0 {
+			return true
+		}
+	}
+
+	return false
+}
+
 // writeCheckpoint builds the document of an instance in the state st and saves it. An
 // instance without checkpointing has nothing to save.
 func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
@@ -128,6 +140,13 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 	doc, deferReason := ls.captureDocument(ctx)
 	if deferReason != "" {
 		inst.reportCheckpointDeferred(deferReason)
+
+		return saveUndecided
+	}
+
+	// asked after the capture: a track may have moved while it was read
+	if ls.moveOwed() {
+		ls.saveDue = true
 
 		return saveUndecided
 	}

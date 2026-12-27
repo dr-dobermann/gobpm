@@ -842,6 +842,10 @@ func (ls *loopState) applyMoved(ctx context.Context, ev trackEvent) {
 	// incident — the retry succeeded (SRD-079 §3.4).
 	ls.closeIncidentsOnProgress(ev.track)
 
+	if ev.owed {
+		ev.track.movesOwed.Add(-1)
+	}
+
 	if ev.forks {
 		ls.forking[ev.track.ID()] = struct{}{}
 	}

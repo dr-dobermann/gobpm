@@ -180,6 +180,10 @@ done the job could not recognise it. The recorded one is used.
   iterated worker task isn't parked at its arrival.
 - **`internal/instance/loop.go`.** Between a move and its fork the loop writes no
   record and doesn't leave memory. The save that was due is made after the fork.
+  A track shows its new node before the loop hears of the move, so `movesOwed` of the
+  track counts such a move from the start, and a save that finds one waits for its
+  event. The same holds for a move off an activity that can be compensated: a record
+  without the event lacks the completion. Other moves don't hold a save up.
   One event for both would be simpler, but then the other branches start before this
   one has armed its wait, and a signal that they throw at once is lost.
 - **`internal/instance/std_loop.go`.** The pass of a looped task is recorded, and a
@@ -226,7 +230,7 @@ done the job could not recognise it. The recorded one is used.
 | T-3 | a restart with a job in flight | the job is enqueued again under the same id; its report completes the instance |
 | T-4 | two human tasks in a row | two ids; a repeated completion of the first is refused |
 | T-5 | the dispatcher refuses the job of a forked track | an incident of that step, as for a job in the middle of a track |
-| T-6 | §1.4: every record that a fork into two waiting nodes writes | it has both branches or none |
+| T-6 | §1.4: every record that a fork into two waiting nodes writes; a save between the step of a track and its event, for a fork, a compensable activity and a plain move | it has both branches or none; the save waits, and the completion is in the record; a plain move is saved at once |
 | T-7 | a fork into a long step and a worker task | the job is in the record while the step runs |
 | T-8 | T-3 with a queue that outlives the engine and a worker that holds the job | no incident; the report of that worker completes the instance |
 

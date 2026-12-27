@@ -345,6 +345,57 @@ func TestAForkInProgressIsNotRecorded(t *testing.T) {
 	}
 }
 
+// TestAMoveIsRecordedWithWhatItOwes (FIX-047 T-6): a track shows its new node before the
+// loop hears of the move. A record made in between would lose the other branch, or the
+// completion that a later compensation looks for.
+func TestAMoveIsRecordedWithWhatItOwes(t *testing.T) {
+	for name, tc := range map[string]struct{ forks, compensable, waits bool }{
+		"plain":       {},
+		"fork":        {forks: true, waits: true},
+		"compensable": {compensable: true, waits: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst, tr, ls := userTaskArmed(t)
+			end := findNode(t, inst.s, "end")
+			succs := []successor{{node: end}}
+
+			if tc.forks {
+				succs = append(succs, successor{node: end})
+			}
+
+			if tc.compensable {
+				guard(t, tr.currentStep().node.(flow.ActivityNode), "undo",
+					new(atomic.Int32))
+			}
+
+			go func() { _ = tr.advance(succs) }()
+
+			ev := <-inst.events
+			require.Equal(t, evMoved, ev.kind)
+
+			ls.checkpointNow(t.Context())
+			require.Equal(t, tc.waits, inst.cpRecVersion == 0)
+			require.Equal(t, tc.waits, ls.saveDue)
+
+			ls.apply(t.Context(), ev)
+
+			if tc.forks {
+				ev = <-inst.events
+				require.Equal(t, evFork, ev.kind)
+				delete(ls.forking, tr.ID())
+			}
+
+			ls.checkpointNow(t.Context())
+			require.Positive(t, inst.cpRecVersion, "the save follows the move")
+			require.False(t, ls.saveDue)
+
+			if tc.compensable {
+				require.NotEmpty(t, ls.ledgers)
+			}
+		})
+	}
+}
+
 // incidentReader reads the list of incidents from inside the report of a fact.
 type incidentReader struct {
 	inst *Instance

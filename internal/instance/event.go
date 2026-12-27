@@ -54,7 +54,9 @@ type trackEvent struct {
 	ord      int
 	compWait bool
 	forks    bool
-	kind     trackEventKind
+	// owed says that the move is counted in track.movesOwed.
+	owed bool
+	kind trackEventKind
 }
 
 // iterProcessor is the decorator's dispatch face, as the LOOP sees it: which

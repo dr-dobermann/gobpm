@@ -355,7 +355,11 @@ type track struct {
 	// pendingCompletions). Its own lock rather than m, because the capture
 	// reads them while holding m's read lock.
 	iterMu sync.Mutex
-	stopIt atomic.Bool
+	// movesOwed counts the moves that the record can already show and the loop has not
+	// applied yet, if a record without them would lose something: a branch of a fork,
+	// or a completed activity that can be compensated (ADR-033, §2.2).
+	movesOwed atomic.Int32
+	stopIt    atomic.Bool
 	// held is set at arm time when this track's wait registered an engine-level
 	// holder that can wake a released instance (SRD-071 FR-3): a dehydratable
 	// timer whose deadline the engine timer service accepted. It gates the idle
@@ -2491,8 +2495,9 @@ func (t *track) advance(succs []successor) error {
 	completed := t.steps[len(t.steps)-1].node
 	t.m.RUnlock()
 
-	if !opensChildScope(completed) &&
-		compensationBoundaryHandlerOf(completed) != nil {
+	compensable := !opensChildScope(completed) &&
+		compensationBoundaryHandlerOf(completed) != nil
+	if compensable {
 		snap, serr := t.instance.sc.plane.SnapshotAt(t.scopePath)
 		if serr != nil {
 			return errs.New(
@@ -2509,10 +2514,16 @@ func (t *track) advance(succs []successor) error {
 	// has its own
 	t.timerHinted = false
 
+	owed := compensable || len(succs) > 1
+
 	// Guard the append: checkNodeType below may register a mid-flow event whose
 	// waiter fires synchronously (a broker-buffered message) and reads t.steps
 	// from its own goroutine via ProcessEvent -> updateState -> record.
 	t.m.Lock()
+	if owed {
+		t.movesOwed.Add(1)
+	}
+
 	t.steps = append(t.steps, &nextStep)
 	// the id named the work of the node just left; the next node has its own
 	t.taskID = ""
@@ -2551,6 +2562,7 @@ func (t *track) advance(succs []successor) error {
 		track:        t,
 		node:         nextStep.node,
 		forks:        len(extras) != 0,
+		owed:         owed,
 		compSnapshot: compSnap,
 	})
 
