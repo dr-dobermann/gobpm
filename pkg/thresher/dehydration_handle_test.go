@@ -2,6 +2,7 @@ package thresher_test
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -123,8 +124,13 @@ func TestCancelReachesADehydratedInstance(t *testing.T) {
 	// The assertion is on the engine's OWN statement that it woke something —
 	// a hydration fact — rather than on a downstream side effect, so the
 	// window only has to cover the wake the mock clock triggers at once.
-	hydrations := fw.count(observability.KindInstanceState,
-		observability.PhaseHydrated)
+	// The cancel has woken it once, and the observer may hear of that later.
+	const hydrations = 1
+
+	require.Eventually(t, func() bool {
+		return fw.count(observability.KindInstanceState,
+			observability.PhaseHydrated) == hydrations
+	}, 3*time.Second, time.Millisecond)
 
 	clk.Advance(3 * time.Hour)
 
@@ -200,7 +206,9 @@ func TestCancelRacingTheParkStillLands(t *testing.T) {
 
 	parked := make(chan struct{})
 
-	thresher.SetCancelParkSeam(func() {
+	told := sync.OnceFunc(func() { close(parked) })
+
+	thresher.SetCancelParkSeam(th, func() {
 		// runs INSIDE Cancel, after the check saw a live instance
 		require.Eventually(t, func() bool {
 			return fw.saw(observability.KindInstanceState,
@@ -208,9 +216,8 @@ func TestCancelRacingTheParkStillLands(t *testing.T) {
 		}, 3*time.Second, 10*time.Millisecond,
 			"the instance must park inside the window this test aims at")
 
-		close(parked)
+		told() // Cancel comes here again if the instance is brought back
 	})
-	defer thresher.SetCancelParkSeam(nil)
 
 	ctx, ccancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer ccancel()
@@ -228,8 +235,13 @@ func TestCancelRacingTheParkStillLands(t *testing.T) {
 		"a cancel that lands in the park window still terminates the instance")
 
 	// and it stays cancelled: its own timer must not resurrect it
-	hydrations := fw.count(observability.KindInstanceState,
-		observability.PhaseHydrated)
+	// The cancel has woken it once, and the observer may hear of that later.
+	const hydrations = 1
+
+	require.Eventually(t, func() bool {
+		return fw.count(observability.KindInstanceState,
+			observability.PhaseHydrated) == hydrations
+	}, 3*time.Second, time.Millisecond)
 
 	clk.Advance(3 * time.Hour)
 

@@ -104,7 +104,7 @@ five drive one process end to end:
 | `RegisterProcess(p, opts…) (*ProcessRegistration, error)` | validate & snapshot a definition into a versioned launch template. |
 | `Run(ctx) error` | bring the engine goroutine and event hub up, tied to `ctx`. |
 | `StartLatest(key) (*InstanceHandle, error)` | launch an instance of the newest registered version. |
-| `WaitCompletion(ctx)` *(on the handle)* | block until the instance reaches a terminal state. |
+| `WaitCompletion(ctx)` *(on the handle)* | block until the instance reaches a terminal state, or another engine has it. |
 | `Shutdown(ctx) error` | gracefully stop the engine, cascade-terminating instances. |
 
 Starting and discovery have more entry points:
@@ -116,7 +116,7 @@ Starting and discovery have more entry points:
 | `Registrations(key) []*ProcessRegistration` | the registered versions of a key, ascending (gaps possible after removals). |
 | `Instance(id) (*InstanceHandle, bool)` | the read-only handle of a tracked instance, or `false`. |
 | `Instances(q InstanceQuery) ([]string, error)` | ids of tracked instances; the query's axes AND together — `Kind` (roots/children), `Stage` (running/settled), `ProcessID`, `ParentID` — and the zero value lists everything. |
-| `Forget(ids…) error` | release terminal instances from tracking (all-or-nothing; still-live id rejected). |
+| `Forget(ids…) error` | release terminal and detached instances from tracking (all-or-nothing; still-live id rejected). |
 | `Observe(o) *Subscription` | subscribe to the engine-wide observation stream. |
 | `State() State` | the engine's current lifecycle state (lock-free). |
 
@@ -204,7 +204,7 @@ instance.
 
 | Handle method | Role |
 |---|---|
-| `WaitCompletion(ctx) (InstanceState, error)` | block until terminal (`Completed`/`Terminated`); backed by a never-dropped done signal — no manual channel or grace sleep. |
+| `WaitCompletion(ctx) (InstanceState, error)` | block until terminal (`Completed`/`Terminated`), or until another engine of the group has the instance (an `errs.NotOwner` error, mostly with `Detached`); backed by a never-dropped done signal — no manual channel or grace sleep. |
 | `State() InstanceState` | the instance's current state. |
 | `ID() string` | the instance id. |
 | `Data() service.DataReader` | read the instance's data by name. |
@@ -216,7 +216,7 @@ instance.
 `InstanceState` is an **open** vocabulary (ADR-013 §2.4) — the set grows
 additively (`Failing`/`Paused`/… as their subsystems land), so a consumer must
 tolerate unknown values. The states exercised today are `Created`, `Active`,
-`Completed`, `Terminating`, `Terminated`.
+`Dehydrated`, `Detached`, `Completed`, `Terminating`, `Terminated`.
 
 ## How it works
 
@@ -239,7 +239,7 @@ The five core calls map to five responsibilities:
   and returns its handle. The instance runs its own goroutines (tracks) until an
   end event. `StartVersion` and `StartProcess` pin an older or exact version.
 - **`WaitCompletion(ctx)`** blocks until the instance reaches a terminal state,
-  returning it. It is backed by the instance's terminal done-channel — a
+  returning it, or until it is lost to another engine that shares the store. It is backed by the instance's terminal done-channel — a
   guaranteed, never-dropped signal — so it replaces any manual done channel or
   grace sleep.
 - **`Shutdown(ctx)`** flips the engine to the terminal `Stopped` state

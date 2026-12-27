@@ -151,13 +151,14 @@ func TestExistingGroupRun(t *testing.T) {
 // nothing and touches nothing.
 func TestRecoveryIgnoresForeignGroups(t *testing.T) {
 	repo := memrepo.New()
+	cord := &storeLink{Repository: repo}
 
 	var hit1, hit2 atomic.Bool
 
 	deadline := time.Now().Add(time.Hour)
 	p1 := timerProc(t, "fg-proc", deadline, &hit1)
 
-	th1, _, cancel1 := bootEngine(t, "engine-1", repo,
+	th1, _, cancel1 := bootEngine(t, "engine-1", cord,
 		80*time.Millisecond, p1)
 	defer cancel1()
 
@@ -172,6 +173,7 @@ func TestRecoveryIgnoresForeignGroups(t *testing.T) {
 		return ok && rec.Status == repository.StatusActive
 	}, 2*time.Second, 5*time.Millisecond)
 
+	cord.cut.Store(true)               // the crash
 	time.Sleep(120 * time.Millisecond) // the lease lapses
 
 	// the neighbor lives in ANOTHER group over the same repository.

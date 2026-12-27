@@ -142,15 +142,17 @@ func bootCallEngine(
 }
 
 // parkedCall drives engine-1 to "parent parked on the call, child
-// parked on its gate", and returns the parent/child ids once both
-// records are durable.
+// parked on its gate", cuts the engine off the store once both records
+// are durable, and returns the parent/child ids.
 func parkedCall(
 	t *testing.T, repo repository.Repository,
 	parent *process.Process, callee *process.Process,
 ) (parentID, childID string, cancel context.CancelFunc) {
 	t.Helper()
 
-	th1, _, cancel := bootCallEngine(t, "engine-1", repo,
+	cord := &storeLink{Repository: repo}
+
+	th1, _, cancel := bootCallEngine(t, "engine-1", cord,
 		80*time.Millisecond, parent, callee)
 
 	h, err := th1.StartLatest(parent.ID())
@@ -176,6 +178,8 @@ func parkedCall(
 		return cok && crec.Status == repository.StatusActive
 	}, 3*time.Second, 10*time.Millisecond,
 		"both ends of the call must reach the store")
+
+	cord.cut.Store(true) // the crash: an engine that lives would renew the leases
 
 	return parentID, childID, cancel
 }
@@ -450,6 +454,7 @@ func TestCallChildTerminatedWhileDown(t *testing.T) {
 // completed ever re-executes.
 func TestCompositeCallKillAndResume(t *testing.T) {
 	repo := memrepo.New()
+	cord := &storeLink{Repository: repo}
 
 	// permits gate the CALLEE per instance: each arming consumes one,
 	// so pass 0's child completes and pass 1's parks — the kill point.
@@ -513,7 +518,7 @@ func TestCompositeCallKillAndResume(t *testing.T) {
 	link(t, start, body)
 	link(t, body, end)
 
-	th1, _, cancel1 := bootCallEngine(t, "engine-1", repo,
+	th1, _, cancel1 := bootCallEngine(t, "engine-1", cord,
 		80*time.Millisecond, p, callee)
 	defer cancel1()
 
@@ -553,6 +558,7 @@ func TestCompositeCallKillAndResume(t *testing.T) {
 
 	// how many child instances did engine-1 launch so far? Exactly 2
 	// (pass 0's, completed; pass 1's, parked).
+	cord.cut.Store(true)               // the crash
 	time.Sleep(120 * time.Millisecond) // the lease lapses
 	permits.Store(10)                  // every remaining child flows through
 

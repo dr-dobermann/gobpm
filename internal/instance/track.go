@@ -235,11 +235,14 @@ type track struct {
 	//
 	// A pointer to a one-field struct because the value is an interface:
 	// atomic.Pointer needs a concrete type to point at.
-	exec        atomic.Pointer[execHandle]
-	instance    *Instance
-	cancel      context.CancelFunc
-	miState     *miState
-	mergedInto  atomic.Pointer[string]
+	exec       atomic.Pointer[execHandle]
+	instance   *Instance
+	cancel     context.CancelFunc
+	miState    *miState
+	mergedInto atomic.Pointer[string]
+	// results are what the iterations of the current activity have given to its
+	// declared result; the loop records them.
+	results     atomic.Pointer[resultAssembly]
 	parkCh      chan struct{}
 	dehydrateCh chan struct{} // closed by the loop to release a parked wait's goroutine (SRD-071)
 	evtCh       chan flow.EventDefinition
@@ -297,6 +300,12 @@ type track struct {
 	// instance is exactly what FR-7 forbids. Consumed once, by the
 	// activity the track was restored on (takeIterSeed).
 	iterSeed *checkpoint.IterationRecord
+	// iterRecord is the position that a restored activity was recorded at. It
+	// stands until the activity reports one of its own.
+	iterRecord *checkpoint.IterationRecord
+	// passSeed is the restored pass of a task whose passes follow one another.
+	// The loop reads it when it adopts the restored tracks.
+	passSeed *checkpoint.IterationEntry
 
 	// parkedTaskIDs are the fan-out's parked-work identities as they stood
 	// at the moment the loop released the track, keyed by ordinal
@@ -333,14 +342,12 @@ type track struct {
 	// compScopeSeed, on a compensation event-sub handler host, is the snapshot
 	// committed into the handler's fresh child scope at open (shadowing
 	// reads). Set by the loop before spawn.
-	// timerDeadline pins a parked timer wait for the checkpoint
-	// (SRD-070 FR-3) — recorded at arming, zero otherwise (timerCycles
-	// rides below the slices for fieldalignment). timerHinted marks a
-	// RESTORED plan: the DeadlineHinter capability then overrides the
-	// waiter's re-evaluation (SRD-070 FR-6).
-	timerDeadline time.Time
+	// timers are the firing plans of the wait by the id of its definition: an
+	// Event-Based Gateway waits for several timers at once, each with a deadline
+	// of its own (ADR-033, §2.5). timerHinted marks RESTORED plans: the
+	// DeadlineHinter capability then overrides the waiter's evaluation.
+	timers        map[string]timerPlan
 	compScopeSeed []data.Data
-	timerCycles   int
 	loopCounter   int
 	m             sync.RWMutex
 
@@ -348,14 +355,24 @@ type track struct {
 	// pendingCompletions). Its own lock rather than m, because the capture
 	// reads them while holding m's read lock.
 	iterMu sync.Mutex
-	stopIt atomic.Bool
+	// movesOwed counts the moves that the record can already show and the loop has not
+	// applied yet, if a record without them would lose something: a branch of a fork,
+	// or a completed activity that can be compensated (ADR-033, §2.2).
+	movesOwed atomic.Int32
+	stopIt    atomic.Bool
 	// held is set at arm time when this track's wait registered an engine-level
 	// holder that can wake a released instance (SRD-071 FR-3): a dehydratable
 	// timer whose deadline the engine timer service accepted. It gates the idle
 	// detector — an unheld wait keeps the instance resident (no wait releases
 	// without something that can wake it). atomic: the loop's detector reads it
 	// across goroutines from the arming track.
-	held        atomic.Bool
+	held atomic.Bool
+	// holding says that the engine may have holds of this track, whether or not
+	// they cover its whole wait: held answers "may the instance leave memory",
+	// holding answers "is there anything to withdraw". They differ when only a
+	// part of the arms was taken, and after a rebuild, where the track finds the
+	// holds of its earlier life and may not take them again.
+	holding     atomic.Bool
 	timerHinted bool
 	// compWaitRestored marks a RESTORED wait-throw thrower (SRD-082
 	// FR-6): it re-parks without re-throwing — its adopted sweep is
@@ -677,8 +694,12 @@ func (t *track) checkNodeTypeFor(
 	// the evWaiting emit below lets the loop checkpoint immediately, and
 	// the captured record must already carry the deadline descriptor —
 	// stashing after the emit races the capture (caught under -race).
-	for _, d := range defs {
-		t.stashTimerPlan(d, t)
+	//
+	// A restored wait has its plan already. A new one would start a duration anew.
+	if !t.timerHinted {
+		for _, d := range defs {
+			t.stashTimerPlan(d, t)
+		}
 	}
 
 	// Declare the wait BEFORE registering: a waiter may deliver an event
@@ -801,6 +822,8 @@ func (t *track) armWaiters(en flow.EventNode, defs []flow.EventDefinition) error
 		}
 
 		if t.holdWait(d) {
+			t.holding.Store(true)
+
 			continue
 		}
 
@@ -893,6 +916,10 @@ func (t *track) activityOwner() activitySubscriber {
 // A COMPLETED instance is skipped: its task was withdrawn when it was done,
 // and re-registering it would offer work nobody can do.
 func (t *track) seededTaskIDs() map[int]string {
+	if p := t.passSeed; p != nil && p.TaskID != "" {
+		return map[int]string{p.Ordinal: p.TaskID}
+	}
+
 	if t.iterSeed == nil {
 		return nil
 	}
@@ -914,6 +941,10 @@ func (t *track) seededTaskIDs() map[int]string {
 // ord's announcement, or nil if it recorded none — a document written before
 // the field existed, which restores as it always did.
 func (t *track) seededEligibility(ord int) *checkpoint.TaskEligibility {
+	if p := t.passSeed; p != nil && p.Ordinal == ord {
+		return p.Eligible
+	}
+
 	if t.iterSeed == nil {
 		return nil
 	}
@@ -951,12 +982,9 @@ func (t *track) iterationsBusy() bool {
 		return false
 	}
 
-	d, iterated := h.e.(*iterDecorator)
-	if !iterated {
-		return false
-	}
+	sub := h.e.subscriber()
 
-	return d.busyIterations()
+	return sub != nil && sub.busy()
 }
 
 // holdCompletion keeps a completion for an iterated activity that is not
@@ -1065,6 +1093,15 @@ func (t *track) forgetTaskID(ord int) {
 	delete(t.parkedTaskIDs, ord)
 }
 
+// forgetTaskIDs drops the identities of an activity that the track leaves: the
+// iterations of the next one have the same ordinals.
+func (t *track) forgetTaskIDs() {
+	t.iterMu.Lock()
+	defer t.iterMu.Unlock()
+
+	t.parkedTaskIDs = nil
+}
+
 // taskIDRegister copies the live identities for the capture to record.
 func (t *track) taskIDRegister() map[int]string {
 	t.iterMu.Lock()
@@ -1130,25 +1167,23 @@ func (t *track) holdTimer(d flow.EventDefinition) bool {
 		return false
 	}
 
-	t.m.RLock()
-	deadline, cycles := t.timerDeadline, t.timerCycles
-	t.m.RUnlock()
+	plan, planned := t.timerPlanFor(d)
 
 	// M3 releases only one-shot timers (cyclesLeft == 0 — a bare Time/Duration
 	// timer). A repeating timer (cyclesLeft > 0) would lose its later cycles to
 	// the fire-once wake, so it stays resident on its in-hub waiter until a
 	// cyclic-aware holder lands.
-	if cycles > 0 {
+	if !planned || plan.cycles > 0 {
 		return false
 	}
 
-	if deadline.IsZero() ||
-		deadline.Before(inst.now().Add(dehydrationTimerThreshold)) {
+	if plan.deadline.Before(inst.now().Add(dehydrationTimerThreshold)) {
 		return false
 	}
 
 	if err := inst.waitHolders.HoldTimer(
-		inst.ID(), t.ID(), d, deadline, cycles, exec.WaitNode); err != nil {
+		inst.ID(), t.ID(), d, plan.deadline, plan.cycles,
+		exec.WaitNode); err != nil {
 		// the holder declined — keep the wait resident on an in-hub waiter
 		// rather than lose the timer (SRD-071 FR-3, the never-a-lost-trigger
 		// invariant).
@@ -1196,7 +1231,9 @@ func (t *track) releaseHolds() {
 		return
 	}
 
-	if t.held.Swap(false) && t.instance.waitHolders != nil {
+	t.held.Store(false)
+
+	if t.holding.Swap(false) && t.instance.waitHolders != nil {
 		t.instance.waitHolders.ReleaseWaits(t.instance.ID(), t.ID())
 	}
 }
@@ -1252,9 +1289,89 @@ func (t *track) stashTimerPlan(
 	// Under the track mutex: the checkpoint capture (the loop goroutine)
 	// reads these while this track's goroutine arms (SRD-070 FR-4).
 	t.m.Lock()
-	t.timerDeadline = deadline
-	t.timerCycles = cycles
-	t.m.Unlock()
+	defer t.m.Unlock()
+
+	if t.timers == nil {
+		t.timers = map[string]timerPlan{}
+	}
+
+	t.timers[d.ID()] = timerPlan{deadline: deadline, cycles: cycles}
+}
+
+// timerPlan is when a timer of a wait fires next, and how many firings are left.
+type timerPlan struct {
+	deadline time.Time
+	cycles   int
+}
+
+// anyTimer is the key of a plan recorded for a wait with one timer, which needs no
+// name.
+const anyTimer = ""
+
+// timerPlanFor returns the plan of one timer of the wait.
+func (t *track) timerPlanFor(d flow.EventDefinition) (timerPlan, bool) {
+	if d == nil {
+		return timerPlan{}, false
+	}
+
+	t.m.RLock()
+	defer t.m.RUnlock()
+
+	return t.lookupTimer(d.ID())
+}
+
+// lookupTimer finds a plan by the id of its definition. The caller holds t.m, or
+// owns the track.
+func (t *track) lookupTimer(eDefID string) (timerPlan, bool) {
+	if p, ok := t.timers[eDefID]; ok {
+		return p, true
+	}
+
+	p, ok := t.timers[anyTimer]
+
+	return p, ok
+}
+
+// recordTimers writes the plans of the wait into its record: one of them stands
+// alone, several are told apart by their definitions. The caller holds t.m.
+func (t *track) recordTimers(rec *checkpoint.TrackRecord) {
+	if len(t.timers) > 1 {
+		rec.Timers = make(map[string]checkpoint.TimerDescriptor, len(t.timers))
+	}
+
+	for id, p := range t.timers {
+		d := checkpoint.TimerDescriptor{
+			Deadline: p.deadline, CyclesLeft: p.cycles,
+		}
+
+		if rec.Timers != nil {
+			rec.Timers[id] = d
+		}
+
+		if rec.Timer == nil || d.Deadline.Before(rec.Timer.Deadline) {
+			rec.Timer = &d
+		}
+	}
+}
+
+// restoreTimers takes the recorded plans of the wait.
+func (t *track) restoreTimers(rec *checkpoint.TrackRecord) {
+	if rec.Timer == nil {
+		return
+	}
+
+	t.timerHinted = true
+	t.timers = make(map[string]timerPlan, len(rec.Timers)+1)
+
+	for id, d := range rec.Timers {
+		t.timers[id] = timerPlan{deadline: d.Deadline, cycles: d.CyclesLeft}
+	}
+
+	if len(rec.Timers) == 0 {
+		t.timers[anyTimer] = timerPlan{
+			deadline: rec.Timer.Deadline, cycles: rec.Timer.CyclesLeft,
+		}
+	}
 }
 
 // checkActivityWaitKind classifies the non-event wait nodes (done=true when
@@ -1290,7 +1407,7 @@ func (t *track) checkActivityWaitKind(
 			return true, nil
 		}
 
-		return true, t.parkHumanTask(e, node)
+		return true, t.parkHumanTask(e, node, atConstruction)
 	}
 
 	if _, ok := node.(interface{ CalledKey() string }); ok {
@@ -1299,7 +1416,12 @@ func (t *track) checkActivityWaitKind(
 
 	if ew, ok := node.(tasks.ExternalWorker); ok {
 		if _, isWorker := ew.WorkerTopic(); isWorker {
-			return true, t.parkServiceTask(node)
+			// each pass enqueues a job of its own, as above
+			if e == nil && drivesOwnIteration(node) {
+				return true, nil
+			}
+
+			return true, t.parkServiceTask(node, atConstruction)
 		}
 	}
 
@@ -1378,13 +1500,14 @@ func (t *track) parkCallActivity(node flow.Node, atConstruction bool) error {
 }
 
 // parkHumanTask parks the track on a UserTask (SRD-034): it mints a task id, marks
-// the track WaitForEvent (so run parks it on evtCh), and — when the loop is running
-// — emits evTaskWaiting so the loop registers the task and announces it to the
-// TaskDistributor. At construction the loop isn't draining events yet, so spawn
-// reads t.taskID and registers it instead (mirroring evWaiting's construction
-// path). The UserTask registers NO hub waiter — completion arrives via Complete,
+// the track WaitForEvent (so run parks it on evtCh), and mid-run emits evTaskWaiting
+// so the loop registers the task and announces it to the TaskDistributor. At
+// construction it must not: a forked track is built on the loop goroutine, which
+// would wait for itself. recordBornWaiter registers the task instead. The UserTask registers NO hub waiter — completion arrives via Complete,
 // delivered to evtCh as a synthetic event, not fired through the hub.
-func (t *track) parkHumanTask(e *nodeExec, node flow.Node) error {
+func (t *track) parkHumanTask(
+	e *nodeExec, node flow.Node, atConstruction bool,
+) error {
 	taskID, ord := t.humanTaskIdentity(e)
 
 	// THIS execution is what is waiting (ADR-025, §2.13). A concurrent
@@ -1400,9 +1523,14 @@ func (t *track) parkHumanTask(e *nodeExec, node flow.Node) error {
 	// hand the task to the engine's holder, so an action on it can wake a
 	// released instance (SRD-071 FR-3/FR-8). Declined (no registry) → the wait
 	// simply stays resident.
-	t.held.Store(t.holdTask(node))
+	taken := t.holdTask(node)
+	t.held.Store(taken)
 
-	if t.instance.State() == Active {
+	if taken {
+		t.holding.Store(true)
+	}
+
+	if !atConstruction && t.instance.State() == Active {
 		t.instance.emit(trackEvent{
 			kind:      evTaskWaiting,
 			track:     t,
@@ -1460,6 +1588,10 @@ func (t *track) humanTaskIdentity(e *nodeExec) (string, int) {
 	recorded := t.taskID
 	t.m.RUnlock()
 
+	if recorded == "" {
+		recorded = t.taskIDRegister()[ord]
+	}
+
 	owner.adoptTaskID(ord, recorded)
 	owner.parking(ord)
 
@@ -1474,20 +1606,30 @@ func (t *track) humanTaskIdentity(e *nodeExec) (string, int) {
 // completion routes back to this instance), enters TrackWaitForEvent, and emits
 // evJobWaiting so the loop binds the operation input and enqueues the job. The
 // track then waits on its evtCh for the worker's outcome, exactly like a UserTask
-// waits for a Complete. A ServiceTask is never an initial node (it always has an
-// incoming flow), so it is reached mid-run with the instance Active — the
-// construction (spawn) path parkHumanTask guards against is unreachable here.
-func (t *track) parkServiceTask(node flow.Node) error {
-	jobID := tasks.MakeJobID(t.instance.ID())
+// waits for a Complete. A track born on the task — a fork straight into it, or a
+// restored one — emits nothing, and recordBornWaiter hands the job over instead.
+//
+// The id is kept in the track, so the record names the job, and a restored track
+// takes it back: it is the worker's idempotency key (ADR-021, §2.5). It is cleared
+// when the track leaves the node or the pass. One slot is enough, because a worker
+// task can't be a parallel Multi-Instance (snapshot.New refuses it).
+func (t *track) parkServiceTask(node flow.Node, atConstruction bool) error {
+	t.m.Lock()
+	if t.taskID == "" {
+		t.taskID = string(tasks.MakeJobID(t.instance.ID()))
+	}
+
+	jobID := t.taskID
+	t.m.Unlock()
 
 	t.updateState(TrackWaitForEvent)
 
-	if t.instance.State() == Active {
+	if !atConstruction && t.instance.State() == Active {
 		t.instance.emit(trackEvent{
 			kind:   evJobWaiting,
 			track:  t,
 			node:   node,
-			taskID: string(jobID),
+			taskID: jobID,
 		})
 	}
 
@@ -2324,10 +2466,10 @@ func (t *track) advance(succs []successor) error {
 
 	// if any successor is cyclic on the current node, it becomes the
 	// track's next step.
-	nextNode := 0
+	nextNode, next := 0, succs[0]
 	for i, s := range succs {
 		if s.node.ID() == t.currentStep().node.ID() {
-			nextNode = i
+			nextNode, next = i, s
 			break
 		}
 	}
@@ -2337,8 +2479,8 @@ func (t *track) advance(succs []successor) error {
 	// synchronizing-join target knows which incoming flow this token came from;
 	// it is nil for a Router-chosen activity, which arrived on no branch.
 	nextStep := stepInfo{
-		node:   succs[nextNode].node,
-		inFlow: succs[nextNode].inFlow,
+		node:   next.node,
+		inFlow: next.inFlow,
 		state:  StepCreated,
 	}
 
@@ -2353,8 +2495,9 @@ func (t *track) advance(succs []successor) error {
 	completed := t.steps[len(t.steps)-1].node
 	t.m.RUnlock()
 
-	if !opensChildScope(completed) &&
-		compensationBoundaryHandlerOf(completed) != nil {
+	compensable := !opensChildScope(completed) &&
+		compensationBoundaryHandlerOf(completed) != nil
+	if compensable {
 		snap, serr := t.instance.sc.plane.SnapshotAt(t.scopePath)
 		if serr != nil {
 			return errs.New(
@@ -2367,11 +2510,30 @@ func (t *track) advance(succs []successor) error {
 		compSnap = snap
 	}
 
+	// a recorded timer plan belonged to the wait that is left here: the next one
+	// has its own
+	t.timerHinted = false
+
+	owed := compensable || len(succs) > 1
+
 	// Guard the append: checkNodeType below may register a mid-flow event whose
 	// waiter fires synchronously (a broker-buffered message) and reads t.steps
 	// from its own goroutine via ProcessEvent -> updateState -> record.
 	t.m.Lock()
+	if owed {
+		t.movesOwed.Add(1)
+	}
+
 	t.steps = append(t.steps, &nextStep)
+	// the id named the work of the node just left; the next node has its own
+	t.taskID = ""
+	// and so did the pass and the results, if that node was iterated
+	t.loopCounter = 0
+	t.results.Store(nil)
+	t.iterRecord = nil
+	t.forgetTaskIDs()
+	// and the deadlines, if it waited for a timer
+	t.timers = nil
 	t.m.Unlock()
 
 	// Report the advance to the loop — the sole owner of the position view
@@ -2388,12 +2550,31 @@ func (t *track) advance(succs []successor) error {
 	// aborted without ever compensating it. The emit is a channel send, not
 	// a round trip, and the wait is not yet declared, so nothing here widens
 	// the window in which a fired event could find no subscriber.
+	extras := make([]successor, 0, len(succs)-1)
+	for i, s := range succs {
+		if i != nextNode {
+			extras = append(extras, s)
+		}
+	}
+
 	t.instance.emit(trackEvent{
 		kind:         evMoved,
 		track:        t,
 		node:         nextStep.node,
+		forks:        len(extras) != 0,
+		owed:         owed,
 		compSnapshot: compSnap,
 	})
+
+	// The remaining successors fork, and the loop constructs the new tracks: a track
+	// never mutates instance state itself. They start after this branch has armed its
+	// wait below, because one of them may throw the signal that this one catches, and
+	// a signal is kept for nobody. The move has announced the fork, so no record is
+	// written between the two (ADR-033, §2.2). Deferred, because the branches are
+	// owed even if the wait can't be armed.
+	if len(extras) != 0 {
+		defer t.instance.emit(trackEvent{kind: evFork, track: t, succs: extras})
+	}
 
 	// The token continues on this track to nextStep's node. newTrack only
 	// classified the track's initial node, so a mid-flow event node (e.g. a
@@ -2411,20 +2592,6 @@ func (t *track) advance(succs []successor) error {
 		ev := *t.pendingCompensate
 		t.pendingCompensate = nil
 		t.instance.emit(ev)
-	}
-
-	// the remaining successors fork: build a fresh slice (don't mutate the
-	// caller's) and hand it to the loop, which constructs the new tracks. The
-	// track never mutates instance state itself.
-	extras := make([]successor, 0, len(succs)-1)
-	for i, s := range succs {
-		if i != nextNode {
-			extras = append(extras, s)
-		}
-	}
-
-	if len(extras) != 0 {
-		t.instance.emit(trackEvent{kind: evFork, track: t, succs: extras})
 	}
 
 	return nil
@@ -2662,8 +2829,14 @@ func (t *track) advanceToArm(
 // reads it — the capture, the iteration mirror and the scope facts.
 func (t *track) setLoopCounter(i int) {
 	t.m.Lock()
+	defer t.m.Unlock()
+
+	// the id names the work of one pass
+	if t.loopCounter != i {
+		t.taskID = ""
+	}
+
 	t.loopCounter = i
-	t.m.Unlock()
 }
 
 // loopCounterSnap reads the ordinal under the mutex — the loop-side

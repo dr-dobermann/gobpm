@@ -34,6 +34,10 @@ const (
 	// terminal — a trigger hydrates it back to Active; its checkpoint is the
 	// hydration source.
 	Dehydrated
+	// Detached is an instance that this engine doesn't run any more, because its
+	// record belongs to another one or is gone (ADR-033, §2.8). It is over here
+	// and nowhere else.
+	Detached
 )
 
 // String returns the human-readable name of the instance state.
@@ -45,6 +49,7 @@ func (s State) String() string {
 		"Terminating",
 		"Terminated",
 		"Dehydrated",
+		"Detached",
 	}[s]
 }
 
@@ -98,6 +103,19 @@ func (inst *Instance) Done() <-chan struct{} {
 func (inst *Instance) Run(
 	ctx context.Context,
 ) error {
+	if err := inst.Bind(ctx); err != nil {
+		return err
+	}
+
+	inst.Start()
+
+	return nil
+}
+
+// Bind gives the instance the context that it will run in. An engine registers the
+// instance after it and before Start, so that nobody finds an instance that runs and
+// isn't registered, or one that is registered and can't be canceled.
+func (inst *Instance) Bind(ctx context.Context) error {
 	if ctx == nil {
 		return errs.New(
 			errs.M("empty context for instance"),
@@ -115,7 +133,17 @@ func (inst *Instance) Run(
 	// (SRD-019). The parent ctx (the engine's, via the Thresher) still cascades —
 	// canceling either drives the loop's ctx.Done() termination path.
 	inst.ctx, inst.cancel = context.WithCancel(ctx)
-	inst.startTime = inst.now()
+
+	// a rebuilt instance has the time at which the process began
+	if inst.startTime.IsZero() {
+		inst.startTime = inst.now()
+	}
+
+	return nil
+}
+
+// Start starts the loop of an instance that has its context.
+func (inst *Instance) Start() {
 	inst.setState(Active)
 
 	// initial tracks were built by createTracks() during New; hand them to the
@@ -123,8 +151,6 @@ func (inst *Instance) Run(
 	initial := slices.Collect(maps.Values(inst.tracks))
 
 	go inst.loop(inst.ctx, initial)
-
-	return nil
 }
 
 // Cancel requests termination of the instance: it cancels the instance context,
@@ -146,18 +172,6 @@ func (inst *Instance) Cancel() {
 // hit stopAll's stopping guard.
 func (inst *Instance) Terminate() {
 	inst.emit(trackEvent{kind: evTerminate})
-}
-
-// settleFinalState sets the instance's terminal state when loop() exits: Terminated
-// if a stop/terminate drove the exit, else Completed (all tracks ended normally).
-func (inst *Instance) settleFinalState(stopping bool) {
-	if stopping {
-		inst.setState(Terminated)
-
-		return
-	}
-
-	inst.setState(Completed)
 }
 
 // startedAtRFC3339 renders the instance's original start time for the checkpoint,

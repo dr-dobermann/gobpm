@@ -147,6 +147,7 @@ var conformanceTests = map[string]func(tb, tasks.WorkerDispatcher){
 	"FetchHonorsContextCancel":   testFetchHonorsContextCancel,
 	"LockedJobNotRefetched":      testLockedJobNotRefetched,
 	"EnqueueRejectsEmptyID":      testEnqueueRejectsEmptyID,
+	"EnqueueKeepsAKnownJob":      testEnqueueKeepsAKnownJob,
 	"ExtendLockIsHolderOnly":     testExtendLockIsHolderOnly,
 	"CompleteReachesSink":        testCompleteReachesSink,
 	"ReportBpmnErrorReachesSink": testReportBpmnErrorReachesSink,
@@ -414,6 +415,48 @@ func testEnqueueRejectsEmptyID(t tb, d tasks.WorkerDispatcher) {
 	); err == nil {
 		t.Fatal("Enqueue must reject a job with no ID — nothing could later " +
 			"complete it")
+	}
+}
+
+// testEnqueueKeepsAKnownJob: a restarted engine enqueues its jobs again under the same
+// IDs. A queue that still has one, locked or not, must not hand it out twice, and must
+// not refuse it with an error that the engine takes for a failure.
+func testEnqueueKeepsAKnownJob(t tb, d tasks.WorkerDispatcher) {
+	again := func() {
+		err := d.Enqueue(context.Background(),
+			tasks.Job{ID: "j1", Topic: topicCharge})
+		if err != nil && !errors.Is(err, tasks.ErrDuplicateJob) {
+			t.Fatalf("a repeated Enqueue must return nil or an error that wraps "+
+				"tasks.ErrDuplicateJob, got: %v", err)
+		}
+	}
+
+	if err := d.Enqueue(context.Background(),
+		tasks.Job{ID: "j1", Topic: topicCharge}); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+
+	again() // it waits in the queue
+
+	ctx, cancel := context.WithTimeout(context.Background(), fetchWait)
+	defer cancel()
+
+	jobs, err := d.FetchAndLock(ctx, "w1", []tasks.Topic{topicCharge}, time.Minute)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("FetchAndLock returned %d job(s) and %v, want the one job that "+
+			"was enqueued twice", len(jobs), err)
+	}
+
+	again() // it is locked
+
+	none, stop := context.WithTimeout(context.Background(), absenceWait)
+	defer stop()
+
+	//nolint:errcheck // an empty fetch may report either way; the count is the test
+	jobs, _ = d.FetchAndLock(none, "w2", []tasks.Topic{topicCharge}, time.Minute)
+	if len(jobs) != 0 {
+		t.Fatal("a job that was enqueued again was handed out twice — two " +
+			"workers would run the same task")
 	}
 }
 

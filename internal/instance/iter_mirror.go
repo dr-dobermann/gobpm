@@ -3,6 +3,7 @@ package instance
 import (
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
 // iterMirror is the loop-owned mirror of an off-loop iteration
@@ -21,6 +22,8 @@ import (
 // (scopeNote) when the runner's completionCondition fires.
 type iterMirror struct {
 	staging *values.Array[any]
+	// node is the activity whose position this is.
+	node flow.Node
 	// kind names the iteration shape for the record (SRD-090.A FR-6). It
 	// is derived from the NODE rather than posted, because every shape
 	// that reaches a mirror is decided by the node's own loop
@@ -66,10 +69,18 @@ func (ls *loopState) ensureIterMirror(
 		return m
 	}
 
-	m := &iterMirror{kind: kind}
+	m := &iterMirror{kind: kind, node: host.currentStep().node}
 	if st := host.miState; st != nil {
 		m.n = st.numberOfInstances
 		m.staging = st.staging
+	}
+
+	// a restored activity goes on from its recorded position, and may leave
+	// memory again before it gets any further
+	if r := host.iterRecord; r != nil {
+		m.completed = r.Completed
+		m.conditionMet = r.ConditionMet
+		m.instances = r.Instances
 	}
 
 	ls.iter[host.ID()] = m

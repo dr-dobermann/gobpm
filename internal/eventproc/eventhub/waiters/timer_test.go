@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -708,4 +710,137 @@ func TestDurationOnlyFires(t *testing.T) {
 
 	require.Equal(t, 1, got, "a duration-only timer must fire exactly once")
 	require.Equal(t, eventproc.WSEnded, w.State())
+}
+
+// A restored repeating timer waits for its recorded deadline first and then for its
+// whole interval.
+func TestARestoredRepeatingTimerKeepsItsInterval(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	clk := clocktest.New(time.Now())
+	rt := enginert.Default().WithClock(clk)
+	start := clk.Now()
+
+	hub := mockeventproc.NewMockEventHub(t)
+	hub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+
+	fired := make(chan time.Duration, 4)
+	mep := mockeventproc.NewMockEventProcessor(t)
+	mep.EXPECT().ProcessEvent(mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, flow.EventDefinition) error {
+			fired <- clk.Now().Sub(start)
+
+			return nil
+		})
+
+	ep := &hintingEP{
+		MockEventProcessor: mep, deadline: start.Add(time.Minute), cycles: 2,
+	}
+
+	w, err := waiters.NewTimeWaiter(hub, ep, durationOnlyEDef(t, time.Hour), "", rt)
+	require.NoError(t, err)
+	require.NoError(t, w.Service(context.Background()))
+
+	var at []time.Duration
+
+	require.Eventually(t, func() bool {
+		clk.Advance(time.Minute)
+
+		for len(fired) > 0 {
+			at = append(at, <-fired)
+		}
+
+		return len(at) == 2
+	}, 10*time.Second, time.Millisecond)
+	require.Less(t, at[0], 30*time.Minute)
+	require.GreaterOrEqual(t, at[1]-at[0], 59*time.Minute)
+	<-w.Done()
+}
+
+func TestTimerInterval(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	rt := enginert.Default()
+
+	d, err := waiters.TimerInterval(durationOnlyEDef(t, time.Hour), nil, rt)
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, d)
+
+	at := events.MustTimerEventDefinition(goexpr.Must(nil,
+		data.MustItemDefinition(values.NewVariable(time.Time{})),
+		func(context.Context, data.Source) (data.Value, error) {
+			return values.NewVariable(time.Now()), nil
+		}), nil, nil)
+	sig := events.MustSignalEventDefinition(&events.Signal{
+		BaseElement: *foundation.MustBaseElement()})
+
+	_, err = waiters.TimerInterval(at, nil, rt)
+	require.ErrorContains(t, err, "no duration")
+	_, err = waiters.TimerInterval(sig, nil, rt)
+	require.Error(t, err)
+	_, err = waiters.TimerInterval(nil, nil, rt)
+	require.Error(t, err)
+	_, err = waiters.TimerInterval(durationOnlyEDef(t, time.Hour), nil, nil)
+	require.Error(t, err)
+	_, err = waiters.TimerInterval(durationOnlyEDef(t, -time.Hour), nil, rt)
+	require.Error(t, err, "an interval that isn't positive")
+}
+
+// jumpClock moves forward right before the first wait is set.
+type jumpClock struct {
+	*clocktest.Clock
+	jump atomic.Int64
+}
+
+func (c *jumpClock) After(d time.Duration) <-chan time.Time {
+	c.Advance(time.Duration(c.jump.Swap(0)))
+
+	return c.Clock.After(d)
+}
+
+// FIX-048 T-22: a timer of an instance in memory fires at its moment, whether the clock
+// moves while the wait is set or right after it.
+func TestTheFirstWaitIsSetAtOnce(t *testing.T) {
+	for name, c := range map[string]struct{ during, after time.Duration }{
+		"while it is set": {during: 2 * time.Hour},
+		"right after":     {after: time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			clk := &jumpClock{Clock: clocktest.New(start)}
+
+			fired := make(chan struct{})
+			ep := mockeventproc.NewMockEventProcessor(t)
+			ep.EXPECT().ProcessEvent(mock.Anything, mock.Anything).
+				RunAndReturn(func(context.Context, flow.EventDefinition) error {
+					close(fired)
+
+					return nil
+				}).Once()
+
+			hub := mockeventproc.NewMockEventHub(t)
+			hub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+
+			eDef := events.MustTimerEventDefinition(goexpr.Must(nil,
+				data.MustItemDefinition(values.NewVariable(start)),
+				func(context.Context, data.Source) (data.Value, error) {
+					return values.NewVariable(start.Add(time.Hour)), nil
+				}), nil, nil)
+
+			w, err := waiters.CreateWaiter(hub, ep, eDef,
+				enginert.Default().WithClock(clk))
+			require.NoError(t, err)
+
+			clk.jump.Store(int64(c.during))
+			require.NoError(t, w.Service(t.Context()))
+			clk.Advance(c.after)
+
+			select {
+			case <-fired:
+				<-w.Done()
+			case <-time.After(5 * time.Second):
+				t.Fatal("the timer is lost")
+			}
+		})
+	}
 }

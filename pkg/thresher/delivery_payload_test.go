@@ -465,6 +465,7 @@ func liveIterations(doc *checkpoint.Document) int {
 // matching iteration.
 func TestIterationRoutingKillAndResume(t *testing.T) {
 	repo := memrepo.New()
+	cord := &storeLink{Repository: repo}
 	broker := membroker.New()
 
 	got1 := make(chan string, 2)
@@ -472,7 +473,7 @@ func TestIterationRoutingKillAndResume(t *testing.T) {
 
 	broker1 := &cuttableBroker{MessageBroker: broker}
 
-	th1, _, cancel1 := iterCorrEngine(t, "engine-1", repo, broker1,
+	th1, _, cancel1 := iterCorrEngine(t, "engine-1", cord, broker1,
 		80*time.Millisecond, p1)
 	defer cancel1() // teardown only; the "crash" is the cut + abandonment
 
@@ -515,11 +516,10 @@ func TestIterationRoutingKillAndResume(t *testing.T) {
 	// the crash: sever engine-1's network and ABANDON it — a graceful
 	// cancel would persist a terminal record and recovery would rightly
 	// skip it; a live zombie on the broker would steal the
-	// point-to-point envelope from the recovering engine. The cut keeps
-	// the zombie's memory (its late saves stay CAS-fenced) while its
-	// subscriptions vanish, which is what a crashed process looks like
-	// from the broker's side.
+	// point-to-point envelope from the recovering engine, and one that
+	// reaches the store would renew its lease.
 	broker1.cut()
+	cord.cut.Store(true)
 	time.Sleep(120 * time.Millisecond) // > engine-1's lease TTL
 
 	got2 := make(chan string, 2)

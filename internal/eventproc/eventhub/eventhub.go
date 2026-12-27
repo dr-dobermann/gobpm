@@ -11,6 +11,7 @@ package eventhub
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -447,7 +448,15 @@ func (eh *EventHub) joinExistingWaiter(
 		return false, nil, nil
 	}
 
-	if err := w.AddEventProcessor(ep); err != nil {
+	err = w.AddEventProcessor(ep)
+	if errors.Is(err, eventproc.ErrWaiterOver) {
+		// it has ended and is about to say so
+		eh.dropWaiterLocked(eDef.ID(), w)
+
+		return false, nil, nil
+	}
+
+	if err != nil {
 		return false, nil, errs.New(
 			errs.M("couldn't add event processor to waiter"),
 			errs.C(errorClass, errs.OperationFailed),
@@ -475,14 +484,18 @@ func (eh *EventHub) publishWaiter(
 
 	var addErr error
 
-	switch {
-	case stopped:
-		// nothing to install into
-
-	case lost:
+	if lost && !stopped {
 		addErr = winner.AddEventProcessor(ep)
+	}
 
-	default:
+	// the winner has ended already, so this one takes its place
+	if errors.Is(addErr, eventproc.ErrWaiterOver) {
+		eh.dropWaiterLocked(eDef.ID(), winner)
+
+		lost, addErr = false, nil
+	}
+
+	if !stopped && !lost {
 		eh.waiters[eDef.ID()] = w
 
 		// A new signal waiter joins the name index (SRD-027 FR-6); the join

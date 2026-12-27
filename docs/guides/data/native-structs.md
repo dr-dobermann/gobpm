@@ -17,7 +17,7 @@ bounded — reflection walks a type once, at its first `Wrap`, off the execution
 
 | | |
 |---|---|
-| BPMN category | data value adapter (ADR-011 v.6 §2.9.5) — an engine extension, not a BPMN element |
+| BPMN category | data value adapter (ADR-011 §2.9.5) — an engine extension, not a BPMN element |
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/data/adapters` |
 | Produces | a `data.Value` that also satisfies `data.Record` — a live view over a `*struct` |
 | Consumed by | every data seam unchanged: path walks, `values.SetPath`, `DiffValues`, conditions, mappings |

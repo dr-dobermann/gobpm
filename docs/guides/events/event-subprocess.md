@@ -222,6 +222,12 @@ Behavior worth knowing:
   own child scope **without** cancelling the scope, and it can re-fire unlimited
   times. The scope completes once its own work *and* every handler instance
   drain.
+- **An armed handler keeps the instance in memory.** With a repository an idle
+  instance leaves memory while it waits, but nothing outside it can receive the
+  event of a handler. After a restart a handler with a duration timer counts its
+  duration anew.
+- **It cancels failed steps too.** An interrupting handler closes the open
+  incidents of the scope as overtaken.
 - **Error trigger.** An Error-triggered handler catches on the scope chain and
   is interrupting-only (BPMN §10.5.6) — `WithNonInterrupting()` on an Error
   start is rejected.

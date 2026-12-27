@@ -36,18 +36,29 @@ const errorClass = "INSTANCE_ERROR"
 // Instance represents a process instance for execution.
 type Instance struct {
 	startTime time.Time
-	ctx       context.Context
-	cancel    context.CancelFunc
+	// cpTried is when the lease was last written, or was to be. Loop only.
+	cpTried time.Time
+	// cpExpiry is when the lease in the record runs out. Loop only.
+	cpExpiry time.Time
+	ctx      context.Context
+	cancel   context.CancelFunc
 	engrenv.EngineRuntime
 	td                  interactor.TaskDistributor
 	parentEventProducer eventproc.EventProducer
 	events              chan trackEvent
-	taskReq             chan taskRequest
-	jobReq              chan jobRequest
-	callReq             chan callRequest
-	scopeReq            chan scopeRequest
-	incidentReq         chan incidentRequest
-	invoker             exec.ProcessInvoker
+	// triggers brings what the holders of the engine have received for this instance.
+	// A loop that is releasing its tracks doesn't read it: nothing waits here any
+	// more, and the trigger has to wake the instance from its record.
+	triggers chan trackEvent
+	// idle asks the loop to look again whether the instance can leave memory: what
+	// kept it there has ended without an event.
+	idle        chan struct{}
+	taskReq     chan taskRequest
+	jobReq      chan jobRequest
+	callReq     chan callRequest
+	scopeReq    chan scopeRequest
+	incidentReq chan incidentRequest
+	invoker     exec.ProcessInvoker
 	// result holds the declared outputs read at normal completion (ADR-040,
 	// §2.3): the contract's committed values, written once by the loop in
 	// exitLoop; copy-on-write (the tracksSnap pattern), since a host may ask
@@ -94,6 +105,13 @@ type Instance struct {
 	// rebuild, so a caller waiting on it waits across dehydration cycles.
 	// nil for an instance nobody is waiting on.
 	settled chan struct{}
+	// lost is closed when the instance stops belonging to this engine (ADR-033,
+	// §2.8). newOwner is the engine that has it then, empty if none does. It is
+	// written before the state becomes Detached, and read after.
+	lost     chan struct{}
+	newOwner string
+	// engineStop is closed when the engine is being stopped; nil without an engine.
+	engineStop <-chan struct{}
 	// parentInstanceID/callNodeID are the call linkage (SRD-050): when set,
 	// report stamps them on every fact so a child instance's trace stitches
 	// back to its caller's Call Activity node. Empty for a top-level instance.
@@ -143,6 +161,8 @@ type Instance struct {
 	// engine (SRD-082 FR-7) — nil when no engine seam was wired, which
 	// makes a restored in-flight call a loud failure.
 	callReattach CallReattacher
+	// childRelease gives a called instance back to the group.
+	childRelease func(childID string, reason error)
 	// restoredLedgers is the checkpoint-rebuilt compensation ledger the
 	// loop adopts at start (SRD-070 FR-6); nil for a fresh instance.
 	restoredLedgers map[scope.DataPath][]*ledgerEntry
@@ -151,7 +171,10 @@ type Instance struct {
 	// Written once by restoreTracks before the loop starts and read only on
 	// the loop goroutine, so it needs no lock. Empty for a fresh instance and
 	// for one restored from a Schema-1 document.
-	boundaryPlans map[boundaryKey]checkpoint.TimerDescriptor
+	boundaryPlans map[boundaryKey]checkpoint.BoundaryRecord
+	// firedArm is the boundary that the wake came for. The arm fires it at once.
+	// Written by Restore, cleared by the loop when the initial arms are done.
+	firedArm *heldArm
 	foundation.BaseElement
 	observers  []obsReg
 	trackCount atomic.Int64
@@ -164,6 +187,9 @@ type Instance struct {
 	// call; the loop's detector honors the pin.
 	dehydrationPins atomic.Int32
 	state           atomic.Uint32
+	// unsavedEnd says that the instance has finished and its record doesn't. It is
+	// written before settled is closed, and read after.
+	unsavedEnd atomic.Bool
 	// The checkpoint cursors (SRD-070 FR-4): the lease TTL, the CAS
 	// record version, the lease fencing incarnation (grows on reclaim,
 	// SRD-071+). Non-pointer tail — see cpOwner above.
@@ -218,7 +244,7 @@ func (inst *Instance) seedBoundaryPlans(rr []checkpoint.BoundaryRecord) {
 		return
 	}
 
-	inst.boundaryPlans = make(map[boundaryKey]checkpoint.TimerDescriptor, len(rr))
+	inst.boundaryPlans = make(map[boundaryKey]checkpoint.BoundaryRecord, len(rr))
 
 	for _, r := range rr {
 		// A boundary with no timer restores nothing — it re-arms from the
@@ -232,7 +258,7 @@ func (inst *Instance) seedBoundaryPlans(rr []checkpoint.BoundaryRecord) {
 			trackID:    r.HostTrack,
 			boundaryID: r.BoundaryID,
 			defIndex:   r.DefIndex,
-		}] = *r.Timer
+		}] = r
 	}
 }
 
@@ -242,7 +268,7 @@ func (inst *Instance) seedBoundaryPlans(rr []checkpoint.BoundaryRecord) {
 // Loop goroutine only.
 func (inst *Instance) takeBoundaryPlan(
 	k boundaryKey,
-) (checkpoint.TimerDescriptor, bool) {
+) (checkpoint.BoundaryRecord, bool) {
 	rec, ok := inst.boundaryPlans[k]
 	if ok {
 		delete(inst.boundaryPlans, k)
@@ -258,10 +284,21 @@ func (inst *Instance) PinResident() {
 	inst.dehydrationPins.Add(1)
 }
 
-// UnpinResident releases one PinResident. The instance may then release its
-// goroutines again at the next idle moment.
+// UnpinResident releases one PinResident. After the last one the instance releases
+// its goroutines if it is idle.
 func (inst *Instance) UnpinResident() {
-	inst.dehydrationPins.Add(-1)
+	if inst.dehydrationPins.Add(-1) == 0 {
+		inst.recheckIdle()
+	}
+}
+
+// recheckIdle makes the loop look whether the instance is idle. One request that
+// waits is enough, and an instance whose loop has ended needs none.
+func (inst *Instance) recheckIdle() {
+	select {
+	case inst.idle <- struct{}{}:
+	default:
+	}
 }
 
 // ResidentPins reports how many interactions are currently holding the instance
@@ -372,6 +409,8 @@ func newInstanceIdentity(restoredID string) (*foundation.BaseElement, error) {
 // normal instance (entry-node seeding); withBornEvent switches it to a
 // born-from-event instance (SRD-015).
 type newConfig struct {
+	// cpExpiry is when the lease of the claim runs out; zero for a new instance.
+	cpExpiry     time.Time
 	bornEvent    flow.EventDefinition
 	bornStartID  string
 	convKeyName  string
@@ -404,8 +443,12 @@ type newConfig struct {
 	// callReattach re-finds a recorded child instance through the engine
 	// at restore (SRD-082 FR-7); nil without an engine seam.
 	callReattach CallReattacher
+	// childRelease gives a called instance back to the group; nil without an engine.
+	childRelease func(childID string, reason error)
 	// settled is the engine's per-instance-ID terminal signal (SRD-071).
 	settled chan struct{}
+	// engineStop is the engine's stop signal; nil without an engine.
+	engineStop <-chan struct{}
 	// rootData is committed into the root scope at construction — the Call
 	// Activity's inputs (SRD-050), the same injection point as an event
 	// payload (bindEventPayload). Its len/cap and the checkpoint cursors
@@ -496,6 +539,14 @@ func WithCallReattacher(f CallReattacher) Option {
 	}
 }
 
+// WithChildRelease sets what gives a called instance back to the group when its caller
+// can't be rebuilt (ADR-033, §2.8).
+func WithChildRelease(f func(childID string, reason error)) Option {
+	return func(c *newConfig) {
+		c.childRelease = f
+	}
+}
+
 // WithWaitHolders sets the engine's durable wait-holder registry (SRD-071 FR-3):
 // a dehydratable timer registers its deadline with it at arm time so the engine
 // can wake the instance after it releases its goroutines. The engine (thresher)
@@ -516,6 +567,23 @@ func withConversationKey(name, value string) newOption {
 		c.convKeyName = name
 		c.convKeyValue = value
 	}
+}
+
+// loadScope opens the root scope of the instance with the data of its process.
+func (inst *Instance) loadScope(parentRoot scope.DataPath) error {
+	if err := inst.sc.load(
+		parentRoot, inst.s.ProcessName, inst.s.Properties,
+		inst.s.DataObjects, inst.DataStores(), inst.ExpressionEngine(),
+		inst); err != nil {
+		return errs.New(
+			errs.M("couldn't load process'es properties into Instance scope"),
+			errs.E(err),
+			errs.C(errorClass, errs.BulidingFailed),
+			errs.D(observability.AttrProcessName, inst.s.ProcessName),
+			errs.D(observability.AttrProcessID, inst.s.ProcessID))
+	}
+
+	return nil
 }
 
 // New creates a new Instance from the Snapshot s and sets state to Created.
@@ -547,6 +615,10 @@ func New(
 		return nil, fmt.Errorf("failed to create base element: %w", err)
 	}
 
+	if err := s.PinDefinitions(be.ID()); err != nil {
+		return nil, err
+	}
+
 	inst := Instance{
 		BaseElement:         *be,
 		EngineRuntime:       er,
@@ -557,6 +629,8 @@ func New(
 		pendingIncidentOp:   cfg.pendingIncidentOp,
 		pendingCancel:       cfg.pendingCancel,
 		events:              make(chan trackEvent),
+		triggers:            make(chan trackEvent),
+		idle:                make(chan struct{}, 1),
 		taskReq:             make(chan taskRequest),
 		jobReq:              make(chan jobRequest),
 		callReq:             make(chan callRequest),
@@ -564,9 +638,12 @@ func New(
 		incidentReq:         make(chan incidentRequest),
 		invoker:             cfg.invoker,
 		callReattach:        cfg.callReattach,
+		childRelease:        cfg.childRelease,
 		waitHolders:         cfg.waitHolders,
 		settled:             cfg.settled,
+		engineStop:          cfg.engineStop,
 		loopDone:            make(chan struct{}),
+		lost:                make(chan struct{}),
 		parentEventProducer: ep,
 		td:                  td,
 		parentInstanceID:    cfg.parentInstanceID,
@@ -575,10 +652,10 @@ func New(
 		cpGroup:             cfg.cpGroup,
 		cpTTL:               cfg.cpTTL,
 		cpRecVersion:        cfg.cpRecVersion,
+		cpExpiry:            cfg.cpExpiry,
 		cpIncarnation:       cfg.cpIncarnation,
 	}
 	inst.state.Store(uint32(Created))
-
 	if cfg.residentPin {
 		inst.PinResident()
 	}
@@ -587,20 +664,11 @@ func New(
 	// The correlator back-pointer refers to the same heap object New returns —
 	// inst escapes via &inst below (the instanceScope loader takes it the same way).
 	inst.corr = correlator{inst: &inst, keys: map[string]string{}}
-	inst.performers = newPerformers()
-	inst.iterations = newIterations()
+	inst.performers, inst.iterations = newPerformers(), newIterations()
 	inst.iterationOwners = newIterationOwners()
 
-	if err := inst.sc.load(
-		parentRoot, inst.s.ProcessName, inst.s.Properties,
-		inst.s.DataObjects, inst.DataStores(), inst.ExpressionEngine(),
-		&inst); err != nil {
-		return nil, errs.New(
-			errs.M("couldn't load process'es properties into Instance scope"),
-			errs.E(err),
-			errs.C(errorClass, errs.BulidingFailed),
-			errs.D(observability.AttrProcessName, s.ProcessName),
-			errs.D(observability.AttrProcessID, s.ProcessID))
+	if err := inst.loadScope(parentRoot); err != nil {
+		return nil, err
 	}
 
 	// Seed the initial root data: the born-from-event payload (resolving the

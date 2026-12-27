@@ -157,7 +157,7 @@ func TestRecoveryAffinityIgnoresListingOrder(t *testing.T) {
 // whose caller is TERMINAL is an interrupted cancel cascade — recovery
 // finishes it (the record is written terminal, with its fact) instead
 // of reviving an instance whose outcome nothing will consume. Before
-// this rule the child was happily revived: recoverOne checked the
+// this rule the child was happily revived: the recovery checked the
 // caller's EXISTENCE, never its state.
 func TestRecoveryAffinityTerminalCaller(t *testing.T) {
 	repo := memrepo.New()

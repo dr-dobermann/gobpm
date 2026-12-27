@@ -201,10 +201,11 @@ under [Multi-Instance](multi-instance.md#what-the-iterations-produce).
 
 ## Restarts
 
-A Standard-Loop **composite** restored mid-flight resumes at its
-recorded pass (the position rides the instance checkpoint, ADR-033
-v.4 §2.10); completed passes never re-run, and the loop condition
-re-evaluates naturally at the resumed pass over the restored data.
+A loop restored mid-flight resumes at its recorded pass (the position rides
+the instance checkpoint, ADR-033 §2.10), a task as well as a Sub-Process.
+Completed passes never re-run, a declared array or map keeps their results,
+and the loop condition re-evaluates at the resumed pass over the restored
+data.
 
 
 ## See also

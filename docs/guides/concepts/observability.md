@@ -87,7 +87,7 @@ watches most:
 | Kind | Emitted for |
 |---|---|
 | `KindEngineState` | Thresher lifecycle (`Starting` → `Started` → `Stopping` → `Stopped`). |
-| `KindInstanceState` | instance lifecycle (`Created`, `Active`, `Dehydrated`, `Hydrated`, `Completed`, `Failed`, `Terminated`). |
+| `KindInstanceState` | instance lifecycle (`Created`, `Active`, `Dehydrated`, `Hydrated`, `Detached`, `Completed`, `Failed`, `Terminated`). |
 | `KindNodeProgress` | a track's node execution (`Entered`, `Executing`, `Completed`, `Parked`, `Failed`). |
 | `KindFault` | a BPMN error / fault (`Thrown`, `Caught`, `Uncaught`). |
 | `KindDataChange` | a committed data-element change — **observer-only** (never logged). |
@@ -132,6 +132,10 @@ on, how many, and `goroutines=0`; `Hydrated` carries the waking `trigger`
 the wake `continued` the flow or `completed` the instance. One fact per
 residency transition — never per checkpoint. See
 [Persistence & recovery](../operating/persistence.md).
+
+**`Detached`** (`KindInstanceState`, Warn) says that the instance belongs to another
+engine now. `engine_id` is the one that reports, `owner_engine_id` the one that has
+the instance, empty if none does. It is not an end of the instance.
 
 ## The Observer contract
 

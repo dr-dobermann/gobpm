@@ -637,10 +637,10 @@ func TestRestoredScopeWithoutHostFailsLoud(t *testing.T) {
 
 	require.NoError(t, restored.Run(ctx))
 
-	// fail() is phase-only: State() reports Terminated while the loud
-	// half is the InstanceState/Failed fact (ADR-022, §2.4).
+	// the instance itself is alive in the store, and another engine may be able
+	// to take it over (ADR-033, §2.8); the loud half is the Failed fact.
 	require.Eventually(t, func() bool {
-		return restored.State() == Terminated
+		return restored.State() == Detached
 	}, 3*time.Second, 5*time.Millisecond,
 		"the adoption must fail the instance loud, never run it wrong")
 	require.ErrorContains(t, restored.LastErr(), "has no host track",
@@ -1864,9 +1864,9 @@ func TestCallRestoreRefusals(t *testing.T) {
 		require.NoError(t, restored.Run(ctx))
 
 		require.Eventually(t, func() bool {
-			return restored.State() == Terminated
+			return restored.State() == Detached
 		}, 3*time.Second, 5*time.Millisecond,
-			"the failed re-link must land loud and terminal")
+			"the failed re-link must land loud, and end the instance here")
 		require.ErrorContains(t, restored.LastErr(), cause,
 			"the refusal must fail for the EXPECTED reason")
 	}

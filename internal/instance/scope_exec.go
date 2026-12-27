@@ -276,11 +276,13 @@ func (ls *loopState) iterationScopesOf(host *track) []scope.DataPath {
 // requesting host and reports the count, which the decorator's barrier
 // carries as its terminated tally (SRD-056.A §2.9). Runs on the loop
 // goroutine.
-func (ls *loopState) handleCancelIterations(req scopeRequest) {
+func (ls *loopState) handleCancelIterations(
+	ctx context.Context, req scopeRequest,
+) {
 	paths := ls.iterationScopesOf(req.host)
 
 	for _, p := range paths {
-		ls.cancelScope(p, observability.PhaseCanceled)
+		ls.cancelScope(ctx, p, observability.PhaseCanceled)
 	}
 
 	req.reply <- scopeReply{terminated: len(paths)}

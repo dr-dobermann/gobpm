@@ -525,9 +525,10 @@ func WithExistingEngineGroup(name string) Option {
 	}
 }
 
-// WithLeaseTTL tunes the ownership-lease window (SRD-070 FR-7): how
+// WithLeaseTTL tunes the ownership-lease window (ADR-033, §2.8): how
 // long a crashed engine's instances stay unclaimable before recovery
-// may take them. Non-positive values are rejected.
+// may take them. A working engine renews the lease of an instance in
+// memory every third of the window. Non-positive values are rejected.
 func WithLeaseTTL(d time.Duration) Option {
 	return func(c *thresherConfig) error {
 		if d <= 0 {

@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// claimStubRepo hands recoverOne a claimable record and fails the claim Save
+// claimStubRepo hands a recovery a claimable record and fails the claim Save
 // with a chosen error, so the two failures that used to be indistinguishable
 // can be driven apart.
 type claimStubRepo struct {
@@ -20,6 +20,8 @@ type claimStubRepo struct {
 
 	rec     repository.InstanceRecord
 	saveErr error
+	// winner is the engine that has the record after a refused save.
+	winner string
 }
 
 func (r *claimStubRepo) Load(
@@ -31,6 +33,11 @@ func (r *claimStubRepo) Load(
 func (r *claimStubRepo) Save(
 	_ context.Context, _ repository.InstanceRecord,
 ) error {
+	if r.winner != "" {
+		r.rec.Lease = repository.Lease{
+			Owner: r.winner, Expiry: time.Now().Add(time.Hour)}
+	}
+
 	return r.saveErr
 }
 
@@ -52,60 +59,40 @@ func TestLostClaimClassification(t *testing.T) {
 		"another classified failure is NOT a lost claim")
 }
 
-// TestRecoveryReportsATransportError is FIX-038 T-4. recoverOne read EVERY Save
-// failure as "someone else claimed it" and returned nil, so a connection reset
-// at startup silently abandoned an in-flight instance — and because it reported
-// success, recoverInstances logged nothing either. A lost claim must stay
-// silent; anything else must be reported.
+// TestRecoveryReportsATransportError: a refused save means that another engine has
+// been faster, and that is silence. A store failure isn't, or an instance would be left
+// behind at a start with nobody told.
 func TestRecoveryReportsATransportError(t *testing.T) {
-	base := memrepo.New()
+	newEngine := func(name, winner string, saveErr error) *Thresher {
+		repo := &claimStubRepo{
+			Repository: memrepo.New(), saveErr: saveErr, winner: winner}
 
-	// A record whose lease has lapsed: claimable, so recoverOne reaches Save.
-	// The group defaults to the engine id when WithEngineGroup is not given
-	// (thresher.go:241), so each sub-test names its record's group to match.
-	newRec := func(group string) repository.InstanceRecord {
-		return repository.InstanceRecord{
-			ID:    "i-recover",
-			Group: group,
-			Lease: repository.Lease{
-				Owner:  "gone",
-				Expiry: time.Now().Add(-time.Hour),
-			},
-		}
-	}
-
-	t.Run("a lost CAS stays silent", func(t *testing.T) {
-		th, err := New("rec-cas", WithoutBanner(), WithoutStartupConfig(),
-			WithRepository(&claimStubRepo{
-				Repository: base,
-				rec:        newRec("rec-cas"),
-				saveErr: gerrs.New(
-					gerrs.M("stored version moved"),
-					gerrs.C(errorClass, gerrs.ConcurrentUpdate)),
-			}))
+		th, err := New(name, WithoutBanner(), WithoutStartupConfig(),
+			WithRepository(repo))
 		require.NoError(t, err)
 
-		claimed, rerr := th.recoverOne(context.Background(), "i-recover",
-			map[string]struct{}{})
-		require.NoError(t, rerr,
-			"another engine recovered it — that is not this engine's failure")
-		require.False(t, claimed,
-			"and the record stays that engine's, not ours")
+		repo.rec = waitingRecord(t, th, "i-recover")
+		repo.rec.Lease = repository.Lease{
+			Owner: "gone", Expiry: time.Now().Add(-time.Hour)}
+
+		return th
+	}
+
+	t.Run("another engine was faster", func(t *testing.T) {
+		th := newEngine("rec-cas", "faster", gerrs.New(
+			gerrs.M("stored version moved"),
+			gerrs.C(errorClass, gerrs.ConcurrentUpdate)))
+
+		require.NoError(t, th.recoverListed(t.Context(), "i-recover"))
+		require.False(t, th.hasInstance("i-recover"))
 	})
 
 	t.Run("a transport error is reported", func(t *testing.T) {
-		th, err := New("rec-transport", WithoutBanner(), WithoutStartupConfig(),
-			WithRepository(&claimStubRepo{
-				Repository: base,
-				rec:        newRec("rec-transport"),
-				saveErr:    errors.New("connection reset by peer"),
-			}))
-		require.NoError(t, err)
+		th := newEngine("rec-transport", "",
+			errors.New("connection reset by peer"))
 
-		_, err = th.recoverOne(context.Background(), "i-recover",
-			map[string]struct{}{})
-		require.Error(t, err,
-			"a store failure must not be mistaken for a lost claim")
+		err := th.recoverListed(t.Context(), "i-recover")
 		require.ErrorContains(t, err, "couldn't claim the record")
+		require.ErrorContains(t, err, "connection reset by peer")
 	})
 }

@@ -213,6 +213,12 @@ Behavior worth knowing:
 - **Non-interrupting fires alongside.** With `cancelActivity=false` the activity
   keeps running and a *parallel* token is emitted on the exception flow; it may
   fire more than once (ADR-018 §2.3).
+- **With a repository the boundary outlives the instance in memory.** The engine
+  holds its deadline or its subscription, and brings the instance back for it. A
+  boundary with a *repeating* timer keeps the instance in memory instead. See
+  [Persistence & recovery](../operating/persistence.md).
+- **It guards a failed activity too.** While the incident of the activity is open,
+  the boundary stays armed; an interrupting one closes the incident when it fires.
 - **Honour the context.** A host that ignores `ctx` runs to completion before the
   cancellation is observed — interruption is prompt only if the work is
   cancellable.

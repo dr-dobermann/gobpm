@@ -43,7 +43,10 @@ th, _ := thresher.New("engine",
 A retry **respawns** a fresh track at the failed node — against the scope's
 current data, with the failed track as its lineage predecessor — and armed
 boundary events carry over without re-arming: an SLA timer keeps ticking
-against the stuck node, and failing repeatedly never resets its clock. With
+against the stuck node, also while the instance is out of memory and after a
+restart, and failing repeatedly never resets its clock. If the node is canceled, by
+its interrupting boundary or together with the scope around it, the incident closes
+as overtaken and no one has to answer it. With
 **no policy anywhere — the default — every incident waits for an operator.**
 
 ## The operator's surface

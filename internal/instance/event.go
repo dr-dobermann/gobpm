@@ -40,7 +40,12 @@ type trackEvent struct {
 	// (SRD-090.B FR-3), because routing is the single writer's and stays
 	// there.
 	iterProc iterProcessor
-	changes  []data.Change
+	// arm names the boundary that an engine-level holder fires, when the event
+	// comes from one. nil otherwise.
+	arm *heldArm
+	// err is the reason of an evGiveUp.
+	err     error
+	changes []data.Change
 	// ord is the INSTANCE a capability wait belongs to, when the parking
 	// activity iterates (ADR-020, §2.12). Zero for a lone activity, which is
 	// also instance 0's ordinal — the two are indistinguishable here and do
@@ -48,7 +53,10 @@ type trackEvent struct {
 	// "instance 0" names it correctly.
 	ord      int
 	compWait bool
-	kind     trackEventKind
+	forks    bool
+	// owed says that the move is counted in track.movesOwed.
+	owed bool
+	kind trackEventKind
 }
 
 // iterProcessor is the decorator's dispatch face, as the LOOP sees it: which
@@ -100,6 +108,7 @@ var trackEventKindNames = [...]string{
 	evMoved:             "moved",
 	evBoundary:          "boundary",
 	evTerminate:         "terminate",
+	evGiveUp:            "giveUp",
 	evTaskWaiting:       "taskWaiting",
 	evJobWaiting:        "jobWaiting",
 	evDataCommit:        "dataCommit",
@@ -124,7 +133,8 @@ func (k trackEventKind) String() string {
 }
 
 const (
-	// evFork: build one new track per extra active outgoing flow.
+	// evFork: build one new track per extra active outgoing flow (ev.succs). It
+	// follows the evMoved of the same step.
 	evFork trackEventKind = iota
 	// evEnded: a track's run() has returned.
 	evEnded
@@ -159,6 +169,7 @@ const (
 	// evMoved: a track advanced onto a new node (ev.node carries it). The loop sets its own
 	// position view (position[track] = node) so reachability and joins read the loop-owned
 	// map instead of the track's currentStep cross-goroutine (ADR-017 Rule 2, SRD-028 FR-1/FR-2).
+	// ev.forks says that the token has forked too, and that the evFork is still to come.
 	evMoved
 	// evBoundary: an interrupting boundary event fired over its guarded activity (ev.node is the
 	// boundary, ev.track the guarded host). Emitted by a boundaryWatch off the hub goroutine; the
@@ -171,6 +182,10 @@ const (
 	// track before its own evEnded, so FIFO guarantees stopping is set first; it carries no
 	// track and does NOT touch the active count (the terminate track's evEnded accounts for it).
 	evTerminate
+
+	// evGiveUp: the engine drops an instance that it has claimed and rebuilt, and
+	// gives it back to the group (ADR-033, §2.8). err is the reason.
+	evGiveUp
 	// evTaskWaiting: a track reached a UserTask and parked it as a human task (ev.taskID is the
 	// minted task id, ev.node the UserTask). The loop records it in the task registry and
 	// announces it to the TaskDistributor; completion arrives later via a taskReq (ADR-020,

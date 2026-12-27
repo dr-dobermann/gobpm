@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"context"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dr-dobermann/gobpm/internal/enginert"
+	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
@@ -106,13 +108,13 @@ func TestScopeCanceledBeforeItsTracksStart(t *testing.T) {
 
 	holders := newFakeHolders()
 	inst.waitHolders = holders
-	tr.held.Store(true)
+	tr.holding.Store(true)
 
 	child := holdEverything(t, ls, tr)
 
 	ls.scopes[tr.scopePath] = &scopeEntry{host: tr, node: tr.currentStep().node}
 
-	ls.cancelScope(tr.scopePath, observability.PhaseCanceled)
+	ls.cancelScope(context.Background(), tr.scopePath, observability.PhaseCanceled)
 	ls.spawn(t.Context(), tr)
 
 	require.True(t, tr.inState(TrackCanceled))
@@ -205,7 +207,7 @@ func TestCanceledScopeStopsItsCompensation(t *testing.T) {
 		sweep: &compSweep{path: path, queue: []*ledgerEntry{{handlerID: "next"}}},
 	}
 
-	ls.cancelScope(path, observability.PhaseCanceled)
+	ls.cancelScope(context.Background(), path, observability.PhaseCanceled)
 	ls.apply(t.Context(), trackEvent{kind: evEnded, track: tr})
 
 	require.Empty(t, ls.sweeps)
@@ -234,7 +236,7 @@ func TestLateMoveLeavesNoLedger(t *testing.T) {
 	tr.scopePath = path
 	ls.position[tr.ID()] = done
 	ls.scopes[path] = &scopeEntry{host: tr, node: tr.currentStep().node}
-	ls.cancelScope(path, observability.PhaseCanceled)
+	ls.cancelScope(context.Background(), path, observability.PhaseCanceled)
 
 	ls.apply(t.Context(), trackEvent{
 		kind: evMoved, track: tr, node: tr.currentStep().node,
@@ -252,11 +254,146 @@ func TestFailedArmKeepsNoHold(t *testing.T) {
 	holders := newFakeHolders()
 	inst.waitHolders = holders
 
+	// what a holder takes needs no hub, so there is nothing to reject
 	tr := bareTrack(t, inst, host)
 	newLoopState(inst).armBoundaries(t.Context(), tr, host)
+	require.Equal(t, 1, holders.subCount())
+	require.NoError(t, inst.LastErr())
 
-	require.Zero(t, holders.subCount())
-	require.NotEmpty(t, holders.released)
+	holders.decline = true
+
+	ls := newLoopState(inst)
+	ls.armBoundaries(t.Context(), bareTrack(t, inst, host), host)
+	require.Equal(t, 1, holders.subCount())
+	require.Error(t, inst.LastErr())
+	require.Empty(t, ls.watchers)
+}
+
+// armingProducer remembers whether an event has been registered.
+type armingProducer struct {
+	recordingProducer
+	armed atomic.Bool
+}
+
+func (p *armingProducer) RegisterEvent(
+	ep eventproc.EventProcessor, d flow.EventDefinition,
+) error {
+	p.armed.Store(true)
+
+	return p.recordingProducer.RegisterEvent(ep, d)
+}
+
+// TestAForkFollowsTheArm (FIX-047 T-9): the other branches start after this one has
+// armed its wait, so it misses no signal that they throw. The move announces them,
+// and they are owed even if the wait can't be armed.
+func TestAForkFollowsTheArm(t *testing.T) {
+	for _, regErr := range []error{nil, errRegRejected} {
+		ep := &armingProducer{recordingProducer: recordingProducer{regErr: regErr}}
+		inst, host, bnd, exc, _ := guardedHostInstance(t, ep, nil)
+		inst.state.Store(uint32(Active))
+
+		tr := bareTrack(t, inst, bnd)
+		failed := make(chan error, 1)
+
+		go func() {
+			failed <- tr.advance([]successor{{node: host}, {node: exc}})
+		}()
+
+		ev := <-inst.events
+		require.Equal(t, evMoved, ev.kind)
+		require.True(t, ev.forks)
+		require.False(t, ep.armed.Load())
+
+		for ev.kind != evFork {
+			ev = <-inst.events
+		}
+
+		require.True(t, ep.armed.Load())
+		require.Len(t, ev.succs, 1)
+		require.Equal(t, exc, ev.succs[0].node)
+
+		if err := <-failed; regErr != nil {
+			require.ErrorIs(t, err, regErr)
+		} else {
+			require.NoError(t, err)
+		}
+	}
+}
+
+// TestAForkInProgressIsNotRecorded (FIX-047 T-6): between the move and the fork the
+// loop knows one branch only, so it neither writes a record nor leaves memory. An
+// interrupted track owes no branches.
+func TestAForkInProgressIsNotRecorded(t *testing.T) {
+	for _, interrupted := range []bool{false, true} {
+		inst, tr, ls := userTaskArmed(t)
+		inst.waitHeld = held
+		node := tr.currentStep().node
+
+		ls.apply(t.Context(),
+			trackEvent{kind: evMoved, track: tr, node: node, forks: true})
+
+		ls.maybeCheckpoint(t.Context(), evWaiting)
+		ls.maybeDehydrate(t.Context())
+		require.Zero(t, inst.cpRecVersion)
+		require.False(t, ls.dehydrating)
+
+		tr.interrupted = interrupted
+
+		ls.apply(t.Context(), trackEvent{kind: evFork, track: tr})
+		ls.maybeCheckpoint(t.Context(), evFork)
+		require.EqualValues(t, 1, inst.cpRecVersion, "the save that waited")
+	}
+}
+
+// TestAMoveIsRecordedWithWhatItOwes (FIX-047 T-6): a track shows its new node before the
+// loop hears of the move. A record made in between would lose the other branch, or the
+// completion that a later compensation looks for.
+func TestAMoveIsRecordedWithWhatItOwes(t *testing.T) {
+	for name, tc := range map[string]struct{ forks, compensable, waits bool }{
+		"plain":       {},
+		"fork":        {forks: true, waits: true},
+		"compensable": {compensable: true, waits: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inst, tr, ls := userTaskArmed(t)
+			end := findNode(t, inst.s, "end")
+			succs := []successor{{node: end}}
+
+			if tc.forks {
+				succs = append(succs, successor{node: end})
+			}
+
+			if tc.compensable {
+				guard(t, tr.currentStep().node.(flow.ActivityNode), "undo",
+					new(atomic.Int32))
+			}
+
+			go func() { _ = tr.advance(succs) }()
+
+			ev := <-inst.events
+			require.Equal(t, evMoved, ev.kind)
+
+			ls.checkpointNow(t.Context())
+			require.Equal(t, tc.waits, inst.cpRecVersion == 0)
+			require.Equal(t, tc.waits, ls.saveDue)
+
+			ls.apply(t.Context(), ev)
+
+			if tc.forks {
+				ev = <-inst.events
+				require.Equal(t, evFork, ev.kind)
+				delete(ls.forking, tr.ID())
+			}
+
+			ls.checkpointNow(t.Context())
+			require.Positive(t, inst.cpRecVersion, "the save follows the move")
+			require.False(t, ls.saveDue)
+
+			if tc.compensable {
+				require.NotEmpty(t, ls.ledgers)
+			}
+		})
+	}
 }
 
 // incidentReader reads the list of incidents from inside the report of a fact.

@@ -40,7 +40,9 @@ flowchart LR
   User Task. Nothing on the track blocks. Unlike a User Task, though, a worker
   task never lets the instance **dehydrate**: a job in flight is active work,
   not a passive wait, so the instance stays resident until the worker reports
-  ([Persistence & recovery](persistence.md)).
+  ([Persistence & recovery](persistence.md)). After a restart the job is enqueued
+  again under the same id, so a worker may see it twice: treat `Job.ID` as the
+  idempotency key.
 - **Fetch-and-lock.** A worker `FetchAndLock`s the next job for its topics; the
   job is locked to that worker until a deadline (extendable via `ExtendLock`), so
   no other worker picks it up. The worker reads its bound input via `LockedJob.Input`.

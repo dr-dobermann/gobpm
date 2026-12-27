@@ -128,6 +128,7 @@ one of a small, open vocabulary:
 | `StateCompleted` | reached an end event — the success terminal. |
 | `StateTerminating` / `StateTerminated` | a terminate-end or cancel is tearing it down / has torn it down. |
 | `StateDehydrated` | idle on held waits with **no goroutines**; a trigger rebuilds it (not terminal). |
+| `StateDetached` | another engine of the group runs the instance or has finished it, or its record is gone: it is over for **this** engine only. |
 
 The set is **open** — treat unknown values gracefully; new states (`Failing`,
 `Paused`, …) join additively as their subsystems land.

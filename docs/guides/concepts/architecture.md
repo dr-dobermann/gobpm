@@ -118,8 +118,8 @@ cannot corrupt a running instance":
 | `Observe(o Observer) *Subscription` | subscribe to this instance's facts |
 
 `InstanceState` is the standard-named, **open** lifecycle vocabulary
-(`StateCreated`, `StateActive`, `StateDehydrated`, `StateCompleted`, `StateTerminating`,
-`StateTerminated`) — it grows additively, so consumers must tolerate unknown
+(`StateCreated`, `StateActive`, `StateDehydrated`, `StateDetached`, `StateCompleted`,
+`StateTerminating`, `StateTerminated`) — it grows additively, so consumers must tolerate unknown
 values. See [Instance lifecycle](../operating/instance-lifecycle.md) for the full
 handle workflow.
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
 	"github.com/dr-dobermann/gobpm/pkg/interactor"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
@@ -20,6 +21,7 @@ func newBareLoopInstance() *Instance {
 		jobReq:   make(chan jobRequest),
 		tracks:   map[string]*track{},
 		loopDone: make(chan struct{}),
+		lost:     make(chan struct{}),
 
 		// the engine-published registers a real instance always has: code
 		// under test writes them without checking, because New and Restore
@@ -81,6 +83,7 @@ func trackIDSet(inst *Instance) map[string]struct{} {
 // settles the instance to Completed immediately and closes Done().
 func TestLoopNoInitialTracksCompletes(t *testing.T) {
 	inst := newBareLoopInstance()
+	inst.s = &snapshot.Snapshot{}
 
 	inst.loop(t.Context(), nil)
 
@@ -133,9 +136,15 @@ func TestLoopStateDropClearsAll(t *testing.T) {
 	ls.msgIdx["m1"] = []msgSub{{track: tr}}
 	ls.position["t1"] = nil
 	ls.parked["t1"] = nil
-	ls.watchers["t1"] = []*boundaryWatch{{}}
+	bnd := aBoundary(t)
+	ls.watchers["t1"] = []*boundaryWatch{{
+		host: tr, boundary: bnd, def: bnd.Definitions()[0],
+	}}
 	ls.tasks["task1"] = taskEntry{track: tr}
 	ls.jobs["job1"] = tr
+	ls.scopeHandlers["/"] = []*scopeHandlerWatch{{
+		inst: inst, handler: bnd, def: bnd.Definitions()[0], loopOwned: true,
+	}}
 
 	ls.drop()
 
@@ -145,7 +154,9 @@ func TestLoopStateDropClearsAll(t *testing.T) {
 	require.Empty(t, ls.parked)
 	require.Empty(t, ls.tasks)
 	require.Empty(t, ls.jobs)
-	require.Len(t, ls.watchers, 1, "watchers are not cleared by drop()")
+	require.Empty(t, ls.scopeHandlers)
+	require.Empty(t, ls.watchers,
+		"a boundary over an incident has no track whose end would disarm it")
 }
 
 // TestLoopStateOnTaskWaitingStoppingDrops: once the loop is stopping, a late

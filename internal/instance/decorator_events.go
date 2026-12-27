@@ -216,6 +216,15 @@ func (es *eventSubs) parking(ord int) {
 	es.capParked[ord] = true
 }
 
+// unpark ends the wait of an activity that runs one pass at a time: its completion has
+// come. Otherwise the loop would take the activity for a waiting one while it works.
+func (es *eventSubs) unpark() {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+
+	clear(es.capParked)
+}
+
 // deliver queues iteration ord's completion for the decorator to apply, and
 // closes out that iteration's capability wait.
 //

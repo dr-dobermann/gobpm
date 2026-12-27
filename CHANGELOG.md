@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`clock.At` waits for a moment.** It takes a `Clock` and a time, and sets the wait
+  again if the clock has moved meanwhile. (#405)
 - **Helpers for code that walks a `data.Value`**: `data.CopyValue`, `IsNil`,
   `IsAbsent`, `IsComposite`, `CheckDepth` and `MaxDepth`, and
   `options.CheckNil` for functions that take options.
@@ -57,6 +59,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   while it writes: a concurrent `Get` may see some fields new and others old.
 - **`Variable.Type` takes the lock of the variable**, as `Get` does. Don't call it
   while you hold that lock.
+- **An engine that has lost an instance stops it.** If another engine has taken the
+  instance over, the first save finds out: the steps are canceled, and the state is the
+  new `StateDetached`, with a fact `Detached`. `WaitCompletion`, `Cancel` and the
+  operations on incidents and tasks return an error of the new class `errs.NotOwner`.
+  Before, the engine ran the process on, and could report an end that the store
+  never saw. (#405)
+- **An instance that ends is saved before its end is reported**, so `WaitCompletion`
+  returns after the last save. If the store fails, the save is repeated while the lease
+  is valid. An end that could not be saved comes with an error of the new class
+  `errs.NotSaved`: another engine may repeat the last steps of the instance. (#405)
+- **The engines of a group must share one message broker.** A message may reach an engine
+  that doesn't run the instance it is for; the engine then publishes it again. (#405)
+- **A `MessageBroker` has two more promises to keep**: `Unsubscribe` leaves in the channel
+  what is there, and puts nothing there after it has returned. Check your own broker.
+  (#405)
+- **An instance that can't be brought back from its record is `Detached`, not
+  `Terminated`**, and its lease is given back, so another engine may try. (#405)
+- **An engine looks at the record before it brings an instance back.** A timer, a
+  message, a signal, a task action, an operation on an incident and `Cancel` claim an
+  instance only if no other engine holds it, it isn't finished, and the wait is still in
+  its record. While another engine holds it, a timer is tried again later, a message goes
+  back to the broker, and the others are refused; an action on a task or an incident and
+  `Cancel` then return `errs.NotOwner`. If the instance or the wait is over, the engine
+  gives the wait up. A called instance stays with the engine that has its caller. (#405)
+- **An engine renews its leases.** An instance in memory keeps its lease through a step of
+  any length: the engine writes it every third of `WithLeaseTTL`. Before, a step longer
+  than the lease let another engine run the instance a second time. An instance that
+  leaves memory gives its lease back at once. Every store gets a few more small writes.
+  (#405)
+- **An engine looks for instances to recover once more, one lease window after its
+  start**, so one that is restarted right after a crash gets its own back. (#405)
+- **`WaitCompletion` returns `errs.NotOwner`** within one lease window if another engine
+  has woken an instance that is out of memory here. (#405)
+- **The worker dispatcher conformance suite checks a job that is enqueued again.** The
+  queue keeps the one it has. Run it against your own dispatcher. (#405)
+- **The repository conformance suite checks a lease that is renewed and released.** Run it
+  against your own store. (#405)
+- **`exec.WaitHolders` has a new method, `MoveWaits`.** Your own implementation
+  needs it.
+- **An instance with an armed Event Sub-Process or a repeating timer boundary stays in
+  memory.** It left memory before, and lost the event. (#405)
 - **Error texts that name an ADR have a comma before the section and no version**:
   `(ADR-028, §2.8)` instead of `(ADR-028 §2.8)`. The classes of the errors stay.
   (#403)
@@ -118,6 +161,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`Cancel` reaches an instance that has left memory** (#405). An instance that
+  waited for an operator to resolve its incident kept `Cancel` until its context
+  ended and stayed as it was; a called instance outside memory outlived its
+  cancelled caller and ran on when its timer fired. Both now end `Terminated`.
+  `Cancel` and `Shutdown` no longer wait for a retry that is scheduled for later.
+  Without a repository, `Cancel` of an instance that waits for an operator returns
+  an error at once.
+- **An engine that starts after the deadline of a released timer recovers the
+  instance** (#405). The last save before an instance left memory lost the
+  deadline: a passed one made the recovery fail, and a duration started anew.
+- **Events reach an instance that can leave memory** (#405). With a repository: a
+  signal or a message fires the boundary it is for, where it was lost; a boundary
+  deadline that passes while the instance is in memory no longer stops the
+  application; a boundary that has fired doesn't fire again after a restart; a timer
+  arm of an Event-Based Gateway goes on instead of opening an incident, and of two
+  timers the earlier wins; the boundaries of a failed step stay armed while its
+  incident is open, also after a restart.
+- **A canceled scope takes its incidents with it** (#405). An open incident inside a
+  Sub-Process that its boundary, an Event Sub-Process or a Terminate End Event
+  canceled kept the instance from completing.
+- **A fork straight into waiting tasks** (#405). Two flows from one node into human
+  or external-worker tasks stopped the loop of the instance for good, and a record
+  written in the middle of any fork lost its other branches at a restart.
+- **A worker's job is enqueued again after a restart** (#405), under its recorded
+  id. Before, the instance waited for it for ever. A dispatcher of your own that
+  refuses a known id should wrap the new `tasks.ErrDuplicateJob`: the engine takes
+  it for a job that is queued already.
+- **An iterated worker task has one job for each pass** (#405). It had one more at the
+  start, and a report on that one completed a pass that nobody had worked on. A
+  looped task also goes on with its pass after a restart instead of the first one.
+- **An iterated activity keeps what it has got when its instance leaves memory or
+  the engine restarts** (#405). A human task with a loop or a sequential
+  Multi-Instance could not be completed any more; a declared result array or map
+  lost the entries of the first iterations; a second restart ran completed passes
+  again.
+- **An instance leaves memory again after an action on its task** (#405). After `Take`
+  it stayed there until its next event, and so did a parallel Multi-Instance after an
+  answer. An event just after the answer to a looped task could end the instance's work
+  for good, and an action in the moment of the last save went on from an older record.
+- **Two human tasks in a row have two ids** (#405). They shared one, so a repeated
+  completion of the first completed the second.
+- **A message that a wait has taken and not used is not lost** (#405). A second message
+  in the channel of a wait that ended was dropped, though the broker would have kept it
+  a moment later. It is published again.
+- **A stop of the engine doesn't end an instance that is being woken** (#405). A
+  message or a timer that came at that moment brought the instance back, and the stop
+  terminated it for good. It stays in the store now, and the message goes back.
+- **A timer is not late if a test clock is advanced while the timer is set** (#405).
+- **A finished instance stays finished** (#405). An incident operation, or a
+  `Cancel` that came while the instance was finishing, rebuilt it from its final
+  record. The operation is now refused with `errs.InvalidState`.
 - **Data or a nil from the caller no longer stops the host application** (#400).
   These cases panicked and now return an error or a defined value: `Get` of an
   empty list; a wrapped slice that the host has shortened; a nil element in a

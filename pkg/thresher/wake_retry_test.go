@@ -2,6 +2,7 @@ package thresher
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -342,33 +343,12 @@ func TestFailedRebuildKeepsTheSubscriptionSet(t *testing.T) {
 
 	const (
 		instID  = "keepsubs-inst"
-		trackID = "t-gate"
+		trackID = "t-1"
 	)
 
-	p := shortTimerProcess(t, "keepsubs-proc")
-
-	reg, err := th.RegisterProcess(p)
-	require.NoError(t, err)
-
-	doc := &checkpoint.Document{
-		InstanceID: instID,
-		ProcessID:  p.ID(),
-		Version:    reg.Version(),
-		Status:     "Active",
-		Tracks: []checkpoint.TrackRecord{{
-			ID:     trackID,
-			State:  "TrackDehydrated",
-			NodeID: "a-node-this-version-never-had",
-		}},
-	}
-
-	payload, err := doc.Marshal()
-	require.NoError(t, err)
-
-	require.NoError(t, th.cfg.Repository().Save(context.Background(),
-		repository.InstanceRecord{
-			ID: instID, Status: repository.StatusActive,
-			Group: th.group, Payload: payload}))
+	rec := waitingRecord(t, th, instID)
+	addBrokenTrack(t, &rec)
+	require.NoError(t, th.cfg.Repository().Save(t.Context(), rec))
 
 	// the gateway's armed set: a timer arm and two subscription arms.
 	require.NoError(t, th.HoldTimer(instID, trackID, wakeTimerDef(t),
@@ -384,8 +364,7 @@ func TestFailedRebuildKeepsTheSubscriptionSet(t *testing.T) {
 	require.Equal(t, 2, before)
 
 	// the rebuild fails — past the point the old code had already withdrawn.
-	err = th.rebuildAndContinue(instID, &instance.PendingTrigger{
-		TrackID: trackID, EDef: wakeSignalDef(t, "abort")})
+	err := th.rebuildAndContinue(instID, armedTimer(t, instID))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "doesn't rebuild",
 		"the failure must land below the withdraw to exercise the defect")
@@ -399,4 +378,43 @@ func TestFailedRebuildKeepsTheSubscriptionSet(t *testing.T) {
 
 	_, armed := th.timerSvc.nearest()
 	require.True(t, armed, "the timer arm survives too")
+}
+
+// jumpClock moves forward right before the first wait is set.
+type jumpClock struct {
+	*clocktest.Clock
+	jump atomic.Int64
+}
+
+func (c *jumpClock) After(d time.Duration) <-chan time.Time {
+	c.Advance(time.Duration(c.jump.Swap(0)))
+
+	return c.Clock.After(d)
+}
+
+// FIX-048 T-22: the clock is advanced while the service sets its wait: the timer still fires at its
+// moment.
+func TestATimerIsNotLostWhenTheClockJumps(t *testing.T) {
+	clk := &jumpClock{Clock: clocktest.New(wakeEpoch)}
+	clk.jump.Store(int64(3 * time.Hour))
+
+	woken := make(chan string, 1)
+	ts := newTimerService(clk, time.Second,
+		func(id string, _ *instance.PendingTrigger) bool {
+			woken <- id
+
+			return true
+		})
+
+	ts.holds["one"] = timerHold{instanceID: "i-1", trackID: "t-1",
+		deadline: wakeEpoch.Add(2 * time.Hour)}
+
+	go ts.run(t.Context())
+
+	select {
+	case id := <-woken:
+		require.Equal(t, "i-1", id)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the timer is lost")
+	}
 }

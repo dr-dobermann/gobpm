@@ -24,6 +24,8 @@ type scopeHandlerWatch struct {
 	def       flow.EventDefinition // the start's trigger definition
 	path      scope.DataPath       // the enclosing scope this handler guards
 	loopOwned bool                 // Conditional — armed via a condWatch, not the hub
+	// registered says that the hub delivers the trigger to this watch.
+	registered bool
 	// interrupting is the triggered start's isInterrupting (SRD-053): an
 	// interrupting fire runs cancel-and-run; a non-interrupting fire forks a
 	// concurrent handler instance and leaves the watch armed.
@@ -124,6 +126,8 @@ func (ls *loopState) armScopeHandlers(
 
 				return
 			}
+
+			w.registered = true
 		}
 
 		ws = append(ws, w)
@@ -144,6 +148,21 @@ func (ls *loopState) armScopeHandlers(
 			ls.armCondScopeHandler(ctx, w)
 		}
 	}
+}
+
+// handlersArmed reports whether an Event Sub-Process waits for a trigger that only
+// this loop can receive. No holder stands in for one, so the instance has to stay in
+// memory (ADR-007, §2.4).
+func (ls *loopState) handlersArmed() bool {
+	for _, ws := range ls.scopeHandlers {
+		for _, w := range ws {
+			if w.registered || w.loopOwned {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // disarmScopeHandlers tears down every handler armed at path (SRD-052 FR-5):
@@ -328,7 +347,7 @@ func (ls *loopState) runScopeHandler(
 	// cancel the enclosing scope's other tracks — its data plane STAYS OPEN, so
 	// the handler runs in the parent's data context (FR-7 step 1); the handler
 	// track and its own child scope are kept.
-	ls.interruptScopeSiblings(w.path, ht.ID(), childPrefix)
+	ls.interruptScopeSiblings(ctx, w.path, ht.ID(), childPrefix)
 
 	// the scope is interrupted — its other handlers no longer guard it, and the
 	// fired handler's own waiter is one-shot (FR-6).
@@ -346,6 +365,7 @@ func (ls *loopState) runScopeHandler(
 // evEnded finds its entry already gone and no-ops, so no stray host-resume
 // fires. Runs on the loop goroutine.
 func (ls *loopState) interruptScopeSiblings(
+	ctx context.Context,
 	path scope.DataPath,
 	keepID string,
 	keepPrefix scope.DataPath,
@@ -359,6 +379,13 @@ func (ls *loopState) interruptScopeSiblings(
 		t.stop()
 		ls.interrupt(t)
 	}
+
+	// a step that has failed and waits for the operator is canceled with the
+	// others (ADR-036, §2.4)
+	ls.overtakeIncidents(ctx, func(inc *incident) bool {
+		return underScope(inc.scopePath, path) &&
+			!underScope(inc.scopePath, keepPrefix)
+	})
 
 	// close the nested scopes STRICTLY under path (the siblings' own
 	// composites), deepest-first; path itself and the handler's own child

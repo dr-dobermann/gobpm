@@ -165,6 +165,7 @@ tolerate unknown values, because the set grows additively as new subsystems land
 | `StateTerminating` | `"Terminating"` | tearing tracks down after a cancel. |
 | `StateTerminated` | `"Terminated"` | finished via cancellation. |
 | `StateDehydrated` | `"Dehydrated"` | released every goroutine while idle on held, dehydratable waits — **not terminal**; a trigger rebuilds it. |
+| `StateDetached` | `"Detached"` | another engine of the group runs the instance or has finished it, or its record is gone — over for **this** engine only. |
 
 ## The token projections: `TokenView`, `TokenPath`
 

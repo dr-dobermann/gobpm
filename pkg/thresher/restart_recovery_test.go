@@ -2,6 +2,7 @@ package thresher_test
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -213,16 +214,17 @@ func bootEngine(
 // the Active record + an expiring lease — no terminal write); engine-2
 // over the same repository claims after the lease lapses, restores at
 // the RECORDED deadline and completes; the zombie engine-1's late saves
-// are CAS-fenced into CheckpointDeferred.
+// are CAS-fenced, and detach its copy.
 func TestRestartRecoveryTimer(t *testing.T) {
 	repo := memrepo.New()
+	cord := &storeLink{Repository: repo}
 	deadline := time.Now().Add(700 * time.Millisecond)
 
 	var hit1, hit2 atomic.Bool
 
 	p1 := timerProc(t, "rr-timer", deadline, &hit1)
 
-	th1, fw1, cancel1 := bootEngine(t, "engine-1", repo,
+	th1, fw1, cancel1 := bootEngine(t, "engine-1", cord,
 		80*time.Millisecond, p1)
 	defer cancel1() // teardown only; the "crash" is abandonment, not cancel
 
@@ -234,6 +236,7 @@ func TestRestartRecoveryTimer(t *testing.T) {
 	// wait until the park checkpoint exists, then let the lease lapse.
 	waitParkedRecord(t, repo, instID, true)
 
+	cord.cut.Store(true)               // the crash
 	time.Sleep(120 * time.Millisecond) // > engine-1's lease TTL
 
 	p2 := timerProc(t, "rr-timer", deadline, &hit2)
@@ -246,6 +249,9 @@ func TestRestartRecoveryTimer(t *testing.T) {
 			observability.PhaseRecovered)
 	}, 2*time.Second, 5*time.Millisecond,
 		"engine-2 must claim and recover the abandoned instance")
+
+	// engine-1 was only cut off, and reaches the store again before its timer fires
+	cord.cut.Store(false)
 
 	// the recovered instance fires at the RECORDED deadline and completes.
 	require.Eventually(t, func() bool {
@@ -261,13 +267,13 @@ func TestRestartRecoveryTimer(t *testing.T) {
 	}, 3*time.Second, 10*time.Millisecond,
 		"the completed record must belong to the recovering engine")
 
-	// T-7: the zombie engine-1 also fires (its own memory copy) but its
-	// saves are fenced — the degradation fact, never a state overwrite.
+	// T-7: the zombie engine-1 has its own copy in memory, but its saves are
+	// fenced: it gives the instance up and never overwrites a state.
 	require.Eventually(t, func() bool {
 		return fw1.saw(observability.KindInstanceState,
-			observability.PhaseCheckpointDeferred)
+			observability.PhaseDetached)
 	}, 3*time.Second, 10*time.Millisecond,
-		"the zombie's late save must be fenced into CheckpointDeferred")
+		"the zombie's late save must detach its instance")
 }
 
 // pinnedLane is laneTask with a PINNED node id (stable element identity
@@ -417,6 +423,7 @@ func condProc(
 // evaluation over the restored world (SRD-070 §4.6).
 func TestRestartRecoveryConditional(t *testing.T) {
 	repo := memrepo.New()
+	cord := &storeLink{Repository: repo}
 
 	val := values.NewVariable(false)
 
@@ -424,7 +431,7 @@ func TestRestartRecoveryConditional(t *testing.T) {
 
 	p1 := condProc(t, "rr-cond", val, &hit1)
 
-	th1, _, cancel1 := bootEngine(t, "engine-1", repo,
+	th1, _, cancel1 := bootEngine(t, "engine-1", cord,
 		80*time.Millisecond, p1)
 	defer cancel1()
 
@@ -438,6 +445,7 @@ func TestRestartRecoveryConditional(t *testing.T) {
 	// "during the downtime" the condition's world changes.
 	require.NoError(t, val.Update(context.Background(), true))
 
+	cord.cut.Store(true)               // the crash
 	time.Sleep(120 * time.Millisecond) // the lease lapses
 
 	p2 := condProc(t, "rr-cond", val, &hit2)
@@ -457,8 +465,9 @@ func TestRestartRecoveryConditional(t *testing.T) {
 
 // annCollector is a TaskDistributor recording announcements.
 type annCollector struct {
-	mu    sync.Mutex
-	tasks []string
+	mu        sync.Mutex
+	tasks     []string
+	withdrawn []string
 }
 
 func (ac *annCollector) Distribute(
@@ -472,7 +481,21 @@ func (ac *annCollector) Distribute(
 	return nil
 }
 
-func (ac *annCollector) Withdraw(context.Context, string) error { return nil }
+func (ac *annCollector) Withdraw(_ context.Context, id string) error {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+
+	ac.withdrawn = append(ac.withdrawn, id)
+
+	return nil
+}
+
+func (ac *annCollector) isWithdrawn(id string) bool {
+	ac.mu.Lock()
+	defer ac.mu.Unlock()
+
+	return slices.Contains(ac.withdrawn, id)
+}
 
 // taskIDs returns a copy of the announced task ids.
 func (ac *annCollector) taskIDs() []string {
@@ -587,12 +610,13 @@ func TestRestartRecoveryUserTask(t *testing.T) {
 // recovering engine fails THAT instance loud — the engine still starts.
 func TestRecoveryUnregisteredVersion(t *testing.T) {
 	repo := memrepo.New()
+	cord := &storeLink{Repository: repo}
 
 	var hit atomic.Bool
 
 	p1 := timerProc(t, "rr-missing", time.Now().Add(time.Hour), &hit)
 
-	th1, _, cancel1 := bootEngine(t, "engine-1", repo,
+	th1, _, cancel1 := bootEngine(t, "engine-1", cord,
 		50*time.Millisecond, p1)
 	defer cancel1()
 
@@ -605,6 +629,7 @@ func TestRecoveryUnregisteredVersion(t *testing.T) {
 		return ok && rec.Status == repository.StatusActive
 	}, 2*time.Second, 5*time.Millisecond)
 
+	cord.cut.Store(true)              // the crash
 	time.Sleep(80 * time.Millisecond) // the lease lapses
 
 	// engine-2 registers NOTHING — deployment parity broken on purpose.
@@ -673,6 +698,18 @@ type flakyRepo struct {
 	*memrepo.Repo
 	failList bool
 	ghost    bool
+	// asked counts the loads of the record that is gone
+	asked atomic.Int32
+}
+
+func (fr *flakyRepo) Load(
+	ctx context.Context, id string,
+) (repository.InstanceRecord, bool, error) {
+	if id == "ghost-1" {
+		fr.asked.Add(1)
+	}
+
+	return fr.Repo.Load(ctx, id)
 }
 
 func (fr *flakyRepo) ListInFlight(
@@ -690,7 +727,7 @@ func (fr *flakyRepo) ListInFlight(
 }
 
 // TestRecoveryListingFaults: a failing listing degrades to a warning
-// (the engine starts); a vanished record fails that instance loud.
+// (the engine starts), and a listed record may be gone (ADR-033, §2.8).
 func TestRecoveryListingFaults(t *testing.T) {
 	t.Run("failing list never blocks the start",
 		func(t *testing.T) {
@@ -706,12 +743,12 @@ func TestRecoveryListingFaults(t *testing.T) {
 			require.NoError(t, th.Run(ctx))
 		})
 
-	t.Run("a vanished record fails loud",
+	t.Run("a record that is gone since the listing is nobody's failure",
 		func(t *testing.T) {
+			repo := &flakyRepo{Repo: memrepo.New(), ghost: true}
 			th, err := thresher.New("engine-x",
 				thresher.WithoutBanner(), thresher.WithoutStartupConfig(),
-				thresher.WithRepository(
-					&flakyRepo{Repo: memrepo.New(), ghost: true}))
+				thresher.WithRepository(repo))
 			require.NoError(t, err)
 
 			fw := &factWatch{}
@@ -722,10 +759,11 @@ func TestRecoveryListingFaults(t *testing.T) {
 			defer cancel()
 
 			require.NoError(t, th.Run(ctx))
+			require.Positive(t, repo.asked.Load())
 
-			require.Eventually(t, func() bool {
+			require.Never(t, func() bool {
 				return fw.saw(observability.KindInstanceState,
 					observability.PhaseFailed)
-			}, 2*time.Second, 5*time.Millisecond)
+			}, 100*time.Millisecond, 5*time.Millisecond)
 		})
 }

@@ -398,7 +398,7 @@ Worked end-to-end: [`examples/multi-instance-human/`](../../../examples/multi-in
 
 Parallel iterations execute over ONE shared node graph, so a catch
 inside the body is the SAME node for every iteration. Two rules keep
-that sharing safe (ADR-006 v.5 §2.9):
+that sharing safe (ADR-006 §2.9):
 
 - **The payload binds per delivery.** Each iteration captures the item
   of the delivery IT received and binds it in its own execution frame
@@ -416,7 +416,7 @@ that sharing safe (ADR-006 v.5 §2.9):
 ## Restarts
 
 The iteration position is part of the instance checkpoint (ADR-033
-v.4 §2.10): a **sequential** MI restored mid-flight resumes at its
+§2.10), and so is a declared result map: a **sequential** MI restored mid-flight resumes at its
 recorded pass with the outputs collected so far — completed passes
 never re-run, and a fired `completionCondition` is honored; a
 **parallel** MI re-opens exactly its still-open iterations at their

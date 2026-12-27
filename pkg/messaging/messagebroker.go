@@ -21,7 +21,8 @@ type Envelope struct {
 
 // Subscription is a live subscription handle returned by MessageBroker.Subscribe.
 type Subscription interface {
-	// C is the channel of envelopes matching the subscription.
+	// C is the channel of envelopes matching the subscription. After Unsubscribe the
+	// envelopes that are in it already stay there and can be read.
 	C() <-chan Envelope
 	// AddKey extends the subscription's correlation key-set so that subsequent
 	// (and already-buffered) messages carrying key are delivered here. It backs
@@ -32,17 +33,22 @@ type Subscription interface {
 	// message is routed to it. A stopped subscriber MUST Unsubscribe, otherwise
 	// its (buffered) channel keeps claiming matching messages and silently
 	// swallows them away from live subscribers. Idempotent: a second call, or one
-	// after the broker already dropped the subscription, is a no-op.
+	// after the broker already dropped the subscription, is a no-op. Once it has
+	// returned, nothing more is put into the channel: the subscriber reads what is left
+	// there and publishes it again (ADR-006, §2.4).
 	Unsubscribe() error
 }
 
 // MessageBroker delivers incoming messages to interested subscribers, buffering
-// undelivered ones in a (bounded, in the default) inbox. Delivery is
+// undelivered ones in a (bounded, in the default) inbox. A message goes to ONE
+// subscription, also if several match it equally well: the engines of a group share a
+// broker, and each of them may be subscribed for the same instance. Delivery is
 // most-specific: a keyed subscription (one whose key-set contains the message's
 // correlation key) is preferred over a wildcard subscription (SRD-017,
 // ADR-016, §2.3).
 type MessageBroker interface {
-	// Publish submits an incoming message for delivery or buffering.
+	// Publish submits an incoming message for delivery or buffering. A message that
+	// no subscription matches is buffered, and that is no error.
 	Publish(ctx context.Context, msg Envelope) error
 	// Subscribe returns a subscription for messages named name. With no keys (or
 	// only empty keys) it is a wildcard, matching any key for name; otherwise it
