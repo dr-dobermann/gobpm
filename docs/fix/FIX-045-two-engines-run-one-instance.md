@@ -1,7 +1,7 @@
 # FIX-045 «Two engines on one store run the same instance»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-27.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/lease-ownership`.

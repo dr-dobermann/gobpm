@@ -1,7 +1,7 @@
 # FIX-047 «A fork into a waiting task stops the instance; a worker's job is lost at a restart»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-27.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/lease-ownership` (found while FIX-045 was implemented).
@@ -233,7 +233,6 @@ done the job could not recognise it. The recorded one is used.
 | T-6 | §1.4: every record that a fork into two waiting nodes writes; a save between the step of a track and its event, for a fork, a compensable activity and a plain move | it has both branches or none; the save waits, and the completion is in the record; a plain move is saved at once |
 | T-7 | a fork into a long step and a worker task | the job is in the record while the step runs |
 | T-8 | T-3 with a queue that outlives the engine and a worker that holds the job | no incident; the report of that worker completes the instance |
-
 | T-9 | a fork whose own branch arms a wait, successfully and not | the fork follows the arm; it comes in both cases |
 | T-10 | a fork into two worker tasks with three passes each, a loop and a sequential Multi-Instance, and a restart in the second pass | one job for each pass; the interrupted pass keeps its id; three passes in all |
 | T-11 | two looped tasks in a row | each runs all its passes |
@@ -241,7 +240,6 @@ done the job could not recognise it. The recorded one is used.
 | T-13 | a human task with three iterations: a loop, a sequential and a parallel Multi-Instance, with a declared array or map and without; the instance leaves memory between them, or another engine takes it over | three answers complete it; each task keeps its id; the result has all three |
 | T-14 | two iterated activities in a row: human tasks, worker tasks, Sub-Processes; two restarts before each answer, one before the last, none | each answer is asked for once; each activity publishes its own result |
 | T-15 | a recorded result that doesn't fit the activity; a result that can't be recorded; a record of an earlier engine | an error; an error; the loop begins with its first pass |
-
 | T-16 | `Take`, again and again, and an answer that is followed by another task | the instance leaves memory after each |
 | T-17 | an action during the last save | it waits; the instance isn't `Detached` and completes |
 

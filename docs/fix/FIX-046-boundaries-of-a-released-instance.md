@@ -1,7 +1,7 @@
 # FIX-046 «What an instance waits for is lost or repeated when it can leave memory»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-27.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/lease-ownership` (found while FIX-045 was implemented; its claim
