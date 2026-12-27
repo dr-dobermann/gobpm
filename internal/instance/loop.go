@@ -747,6 +747,7 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 		ls.compensationTrackEnded(ctx, ev.track, false)
 		ls.active--
 		delete(ls.iter, ev.track.ID())
+		ls.closeIncidentsAtTheEnd(ev.track)
 		ls.decScope(ctx, ev.track)
 		ls.flipNotParked(ev.track)
 		ls.clearPosition(ev.track)
@@ -1383,6 +1384,12 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 		ls.matchErrorScopeChain(ctx, ev.track)
 
 	incident := false
+
+	// an Error boundary interrupts the step: if this was a retry, the model has
+	// decided what the operator would have (ADR-036, §2.4).
+	if caught {
+		ls.closeIncidentsOvertaken(ctx, ev.track.ID())
+	}
 
 	if !caught {
 		ls.reportUncaught(ev.track)

@@ -2,10 +2,11 @@ package instance
 
 import (
 	"context"
-	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
@@ -302,6 +303,13 @@ func isEventSubHandler(node flow.Node) bool {
 func (ls *loopState) adoptRestoredScopes(initial []*track) error {
 	if ls.inst.sc.plane == nil {
 		return nil // a bare test instance carries no scope plane
+	}
+
+	// a restored track that an incident names is the attempt of a retry: an
+	// attempt that has failed isn't restored.
+	for _, inc := range ls.inst.incidents {
+		inc.attempting = slices.ContainsFunc(initial,
+			func(t *track) bool { return t.ID() == inc.trackID })
 	}
 
 	// the parallel groups first (SRD-082 FR-4): their instance scopes
@@ -727,8 +735,10 @@ func iterationOrdinalOf(
 // incidentHoldsScope reports whether the incident still holds its
 // scope's pin: open states do, and so does a dead letter — the token
 // died unconsumed, the scope must never settle past it (SRD-079 §3.2).
+// While a retry runs, its track holds the scope instead.
 func incidentHoldsScope(inc *incident) bool {
-	return inc.state.open() || inc.state == incidentDeadLettered
+	return !inc.attempting &&
+		(inc.state.open() || inc.state == incidentDeadLettered)
 }
 
 // incScope counts a spawned track into its scope's drain accounting; root

@@ -161,6 +161,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A retried step closes its incident** (#406). If the retry was caught by an Error
+  boundary, or the step had no outgoing flow, the incident stayed open and the instance
+  never completed. A boundary that interrupted a retry inside a Sub-Process ended the
+  Sub-Process at once, and after a restart during a retry the Sub-Process never ended.
 - **A task inside a Sub-Process gets its own data** (#406). An external-worker task
   there couldn't take an input from its Sub-Process, and an assignee computed from such
   data matched nobody. All jobs of one task shared one input, and Send Tasks that ran in
