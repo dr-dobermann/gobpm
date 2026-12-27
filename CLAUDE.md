@@ -416,6 +416,10 @@ standard-grounded" project rules. `/doc-review` flags an un-pinned standard-clai
   because it has none; its own references to a SAD or an ADR name the version it was
   written against (`ADR-020 v.2 §2.4`), as a part of the record.
 
+  Once the PR of an SRD or a FIX is created, the document is not edited at all. An
+  addition to SRD-XXX is a new document SRD-XXX.YY, where Y is a digit; an addition
+  to FIX-XXX is a new FIX that refers to it.
+
 **A document that is still `Draft` is simply edited.** No version bump per
 change, no `Document History` row per correction. Drafts churn — that is what a
 draft is for — and the churn is not a contract change because nobody has
