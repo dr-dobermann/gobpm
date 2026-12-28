@@ -49,6 +49,18 @@ func TestHoldTimerWithoutService(t *testing.T) {
 	th.ReleaseWaits("i-1", "t-1")
 }
 
+// The same for a subscription: without a record there is nothing to wake, so the instance
+// keeps its wait.
+func TestHoldSubscriptionWithoutARepository(t *testing.T) {
+	th, err := New("engine-norepo", WithoutBanner(), WithoutStartupConfig())
+	require.NoError(t, err)
+
+	require.ErrorContains(t,
+		th.HoldSubscription("i-1", "t-1", wakeMessageDef(t, "ORDER"), nil, exec.WaitNode, nil),
+		"no checkpoints")
+	require.Empty(t, th.subs)
+}
+
 // TestWakeSingleFlightLatch covers §4.6's latch directly: the first claim wins,
 // a concurrent one is refused until released.
 func TestWakeSingleFlightLatch(t *testing.T) {

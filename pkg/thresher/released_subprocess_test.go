@@ -346,35 +346,48 @@ func recordedResults(t *testing.T, repo repository.Repository, id string) int {
 func iterationOf(t *testing.T, repo repository.Repository, id, taskID string) int {
 	t.Helper()
 
-	ord := -1
+	var (
+		path string
+		err  error
+	)
 
+	// a failure is told outside: the condition runs on a goroutine of its own
 	require.Eventually(t, func() bool {
-		rec, ok, err := repo.Load(context.Background(), id)
-		require.NoError(t, err)
+		path, err = scopeOfTask(repo, id, taskID)
 
-		if !ok {
-			return false
-		}
-
-		doc, err := checkpoint.Unmarshal(rec.Payload)
-		require.NoError(t, err)
-
-		for _, tr := range doc.Tracks {
-			if tr.TaskID != taskID {
-				continue
-			}
-
-			_, last, found := strings.Cut(tr.ScopePath, "/sp-body-")
-			require.True(t, found, tr.ScopePath)
-
-			ord, err = strconv.Atoi(last)
-			require.NoError(t, err)
-		}
-
-		return ord >= 0
+		return path != "" || err != nil
 	}, 5*time.Second, time.Millisecond, "the task is recorded")
+	require.NoError(t, err)
+
+	_, last, found := strings.Cut(path, "/sp-body-")
+	require.True(t, found, path)
+
+	ord, err := strconv.Atoi(last)
+	require.NoError(t, err)
 
 	return ord
+}
+
+// scopeOfTask reads the scope of a task from the record; it is empty until the task is
+// recorded.
+func scopeOfTask(repo repository.Repository, id, taskID string) (string, error) {
+	rec, ok, err := repo.Load(context.Background(), id)
+	if err != nil || !ok {
+		return "", err
+	}
+
+	doc, err := checkpoint.Unmarshal(rec.Payload)
+	if err != nil {
+		return "", err
+	}
+
+	for _, tr := range doc.Tracks {
+		if tr.TaskID == taskID {
+			return tr.ScopePath, nil
+		}
+	}
+
+	return "", nil
 }
 
 // FIX-049 T-8, T-9: the results of the iterations are at their ordinals after a

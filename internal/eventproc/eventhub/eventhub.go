@@ -1028,6 +1028,23 @@ func (eh *EventHub) WaiterFired(eDefID, waiterID string) error {
 			errs.D(observability.AttrEventDefinitionID, eDefID))
 	}
 
+	if err := eh.retireFired(eDefID, waiterID); err != nil {
+		return err
+	}
+
+	// After the unlock: the fact goes through the redactor, the filter and the logger of
+	// the host, and one of them may call the hub again.
+	eh.reportEventFlow(observability.PhaseFired, map[string]string{
+		observability.AttrEventDefinitionID: eDefID,
+		observability.AttrWaiterID:          waiterID,
+	})
+
+	return nil
+}
+
+// retireFired removes the waiter that has fired if it has ended. Another one that has
+// taken its place stays.
+func (eh *EventHub) retireFired(eDefID, waiterID string) error {
 	eh.m.Lock()
 	defer eh.m.Unlock()
 
@@ -1047,11 +1064,6 @@ func (eh *EventHub) WaiterFired(eDefID, waiterID string) error {
 			errs.C(errorClass, errs.ObjectNotFound),
 			errs.D(observability.AttrEventDefinitionID, eDefID))
 	}
-
-	eh.reportEventFlow(observability.PhaseFired, map[string]string{
-		observability.AttrEventDefinitionID: eDefID,
-		observability.AttrWaiterID:          waiterID,
-	})
 
 	if w.ID() != waiterID {
 		return nil

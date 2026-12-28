@@ -430,11 +430,15 @@ func TestEqualValuesAreServedInOrder(t *testing.T) {
 
 				done()
 
-				// each iteration once, each message once
+				// each iteration once, each message once, and to the one it is for
 				var names, payloads, want []string
 
 				for _, pair := range drained(got) {
 					name, payload, _ := strings.Cut(pair, "=")
+					if slices.Contains(tc.rest, name) {
+						require.Equal(t, name, payload)
+					}
+
 					names, payloads = append(names, name), append(payloads, payload)
 				}
 

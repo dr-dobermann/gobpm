@@ -167,6 +167,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A log redactor, an observation filter or a logger that looks at the engine doesn't
+  block it when an event has fired.** The hub called them while it held its own lock. (#406)
 - **An instance is released although some of its work was canceled early** (#406). A wait
   that was canceled right after the instance had come back to memory seemed to go on, and
   the instance stayed in memory.

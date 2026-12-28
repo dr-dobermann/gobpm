@@ -18,6 +18,9 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/messaging"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
+	"github.com/dr-dobermann/gobpm/pkg/model/data/goexpr"
+	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
@@ -393,4 +396,72 @@ func (b *joinOnSubscribe) Subscribe(
 	}
 
 	return b.fullBroker.Subscribe(ctx, name, keys...)
+}
+
+// FIX-049 T-22: whatever a waiter reports, it gives its own id, by which the hub tells it
+// from a waiter that has taken its place.
+func TestAWaiterReportsItsOwnID(t *testing.T) {
+	const id = "waiter-1"
+
+	require.NoError(t, data.CreateDefaultStates())
+
+	message := func(answer error) func(
+		*testing.T, eventproc.EventHub, *mockeventproc.MockEventProcessor,
+	) eventproc.EventWaiter {
+		return func(t *testing.T, hub eventproc.EventHub,
+			p *mockeventproc.MockEventProcessor,
+		) eventproc.EventWaiter {
+			b := &fullBroker{ch: make(chan messaging.Envelope, 1)}
+			b.ch <- messaging.Envelope{Name: "order placed", Payload: 1}
+
+			p.EXPECT().ProcessEvent(mock.Anything, mock.Anything).Return(answer).Once()
+
+			w, err := waiters.NewMessageWaiter(hub, p, msgEventDef(t), id,
+				brokerRT{enginert.Default(), b})
+			require.NoError(t, err)
+
+			return w
+		}
+	}
+
+	for name, build := range map[string]func(
+		*testing.T, eventproc.EventHub, *mockeventproc.MockEventProcessor,
+	) eventproc.EventWaiter{
+		"a message is taken":   message(nil),
+		"a delivery fails":     message(errors.New("boom")),
+		"nobody takes message": message(eventproc.ErrNotTaken),
+		"a timer has fired": func(t *testing.T, hub eventproc.EventHub,
+			p *mockeventproc.MockEventProcessor,
+		) eventproc.EventWaiter {
+			p.EXPECT().ProcessEvent(mock.Anything, mock.Anything).Return(nil).Once()
+
+			at := time.Now().Add(time.Hour)
+			w, err := waiters.NewTimeWaiter(hub, p, events.MustTimerEventDefinition(
+				goexpr.Must(nil, data.MustItemDefinition(values.NewVariable(at)),
+					func(context.Context, data.Source) (data.Value, error) {
+						return values.NewVariable(at), nil
+					}), nil, nil), id, enginert.Default())
+			require.NoError(t, err)
+
+			return w
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				hub := mockeventproc.NewMockEventHub(t)
+				p := mockeventproc.NewMockEventProcessor(t)
+				p.EXPECT().ID().Return("a").Maybe()
+
+				w := build(t, hub, p)
+				hub.EXPECT().WaiterFired(w.EventDefinition().ID(), id).Return(nil).Once()
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				require.NoError(t, w.Service(ctx))
+				time.Sleep(2 * time.Hour)
+				synctest.Wait()
+			})
+		})
+	}
 }

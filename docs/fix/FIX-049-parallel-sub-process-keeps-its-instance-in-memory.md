@@ -299,7 +299,7 @@ records without them. The model has them, so they are read from there.
 | T-17 | §1.8: the messages are published before the instance starts, with a repository and without | each iteration gets its own |
 | T-18 | §1.8: a waiter fires before it is registered: one that goes on, one that has ended, one whose start fails | the hub knows the first two; the first stays registered, the second is removed; the third is unknown |
 | T-21 | the hold of an iteration with a key is refused | the iteration gets an incident; the instance subscribes nothing |
-| T-22 | a waiter that has been replaced reports its fire | the one in its place stays registered |
+| T-22 | a waiter that has been replaced reports its fire; each kind of report of a waiter; a filter of the host looks at the hub while it is told | the one in its place stays registered, and the fact names the one that has fired; the report has the waiter's own id; the hub isn't locked |
 | T-20 | §1.10: a waiting track is stopped before its goroutine first runs, another one waits | the first is canceled, the instance is released |
 | T-19 | §1.9: fifty requests want one instance at once | each gets it in its turn |
 | T-13 | an engine starts with a record that has an iteration key among the conversation keys, as an earlier engine writes it; `b` comes through the broker | the message is taken; a message with a foreign value of another, true conversation key is still refused |
