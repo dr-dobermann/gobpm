@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -280,10 +281,12 @@ func TestPlatforms(t *testing.T) {
 	p, err := load(dir)
 	require.NoError(t, err)
 
-	p.files = p.files[:0]
-	require.NoError(t, p.parse(filepath.Join(dir, "app.go")))
-	require.NoError(t, p.parse(filepath.Join(dir, "off.go")))
-	require.NoError(t, p.compile([]byte(src)))
+	for _, platform := range []string{"on.go", "off.go"} {
+		p.files = p.files[:0]
+		require.NoError(t, p.parse(filepath.Join(dir, "app.go")))
+		require.NoError(t, p.parse(filepath.Join(dir, platform)))
+		require.NoError(t, p.compile([]byte(src)), platform)
+	}
 }
 
 // refusal is a run that has to stop.
@@ -328,8 +331,8 @@ func TestStops(t *testing.T) {
 		"constrained struct": {limited("", tagged, "type T struct{ N int }"), "T",
 			[]string{"T is declared in part.go", "build constraint"}},
 		"constrained by name": {map[string]string{
-			"app.go": pkg, "part_" + "linux" + ".go": pkg + "type T struct{ N int }"}, "T",
-			[]string{"T"}},
+			"app.go": pkg, "part_" + runtime.GOOS + ".go": pkg + "type T struct{ N int }"},
+			"T", []string{"T is declared in part_" + runtime.GOOS + ".go", "build constraint"}},
 		"constrained field": {limited("type T struct{ F U }", tagged, "type U int"), "T",
 			[]string{"T.F: the type U is declared in part.go"}},
 		"constrained element": {limited("type T struct{ F map[string][]*U }", tagged,
@@ -553,9 +556,29 @@ func TestGuard(t *testing.T) {
 	}
 }
 
+// TestLinkIsKept: a link in place of the file, also one that leads nowhere, belongs to the
+// user.
+func TestLinkIsKept(t *testing.T) {
+	dir := module(t, map[string]string{"app.go": "package app\n\ntype T struct{ N int }\n"})
+	file := filepath.Join(dir, fileName)
+
+	require.NoError(t, os.Symlink("nowhere", file))
+
+	var stderr bytes.Buffer
+
+	require.Equal(t, 1, Main(dir, []string{"-type", "T"}, &stderr))
+	require.Contains(t, stderr.String(), "isn't a regular file")
+
+	to, err := os.Readlink(file)
+	require.NoError(t, err)
+	require.Equal(t, "nowhere", to)
+}
+
 // TestCompileRefusesNonsense: a text that is no Go is refused before it is written.
 func TestCompileRefusesNonsense(t *testing.T) {
 	p, err := load(shapesDir)
 	require.NoError(t, err)
 	require.ErrorContains(t, p.compile([]byte("nonsense")), "can't be parsed")
+	require.ErrorContains(t, p.compile([]byte(
+		"package shapes\n\nfunc init() { var _ int = \"bad\" }")), "wouldn't compile")
 }

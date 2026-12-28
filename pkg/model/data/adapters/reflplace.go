@@ -77,11 +77,13 @@ func (s reflStruct) load() any                 { return s.v.Interface() }
 func (s reflStruct) store(v any)               { s.v.Set(reflect.ValueOf(v)) }
 func (s reflStruct) fieldInfo(i int) *typeInfo { return s.fields.fields[i].info }
 
-func (s reflStruct) clone() reflStruct {
-	dst, c := cloneRefl(s.v)
-	s.fields.detach(c, dst)
+func (s reflStruct) clone(c cloner) reflStruct {
+	fresh, isNew := c.rootOf(s.v.Addr())
+	if isNew {
+		s.fields.detach(c, fresh.Elem())
+	}
 
-	return reflStruct{v: dst, fields: s.fields}
+	return reflStruct{v: fresh.Elem(), fields: s.fields}
 }
 
 // part returns the field at the place i of the names.
@@ -114,18 +116,19 @@ type reflList struct{ reflPart }
 
 func (l reflList) size() int { return l.v.Len() }
 
-func (l reflList) snapshot() any { return l.unnamedCopy(l.v) }
+func (l reflList) snapshot(mu *sync.Mutex) any { return l.unnamedCopy(l.v, mu) }
 
 // unnamedCopy copies src, a slice with the element type of the list, into an unnamed
-// one: a values.Array of the same element type accepts it.
-func (l reflList) unnamedCopy(src reflect.Value) any {
+// one: a values.Array of the same element type accepts it. The lock mu is held, if any.
+func (l reflList) unnamedCopy(src reflect.Value, mu *sync.Mutex) any {
 	elem := l.of.elem()
 	out := reflect.MakeSlice(reflect.SliceOf(elem.goType), src.Len(), src.Len())
 	reflect.Copy(out, src)
 
 	if elem.holdsValues() {
+		c := newCloner(mu)
 		for i := range out.Len() {
-			cloneHeld(out.Index(i))
+			c.held(out.Index(i))
 		}
 	}
 
@@ -138,14 +141,16 @@ func (l reflList) resolve(v any) (any, error) {
 		return nil, err
 	}
 
-	return l.unnamedCopy(list), nil
+	return l.unnamedCopy(list, nil), nil
 }
 
-func (l reflList) clone() reflList {
-	dst, c := cloneRefl(l.v)
-	c.detachList(dst, l.of)
+func (l reflList) clone(c cloner) reflList {
+	fresh, isNew := c.rootOf(l.v.Addr())
+	if isNew {
+		c.detachList(fresh.Elem(), l.of)
+	}
 
-	return reflList{reflPart{v: dst, of: l.of}}
+	return reflList{reflPart{v: fresh.Elem(), of: l.of}}
 }
 
 func (l reflList) clear() { l.v.Set(reflect.MakeSlice(l.v.Type(), 0, 0)) }
@@ -187,11 +192,17 @@ func (m reflMap) key(key string) reflect.Value {
 	return reflect.ValueOf(key).Convert(m.v.Type().Key())
 }
 
-func (m reflMap) snapshot() any { return m.copyOf(m.v) }
+func (m reflMap) snapshot(mu *sync.Mutex) any { return m.copyOf(m.v, mu) }
 
-// copyOf copies src, a map of the type of this one.
-func (m reflMap) copyOf(src reflect.Value) any {
+// copyOf copies src, a map of the type of this one. The lock mu is held, if any.
+func (m reflMap) copyOf(src reflect.Value, mu *sync.Mutex) any {
+	var c cloner
+
 	values := m.of.elem().holdsValues()
+	if values {
+		c = newCloner(mu)
+	}
+
 	out := reflect.MakeMapWithSize(src.Type(), src.Len())
 
 	iter := src.MapRange()
@@ -201,7 +212,7 @@ func (m reflMap) copyOf(src reflect.Value) any {
 		if values {
 			// a map value isn't addressable: clone a boxed copy of it
 			el = shallowCopy(el)
-			cloneHeld(el)
+			c.held(el)
 		}
 
 		out.SetMapIndex(iter.Key(), el)
@@ -216,14 +227,16 @@ func (m reflMap) resolve(ctx context.Context, op string, v any) (any, error) {
 		return nil, err
 	}
 
-	return m.copyOf(reflect.ValueOf(src)), nil
+	return m.copyOf(reflect.ValueOf(src), nil), nil
 }
 
-func (m reflMap) clone() reflMap {
-	dst, c := cloneRefl(m.v)
-	c.detachMap(dst, m.of)
+func (m reflMap) clone(c cloner) reflMap {
+	fresh, isNew := c.rootOf(m.v.Addr())
+	if isNew {
+		c.detachMap(fresh.Elem(), m.of)
+	}
 
-	return reflMap{reflPart{v: dst, of: m.of}}
+	return reflMap{reflPart{v: fresh.Elem(), of: m.of}}
 }
 
 func (m reflMap) keys() []string {

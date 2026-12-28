@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/adapters"
@@ -274,14 +275,14 @@ func TestErrorsNameViews(t *testing.T) {
 // after their type has got a factory.
 func TestSnapshotAfterLateFactory(t *testing.T) {
 	type (
-		held = *countValue
+		held = *lateValue
 		box  struct {
 			L []held          `gobpm:"l"`
 			M map[string]held `gobpm:"m"`
 		}
 	)
 
-	v := &countValue{values.NewVariable(1)}
+	v := &lateValue{values.NewVariable(1)}
 	rec := adapters.MustWrap(&box{L: []held{v}, M: map[string]held{"k": v}}).(data.Record)
 
 	factoryFor[held](t, "late")
@@ -295,6 +296,11 @@ func TestSnapshotAfterLateFactory(t *testing.T) {
 	require.Equal(t, 1, list[0].Get(ctxb()))
 	require.Equal(t, 1, m["k"].Get(ctxb()))
 }
+
+// lateValue gets a factory in the test above.
+type lateValue struct{ data.Value }
+
+func (l *lateValue) Clone() data.Value { return &lateValue{l.Value.Clone()} }
 
 type countValue struct{ data.Value }
 
@@ -703,4 +709,318 @@ func TestRingOfWrappedValue(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, 2, self.N)
 	require.Equal(t, 1, r.N)
+}
+
+// knot holds views of itself; knotD has a table.
+type (
+	knot struct {
+		N    int                   `gobpm:"n"`
+		V    data.Value            `gobpm:"v"`
+		Vals []data.Value          `gobpm:"vals"`
+		Map  map[string]data.Value `gobpm:"map"`
+		Nums []int                 `gobpm:"nums"`
+		Dict map[string]int        `gobpm:"dict"`
+	}
+	knotD knot
+)
+
+func init() {
+	adapters.MustDescribe(
+		adapters.Field("n", func(k *knotD) *int { return &k.N }),
+		adapters.Part("v", func(k *knotD) *data.Value { return &k.V },
+			adapters.Of[data.Value]()),
+		adapters.Part("vals", func(k *knotD) *[]data.Value { return &k.Vals },
+			adapters.List[[]data.Value](adapters.Of[data.Value]())),
+		adapters.Part("map", func(k *knotD) *map[string]data.Value { return &k.Map },
+			adapters.Map[map[string]data.Value](adapters.Of[data.Value]())),
+		adapters.Part("nums", func(k *knotD) *[]int { return &k.Nums },
+			adapters.List[[]int](adapters.Scalar[int]())),
+		adapters.Part("dict", func(k *knotD) *map[string]int { return &k.Dict },
+			adapters.Map[map[string]int](adapters.Scalar[int]())))
+}
+
+// TestCloneOfOwnViews: an object that holds views of itself, stored by an Update with a
+// whole struct, is read and cloned without waiting for its own lock, and the views in the
+// clone show the clone.
+func TestCloneOfOwnViews(t *testing.T) {
+	own := knot{N: 1, Nums: []int{1}, Dict: map[string]int{"k": 1}}
+	ownD := knotD(own)
+	ownD.Nums, ownD.Dict = []int{1}, map[string]int{"k": 1}
+
+	for name, tt := range map[string]struct {
+		rec  data.Record
+		with func(k knot) any
+		back func(v any) (knot, bool)
+	}{
+		"reflection": {adapters.MustWrap(&own).(data.Record),
+			func(k knot) any { return k },
+			func(v any) (knot, bool) { k, ok := v.(knot); return k, ok }},
+		"table": {adapters.MustWrap(&ownD).(data.Record),
+			func(k knot) any { return knotD(k) },
+			func(v any) (knot, bool) { k, ok := v.(knotD); return knot(k), ok }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n, nums, dict := fieldOf(t, tt.rec, "n"), fieldOf(t, tt.rec, "nums"),
+				fieldOf(t, tt.rec, "dict")
+
+			entry, err := fieldOf(t, tt.rec, "map").(data.Map).Entry(ctxb(), "none")
+			require.Error(t, err)
+			require.Nil(t, entry)
+
+			require.NoError(t, tt.rec.(data.Value).Update(ctxb(), tt.with(knot{
+				N: 1, V: tt.rec.(data.Value), Vals: []data.Value{n, nums, dict, nums},
+				Map:  map[string]data.Value{"n": n, "all": tt.rec.(data.Value)},
+				Nums: []int{1}, Dict: map[string]int{"k": 1}})))
+
+			type result struct {
+				clone data.Record
+				vals  []data.Value
+				dict  map[string]data.Value
+				list  data.Collection
+			}
+
+			vals, m := fieldOf(t, tt.rec, "vals"), fieldOf(t, tt.rec, "map")
+
+			var r result
+
+			soon(t, func() {
+				r.clone, _ = tt.rec.(data.Value).Clone().(data.Record)
+				r.vals, _ = vals.Get(ctxb()).([]data.Value)
+				r.dict, _ = m.Get(ctxb()).(map[string]data.Value)
+				r.list, _ = vals.Clone().(data.Collection)
+			})
+
+			// what was cloned doesn't follow the original
+			require.NoError(t, tt.rec.SetField(ctxb(), "n", values.NewVariable(2)))
+			require.NoError(t, nums.(data.Collection).SetAt(ctxb(), 0, 2))
+			require.NoError(t, dict.(data.Map).SetEntry(ctxb(), "k", 2))
+
+			k, ok := tt.back(r.clone.(data.Value).Get(ctxb()))
+			require.True(t, ok)
+
+			// every view in the clone has the lock of the clone
+			tt.rec.(data.Value).Lock()
+			soon(t, func() {
+				for _, v := range append(k.Vals, k.V, r.clone.(data.Value)) {
+					_ = v.Get(ctxb())
+				}
+			})
+			tt.rec.(data.Value).Unlock()
+
+			for _, v := range k.Vals {
+				r.clone.(data.Value).Lock()
+				require.Same(t, r.clone, k.V)
+
+				read := make(chan struct{})
+
+				go func() {
+					defer close(read)
+
+					_ = v.Get(ctxb())
+				}()
+
+				select {
+				case <-read:
+					t.Error("a view in the clone has a lock of its own")
+				case <-time.After(10 * time.Millisecond):
+				}
+
+				r.clone.(data.Value).Unlock()
+				<-read
+			}
+
+			for _, vs := range [][]data.Value{k.Vals, r.vals} {
+				require.Equal(t, 1, vs[0].Get(ctxb()))
+				require.Equal(t, []int{1}, vs[1].Get(ctxb()))
+				require.Equal(t, map[string]int{"k": 1}, vs[2].Get(ctxb()))
+			}
+
+			require.Equal(t, 1, r.dict["n"].Get(ctxb()))
+			require.Equal(t, 4, r.list.Count())
+
+			// a view that is held twice is cloned once, and a view of the whole object
+			// shows the clone
+			require.Same(t, k.Vals[1], k.Vals[3])
+			require.Same(t, r.clone, k.V)
+			require.Same(t, r.clone, k.Map["all"])
+			require.NoError(t, r.clone.SetField(ctxb(), "n", values.NewVariable(3)))
+			require.Equal(t, 3, fieldOf(t, k.V.(data.Record), "n").Get(ctxb()))
+			require.Equal(t, 2, fieldOf(t, tt.rec, "n").Get(ctxb()))
+		})
+	}
+}
+
+// TestCloneOfOwnFrozenViews: the same for a view of a map entry, which can't be written,
+// for the target of a handle and for a view of an object that leads to the root.
+func TestCloneOfOwnFrozenViews(t *testing.T) {
+	type (
+		inner struct{ N int }
+		box   struct {
+			Map   map[string]inner          `gobpm:"map"`
+			Lists map[string][]int          `gobpm:"lists"`
+			Maps  map[string]map[string]int `gobpm:"maps"`
+			Mu    *sync.Mutex               `gobpm:"mu"`
+			Vals  []data.Value              `gobpm:"vals"`
+		}
+	)
+
+	src := &box{Map: map[string]inner{"k": {1}}, Mu: &sync.Mutex{},
+		Lists: map[string][]int{"k": {1}}, Maps: map[string]map[string]int{"k": {"a": 1}}}
+	rec := adapters.MustWrap(src).(data.Record)
+
+	entry := func(name string) data.Value {
+		e, err := fieldOf(t, rec, name).(data.Map).Entry(ctxb(), "k")
+		require.NoError(t, err)
+
+		v, ok := e.(data.Value)
+		require.True(t, ok)
+
+		return v
+	}
+
+	other := adapters.MustWrap(&inner{5})
+
+	src.Vals = []data.Value{entry("map"), fieldOf(t, rec, "mu"), other,
+		fieldOf(t, entry("map").(data.Record), "N"), entry("lists"), entry("maps")}
+
+	var c data.Value
+
+	soon(t, func() { c = rec.(data.Value).Clone() })
+
+	got, ok := c.Get(ctxb()).(box)
+	require.True(t, ok)
+	require.Equal(t, inner{1}, got.Vals[0].Get(ctxb()))
+	require.Error(t, got.Vals[0].Update(ctxb(), inner{2}))
+	require.Error(t, got.Vals[1].Update(ctxb(), sync.Mutex{})) //nolint:govet // refused
+	require.NoError(t, got.Vals[2].Update(ctxb(), inner{6}))
+	require.Equal(t, inner{5}, other.Get(ctxb()))
+	require.Equal(t, 1, got.Vals[3].Get(ctxb()))
+	require.Equal(t, []int{1}, got.Vals[4].Get(ctxb()))
+	require.Equal(t, map[string]int{"a": 1}, got.Vals[5].Get(ctxb()))
+
+	for _, v := range got.Vals[3:] {
+		require.Error(t, v.Update(ctxb(), v.Get(ctxb())))
+	}
+}
+
+// TestCloneOfViewOfRoot: another view of the root, which a pointer has led to, shows the
+// root of the clone.
+func TestCloneOfViewOfRoot(t *testing.T) {
+	type box struct {
+		N    int        `gobpm:"n"`
+		Self *box       `gobpm:"self"`
+		V    data.Value `gobpm:"v"`
+	}
+
+	src := &box{N: 1}
+	src.Self = src
+
+	rec := adapters.MustWrap(src).(data.Record)
+	src.V = fieldOf(t, rec, "self")
+
+	var c data.Record
+
+	soon(t, func() { c, _ = rec.(data.Value).Clone().(data.Record) })
+
+	require.NoError(t, c.SetField(ctxb(), "n", values.NewVariable(2)))
+	require.Equal(t, 2, fieldOf(t, fieldOf(t, c, "v").(data.Record), "n").Get(ctxb()))
+	require.Equal(t, 1, src.N)
+}
+
+// soon fails if f waits for a lock for ever.
+func soon(t *testing.T, f func()) {
+	t.Helper()
+
+	ended := make(chan struct{})
+
+	go func() {
+		defer close(ended)
+
+		f()
+	}()
+
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("it waits for the lock of its own object")
+	}
+}
+
+// TestMergeOfRing: a map that contains itself isn't merged into a ring of structs without
+// end, while a deep one is.
+func TestMergeOfRing(t *testing.T) {
+	type node struct {
+		Next *node `gobpm:"next"`
+		N    int   `gobpm:"n"`
+	}
+
+	n := &node{}
+	n.Next = n
+
+	ring := map[string]any{}
+	ring["next"] = ring
+
+	err := adapters.MustWrap(n).Update(ctxb(), ring)
+	require.ErrorContains(t, err, ".next.next")
+	require.ErrorContains(t, err, "contains itself")
+
+	deep := map[string]any{"n": 7}
+	for range data.MaxDepth {
+		deep = map[string]any{"next": deep}
+	}
+
+	require.NoError(t, adapters.MustWrap(n).Update(ctxb(), deep))
+	require.Equal(t, 7, n.N)
+	require.Error(t, adapters.MustWrap(n).Update(ctxb(), map[string]any{"next": deep}))
+}
+
+// TestFactoryOfOneField: a field whose type has a factory is cloned by it, also if another
+// field has cloned the same value by its own Clone.
+func TestFactoryOfOneField(t *testing.T) {
+	type (
+		seen interface{ data.Value }
+		box  struct {
+			A data.Value
+			B seen
+			C seen
+		}
+	)
+
+	require.NoError(t, adapters.Register(func(*seen) data.Value {
+		return coinView{Value: values.NewVariable(1),
+			fresh: func() any { return seen(values.NewVariable("made")) }}
+	}))
+
+	v := &countValue{values.NewVariable(1)}
+
+	got, ok := adapters.MustWrap(&box{A: v, B: v, C: v}).Clone().Get(ctxb()).(box)
+	require.True(t, ok)
+	require.Equal(t, 1, got.A.Get(ctxb()))
+
+	made, ok := got.B.Get(ctxb()).(data.Value)
+	require.True(t, ok)
+	require.Equal(t, "made", made.Get(ctxb()))
+}
+
+// TestDiffOfUnreadable: a value that its factory can't show isn't absent: a diff names
+// it and doesn't take it for an added one.
+func TestDiffOfUnreadable(t *testing.T) {
+	type (
+		sign int
+		box  struct {
+			S sign `gobpm:"s"`
+		}
+	)
+
+	require.NoError(t, adapters.Register(func(s *sign) data.Value {
+		if *s < 0 {
+			return nil
+		}
+
+		return values.NewVariable(int(*s))
+	}))
+
+	got, err := data.DiffValues("b", adapters.MustWrap(&box{-1}), adapters.MustWrap(&box{1}))
+	require.ErrorContains(t, err, `"b.s"`)
+	require.Nil(t, got)
 }

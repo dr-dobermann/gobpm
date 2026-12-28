@@ -187,6 +187,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entry. Its first call could panic. (#407)
 - **Two views that lead to one struct share a lock**, also if one of them came from a map.
   A read through it raced with a write through the other. (#407)
+- **A wrapped object that holds a view of itself can be cloned.** The clone waited for ever
+  for the lock of its own object, if the view had come with a whole struct. (#407)
+- **A map that contains itself, merged into a wrapped ring of structs, is an error.** It
+  ended the program with a stack overflow. (#407)
+- **A diff names a value that its factory can't show**, and doesn't report it as added or
+  removed. (#407)
 - **A log redactor, an observation filter or a logger that looks at the engine doesn't
   block it when an event has fired.** The hub called them while it held its own lock. (#406)
 - **An instance is released although some of its work was canceled early** (#406). A wait

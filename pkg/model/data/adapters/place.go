@@ -49,7 +49,7 @@ type structPlace[P any] interface {
 	load() any
 	store(v any)
 	// clone returns a place with a clone, made by the adapter of this place.
-	clone() P
+	clone(c cloner) P
 	// fieldInfo and the methods after it take a place in the list of names.
 	fieldInfo(i int) *typeInfo
 	field(i int, mu *sync.Mutex) (data.Value, error)
@@ -61,13 +61,13 @@ type structPlace[P any] interface {
 type listPlace[P any] interface {
 	typeName() string
 	// snapshot returns a new unnamed slice; an element that is a data.Value is
-	// cloned.
-	snapshot() any
+	// cloned; mu is the lock that is held.
+	snapshot(mu *sync.Mutex) any
 	// resolve makes such a slice of an incoming list.
 	resolve(v any) (any, error)
 	// store replaces the slice by what resolve gave.
 	store(v any)
-	clone() P
+	clone(c cloner) P
 	size() int
 	clear()
 	loadElem(i int) any
@@ -82,10 +82,10 @@ type listPlace[P any] interface {
 type mapPlace[P any] interface {
 	typeName() string
 	// snapshot returns a new map; an entry that is a data.Value is cloned.
-	snapshot() any
+	snapshot(mu *sync.Mutex) any
 	resolve(ctx context.Context, op string, v any) (any, error)
 	store(v any)
-	clone() P
+	clone(c cloner) P
 	// keys returns the keys in no order.
 	keys() []string
 	has(key string) bool

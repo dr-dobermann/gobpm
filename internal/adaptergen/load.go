@@ -282,7 +282,7 @@ func (p *source) exports(dir string) (map[string]listed, error) {
 	return exports, nil
 }
 
-// compile checks the declarations of the generated file together with the package. A type
+// compile checks the generated file together with the package. A type
 // may have parts that only its own package can name.
 func (p *source) compile(src []byte) error {
 	f, err := parser.ParseFile(p.fset, fileName, src, parser.SkipObjectResolution)
@@ -291,6 +291,7 @@ func (p *source) compile(src []byte) error {
 	}
 
 	config := p.config
+	config.IgnoreFuncBodies = false // the calls stand in one
 
 	var faults []error
 

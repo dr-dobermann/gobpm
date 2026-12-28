@@ -304,7 +304,15 @@ without a table:
 - an object that two types lead to, such as `*T` and `type P *T`, is cloned once;
 - a `data.Value` behind a pointer of a named type is given as it is, not by its fields;
 - a field or an entry that holds a nil pointer of a type that is a `data.Value` is
-  absent; today the nil pointer is returned, and its first call may panic.
+  absent; today the nil pointer is returned, and its first call may panic;
+- a value whose factory returns nil makes a diff fail; today the diff takes it for an
+  absent part and reports an added or a removed one;
+- a map that contains itself is refused by `Update` of a wrapped struct below
+  `data.MaxDepth`; today a ring of structs makes the merge endless.
+
+Two uses that block today end: the clone of an object that holds a view of itself, stored
+by an `Update` with a whole struct, and `Get` of a list or a map that holds one. In the
+clone such a view shows the clone.
 
 ## §6 Tests
 

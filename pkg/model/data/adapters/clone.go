@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"reflect"
+	"sync"
 
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 )
@@ -12,41 +13,81 @@ import (
 // their typeInfo, which also decides where a path can go. A view is cloned by the
 // adapter it was built with, its parts by the adapters they have now.
 
-// cloneRefl starts the clone of the value that a view shows: it returns an
-// addressable shallow copy of it and the cloner for its parts.
-func cloneRefl(src reflect.Value) (reflect.Value, cloner) {
-	dst := shallowCopy(src)
+// ownView is a view of this package. Every view into one host object has its lock, so
+// one that is stored in the object itself can't be cloned by Clone while the object is.
+type ownView interface {
+	data.Value
 
-	return dst, newCloner(src.Addr(), dst.Addr())
+	// rootLock returns the lock that the view shares with its root.
+	rootLock() *sync.Mutex
+	// cloneUnder clones the view, whose lock is held, as a part of the clone c.
+	cloneUnder(c cloner) data.Value
 }
 
-// cloneTyped is cloneRefl for a value that is reached by a pointer of its type.
-func cloneTyped[V any](src *V) (*V, cloner) {
-	dst := new(V)
-	*dst = *src
+// frozenView is a view that refuses to write (freeze).
+type frozenView interface{ thawed() data.Value }
 
-	return dst, newCloner(reflect.ValueOf(src), reflect.ValueOf(dst))
+// cloner makes one clone of a host object. It remembers what it has cloned, so a ring
+// stays a ring and an object that is shared inside the original stays shared inside the
+// clone.
+type cloner struct {
+	seen map[visit]reflect.Value
+	// from is the lock of the original, which is held, and to is that of the clone.
+	from, to *sync.Mutex
 }
 
-// newCloner returns the cloner for the parts of *root, whose copy is *fresh. A pointer
-// that leads back to the root meets the clone of the root, also if the root is a
-// data.Value, whose own Clone may be built on this very one.
-func newCloner(root, fresh reflect.Value) cloner {
-	return cloner{seen: map[visit]reflect.Value{
-		visitOf(root, false): fresh,
-		visitOf(root, true):  fresh,
-	}}
+// newCloner returns the cloner for an object with the lock from.
+func newCloner(from *sync.Mutex) cloner {
+	return cloner{seen: map[visit]reflect.Value{}, from: from, to: &sync.Mutex{}}
 }
 
-// cloneHeld replaces the data.Value that el is or holds, if any, by its clone. It
+// rootOf returns the pointer that the clone of *ptr has, and whether it is new: an
+// addressable shallow copy to detach. A pointer that leads back to the root meets it,
+// also if the root is a data.Value, whose own Clone may be built on this very one.
+func (c cloner) rootOf(ptr reflect.Value) (reflect.Value, bool) {
+	key := visitOf(ptr, false)
+	if fresh, ok := c.known(key, ptr.Type()); ok {
+		return fresh, false
+	}
+
+	fresh := reflect.New(ptr.Type().Elem())
+	fresh.Elem().Set(ptr.Elem())
+
+	c.seen[key] = fresh
+	c.seen[visitOf(ptr, true)] = fresh
+
+	return fresh, true
+}
+
+// value returns the clone of a data.Value.
+func (c cloner) value(v data.Value) data.Value {
+	if f, ok := v.(frozenView); ok {
+		return freeze(c.value(f.thawed()))
+	}
+
+	own, ok := v.(ownView)
+	if !ok || own.rootLock() != c.from {
+		return v.Clone()
+	}
+
+	return own.cloneUnder(c)
+}
+
+// remember notes fresh as the clone of the view old. It is called before the clone is
+// filled, since a view may be stored in the very object that it shows.
+func (c cloner) remember(old, fresh ownView) {
+	c.seen[visitOf(reflect.ValueOf(old), true)] = reflect.ValueOf(fresh)
+}
+
+// held replaces the data.Value that el is or holds, if any, by its clone. It
 // reports false if there is none, or if its clone doesn't fit el.
-func cloneHeld(el reflect.Value) bool {
+func (c cloner) held(el reflect.Value) bool {
 	v, ok := el.Interface().(data.Value)
 	if !ok || data.IsNil(v) {
 		return false
 	}
 
-	fresh, ok := assigned(el.Type(), v.Clone())
+	fresh, ok := assigned(el.Type(), c.value(v))
 	if ok {
 		el.Set(reflect.ValueOf(fresh))
 	}
@@ -65,9 +106,13 @@ func (ti *typeInfo) holdsValues() bool {
 // don't meet. For the first the type of what it holds is a part of the identity, since a
 // struct and its first field have one address, but not that of the reference itself:
 // type P *T leads to the same object as *T. For the second it is the type itself, which
-// decides how it is cloned. The length tells two slices that start at one element.
+// decides how it is cloned, together with the factory if there is one: a field of an
+// interface type may have it, while another field that holds the same value has none. The
+// length tells two slices that start at one element.
 type visit struct {
-	typ   reflect.Type
+	typ reflect.Type
+	// by is the type whose factory makes the clone.
+	by    reflect.Type
 	ptr   uintptr
 	len   int
 	kind  reflect.Kind
@@ -86,12 +131,6 @@ func visitOf(ref reflect.Value, whole bool) visit {
 	}
 
 	return v
-}
-
-// cloner remembers what it has cloned, so a ring stays a ring and an object that
-// is shared inside the original stays shared inside the clone.
-type cloner struct {
-	seen map[visit]reflect.Value
 }
 
 // known returns the clone of what key identifies as a value of the type target. It
@@ -114,7 +153,7 @@ func (c cloner) detach(dst reflect.Value, ti *typeInfo) {
 		c.detachHeld(dst)
 
 	case kindCustom:
-		c.detachWhole(dst, func(el reflect.Value) bool {
+		c.detachWhole(dst, ti.goType, func(el reflect.Value) bool {
 			fresh, ok := ti.customClone(el.Addr())
 			if ok {
 				el.Set(reflect.ValueOf(fresh))
@@ -146,14 +185,16 @@ func (c cloner) detach(dst reflect.Value, ti *typeInfo) {
 // detachHeld replaces the data.Value that dst is or holds, if any, by its clone.
 func (c cloner) detachHeld(dst reflect.Value) {
 	if _, ok := dst.Interface().(data.Value); ok {
-		c.detachWhole(dst, cloneHeld)
+		c.detachWhole(dst, nil, c.held)
 	}
 }
 
 // detachWhole replaces a value that clone makes a clone of as a whole; clone reports
 // whether it could. If dst is or holds a pointer, the clone is remembered like that of
-// any other pointer.
-func (c cloner) detachWhole(dst reflect.Value, clone func(el reflect.Value) bool) {
+// any other pointer. If a factory makes the clone, by is its type.
+func (c cloner) detachWhole(
+	dst reflect.Value, by reflect.Type, clone func(el reflect.Value) bool,
+) {
 	ref := dst
 	if ref.Kind() == reflect.Interface {
 		ref = ref.Elem()
@@ -174,6 +215,7 @@ func (c cloner) detachWhole(dst reflect.Value, clone func(el reflect.Value) bool
 	}
 
 	key := visitOf(ref, true)
+	key.by = by
 
 	if fresh, ok := c.known(key, dst.Type()); ok {
 		dst.Set(fresh)

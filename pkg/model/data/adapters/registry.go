@@ -54,13 +54,14 @@ func Register[T any](build func(v *T) data.Value) error {
 }
 
 // customView builds the view of *ptr by the factory of the type. A nil view is an
-// error here, once for all the places that would call its methods.
+// error here, once for all the places that would call its methods. It isn't an absent
+// value: a diff would take that for a part that was added or removed.
 func (ti *typeInfo) customView(ptr reflect.Value) (data.Value, error) {
 	v := (*ti.factory.Load())(ptr)
 	if data.IsNil(v) {
 		return nil, errs.New(
 			errs.M("the registered factory of %s gave no view", ti.name),
-			errs.C(errorClass, errs.EmptyNotAllowed))
+			errs.C(errorClass, errs.OperationFailed))
 	}
 
 	return v, nil

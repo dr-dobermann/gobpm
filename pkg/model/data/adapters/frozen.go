@@ -40,6 +40,8 @@ func frozenErr(op string) error {
 // frozenLeaf freezes a scalar/opaque value: reads pass through, Update errors.
 type frozenLeaf struct{ v data.Value }
 
+func (f frozenLeaf) thawed() data.Value { return f.v }
+
 func (f frozenLeaf) Get(ctx context.Context) any { return f.v.Get(ctx) }
 func (f frozenLeaf) Update(context.Context, any) error {
 	return frozenErr("Update")
@@ -54,6 +56,8 @@ func (f frozenLeaf) Clone() data.Value { return frozenLeaf{f.v.Clone()} }
 // frozenRecord freezes a record: reads pass through (each field re-frozen),
 // SetField/Update error.
 type frozenRecord struct{ r data.Record }
+
+func (f frozenRecord) thawed() data.Value { return f.r }
 
 func (f frozenRecord) Get(ctx context.Context) any { return f.r.Get(ctx) }
 func (f frozenRecord) Update(context.Context, any) error {
@@ -89,6 +93,8 @@ func (f frozenRecord) SetField(context.Context, string, data.Value) error {
 // frozenCollection freezes a collection: reads pass through (each element
 // re-frozen), every mutator errors.
 type frozenCollection struct{ c data.Collection }
+
+func (f frozenCollection) thawed() data.Value { return f.c }
 
 func (f frozenCollection) Get(ctx context.Context) any { return f.c.Get(ctx) }
 func (f frozenCollection) Update(context.Context, any) error {
@@ -140,6 +146,8 @@ func (f frozenCollection) Delete(context.Context, any) error {
 // re-frozen), SetEntry/DeleteEntry error — a nested native map is itself a
 // non-addressable snapshot, so its whole-entry writes cannot land either.
 type frozenMap struct{ m data.Map }
+
+func (f frozenMap) thawed() data.Value { return f.m }
 
 func (f frozenMap) Get(ctx context.Context) any { return f.m.Get(ctx) }
 func (f frozenMap) Update(context.Context, any) error {

@@ -429,6 +429,13 @@ func TestCloneOfDescribed(t *testing.T) {
 		paths := make([]string, 0, len(got))
 		for _, ch := range got {
 			paths = append(paths, ch.Path)
+
+			want := data.ValueUpdated
+			if ch.Path == `g.rates["new"]` {
+				want = data.ValueAdded
+			}
+
+			require.Equal(t, want, ch.Type, ch.Path)
 		}
 
 		require.Equal(t, []string{
@@ -527,6 +534,18 @@ func TestCloneAcrossAdapters(t *testing.T) {
 
 	back := fieldOf(t, fieldOf(t, c, "next").(data.Record), "next").(data.Record)
 	require.Equal(t, "root", fieldOf(t, back, "name").Get(ctxb()))
+
+	c, ok = adapters.MustWrap(r).Clone().(data.Record)
+	require.True(t, ok)
+
+	fresh := &part{"root"}
+	require.NoError(t, c.SetField(ctxb(), "one", values.NewVariable(fresh)))
+
+	back = fieldOf(t, fieldOf(t, c, "next").(data.Record), "next").(data.Record)
+
+	atRoot, ok := back.(data.Value).Get(ctxb()).(ringR)
+	require.True(t, ok)
+	require.Same(t, fresh, atRoot.One)
 }
 
 // TestViewStoredInDescribed (SRD-098 T-5): a view into a described struct, stored in a
@@ -536,14 +555,20 @@ func TestViewStoredInDescribed(t *testing.T) {
 	rec := adapters.MustWrap(g).(data.Record)
 	total := fieldOf(t, rec, "total")
 
+	vals, vmap := fieldOf(t, rec, "vals"), fieldOf(t, rec, "vmap").(data.Map)
+
+	var added data.Value
+
 	ended := make(chan error, 1)
 
 	go func() {
-		ended <- errors.Join(
+		err := vals.(data.Collection).Add(ctxb(), total)
+		added = g.Vals[len(g.Vals)-1]
+
+		ended <- errors.Join(err,
 			rec.SetField(ctxb(), "none", total),
-			fieldOf(t, rec, "vals").(data.Collection).Add(ctxb(), total),
-			fieldOf(t, rec, "vals").Update(ctxb(), []data.Value{total}),
-			fieldOf(t, rec, "vmap").(data.Map).SetEntry(ctxb(), "t", total),
+			vals.Update(ctxb(), []data.Value{total}),
+			vmap.SetEntry(ctxb(), "t", total),
 			rec.(data.Value).Update(ctxb(), map[string]any{"extra": total}))
 	}()
 
@@ -556,7 +581,7 @@ func TestViewStoredInDescribed(t *testing.T) {
 
 	g.Total = 1000
 
-	for _, v := range []data.Value{g.None, g.Vals[0], g.VMap["t"], g.Extra} {
+	for _, v := range []data.Value{added, g.None, g.Vals[0], g.VMap["t"], g.Extra} {
 		require.Equal(t, 7, v.Get(ctxb()))
 	}
 }

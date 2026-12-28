@@ -86,7 +86,27 @@ func (r *structRecord[P]) Get(_ context.Context) any {
 //
 // The target of a handle isn't replaced: clones share it (ADR-011, §2.9.1). The
 // field that holds the pointer can be set.
+//
+// A whole struct is stored as Go assigns it, so a view of this very object that it holds
+// stays live; the next clone detaches it.
 func (r *structRecord[P]) Update(ctx context.Context, value any) error {
+	return r.merge(ctx, value, r.at.info().name, 0)
+}
+
+// merger is a view that merges a map field by field.
+type merger interface {
+	merge(ctx context.Context, value any, path string, depth int) error
+}
+
+// merge is Update at a depth below the record that it was called for. A map that contains
+// itself would be merged into a ring of structs without end.
+func (r *structRecord[P]) merge(
+	ctx context.Context, value any, path string, depth int,
+) error {
+	if err := data.CheckDepth(path, depth); err != nil {
+		return err
+	}
+
 	if r.handle {
 		return errs.New(
 			errs.M("Update: a %s behind a pointer is shared by the clones "+
@@ -113,7 +133,7 @@ func (r *structRecord[P]) Update(ctx context.Context, value any) error {
 	}
 
 	for name, fv := range m {
-		if err := r.updateField(ctx, name, fv); err != nil {
+		if err := r.updateField(ctx, name, fv, path+"."+name, depth); err != nil {
 			return err
 		}
 	}
@@ -125,7 +145,7 @@ func (r *structRecord[P]) Update(ctx context.Context, value any) error {
 // field; a map into a sub-record recurses through the field view's own
 // Update (the values.Record merge shape).
 func (r *structRecord[P]) updateField(
-	ctx context.Context, name string, fv any,
+	ctx context.Context, name string, fv any, path string, depth int,
 ) error {
 	i, err := r.place("Update", name)
 	if err != nil {
@@ -145,6 +165,10 @@ func (r *structRecord[P]) updateField(
 	view, err := r.Field(ctx, name)
 	if err != nil {
 		return err
+	}
+
+	if m, ok := view.(merger); ok {
+		return m.merge(ctx, fv, path, depth+1)
 	}
 
 	return view.Update(ctx, fv)
@@ -181,7 +205,21 @@ func (r *structRecord[P]) Clone() data.Value {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	return &structRecord[P]{at: r.at.clone(), mu: &sync.Mutex{}}
+	return r.cloneUnder(newCloner(r.mu))
+}
+
+func (r *structRecord[P]) rootLock() *sync.Mutex { return r.mu }
+
+func (r *structRecord[P]) cloneUnder(c cloner) data.Value {
+	if r.handle {
+		return &structRecord[P]{at: r.at, mu: c.to, handle: true}
+	}
+
+	fresh := &structRecord[P]{mu: c.to}
+	c.remember(r, fresh)
+	fresh.at = r.at.clone(c)
+
+	return fresh
 }
 
 // place finds a participating field by its process name, or reports a classified

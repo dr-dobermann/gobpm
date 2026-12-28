@@ -131,7 +131,7 @@ func TestDiffDepth(t *testing.T) {
 	got, err = data.DiffValues("r",
 		nest(data.MaxDepth+1, 1), nest(data.MaxDepth+1, 1))
 	require.Nil(t, got)
-	require.ErrorContains(t, err, `"r[0][0][0]`)
+	require.ErrorContains(t, err, `"r`+strings.Repeat("[0]", 66)) // as far as it is shown
 
 	var ae *errs.ApplicationError
 	require.ErrorAs(t, err, &ae)

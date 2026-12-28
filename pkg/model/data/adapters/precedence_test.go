@@ -70,6 +70,11 @@ func requireMarks(t *testing.T, name string, got map[string]any) {
 // selfValue is a data.Value and has a visible field, Value; hiddenValue has none.
 type selfValue struct{ data.Value }
 
+// heldValue is like selfValue; only TestLateFactory gives it a factory.
+type heldValue struct{ data.Value }
+
+func (h heldValue) Clone() data.Value { return heldValue{h.Value.Clone()} }
+
 func (s selfValue) Clone() data.Value { return selfValue{s.Value.Clone()} }
 
 type hiddenValue struct{ inner data.Value }
@@ -208,7 +213,7 @@ func TestLateFactory(t *testing.T) {
 	lateFactory(t, "list", list{1}, read)
 	lateFactory(t, "map", dict{"a": 1}, read)
 	lateFactory(t, "struct", plain{1}, read)
-	lateFactory(t, "value", selfValue{values.NewVariable(1)}, read)
+	lateFactory(t, "value", heldValue{values.NewVariable(1)}, read)
 }
 
 // TestCloneKeepsAdapterOfRoot (SRD-098 T-4): a record in hand is cloned by its fields

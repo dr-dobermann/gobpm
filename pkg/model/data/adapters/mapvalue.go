@@ -29,7 +29,7 @@ func (mv *mapValue[P]) Get(_ context.Context) any {
 	mv.mu.Lock()
 	defer mv.mu.Unlock()
 
-	return mv.at.snapshot()
+	return mv.at.snapshot(mv.mu)
 }
 
 // Update replaces the whole map with a value assignable to the map's Go type
@@ -67,7 +67,17 @@ func (mv *mapValue[P]) Clone() data.Value {
 	mv.mu.Lock()
 	defer mv.mu.Unlock()
 
-	return &mapValue[P]{at: mv.at.clone(), mu: &sync.Mutex{}}
+	return mv.cloneUnder(newCloner(mv.mu))
+}
+
+func (mv *mapValue[P]) rootLock() *sync.Mutex { return mv.mu }
+
+func (mv *mapValue[P]) cloneUnder(c cloner) data.Value {
+	fresh := &mapValue[P]{mu: c.to}
+	c.remember(mv, fresh)
+	fresh.at = mv.at.clone(c)
+
+	return fresh
 }
 
 // ******************** data.Map ********************

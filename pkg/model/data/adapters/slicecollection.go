@@ -27,7 +27,7 @@ func (s *sliceCollection[P]) Get(_ context.Context) any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.at.snapshot()
+	return s.at.snapshot(s.mu)
 }
 
 // Update replaces all elements of the live slice. It accepts a slice of the
@@ -65,7 +65,17 @@ func (s *sliceCollection[P]) Clone() data.Value {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return &sliceCollection[P]{at: s.at.clone(), mu: &sync.Mutex{}}
+	return s.cloneUnder(newCloner(s.mu))
+}
+
+func (s *sliceCollection[P]) rootLock() *sync.Mutex { return s.mu }
+
+func (s *sliceCollection[P]) cloneUnder(c cloner) data.Value {
+	fresh := &sliceCollection[P]{mu: c.to}
+	c.remember(s, fresh)
+	fresh.at = s.at.clone(c)
+
+	return fresh
 }
 
 // ******************** data.Collection ********************

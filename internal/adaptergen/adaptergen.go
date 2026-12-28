@@ -92,11 +92,21 @@ func typeNames(list string) ([]string, error) {
 
 // checkOld refuses to replace a file that the generator hasn't written.
 func checkOld(file string) error {
-	old, err := os.ReadFile(file) //nolint:gosec // the user names the directory
+	info, err := os.Lstat(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 
+	if err != nil {
+		return err
+	}
+
+	// the new file would replace a link and not what it leads to
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s isn't a file of the generator: it isn't a regular file", file)
+	}
+
+	old, err := os.ReadFile(file) //nolint:gosec // the user names the directory
 	if err != nil {
 		return err
 	}

@@ -93,9 +93,9 @@ func fieldName(f reflect.StructField) (string, bool) {
 }
 
 // FieldName returns the name that a process has for an exported field with the given Go
-// name and tag. The key gobpm of the tag excludes the field by "-", which gives false,
-// keeps the Go name if it is empty, and renames the field otherwise; what follows a comma
-// is reserved and ignored. The adapter by reflection and the generator of tables use it.
+// name and tag. The key gobpm of the tag excludes the field if it is just "-", which gives
+// false, keeps the Go name if it is empty, and renames the field otherwise; what follows a
+// comma is reserved and ignored. As in encoding/json, "-," gives the name "-". The adapter by reflection and the generator of tables use it.
 func FieldName(goName string, tag reflect.StructTag) (string, bool) {
 	val := tag.Get("gobpm")
 	if val == "-" {

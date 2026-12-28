@@ -114,6 +114,9 @@ What to know:
 - **Types with a build constraint** are refused, since the file serves every platform.
 - **A struct of another package** is read by reflection, unless that package has tables of
   its own.
+- **Not found** are types in `_test.go` files and in files that import `C`. A constant or a
+  type of another package that differs between platforms, such as `strconv.IntSize` in the
+  length of an array, isn't noticed: the build fails on the other platform.
 - **You can write a table by hand.** It reads no tags; it lists what the process may see.
   `Field` describes a scalar. `Part` takes a shape: `List`, `Map` and `Pointer` with the
   shape of what they hold, `Of` for a type with an adapter of its own, such as a struct or

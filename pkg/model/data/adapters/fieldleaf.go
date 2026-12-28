@@ -59,5 +59,11 @@ func (l *fieldLeaf[P]) Clone() data.Value {
 	return &fieldLeaf[P]{at: l.at.copied(), mu: &sync.Mutex{}}
 }
 
+func (l *fieldLeaf[P]) rootLock() *sync.Mutex { return l.mu }
+
+func (l *fieldLeaf[P]) cloneUnder(c cloner) data.Value {
+	return &fieldLeaf[P]{at: l.at.copied(), mu: c.to}
+}
+
 // compile-time interface check.
 var _ data.Value = (*fieldLeaf[reflPart])(nil)

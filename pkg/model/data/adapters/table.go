@@ -28,6 +28,13 @@ func given[V any](v any) V {
 	return x
 }
 
+// typedRoot is cloner.rootOf for a pointer of a type that is known.
+func typedRoot[V any](c cloner, p *V) (*V, bool) {
+	fresh, isNew := c.rootOf(reflect.ValueOf(p))
+
+	return given[*V](fresh.Interface()), isNew
+}
+
 // resolveTo makes a V of an incoming value, as coerce does.
 func resolveTo[V any](
 	ctx context.Context, op string, ti *typeInfo, v any,
@@ -145,9 +152,11 @@ func (s tableStruct[T]) load() any                 { return *s.p }
 func (s tableStruct[T]) store(v any)               { *s.p = given[T](v) }
 func (s tableStruct[T]) fieldInfo(i int) *typeInfo { return s.table.members[i].info() }
 
-func (s tableStruct[T]) clone() tableStruct[T] {
-	fresh, c := cloneTyped(s.p)
-	s.table.detachFields(c, fresh)
+func (s tableStruct[T]) clone(c cloner) tableStruct[T] {
+	fresh, isNew := typedRoot(c, s.p)
+	if isNew {
+		s.table.detachFields(c, fresh)
+	}
 
 	return tableStruct[T]{p: fresh, table: s.table}
 }
@@ -230,17 +239,18 @@ func (l typedList[S, E]) size() int        { return len(*l.p) }
 func (l typedList[S, E]) clear()           { *l.p = make(S, 0) }
 func (l typedList[S, E]) store(v any)      { *l.p = S(given[[]E](v)) }
 
-func (l typedList[S, E]) snapshot() any { return l.unnamedCopy(*l.p) }
+func (l typedList[S, E]) snapshot(mu *sync.Mutex) any { return l.unnamedCopy(*l.p, mu) }
 
 // unnamedCopy copies src into an unnamed slice. An element that is a data.Value is
-// cloned.
-func (l typedList[S, E]) unnamedCopy(src []E) []E {
+// cloned. The lock mu is held, if any.
+func (l typedList[S, E]) unnamedCopy(src []E, mu *sync.Mutex) []E {
 	out := make([]E, len(src))
 	copy(out, src)
 
 	if l.shape.of.info().holdsValues() {
+		c := newCloner(mu)
 		for i := range out {
-			cloneHeld(reflect.ValueOf(&out[i]).Elem())
+			c.held(reflect.ValueOf(&out[i]).Elem())
 		}
 	}
 
@@ -249,7 +259,7 @@ func (l typedList[S, E]) unnamedCopy(src []E) []E {
 
 func (l typedList[S, E]) resolve(v any) (any, error) {
 	if list, ok := v.([]E); ok {
-		return l.unnamedCopy(list), nil
+		return l.unnamedCopy(list, nil), nil
 	}
 
 	src, err := listOf(l.shape.of.info().goType, v)
@@ -260,12 +270,14 @@ func (l typedList[S, E]) resolve(v any) (any, error) {
 	list := make([]E, src.Len())
 	reflect.Copy(reflect.ValueOf(list), src)
 
-	return l.unnamedCopy(list), nil
+	return l.unnamedCopy(list, nil), nil
 }
 
-func (l typedList[S, E]) clone() typedList[S, E] {
-	fresh, c := cloneTyped(l.p)
-	l.shape.detachElems(c, fresh)
+func (l typedList[S, E]) clone(c cloner) typedList[S, E] {
+	fresh, isNew := typedRoot(c, l.p)
+	if isNew {
+		l.shape.detachElems(c, fresh)
+	}
 
 	return typedList[S, E]{p: fresh, shape: l.shape}
 }
@@ -296,16 +308,19 @@ type typedMap[M ~map[K]V, K ~string, V any] struct {
 
 func (m typedMap[M, K, V]) typeName() string { return m.shape.ti.name }
 func (m typedMap[M, K, V]) store(v any)      { *m.p = given[M](v) }
-func (m typedMap[M, K, V]) snapshot() any    { return m.copyOf(*m.p) }
 
-// copyOf copies src. An entry that is a data.Value is cloned.
-func (m typedMap[M, K, V]) copyOf(src M) M {
+func (m typedMap[M, K, V]) snapshot(mu *sync.Mutex) any { return m.copyOf(*m.p, mu) }
+
+// copyOf copies src. An entry that is a data.Value is cloned. The lock mu is held, if
+// any.
+func (m typedMap[M, K, V]) copyOf(src M, mu *sync.Mutex) M {
 	out := make(M, len(src))
 	maps.Copy(out, src)
 
 	if m.shape.of.info().holdsValues() {
+		c := newCloner(mu)
 		for k, v := range out {
-			cloneHeld(reflect.ValueOf(&v).Elem())
+			c.held(reflect.ValueOf(&v).Elem())
 			out[k] = v
 		}
 	}
@@ -321,12 +336,14 @@ func (m typedMap[M, K, V]) resolve(
 		return nil, err
 	}
 
-	return m.copyOf(given[M](src)), nil
+	return m.copyOf(given[M](src), nil), nil
 }
 
-func (m typedMap[M, K, V]) clone() typedMap[M, K, V] {
-	fresh, c := cloneTyped(m.p)
-	m.shape.detachEntries(c, fresh)
+func (m typedMap[M, K, V]) clone(c cloner) typedMap[M, K, V] {
+	fresh, isNew := typedRoot(c, m.p)
+	if isNew {
+		m.shape.detachEntries(c, fresh)
+	}
 
 	return typedMap[M, K, V]{p: fresh, shape: m.shape}
 }
