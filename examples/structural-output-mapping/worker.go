@@ -14,7 +14,7 @@ import (
 // quoteWorker is the pricing handler: it returns a FLAT receipt body —
 // {total, price0, price1} — with no nested shape at all. The nesting is the
 // task's job: its output mapping assembles these flat fields into one structured
-// «order» record via structural Var paths (ADR-011, §2.9.3, §2.9.5).
+// «order» record via structural Var paths (ADR-011, §2.9.3).
 func quoteWorker() localdispatcher.WorkerFunc {
 	return func(_ context.Context, _ tasks.LockedJob) (*data.ItemDefinition, error) {
 		fmt.Println("  quote worker → flat body {total:150, price0:50, price1:100}")

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Tables for your own structs, written by `go generate`** (#407). `gobpm-adapters`
+  describes a struct type field by field, so that a renamed field breaks the build and not
+  a running process. `adapters.Describe` takes such a table by hand. `Wrap` stays as it is,
+  and a type without a table is read by reflection as before. See the guide *Native Go
+  structs*.
 - **`clock.At` waits for a moment.** It takes a `Clock` and a time, and sets the wait
   again if the clock has moved meanwhile. (#405)
 - **Helpers for code that walks a `data.Value`**: `data.CopyValue`, `IsNil`,
@@ -33,6 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The adapter of a type is chosen at every use** (ADR-011 v.12, #407). A factory that is
+  registered after the first `Wrap` now also serves the parts of objects that are wrapped
+  already, and a wrapped map uses the factory of its type.
+- **`adapters.Wrap` of a `data.Value` without exposed fields returns that value**, where it
+  gave a record without fields. (#407)
+- **The clone of a wrapped `data.Value` that has exposed fields is made by them**, not by its
+  own `Clone`. (#407)
+- **The diff and the clone of large wrapped lists cost less** (#407): a clone of 1000 plain
+  items took 78 µs and takes 3 µs.
 - `exec.WaitHolders.HoldSubscription` has a new parameter: the iteration that waits. It
   concerns only those who implement the interface themselves (#406).
 - **`service.BindInput` no longer writes into the message it is given** (#406). *The
@@ -167,6 +181,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An object that several parts of a wrapped struct lead to is cloned once**, also if it is
+  a `data.Value`, or if two pointer types lead to it. (#407)
+- **A nil pointer of a type that is a `data.Value` counts as absent** in a field and in a map
+  entry. Its first call could panic. (#407)
+- **Two views that lead to one struct share a lock**, also if one of them came from a map.
+  A read through it raced with a write through the other. (#407)
 - **A log redactor, an observation filter or a logger that looks at the engine doesn't
   block it when an event has fired.** The hub called them while it held its own lock. (#406)
 - **An instance is released although some of its work was canceled early** (#406). A wait
