@@ -304,7 +304,8 @@ table:
 | T-11 | FR-8 | the example runs; its generated file equals a fresh run of the generator |
 | T-12 | NFR-1 | `testing.AllocsPerRun` |
 
-The benchmarks of §1 become permanent, in `pkg/model/data/adapters`.
+The benchmarks of §1 become permanent: in `pkg/model/data/adapters`, and that of an
+instance in `pkg/thresher`.
 
 ## §7 Milestones
 

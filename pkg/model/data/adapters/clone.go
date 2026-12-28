@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
@@ -107,6 +108,10 @@ func (c cloner) detach(dst reflect.Value) {
 		}, func(fresh reflect.Value) {
 			reflect.Copy(fresh, dst)
 
+			if plainElem(dst.Type()) {
+				return
+			}
+
 			for i := range fresh.Len() {
 				c.detachElem(fresh.Index(i))
 			}
@@ -116,8 +121,16 @@ func (c cloner) detach(dst reflect.Value) {
 		c.once(dst, 0, func() reflect.Value {
 			return reflect.MakeMapWithSize(dst.Type(), dst.Len())
 		}, func(fresh reflect.Value) {
+			plain := plainElem(dst.Type())
+
 			iter := dst.MapRange()
 			for iter.Next() {
+				if plain {
+					fresh.SetMapIndex(iter.Key(), iter.Value())
+
+					continue
+				}
+
 				// a map value isn't addressable: detach a boxed copy of it
 				box := reflect.New(dst.Type().Elem()).Elem()
 				box.Set(iter.Value())
@@ -132,9 +145,30 @@ func (c cloner) detach(dst reflect.Value) {
 	}
 }
 
-// plainTypes are the struct types without a navigable field that Go allows to copy:
+// plainElem reports whether the elements of a list or a map of the type t have
+// nothing to detach, so that the copy Go makes of them is a clone. All elements have
+// one type, and one answer serves them. An element of type any may hold a data.Value
+// (detachElem).
+func plainElem(t reflect.Type) bool {
+	return t.Elem().Kind() != reflect.Interface && isPlain(t.Elem())
+}
+
+// isPlain reports whether detach does nothing for a value of type t.
+func isPlain(t reflect.Type) bool {
+	fi := classifyType(t)
+
+	if fi.kind != kindRecord || fi.isPtr {
+		return fi.kind == kindLeaf
+	}
+
+	return !slices.ContainsFunc(navigable(t), func(f fieldInfo) bool {
+		return !isPlain(t.Field(f.index).Type)
+	})
+}
+
+// copyableTypes are the struct types without a navigable field that Go allows to copy:
 // behind a pointer they are data, not a handle.
-var plainTypes = map[reflect.Type]bool{
+var copyableTypes = map[reflect.Type]bool{
 	reflect.TypeFor[time.Time](): true,
 }
 
@@ -142,7 +176,7 @@ var plainTypes = map[reflect.Type]bool{
 // *sql.DB or *sync.Mutex: no path goes inside it, and its copy would be broken. A
 // Register-ed type is none: its factory says how to read and to clone it.
 func isHandle(t reflect.Type) bool {
-	if _, ok := customFor(t); ok || plainTypes[t] {
+	if _, ok := customFor(t); ok || copyableTypes[t] {
 		return false
 	}
 
