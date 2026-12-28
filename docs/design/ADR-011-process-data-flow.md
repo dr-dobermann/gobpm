@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.11 |
-| Date | 2026-12-26 |
+| Status | Draft |
+| Version | v.12 |
+| Date | 2026-12-28 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001 v.6 Execution Model](ADR-001-execution-model.md) |
 
@@ -474,10 +474,10 @@ target shapes (the implementing SRD does the file-level work):
   **(v.6)** §2.9.4's committed changed-path seam is the substrate a conditional
   event subscribes to (re-evaluate its `condition` when a referenced variable
   changes); the events themselves remain element-completion work.
-- **(v.6) Hot-path reflection.** Reflection on the execution path stays
-  rejected. The *bounded* exception §2.9.5 grants — building a type's structural
-  adapter **once at registration**, cached, codegen-replaceable per type — is the
-  full extent; per-access reflective navigation is not implemented.
+- **(v.12) A reflection-free engine.** Data that the engine assembles is read
+  without `reflect`. A host's own struct is read through it by default, and without
+  it once the type has a table (§2.9.5). Small uses, such as the comparison of two
+  scalars in a diff or the name of a type in an error, aren't a goal either.
 - **(v.6) A full schema / type system.** Shape is investigated by traversing the
   value graph (§2.9.1) for navigation and owner-enforced write-checking; there
   is no stored schema artifact, no XSD validator, no constraint language, no
@@ -568,8 +568,8 @@ answers its shape from its Go type even before it holds data. An
 **under-specified** item — `itemSubjectRef` omitted, which the standard
 explicitly permits (§10.4.1: "MAY be omitted if the modeler doesn't want to
 specify structure") — stays a dynamic, opaque scalar, exactly as today.
-Navigation is method dispatch over these interfaces — the execution hot path
-performs **no reflection** (§2.9.5 bounds where reflection may run).
+Navigation is method dispatch over these interfaces; what stands behind them for a
+host's own struct is decided in §2.9.5.
 
 #### 2.9.2 Path addressing lives in the data-access seam, not in mapping
 
@@ -677,41 +677,97 @@ the commit-diff's change-kind vocabulary — each diff entry is a
 `(path, ChangeType)` pair — keeping the wire names the ADR-013 v.2 phases
 already mirror.
 
-#### 2.9.5 Go interop: native objects behind a per-type adapter, resolved once
+#### 2.9.5 Go interop: native objects behind a per-type adapter
 
-A host's **own Go struct participates directly** — no conversion, no
-to/from-tree codec: the object satisfies the `Record`/`Collection` capabilities
-and the engine navigates the **live value**. How a type answers those
-capabilities is a per-type **structural adapter**, resolved **once** through a
-type→adapter registry (the `encoding/json` type-cache pattern) and cached; the
-resolver, writes, diff, and conditions only ever see the capability interfaces
-and never know which adapter kind answers. Three tiers, freely **mixed and
-nested** (a reflection-backed record may contain a generated one):
+A host's **own Go struct participates directly**, without conversion: the object
+satisfies the `Record` / `Collection` / `Map` capabilities, and the engine navigates
+the **live value**. An **adapter** of the type answers these capabilities. The path
+walk, the writes, the diff and the conditions see only the capabilities and never
+learn which adapter answers.
 
-- **dynamic** — `values.Record`/`values.Array` need no adapter at all: the
-  zero-setup path for engine-assembled data, any depth, no boilerplate;
-- **reflection adapter (the standard for native structs, S4)** — built **once at
-  registration** by walking the Go type, then cached; field access thereafter is
-  a cached accessor call. Zero boilerplate, no build step — and **no per-access
-  reflection**: this is a deliberate, *bounded* relaxation of the engine's
-  anti-reflection stance — reflection may run **once per type, at registration,
-  off the execution path**, and nowhere else (an engine choice to record in
-  SAD-001's engine-choices scope at landing);
-- **codegen adapter (the per-type upgrade)** — a `go:generate` tool emits the
-  same adapter as static code (a small per-type accessor table) from the same
-  struct tags; its generated registration pre-empts the reflection builder for
-  that type. Fully compiler-checked (a renamed field fails the build, not the
-  run), zero reflection anywhere. Adopting it later requires **no engine or
-  consumer change** — a type upgrades tier by adding the generate directive;
-  hand-writing the same adapter remains the escape hatch.
+**Which adapter answers for a type (v.12).** The first of these that exists, wherever
+the type appears: as the wrapped object, a field, an element or an entry.
 
-**Struct tags configure the adapter build, never the runtime.** `gobpm:"..."`
-tags reconcile Go naming with process naming (`ID` → `id`), exclude fields, and
-carry per-field options; both the reflection builder (at registration) and the
-generator (at build) read them — the hot path reads only the cached adapter.
-The standard-vs-upgrade split is deliberate: registration-time reflection gives
-frictionless adoption; codegen gives compile-time field checking and a
-reflection-free binary — a per-type choice, driven by need, on one seam.
+1. **A factory** that the host registered for the type. It builds the view itself and
+   serves types that the host can't change, or wants to show in another form.
+2. **The value itself**, if it is already a `Value`: it takes part as it is. Only an
+   object that the host wraps on purpose is shown by its visible fields even then, if
+   it has any: the type may build its own `Value` on that adapter.
+3. **A table** that the host registered for the struct type: the list of its fields,
+   each with the name of its path step, a function that returns the address of the
+   field, and what the field is: a scalar, a list, a map, a pointer to a struct, or a
+   type with an adapter of its own.
+4. **Reflection**, for any other struct, list or string-keyed map. The struct type is
+   walked once, and the names and positions of its fields are kept. Each access then
+   reaches the field through `reflect`.
+
+A pointer is asked for as it is declared first: a factory of `*Item`, or a `*Item` that
+is a `Value`, answers for a field of that type. Only if there is neither, the pointer is
+followed and its target asked for; a nil pointer is an absent value then. An object is
+wrapped by its address, so the type asked for is that of the object.
+
+A factory goes before a table whichever of them was registered first, because a host
+doesn't control the order in which its packages start. A second table for one type is
+refused. Of two factories the one registered last answers.
+
+A view keeps the adapter it was built with, and so does its clone. Every new view, one
+of a nested part included, asks for the adapter anew, so a registration also reaches the
+parts of an object that was wrapped before it. Registering at the start of the program
+avoids such a mixture.
+
+**Reflection stays the default.** It needs no preparation, and its price is small: a
+read of a field through it takes tens of nanoseconds, while one step of a process
+takes tens of microseconds. What it can't give is a check by the compiler, and that is
+what a table is for: a renamed or removed field breaks the build and not a running
+process.
+
+**A table changes nothing that a process can see.** With the same names and the same
+fields, a type answers the same paths with the same values, accepts and refuses the
+same writes, is cloned by the same rules (§2.9.1) and gives the same changes in a
+diff, whether it has a table or not. Adapters nest freely in both directions, and an
+object that a described and an undescribed part share stays shared once in a clone.
+
+**What a table uses `reflect` for.** The fields of the type are read, written and
+cloned without it. It remains in three places:
+
+- when the table is registered, to check it;
+- to name a type, and to tell in a clone whether a map was met before;
+- to store a value whose type differs from the type of the field, though Go lets it
+  be assigned, such as a `[]string` in a field of a named slice type.
+
+A part without a table inside a described struct keeps its own adapter.
+
+**A table is checked when it is registered**, and a wrong one is refused as a whole.
+Refused are: a type that isn't a struct, an empty, invalid or repeated name, a missing
+function, a function that doesn't lead to a field of the struct itself, a second name
+for one field, and a scalar that a path could enter. A refusal leaves the adapter that the type had. The function has to return
+the address of one and the same field at every call; that can't be checked and is the
+duty of the host.
+
+A field that the table doesn't name is invisible to the process, as an excluded one is.
+The process sees the fields in the order of their places in the struct, not in that of
+the table. Only fields without a size, such as a `struct{}`, can share a place; those
+keep the order of the table.
+
+**Tags name the fields for everything that builds an adapter by itself.** `gobpm:"..."`
+gives a field its name (`ID` → `id`) or excludes it. Reflection reads the tags at the
+first use of a type, and the generator at its run. A table written by hand states the
+names itself and reads no tags.
+
+**A generator writes the tables from the tags (v.12).** It is run by `go generate` for
+the struct types that the host names. A struct type of the same package that they
+reach through their visible fields gets its table too: otherwise the check by the
+compiler would silently end at the first nested struct. The generated code registers
+the tables at the start of the program, so nothing else in the host changes.
+
+The generated code also breaks the build when the struct **and its table drift
+apart**: when a field was added, removed or renamed, or its type, its tag or its place
+changed after the last run. Without this a new field would stay invisible to the
+process without a word. A type that the generator can't describe is refused, and
+nothing is written.
+
+The names of the functions, the form of the generated file and the messages are
+settled by the accompanying requirements document.
 
 #### 2.9.6 Phasing — conception now, implemented in slices
 
@@ -730,15 +786,15 @@ conformance-preserving increment landed by its own SRD:
 - **S3 — commit-diff + DataChange wiring.** The changed-path seam (§2.9.4),
   emitting `(path, ChangeType)`, and its first consumer — the `KindDataChange`
   facts deferred by ADR-013 v.2.
-- **S4 — native-struct interop.** The structural-adapter contract + type→adapter
-  registry, the registration-time reflection builder, and the `gobpm:"..."` tag
-  vocabulary (§2.9.5). The codegen generator is an **additive follow-up** on the
-  same seam — it requires no engine change and may land with S4 or after it.
+- **S4 — native-struct interop.** The structural-adapter contract, the registry of
+  adapters, the adapter by reflection, and the `gobpm:"..."` tag vocabulary (§2.9.5).
 - **(v.7) S5 — the map kind.** The `Map` capability and the dynamic
   `values.Map[T]`; the `["key"]` path step on read, write, and vivify; the
   per-entry commit-diff walk; the adapter tier's `map[string]V` lift (§2.9.7).
   Additive over S1–S4 — no landed surface changes shape; the S4 "map field is
   an opaque leaf" fallback narrows to non-string-keyed maps (§2.8).
+- **(v.12) S6 — tables and their generator** (§2.9.5). Additive: neither the engine
+  nor a type without a table changes.
 
 ADR-011 v.6 is **Accepted** once S1 proves the model; S2–S4 refine against it.
 **(v.7)** S1–S4 have landed; S5 rides the same pattern — one conception here,
@@ -788,9 +844,9 @@ feed `KindDataChange` facts and the conditional-event substrate with no new
 vocabulary.
 
 **Native `map[string]V` participates through the same adapter seam** (§2.9.5):
-the reflection builder classifies a string-keyed map field as the map kind and
-serves it through a cached adapter over the **live** map — wrap, not convert —
-exactly as structs and slices already ride `Record` / `Collection`. Non-string
+a string-keyed map field is of the map kind and is served over the **live** map —
+wrap, not convert — exactly as structs and slices already ride `Record` /
+`Collection`. Non-string
 key types stay opaque leaves (§2.8). This narrows S4's deliberate "map field is
 an opaque leaf" fallback to the shapes that genuinely cannot carry a path key.
 One **engine note**: a host language's map value may not be *addressable* (Go's
@@ -881,11 +937,11 @@ of one list moved each other's cursor. The engine itself never used it to iterat
   callback, and the same seam later makes conditional events cheap.
 - **(v.6) Cost: a new capability, a resolver, a diff, and an adapter seam.** The
   `Record` capability + `values.Record`, path resolution, commit-diff, and the
-  adapter registry with its reflection builder (later the codegen generator) are
-  real new surface, landed in slices S1–S4 (§2.9.6) each keeping `make ci` green.
-  The execution hot path stays reflection-free; the bounded registration-time
-  exception (§2.9.5) is the one deliberate relaxation, recorded as an engine
-  choice.
+  adapter registry are real new surface, landed in slices S1–S4 (§2.9.6) each
+  keeping `make ci` green.
+- **(v.12) Cost: a described type is written down twice**, as a struct and as a
+  table. The generated table can't fall behind silently (§2.9.5); one written by hand
+  can miss a new field, and only the host can notice it.
 - **(v.7) The kind set is complete for Go-shaped data.** With the map kind
   (§2.9.7), every common Go data shape — scalar, slice, struct, string-keyed
   map, nested any way — participates in paths, conditions, mappings, writes,
@@ -967,17 +1023,21 @@ of one list moved each other's cursor. The engine itself never used it to iterat
   codec per native type. The chosen model extends the existing `Value` family
   with one capability interface (`Record`, mirroring the existing `Collection`),
   derives shape by traversal, and navigates native objects live (§2.9.1/§2.9.5).
-- **(v.6) Per-access reflective navigation** (struct tags + `reflect` on every
-  read/write). The zero-boilerplate, no-codegen path. Rejected: it erases static
-  typing and puts `reflect` on the engine's hottest path. Its *bounded* cousin —
-  reflect **once at registration** into a cached adapter — is adopted instead
-  (§2.9.5): same zero boilerplate, no per-access reflection.
-- **(v.6) Codegen as the only native-struct path.** Fully static and
-  reflection-free, but it makes a build step the price of admission — needless
-  adoption friction when a registration-time-built adapter serves the same seam.
-  Kept instead as the **per-type upgrade** (compile-time field checking, a
-  reflection-free binary) on the same registry, adoptable later with no engine
-  change (§2.9.5).
+- **(v.12) No `reflect` on any access, for every native struct.** The promise of
+  v.6–v.11: walk a type once, then use a cached accessor. It can't be kept: without
+  code written for the type, Go reaches a field of an unknown type only through
+  `reflect`. Rejected as a rule for all types and kept as what a table gives.
+- **(v.6) Generated code as the only way for a native struct.** Rejected: it makes a
+  build step the price of admission. It stays a choice per type.
+- **(v.12) A generator that writes whole adapters**, with the methods of every
+  capability for every type. Rejected: locks, index checks, refusals and the clone
+  would be repeated for each type and could differ from the adapter by reflection. A
+  table holds only what differs between types, can be read in a review and can be
+  written by hand.
+- **(v.12) Tables only, without a generator.** Rejected: a table of a large struct is
+  dull to write, and nothing tells the host that a new field is missing in it.
+- **(v.12) No tables, only a faster adapter by reflection.** The speed alone would
+  allow it. Rejected: a wrong name would still show only in a running process.
 - **(v.6) Change notification by per-`Value` subscription** (the Camunda model).
   Register a callback on the value object, fire on change. Rejected for *this*
   execution model (§2.9.4): frame-clone-then-replace drops callbacks on clone and
@@ -1017,9 +1077,8 @@ Advisory, not gating — conventions the landing SRD(s) and later work should fo
   semantics, the service reader shape, the data-state closed set, and the model-layer
   target shapes are all decided above. **(v.6)** The `Record` capability model,
   the path-addressing syntax and its ADR-010 reconciliation, commit-diff change
-  detection (with the `Updater` removal), and the adapter-registry interop
-  (reflection-standard, codegen-upgrade, dynamic zero-setup) are likewise decided
-  (§2.9). The exact `Record`/adapter signatures, the path parser, the traversal
+  detection (with the `Updater` removal), and the interop with
+  native structs are likewise decided (§2.9). The exact `Record`/adapter signatures, the path parser, the traversal
   helpers, the diff algorithm, the tag vocabulary, and the refactor sequencing
   are implementation concerns for the landing SRD(s), not open conception
   questions. **(v.7)** The map kind is likewise decided (§2.9.7): the capability
@@ -1074,6 +1133,7 @@ Advisory, not gating — conventions the landing SRD(s) and later work should fo
 
 | Version | Date | Author | Change |
 |---|---|---|---|
+| v.12 | 2026-12-28 | Ruslan Gabitov | **§2.9.5: a table describes a struct type to the engine without `reflect`**, checked by the compiler, and a generator writes such tables from the tags. The section now says what the adapter by reflection does: it reaches a field through `reflect` at every access. v.6–v.11 promised the opposite, which no adapter without code for the type can keep. |
 | v.11 | 2026-12-26 | Ruslan Gabitov | **§2.9.8: a list is read and written whole**, and the iteration cursor is removed. **§2.9.1: a value does not contain itself, and a clone shares nothing that a path can reach.** **§2.9.4: a diff can fail**, and the commit then applies nothing; a nil element counts as absent. Until now an element that could not be read ended the program. |
 | v.10 | 2026-08-28 | Ruslan Gabitov | **Accepted** — landed by SRD-097 across M1 (`data.Assignment`, `WithAssignments`, the shape and cardinality rules), M2 (the expression engine reachable from the execution frame), M3 (the copy path evaluating all three shapes), M4 (the legacy evaluator bounded), M5 (the importer mapping `<transformation>` and `<assignment>` and retiring the three refusals), M6 (the worked example) and M7 (the independent review's findings). §2.4's narrowing of `to` to a data path, the one-shape-at-a-time rule and the source cardinality are all enforced where the association is built. Two engine readings the landing forced, recorded in SRD-097 §10.2: the activity's data context includes the node's **own** output parameters, which win over a same-named scope datum, and an assignment whose target is a Data Store reads the record before writing it back, so the fields it does not name survive. `make ci` green. |
 | v.10 | 2026-08-27 | Ruslan Gabitov | **§2.4 says what the association expressions address.** The three shapes were prescribed in v.1 and their two expression-driven forms were never given a contract: a `transformation` and an assignment's `from` are ordinary expressions evaluated through the `ExpressionEngine` against the association as data source, reading sources by name and by **path**; an assignment's **`to` is a data path**, resolved by the same walk and written through §2.9.3's parent-capability rule, so the owner enforces shape and a violating write errors. The narrowing of §10.4.2's "any element in context" to a path is an explicit **engine choice** — the general form demands an lvalue-shaped evaluator this engine has no seam for, a path already addresses everything the engine holds, and practice agrees (Camunda 7's I/O mapping targets a plain variable name — vendored as `docs/camunda7/input-output-mapping.md` so the claim is checkable). Expressions evaluate against the **activity's data context**, not against the association alone: the sources gate execution, they do not narrow visibility. An association carries a transformation **or** assignments, never both — an engine choice, since the standard fixes no order for the combination and nothing exercises it. Sources follow the shape: many are legal only under a transformation, exactly one with neither (§10.4.2 rule 3), which is why a multi-source association travels with a transformation. §2.8 records that mapping a vendor's own I/O mapping onto these shapes is an ADR-024 §2.14 question, not one this ADR decides. No change to §2.1–§2.3, §2.5–§2.7 or §2.9. |

@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.2 |
-| Date | 2026-12-26 |
+| Status | Draft |
+| Version | v.3 |
+| Date | 2026-12-28 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-011 v.7 Process Data Flow](ADR-011-process-data-flow.md) |
 
@@ -234,9 +234,10 @@ driver, matching the layer's phasing discipline.
    and the T-suffix twins already deliver typed access wherever the concrete
    is known — the wrapper adds a layer, not a capability.
 3. **Code-generated typed accessors per host type.** Rejected: the
-   registration-time adapter seam already handles per-type interop with
-   bounded, one-shot reflection; generating wrappers to save one assertion
-   fails the proportionality test.
+   adapters of ADR-011 §2.9.5 already handle per-type interop; generating
+   wrappers to save one assertion fails the proportionality test. The tables
+   that a generator writes there describe a struct to the engine and give the
+   host no typed accessors.
 4. **Status quo — hand assertions at the consumer edge.** Rejected on
    evidence: the shipped examples systematically discard the comma-ok, and
    the engine's own policy forbids silently discarded failure signals. An API
@@ -278,5 +279,6 @@ None.
 
 | Version | Date | Author | Changes |
 |---|---|---|---|
+| v.3 | 2026-12-28 | Ruslan Gabitov | §4, item 3: the reason no longer calls the adapters "one-shot reflection", which they are not (ADR-011 §2.9.5). The decision is unchanged. |
 | v.2 | 2026-12-26 | Ruslan Gabitov | **§2.2: the typed twins of a list work on the whole list**; `Array.GetP` is removed with the cursor. |
 | v.1 | 2026-07-29 | Ruslan Gabitov | **Accepted** (landed via the accompanying SRD; `make ci` green, diff-coverage 100% of changed lines, the extraction helper at 100% file coverage). Initial decision: the `Value` interface family stays dynamic (erasure boundary is inherent to late-bound, heterogeneous BPMN data; Go interfaces cannot carry generic methods); generics are confined to the edges under the named **T-suffix typed-twin convention** (generic constructors, `XxxT` accessors, registration-time adapters); the missing consumer edge is closed by **`data.As[T]`** — nil-guarded, self-identifying typed extraction replacing the discard-prone hand assertion. Non-goals: `Value[T]`, typed plane, codegen accessors, `MustAs`. |
