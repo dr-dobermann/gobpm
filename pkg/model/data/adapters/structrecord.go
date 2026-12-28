@@ -9,6 +9,17 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 )
 
+// mergePlace says how deep in a merge an Update is. It goes with the context, since a
+// data.Value of the host may stand between two records and pass the Update on. A map that
+// contains itself would be merged into a ring of structs without end.
+type mergePlace struct {
+	path  string
+	depth int
+}
+
+// mergeKey is the key of a mergePlace in a context.
+type mergeKey struct{}
+
 // structRecord is the live data.Record view over a wrapped struct: the
 // place of the struct and the root-shared mutex every view into the same wrapped
 // struct uses.
@@ -88,22 +99,15 @@ func (r *structRecord[P]) Get(_ context.Context) any {
 // field that holds the pointer can be set.
 //
 // A whole struct is stored as Go assigns it, so a view of this very object that it holds
-// stays live; the next clone detaches it.
+// stays live; the next clone detaches it. Two objects that hold views of each other can't
+// be cloned: each clone would wait for the lock of the other.
 func (r *structRecord[P]) Update(ctx context.Context, value any) error {
-	return r.merge(ctx, value, r.at.info().name, 0)
-}
+	at, nested := ctx.Value(mergeKey{}).(mergePlace)
+	if !nested {
+		at.path = r.at.info().name
+	}
 
-// merger is a view that merges a map field by field.
-type merger interface {
-	merge(ctx context.Context, value any, path string, depth int) error
-}
-
-// merge is Update at a depth below the record that it was called for. A map that contains
-// itself would be merged into a ring of structs without end.
-func (r *structRecord[P]) merge(
-	ctx context.Context, value any, path string, depth int,
-) error {
-	if err := data.CheckDepth(path, depth); err != nil {
+	if err := data.CheckDepth(at.path, at.depth); err != nil {
 		return err
 	}
 
@@ -133,7 +137,7 @@ func (r *structRecord[P]) merge(
 	}
 
 	for name, fv := range m {
-		if err := r.updateField(ctx, name, fv, path+"."+name, depth); err != nil {
+		if err := r.updateField(ctx, name, fv, at); err != nil {
 			return err
 		}
 	}
@@ -145,7 +149,7 @@ func (r *structRecord[P]) merge(
 // field; a map into a sub-record recurses through the field view's own
 // Update (the values.Record merge shape).
 func (r *structRecord[P]) updateField(
-	ctx context.Context, name string, fv any, path string, depth int,
+	ctx context.Context, name string, fv any, at mergePlace,
 ) error {
 	i, err := r.place("Update", name)
 	if err != nil {
@@ -167,11 +171,8 @@ func (r *structRecord[P]) updateField(
 		return err
 	}
 
-	if m, ok := view.(merger); ok {
-		return m.merge(ctx, fv, path, depth+1)
-	}
-
-	return view.Update(ctx, fv)
+	return view.Update(context.WithValue(ctx, mergeKey{},
+		mergePlace{path: at.path + "." + name, depth: at.depth + 1}), fv)
 }
 
 // mayHoldViews reports whether v is a list or a map: its elements may be views

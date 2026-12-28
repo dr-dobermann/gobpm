@@ -312,7 +312,8 @@ without a table:
 
 Two uses that block today end: the clone of an object that holds a view of itself, stored
 by an `Update` with a whole struct, and `Get` of a list or a map that holds one. In the
-clone such a view shows the clone.
+clone such a view shows the clone. Two objects that hold views of each other still can't
+be cloned: that needs an order in which the locks of several objects are taken.
 
 ## §6 Tests
 

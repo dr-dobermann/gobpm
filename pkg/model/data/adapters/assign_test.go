@@ -946,6 +946,9 @@ func soon(t *testing.T, f func()) {
 	}
 }
 
+// forwarding passes every call on.
+type forwarding struct{ data.Value }
+
 // TestMergeOfRing: a map that contains itself isn't merged into a ring of structs without
 // end, while a deep one is.
 func TestMergeOfRing(t *testing.T) {
@@ -963,6 +966,15 @@ func TestMergeOfRing(t *testing.T) {
 	err := adapters.MustWrap(n).Update(ctxb(), ring)
 	require.ErrorContains(t, err, ".next.next")
 	require.ErrorContains(t, err, "contains itself")
+
+	// a value of the host that passes the Update on doesn't start the count again
+	type holder struct {
+		Next data.Value `gobpm:"next"`
+	}
+
+	h := &holder{}
+	h.Next = forwarding{adapters.MustWrap(h)}
+	require.ErrorContains(t, h.Next.Update(ctxb(), ring), "contains itself")
 
 	deep := map[string]any{"n": 7}
 	for range data.MaxDepth {
