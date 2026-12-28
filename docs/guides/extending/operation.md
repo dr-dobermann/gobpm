@@ -144,7 +144,7 @@ Two built-ins are the models to copy:
 | Implementation | Package | Shape |
 |---|---|---|
 | **Go operation** (`gooper`) | `pkg/model/service/gooper` | wraps an `OpFunctor`; `Execute` calls your func with the reader and bound input, `BindInputOnly` binds the (optional) in-message. The everyday path. |
-| **Message operation** | `pkg/model/service` (`NewOperation`) | canonical BPMN `inMessage`→`outMessage`; delegates the actual work to your `Implementor`. Use `service.BindInput` to bind a message from scope. |
+| **Message operation** | `pkg/model/service` (`NewOperation`) | canonical BPMN `inMessage`→`outMessage`; delegates the actual work to your `Implementor`. Use `service.BindInput` to bind a message from scope, and read the item it returns: the message itself is shared by all executions and stays as it is. |
 
 `gooper`'s `OpFunctor` is the exact signature the wrapper adapts:
 

@@ -149,10 +149,10 @@ func TestCallActivityRuntimeSurface(t *testing.T) {
 		f, err := flow.Link(ca, next)
 		require.NoError(t, err)
 
-		require.NoError(t,
-			ca.ProcessEvent(t.Context(), exec.NewCallOutcome(nil)))
+		eDef := exec.NewCallOutcome(nil)
+		require.NoError(t, ca.ProcessEvent(t.Context(), eDef))
 
-		out, err := ca.Exec(t.Context(), nil)
+		out, err := ca.Exec(t.Context(), withDelivery(nil, eDef))
 		require.NoError(t, err)
 		require.Len(t, out, 1)
 		require.Equal(t, f.ID(), out[0].ID())
@@ -163,10 +163,10 @@ func TestCallActivityRuntimeSurface(t *testing.T) {
 		require.NoError(t, err)
 
 		boom := errs.New(errs.M("child faulted"))
-		require.NoError(t,
-			ca.ProcessEvent(t.Context(), exec.NewCallOutcome(boom)))
+		eDef := exec.NewCallOutcome(boom)
+		require.NoError(t, ca.ProcessEvent(t.Context(), eDef))
 
-		_, err = ca.Exec(t.Context(), nil)
+		_, err = ca.Exec(t.Context(), withDelivery(nil, eDef))
 		require.ErrorIs(t, err, boom,
 			"a child fault propagates so the caller track faults")
 	})

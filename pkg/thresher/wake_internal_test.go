@@ -45,11 +45,20 @@ func TestHoldTimerWithoutService(t *testing.T) {
 	err = th.HoldTimer("i-1", "t-1", nil, wakeEpoch.Add(time.Hour), 0, exec.WaitNode)
 	require.Error(t, err, "a volatile engine holds nothing")
 
-	// a subscription hold is declined for the same reason.
-	require.Error(t, th.HoldSubscription("i-1", "t-1", nil, nil, exec.WaitNode))
-
 	// the paired withdraw is a no-op, never a panic.
 	th.ReleaseWaits("i-1", "t-1")
+}
+
+// The same for a subscription: without a record there is nothing to wake, so the instance
+// keeps its wait.
+func TestHoldSubscriptionWithoutARepository(t *testing.T) {
+	th, err := New("engine-norepo", WithoutBanner(), WithoutStartupConfig())
+	require.NoError(t, err)
+
+	require.ErrorContains(t,
+		th.HoldSubscription("i-1", "t-1", wakeMessageDef(t, "ORDER"), nil, exec.WaitNode, nil),
+		"no checkpoints")
+	require.Empty(t, th.subs)
 }
 
 // TestWakeSingleFlightLatch covers §4.6's latch directly: the first claim wins,
@@ -251,9 +260,9 @@ func TestHoldAndReleaseWaits(t *testing.T) {
 
 	sigA, sigB := wakeSignalDef(t, "sig-a"), wakeSignalDef(t, "sig-b")
 
-	require.NoError(t, th.HoldSubscription("i-1", "t-1", sigA, nil, exec.WaitNode))
-	require.NoError(t, th.HoldSubscription("i-1", "t-1", sigB, nil, exec.WaitNode))
-	require.NoError(t, th.HoldSubscription("i-1", "t-2", sigA, []string{"K"}, exec.WaitNode))
+	require.NoError(t, th.HoldSubscription("i-1", "t-1", sigA, nil, exec.WaitNode, nil))
+	require.NoError(t, th.HoldSubscription("i-1", "t-1", sigB, nil, exec.WaitNode, nil))
+	require.NoError(t, th.HoldSubscription("i-1", "t-2", sigA, []string{"K"}, exec.WaitNode, nil))
 
 	require.NoError(t, th.HoldTimer("i-1", "t-1",
 		wakeTimerDef(t), wakeEpoch.Add(time.Hour), 0, exec.WaitNode))
@@ -288,7 +297,7 @@ func TestSubHolderCorrelationKeys(t *testing.T) {
 
 	eDef := wakeMessageDef(t, "payment")
 	require.NoError(t,
-		th.HoldSubscription("i-1", "t-1", eDef, []string{"ORD-1"}, exec.WaitNode))
+		th.HoldSubscription("i-1", "t-1", eDef, []string{"ORD-1"}, exec.WaitNode, nil))
 
 	th.subMu.Lock()
 	h := th.subs[subKey{"i-1", "t-1", eDef.ID()}]
@@ -307,7 +316,7 @@ func TestWakeUnknownInstanceIsLoud(t *testing.T) {
 	defer cancel()
 
 	eDef := wakeSignalDef(t, "ghost-sig")
-	require.NoError(t, th.HoldSubscription("ghost", "t-1", eDef, nil, exec.WaitNode))
+	require.NoError(t, th.HoldSubscription("ghost", "t-1", eDef, nil, exec.WaitNode, nil))
 
 	th.subMu.Lock()
 	h := th.subs[subKey{"ghost", "t-1", eDef.ID()}]
@@ -684,7 +693,7 @@ func TestWakeWithdrawsTheTracksHolds(t *testing.T) {
 	require.NoError(t, th.HoldTimer(instID, trackID,
 		wakeTimerDef(t), wakeEpoch.Add(4*time.Hour), 0, exec.WaitNode))
 	require.NoError(t, th.HoldSubscription(instID, trackID,
-		wakeMessageDef(t, "cancel"), nil, exec.WaitNode))
+		wakeMessageDef(t, "cancel"), nil, exec.WaitNode, nil))
 
 	require.Equal(t, 1, len(th.subs), "the message arm is held")
 
@@ -712,7 +721,7 @@ func TestHoldSubscriptionGuards(t *testing.T) {
 		th, cancel := armedWakeEngine(t, "engine-nildef")
 		defer cancel()
 
-		require.Error(t, th.HoldSubscription("i-1", "t-1", nil, nil, exec.WaitNode))
+		require.Error(t, th.HoldSubscription("i-1", "t-1", nil, nil, exec.WaitNode, nil))
 	})
 
 	t.Run("a volatile engine holds nothing", func(t *testing.T) {
@@ -725,7 +734,7 @@ func TestHoldSubscriptionGuards(t *testing.T) {
 		require.NoError(t, th.Run(ctx))
 
 		err = th.HoldSubscription("i-1", "t-1",
-			wakeSignalDef(t, "vol-sig"), nil, exec.WaitNode)
+			wakeSignalDef(t, "vol-sig"), nil, exec.WaitNode, nil)
 		require.Error(t, err, "no checkpoint to wake from — decline")
 		require.Contains(t, err.Error(), "no checkpoints")
 	})
@@ -735,7 +744,7 @@ func TestHoldSubscriptionGuards(t *testing.T) {
 		defer cancel()
 
 		require.NoError(t, th.HoldSubscription("i-1", "t-1",
-			wakeSignalDef(t, "unreg-sig"), nil, exec.WaitNode))
+			wakeSignalDef(t, "unreg-sig"), nil, exec.WaitNode, nil))
 
 		// tearing the hub down first makes the withdraw fail — ReleaseWaits
 		// must absorb it (the hold is gone from the registry regardless).
@@ -1221,7 +1230,7 @@ func TestReleaseWaitsDuringArmWithdrawsTheHold(t *testing.T) {
 	// the release fires while the registration is in flight.
 	hub.hookOnce(func() { th.ReleaseWaits("i-1", "t-1") })
 
-	require.NoError(t, th.HoldSubscription("i-1", "t-1", sig, nil, exec.WaitNode),
+	require.NoError(t, th.HoldSubscription("i-1", "t-1", sig, nil, exec.WaitNode, nil),
 		"the release is authoritative — a withdrawn hold is not a failed one")
 
 	th.subMu.Lock()
@@ -1243,7 +1252,7 @@ func TestHoldSubscriptionRollsBackOnArmFailure(t *testing.T) {
 	// The engine is never Run, so RegisterEvent refuses: the hub is not
 	// started and the arm cannot succeed.
 	err = th.HoldSubscription("i-1", "t-1", wakeSignalDef(t, "sig-x"), nil,
-		exec.WaitNode)
+		exec.WaitNode, nil)
 	require.Error(t, err)
 
 	th.subMu.Lock()
@@ -1768,7 +1777,7 @@ func TestMoveWaits(t *testing.T) {
 	require.NoError(t, th.HoldTimer("i-1", "old", timer,
 		wakeEpoch.Add(time.Hour), 0, exec.WaitBoundary))
 	require.NoError(t, th.HoldSubscription("i-1", "old", sig, nil,
-		exec.WaitBoundary))
+		exec.WaitBoundary, nil))
 	require.NoError(t, th.HoldTimer("i-1", "other", timer,
 		wakeEpoch.Add(time.Hour), 0, exec.WaitNode))
 
@@ -1804,7 +1813,7 @@ func TestAWaitHeldAgainHasOneSubscriber(t *testing.T) {
 	key := subKey{"i-1", "t-1", sig.ID()}
 	hold := func(keys ...string) *subHolder {
 		require.NoError(t, th.HoldSubscription("i-1", "t-1", sig, keys,
-			exec.WaitNode))
+			exec.WaitNode, nil))
 		require.Len(t, th.subs, 1)
 
 		return th.subs[key]

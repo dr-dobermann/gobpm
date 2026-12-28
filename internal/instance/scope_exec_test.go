@@ -80,6 +80,45 @@ func TestScopeExecAwaitsItsScope(t *testing.T) {
 		"a drained instance awaits nothing")
 }
 
+// FIX-049 T-4: a parallel composite activity waits only if each iteration does. One
+// whose scope has drained keeps it at work until the barrier has counted it.
+func TestAParallelCompositeWaitsWithItsIterations(t *testing.T) {
+	_, _, node, host := decoratorFixture(t)
+	step := &stepInfo{node: node}
+	d := newIterDecorator(host, step, nil, true)
+
+	first, second := newScopeExec(host, step, 0), newScopeExec(host, step, 1)
+	b := &parallelBarrier{d: d, run: parallelRun{
+		execs: map[int]activityExec{0: first, 1: second},
+	}}
+	d.setFanned([]activityExec{first, second})
+	require.Equal(t, awaitNothing, d.awaits(), "no scope is open yet")
+
+	first.parked.Store(true)
+	require.Equal(t, awaitNothing, d.awaits(), "the second works")
+
+	second.parked.Store(true)
+	require.Equal(t, awaitScope, d.awaits())
+
+	close(first.drain)
+	require.Equal(t, awaitNothing, d.awaits(), "the first has drained")
+
+	first.parked.Store(false)
+	require.Equal(t, awaitNothing, d.awaits(), "and isn't counted yet")
+
+	b.stopping = true
+	b.counted(0)
+	require.Equal(t, awaitNothing, d.awaits(), "it stops the second")
+
+	b.stopping = false
+	b.counted(0)
+	require.Equal(t, awaitScope, d.awaits())
+
+	close(second.drain)
+	b.counted(1)
+	require.Equal(t, awaitNothing, d.awaits(), "nobody waits any more")
+}
+
 // TestScopeExecClearsItsWaitOnFailure: an instance whose drain faults must
 // stop reporting a wait. It is the arm that decides whether a failure leaks
 // residency — an executor left claiming awaitScope would keep answering for a

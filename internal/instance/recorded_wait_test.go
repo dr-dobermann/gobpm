@@ -130,7 +130,7 @@ func TestADiscardedInstanceKeepsItsHolds(t *testing.T) {
 	}
 
 	require.NoError(t, holders.HoldSubscription(
-		inst.ID(), "waits", signal, nil, exec.WaitKind(0)))
+		inst.ID(), "waits", signal, nil, exec.WaitKind(0), nil))
 
 	inst.Discard()
 	// the instance itself is subscribed to a message, and not its track

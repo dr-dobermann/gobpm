@@ -2,10 +2,11 @@ package instance
 
 import (
 	"context"
-	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
@@ -302,6 +303,13 @@ func isEventSubHandler(node flow.Node) bool {
 func (ls *loopState) adoptRestoredScopes(initial []*track) error {
 	if ls.inst.sc.plane == nil {
 		return nil // a bare test instance carries no scope plane
+	}
+
+	// a restored track that an incident names is the attempt of a retry: an
+	// attempt that has failed isn't restored.
+	for _, inc := range ls.inst.incidents {
+		inc.attempting = slices.ContainsFunc(initial,
+			func(t *track) bool { return t.ID() == inc.trackID })
 	}
 
 	// the parallel groups first (SRD-082 FR-4): their instance scopes
@@ -711,7 +719,44 @@ func iterationOrdinalOf(
 		return 0, false
 	}
 
-	rest, found := strings.CutPrefix(string(path), string(prefix))
+	return ordinalAfter(string(path), string(prefix))
+}
+
+// iterationOrdinals lists the ordinals of the parallel iterations that a scope belongs
+// to, the outermost first (ADR-006, §2.9.3). Such an iteration has a scope of its own,
+// so its path names it, also for a restored track that waits before its scope is
+// rebuilt. The iterations of a sequential activity follow one another, so there is
+// nothing to choose between.
+func (inst *Instance) iterationOrdinals(path scope.DataPath) []int {
+	var prefixes []string
+
+	inst.s.Walk(func(n flow.Node) bool {
+		if fansOut(n) {
+			prefixes = append(prefixes, scopeSegment(n)+"-")
+		}
+
+		return true
+	})
+
+	var ords []int
+
+	for _, seg := range strings.Split(string(path), scope.PathSeparator) {
+		for _, prefix := range prefixes {
+			if ord, ok := ordinalAfter(seg, prefix); ok {
+				ords = append(ords, ord)
+
+				break
+			}
+		}
+	}
+
+	return ords
+}
+
+// ordinalAfter reads the ordinal that follows prefix. What follows must read back as
+// exactly the number it names.
+func ordinalAfter(s, prefix string) (int, bool) {
+	rest, found := strings.CutPrefix(s, prefix)
 	if !found {
 		return 0, false
 	}
@@ -727,8 +772,10 @@ func iterationOrdinalOf(
 // incidentHoldsScope reports whether the incident still holds its
 // scope's pin: open states do, and so does a dead letter — the token
 // died unconsumed, the scope must never settle past it (SRD-079 §3.2).
+// While a retry runs, its track holds the scope instead.
 func incidentHoldsScope(inc *incident) bool {
-	return inc.state.open() || inc.state == incidentDeadLettered
+	return !inc.attempting &&
+		(inc.state.open() || inc.state == incidentDeadLettered)
 }
 
 // incScope counts a spawned track into its scope's drain accounting; root

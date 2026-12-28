@@ -430,6 +430,7 @@ type fakeHolders struct {
 	mu       sync.Mutex
 	held     map[string]time.Time
 	subs     map[string]bool
+	keys     [][]string // of each hold of a subscription
 	tasks    map[string]string
 	released map[string]int
 	decline  bool
@@ -488,8 +489,9 @@ func (f *fakeHolders) HoldTimer(
 func (f *fakeHolders) HoldSubscription(
 	instanceID, trackID string,
 	eDef flow.EventDefinition,
-	_ []string,
+	convKeys []string,
 	_ exec.WaitKind,
+	_ *exec.WaitIteration,
 ) error {
 	if f.decline {
 		return errors.New("declined")
@@ -499,6 +501,7 @@ func (f *fakeHolders) HoldSubscription(
 	defer f.mu.Unlock()
 
 	f.subs[instanceID+"|"+trackID+"|"+eDef.ID()] = true
+	f.keys = append(f.keys, convKeys)
 
 	return nil
 }
@@ -1026,8 +1029,9 @@ func TestHoldSubscription(t *testing.T) {
 		inst, tr, _ := signalTrack(t)
 		inst.waitHolders = nil
 
-		require.False(t, tr.holdSubscription(nil),
-			"without a registry nothing can be held")
+		held, err := tr.holdSubscription(nil)
+		require.NoError(t, err)
+		require.False(t, held, "without a registry nothing can be held")
 	})
 
 	t.Run("a declining holder keeps the wait resident", func(t *testing.T) {
@@ -1035,8 +1039,10 @@ func TestHoldSubscription(t *testing.T) {
 
 		holders.decline = true
 
-		require.False(t, tr.holdSubscription(
-			tr.currentStep().node.(flow.EventNode).Definitions()[0]),
+		held, err := tr.holdSubscription(
+			tr.currentStep().node.(flow.EventNode).Definitions()[0])
+		require.NoError(t, err)
+		require.False(t, held,
 			"a declined hold falls back to the instance's own subscription")
 	})
 }

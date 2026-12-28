@@ -140,7 +140,7 @@ func TestMessageWaiterDelivery(t *testing.T) {
 
 	rt := enginert.Default()
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Once()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Once()
 
 	done := make(chan flow.EventDefinition, 1)
 	ep := mockeventproc.NewMockEventProcessor(t)
@@ -208,8 +208,8 @@ func TestMessageWaiterKeyedDelivery(t *testing.T) {
 	// separately and wait for it, or the mock's cleanup assertion can run
 	// before the service goroutine reaches the call.
 	fired := make(chan struct{}, 1)
-	hub.EXPECT().WaiterFired(eDef.ID()).
-		RunAndReturn(func(string) error {
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).
+		RunAndReturn(func(string, string) error {
 			fired <- struct{}{}
 
 			return nil
@@ -281,7 +281,7 @@ func TestMessageWaiterPersistent(t *testing.T) {
 
 	rt := enginert.Default()
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil)
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil)
 
 	const fires = 3
 
@@ -326,7 +326,7 @@ func TestMessageWaiterProcessEventError(t *testing.T) {
 
 	rt := enginert.Default()
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(mock.Anything, mock.Anything).Return(nil).Maybe()
 
 	released := make(chan struct{})
 	ep := mockeventproc.NewMockEventProcessor(t)
@@ -510,7 +510,7 @@ func TestJoiningProcessorExtendsTheSubscription(t *testing.T) {
 
 	rt := enginert.Default()
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	// the FIRST processor: it builds and services the waiter, so the
 	// subscription is created carrying only its key.
@@ -578,7 +578,7 @@ func TestJoiningProcessorWithoutKeysIsAccepted(t *testing.T) {
 
 	rt := enginert.Default()
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	firstMock := mockeventproc.NewMockEventProcessor(t)
 	firstMock.EXPECT().ID().Return("keyed").Maybe()
@@ -624,7 +624,7 @@ func TestJoinBeforeServiceIsSubscribedByService(t *testing.T) {
 	eDef := msgEventDef(t)
 	rt := enginert.Default()
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	firstMock := mockeventproc.NewMockEventProcessor(t)
 	firstMock.EXPECT().ID().Return("a").Maybe()
@@ -748,7 +748,7 @@ func TestJoinDuringSubscribeIsCaughtUp(t *testing.T) {
 	rt := flakyKeyRuntime{EngineRuntime: enginert.Default(), broker: broker}
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	firstMock := mockeventproc.NewMockEventProcessor(t)
 	firstMock.EXPECT().ID().Return("a").Maybe()
@@ -873,7 +873,7 @@ func TestRetryAfterAKeyFailureReSubscribes(t *testing.T) {
 	rt := flakyKeyRuntime{EngineRuntime: enginert.Default(), broker: broker}
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	firstMock := mockeventproc.NewMockEventProcessor(t)
 	firstMock.EXPECT().ID().Return("first").Maybe()
@@ -1044,7 +1044,7 @@ func TestAddKeyRecordsTheKeyItSubscribed(t *testing.T) {
 	rt := enginert.Default()
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(eDef.ID()).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
 
 	delivered := make(chan flow.EventDefinition, 1)
 	epMock := mockeventproc.NewMockEventProcessor(t)

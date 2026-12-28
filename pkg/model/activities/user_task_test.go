@@ -120,7 +120,7 @@ func TestUserTaskProcessEventAndExec(t *testing.T) {
 		mrenv := mockrenv.NewMockRuntimeEnvironment(t)
 		mrenv.EXPECT().Put(mock.Anything).Return(nil).Once()
 
-		flows, err := ut.Exec(t.Context(), mrenv)
+		flows, err := ut.Exec(t.Context(), withDelivery(mrenv, comp))
 		require.NoError(t, err)
 		require.Empty(t, flows) // standalone task — no outgoing flow
 	})
@@ -128,10 +128,10 @@ func TestUserTaskProcessEventAndExec(t *testing.T) {
 	t.Run("no completion binds nothing", func(t *testing.T) {
 		ut := newUT(t)
 
-		// Put must NOT be called (no outputs stored).
+		// Put must NOT be called (nothing was delivered).
 		mrenv := mockrenv.NewMockRuntimeEnvironment(t)
 
-		flows, err := ut.Exec(t.Context(), mrenv)
+		flows, err := ut.Exec(t.Context(), withDelivery(mrenv, nil))
 		require.NoError(t, err)
 		require.Empty(t, flows)
 	})
@@ -146,7 +146,7 @@ func TestUserTaskProcessEventAndExec(t *testing.T) {
 		mrenv.EXPECT().Put(mock.Anything).
 			Return(errors.New("boom")).Once()
 
-		_, err := ut.Exec(t.Context(), mrenv)
+		_, err := ut.Exec(t.Context(), withDelivery(mrenv, comp))
 		require.Error(t, err)
 	})
 

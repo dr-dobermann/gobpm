@@ -251,7 +251,10 @@ Two shapes are still refused at `snapshot.New`, and for different reasons:
   A message is point-to-point, so with N iterations waiting at once nothing
   says which envelope belongs to which. Declare
   `activities.WithIterationCorrelation` (see *Events in a parallel body*)
-  and it builds; leave it out and any choice would be a coin toss.
+  and it builds; leave it out and any choice would be a coin toss. For now the
+  key expression of an iterated task can't read the data of its iteration, and the
+  task ends in an incident; put a message catch into a parallel Sub-Process
+  instead.
 - **A parallel fan-out over an external-worker Service Task.** Its iterations
   would share one job identity — a job is keyed to the track it belongs to,
   with no ordinal — so a single worker report would complete work nobody
@@ -267,7 +270,8 @@ reason, and no longer is: every iteration now owns its parked identity.
 recv, _ := activities.NewReceiveTask("collect", msg,
     activities.WithoutParams(), activities.WithLoop(seqMI))
 
-// works: a parallel fan-out that says how its envelopes are addressed
+// builds: a parallel fan-out that says how its envelopes are addressed; see the
+// limit above
 recv, _ := activities.NewReceiveTask("collect", msg,
     activities.WithoutParams(), activities.WithLoop(parallelMI),
     activities.WithIterationCorrelation("iterKey", iterExpr))
@@ -409,7 +413,9 @@ that sharing safe (ADR-006 §2.9):
   named process correlation key derives the envelope-side value, and
   `expr` — evaluated over the iteration's scope, where the split item
   is bound — gives each iteration its own subscription value. An
-  arriving message serves exactly the matching iteration; a parallel
+  arriving message serves exactly the matching iteration. If several
+  wait for an equal value, it serves the one with the lowest ordinal,
+  and the next message the next one. A parallel
   message catch WITHOUT the declaration is refused loudly, because
   delivery would be ambiguous.
 

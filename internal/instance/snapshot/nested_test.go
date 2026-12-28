@@ -6,11 +6,13 @@ import (
 
 	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
+	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/goexpr"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/options"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
@@ -203,6 +205,64 @@ func TestHasConditionalsDeep(t *testing.T) {
 	c, err := s.Clone()
 	require.NoError(t, err)
 	require.True(t, c.HasConditionals, "Clone carries the deep flag")
+}
+
+// FIX-049 T-11: every key that a catch declares for its iterations is listed, a nested
+// catch included.
+func TestIterationKeysDeep(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	value := goexpr.Must(nil, data.MustItemDefinition(values.NewVariable("")),
+		func(context.Context, data.Source) (data.Value, error) {
+			return values.NewVariable("a"), nil
+		})
+	wait := func(id string, opts ...options.Option) flow.Node {
+		c, err := events.NewIntermediateCatchEvent(id,
+			events.MustMessageEventDefinition(
+				bpmncommon.MustMessage(id, data.MustItemDefinition(
+					values.NewVariable(""))), nil), opts...)
+		require.NoError(t, err)
+
+		return c
+	}
+
+	inner, err := activities.NewSubProcess("inner")
+	require.NoError(t, err)
+	spBody(t, inner, wait("deep", events.WithIterationCorrelation("deepKey", value)))
+
+	outer, err := activities.NewSubProcess("outer")
+	require.NoError(t, err)
+	spBody(t, outer, inner)
+
+	p, err := process.New("deep-keys")
+	require.NoError(t, err)
+
+	start, err := events.NewStartEvent("start")
+	require.NoError(t, err)
+
+	plain := wait("plain", events.WithIterationCorrelation("topKey", value))
+	none := wait("none")
+
+	end, err := events.NewEndEvent("end")
+	require.NoError(t, err)
+
+	row := []flow.Node{start, outer, plain, none, end}
+	for _, n := range row {
+		require.NoError(t, p.Add(n))
+	}
+
+	for i := range len(row) - 1 {
+		_, err = flow.Link(row[i].(flow.SequenceSource), row[i+1].(flow.SequenceTarget))
+		require.NoError(t, err)
+	}
+
+	s, err := snapshot.New(p)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"deepKey", "topKey"}, s.IterationKeys)
+
+	c, err := s.Clone()
+	require.NoError(t, err)
+	require.Equal(t, s.IterationKeys, c.IterationKeys)
 }
 
 // TestInstantiatingStartsTopLevelOnly — inner starts never become

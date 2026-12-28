@@ -2,7 +2,9 @@ package thresher_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -165,51 +167,115 @@ func iterCorrProcess(
 ) *process.Process {
 	t.Helper()
 
+	return iterCorrOver(t, key, got, withIterCorr, []string{"a", "b"})
+}
+
+// iterCorrOver builds the same over other items, with more options for the
+// Multi-Instance. A payload "b/ORD-1" is for the iteration of b in the conversation
+// ORD-1, and from "?" no key can be derived. The items "b#0" and "b#1" are two
+// iterations with the value b.
+func iterCorrOver(
+	t *testing.T, key string, got chan<- string, withIterCorr bool,
+	items []string, opts ...activities.MultiInstanceOption,
+) *process.Process {
+	t.Helper()
+
+	return iterCorrAround(t, key, items, iterCorrBody(t, key, got, withIterCorr,
+		func(read dataByName) (string, error) { return read("item") },
+		func(item string) string {
+			value, _, _ := strings.Cut(item, "#")
+
+			return value
+		}, opts...))
+}
+
+// dataByName reads an item of the scope as text.
+type dataByName func(name string) (string, error)
+
+// iterCorrAround builds the process with the declared keys and the items around the
+// body.
+func iterCorrAround(
+	t *testing.T, key string, items []string, body flow.Element,
+) *process.Process {
+	t.Helper()
+
 	require.NoError(t, data.CreateDefaultStates())
 
 	p, err := process.New(key, foundation.WithID(key),
 		data.WithProperties(
 			data.MustProperty("items",
-				data.MustItemDefinition(values.NewArray("a", "b"),
+				data.MustItemDefinition(values.NewArray(items...),
 					foundation.WithID("items")),
 				data.ReadyDataState)))
 	require.NoError(t, err)
 
-	// the declared key: the envelope side derives the payload value
-	// itself.
-	mp := goexpr.Must(nil, data.MustItemDefinition(values.NewVariable("")),
-		func(ctx context.Context, ds data.Source) (data.Value, error) {
-			d, err := ds.Find(ctx, "confirm_in")
-			if err != nil {
-				return nil, err
-			}
+	// the declared keys: the envelope side derives their values itself.
+	part := func(name string, at int) *bpmncommon.CorrelationSubscription {
+		read := goexpr.Must(nil, data.MustItemDefinition(values.NewVariable("")),
+			func(ctx context.Context, ds data.Source) (data.Value, error) {
+				d, err := ds.Find(ctx, "confirm_in")
+				if err != nil {
+					return nil, err
+				}
 
-			return values.NewVariable(fmt.Sprint(d.Value().Get(ctx))), nil
-		})
+				parts := strings.Split(fmt.Sprint(d.Value().Get(ctx)), "/")
+				if at >= len(parts) || parts[at] == "?" {
+					return nil, errors.New("the message has no " + name)
+				}
 
-	re, err := bpmncommon.NewCorrelationPropertyRetrievalExpression(mp,
-		bpmncommon.MustMessage("confirm", data.MustItemDefinition(
-			values.NewVariable(""), foundation.WithID("confirm_in"))))
-	require.NoError(t, err)
+				return values.NewVariable(parts[at]), nil
+			})
 
-	prop, err := bpmncommon.NewCorrelationProperty("iterProp", "string",
-		[]bpmncommon.CorrelationPropertyRetrievalExpression{*re})
-	require.NoError(t, err)
+		re, err := bpmncommon.NewCorrelationPropertyRetrievalExpression(read,
+			bpmncommon.MustMessage("confirm", data.MustItemDefinition(
+				values.NewVariable(""), foundation.WithID("confirm_in"))))
+		require.NoError(t, err)
 
-	iterKey, err := bpmncommon.NewCorrelationKey("iterKey",
-		[]bpmncommon.CorrelationProperty{*prop})
-	require.NoError(t, err)
+		prop, err := bpmncommon.NewCorrelationProperty(name+"Prop", "string",
+			[]bpmncommon.CorrelationPropertyRetrievalExpression{*re})
+		require.NoError(t, err)
+
+		k, err := bpmncommon.NewCorrelationKey(name,
+			[]bpmncommon.CorrelationProperty{*prop})
+		require.NoError(t, err)
+
+		return &bpmncommon.CorrelationSubscription{Key: k}
+	}
 
 	p.CorrelationSubscriptions = []*bpmncommon.CorrelationSubscription{
-		{Key: iterKey},
+		part("iterKey", 0), part("orderKey", 1),
 	}
 
 	start, err := events.NewStartEvent("start",
 		foundation.WithID(key+"-start"))
 	require.NoError(t, err)
 
-	mi, err := activities.NewMultiInstance(
-		activities.WithInputCollection("items", "item"))
+	end, err := events.NewEndEvent("end", foundation.WithID(key+"-end"))
+	require.NoError(t, err)
+
+	for _, e := range []flow.Element{start, body, end} {
+		require.NoError(t, p.Add(e))
+	}
+
+	link(t, start, body)
+	link(t, body, end)
+
+	return p
+}
+
+// iterCorrBody builds the iterated Sub-Process. name tells an iteration from the
+// others, and value is what its message is recognized by.
+func iterCorrBody(
+	t *testing.T, key string, got chan<- string, withIterCorr bool,
+	name func(read dataByName) (string, error), value func(name string) string,
+	opts ...activities.MultiInstanceOption,
+) *activities.SubProcess {
+	t.Helper()
+
+	require.NoError(t, data.CreateDefaultStates())
+
+	mi, err := activities.NewMultiInstance(append(opts,
+		activities.WithInputCollection("items", "item"))...)
 	require.NoError(t, err)
 
 	body, err := activities.NewSubProcess("body",
@@ -224,12 +290,19 @@ func iterCorrProcess(
 	iterExpr := goexpr.Must(nil,
 		data.MustItemDefinition(values.NewVariable("")),
 		func(ctx context.Context, ds data.Source) (data.Value, error) {
-			d, err := ds.Find(ctx, "item")
+			it, err := name(func(n string) (string, error) {
+				d, err := ds.Find(ctx, n)
+				if err != nil {
+					return "", err
+				}
+
+				return fmt.Sprint(d.Value().Get(ctx)), nil
+			})
 			if err != nil {
 				return nil, err
 			}
 
-			return values.NewVariable(fmt.Sprint(d.Value().Get(ctx))), nil
+			return values.NewVariable(value(it)), nil
 		})
 
 	catchOpts := []options.Option{foundation.WithID(key + "-catch")}
@@ -254,13 +327,19 @@ func iterCorrProcess(
 				return nil, fmt.Errorf("read confirm_in: %w", err)
 			}
 
-			item, err := r.GetData("item")
+			it, err := name(func(n string) (string, error) {
+				d, err := r.GetData(n)
+				if err != nil {
+					return "", fmt.Errorf("read %s: %w", n, err)
+				}
+
+				return fmt.Sprint(d.Value().Get(ctx)), nil
+			})
 			if err != nil {
-				return nil, fmt.Errorf("read item: %w", err)
+				return nil, err
 			}
 
-			got <- fmt.Sprintf("%v=%v",
-				item.Value().Get(ctx), pay.Value().Get(ctx))
+			got <- fmt.Sprintf("%v=%v", it, pay.Value().Get(ctx))
 
 			return nil, nil
 		})
@@ -282,17 +361,7 @@ func iterCorrProcess(
 	link(t, catch, report)
 	link(t, report, bEnd)
 
-	end, err := events.NewEndEvent("end", foundation.WithID(key+"-end"))
-	require.NoError(t, err)
-
-	for _, e := range []flow.Element{start, body, end} {
-		require.NoError(t, p.Add(e))
-	}
-
-	link(t, start, body)
-	link(t, body, end)
-
-	return p
+	return body
 }
 
 // TestIterationCorrelatedRouting is SRD-085 T-2 — the §3 worked trace:
@@ -310,7 +379,7 @@ func TestIterationCorrelatedRouting(t *testing.T) {
 	h, err := th.StartLatest(p.ID())
 	require.NoError(t, err)
 
-	awaitParked(t, h, 2)
+	settledOut(t, h)
 
 	ctx := context.Background()
 
@@ -482,7 +551,7 @@ func TestIterationRoutingKillAndResume(t *testing.T) {
 
 	instID := h.ID()
 
-	awaitParked(t, h, 2)
+	settledOut(t, h)
 
 	ctx := context.Background()
 
@@ -535,35 +604,11 @@ func TestIterationRoutingKillAndResume(t *testing.T) {
 	}, 2*time.Second, 5*time.Millisecond,
 		"engine-2 must claim and recover the abandoned instance")
 
-	// the restored iteration must re-register its wait before the
-	// envelope is published — poll the recovered instance's tokens
-	// rather than guessing a duration.
+	// the iteration that is left waits again before its message is published.
 	require.Eventually(t, func() bool {
-		rh, ok := th2.Instance(instID)
-		if !ok {
-			return false
-		}
-
-		// count BOTH iterations, never "any one token": the kill lands
-		// before either delivery, so both re-arm on restore. Returning
-		// on the FIRST parked token would publish the envelope keyed "a"
-		// while only one iteration has re-armed — and a half-armed set
-		// can match it into the OTHER instance. The broker does not lose
-		// it (an unmatched envelope waits in its inbox for a matching
-		// subscription, per the messaging conformance suite); what a
-		// premature publish risks is the wrong iteration being served,
-		// which is silent where a delay is not.
-		parked := 0
-
-		for _, tk := range rh.Tokens() {
-			if tk.State == thresher.TokenWaitForEvent {
-				parked++
-			}
-		}
-
-		return parked == 2
+		return thresher.HeldSubscriptions(th2) == 1
 	}, 5*time.Second, 5*time.Millisecond,
-		"both restored iterations must re-arm their waits")
+		"the restored iteration must re-arm its wait")
 
 	require.NoError(t, broker.Publish(ctx, messaging.Envelope{
 		Name: "confirm", Payload: "a", CorrelationKey: "a"}))

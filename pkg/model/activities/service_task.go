@@ -45,10 +45,7 @@ type ServiceTask struct {
 	retryPolicy tasks.RetryPolicy
 	// outputMapping shapes a worker's raw Complete body into the output
 	// (WithOutputMapping, SRD-037 FR-7); empty = direct reconciliation.
-	outputMapping []tasks.OutputRule
-	// outcome stashes the worker's report (set by ProcessEvent, read by Exec on
-	// resume — same goroutine). Runtime-only; nil on a fresh Clone (SRD-037 §3.5).
-	outcome        *tasks.WorkerOutcome
+	outputMapping  []tasks.OutputRule
 	implementation string
 	workerTopic    tasks.Topic
 	// statusVar / statusOverwrite are the WithStatus config: the task-scoped
@@ -385,8 +382,8 @@ func (st *ServiceTask) wrapOpErr(err error) error {
 		errs.D(observability.AttrOperationID, st.operation.ID()))
 }
 
-// execWorkerOutcome applies the worker's stashed terminal outcome on resume
-// (SRD-037 §3.5, reshaped SRD-038 §3.7): a completion binds the output; a
+// execWorkerOutcome applies the worker's terminal outcome that was delivered to this
+// execution: a completion binds the output; a
 // Business Error raises a BPMN error caught by a boundary; a Business Status
 // writes the WithStatus variable and completes; a terminal fault (the
 // retries-exhausted case) fails the task. Classification now runs in the
@@ -397,7 +394,19 @@ func (st *ServiceTask) execWorkerOutcome(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
 ) ([]*flow.SequenceFlow, error) {
-	wo := st.outcome
+	wo, delivered, err := deliveryOf[*tasks.WorkerOutcome](st, re, workerDelivery)
+	if err != nil {
+		return nil, err
+	}
+
+	if !delivered {
+		return nil,
+			errs.New(
+				errs.M("service task %q runs without the outcome of its worker",
+					st.Name()),
+				errs.C(errorClass, errs.InvalidState),
+				errs.D(observability.AttrNodeID, st.ID()))
+	}
 
 	switch wo.Kind() {
 	case tasks.OutcomeBpmnError:
@@ -560,25 +569,16 @@ func (st *ServiceTask) WorkerConfig() (tasks.Policy, bool) {
 
 // ------------------ eventproc.EventProcessor interface -----------------------
 
-// ProcessEvent receives the synthetic WorkerOutcome the instance loop delivers to
-// the parked track and stashes it for Exec to classify + apply on resume (SRD-036
-// §3.5, SRD-037 §3.5).
+// ProcessEvent accepts the synthetic WorkerOutcome the instance loop delivers to the
+// parked track, and refuses any other. The receiving execution keeps it for Exec
+// (ADR-006, §2.9.1).
 func (st *ServiceTask) ProcessEvent(
 	_ context.Context,
 	eDef flow.EventDefinition,
 ) error {
-	wo, ok := eDef.(*tasks.WorkerOutcome)
-	if !ok {
-		return errs.New(
-			errs.M("service task %q expects a worker-outcome event", st.ID()),
-			errs.C(errorClass, errs.TypeCastingError),
-			errs.D(observability.AttrNodeID, st.ID()),
-			errs.D(observability.AttrEventDefinitionType, string(eDef.Type())))
-	}
+	_, err := deliveredAs[*tasks.WorkerOutcome](st, eDef, workerDelivery)
 
-	st.outcome = wo
-
-	return nil
+	return err
 }
 
 // -----------------------------------------------------------------------------

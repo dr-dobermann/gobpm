@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
@@ -27,4 +28,18 @@ func TestFrameReceived(t *testing.T) {
 
 	f.SetReceived(nil)
 	require.Nil(t, f.Received(), "nil clears the staged payload")
+}
+
+// TestFrameDelivery: what was delivered to an execution lies in its frame, and nil
+// clears it.
+func TestFrameDelivery(t *testing.T) {
+	f := &Frame{}
+	require.Nil(t, f.Delivery(), "a fresh frame carries no delivery")
+
+	co := exec.NewCallOutcome(nil)
+	f.SetDelivery(co)
+	require.Same(t, co, f.Delivery())
+
+	f.SetDelivery(nil)
+	require.Nil(t, f.Delivery())
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
+	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
@@ -38,15 +39,21 @@ func newExecEnv(inst *Instance, f *scope.Frame, t *track) *execEnv {
 // of ITS OWN delivery, never a node-resident slot. nil when this
 // execution carries none.
 func (e *execEnv) ReceivedItem() *data.ItemDefinition {
-	if e.track != nil && e.track.receivedItem != nil {
-		return e.track.receivedItem
+	if e.frame == nil {
+		return nil
 	}
 
-	if e.frame != nil {
-		return e.frame.Received()
+	return e.frame.Received()
+}
+
+// Delivery returns what was delivered to the executing node's own execution
+// (ADR-006, §2.9.1), nil if nothing was: the capability exec.DeliveryCarrier.
+func (e *execEnv) Delivery() flow.EventDefinition {
+	if e.frame == nil {
+		return nil
 	}
 
-	return nil
+	return e.frame.Delivery()
 }
 
 // reporterFunc adapts a function to observability.Reporter.

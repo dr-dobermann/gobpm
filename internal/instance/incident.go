@@ -98,6 +98,9 @@ type incident struct {
 	data     json.RawMessage
 	attempts int
 	state    incidentState
+	// attempting says that a retry runs: its track counts for the scope, and the
+	// incident has no pin of its own until the attempt fails too.
+	attempting bool
 }
 
 // IncidentView is the lock-free, read-only projection of one incident, served
@@ -255,6 +258,11 @@ func (ls *loopState) raiseIncident(ctx context.Context, t *track) {
 	cause := fmt.Sprintf("%v", t.lastErr)
 
 	inc := ls.inst.openIncidentAt(node.ID(), t.scopePath, t.scopeSeg)
+
+	// a failed track leaves its count to the incident as the pin. One that has a
+	// pin already, because an operator has retried it twice, needs no other.
+	pinned := inc != nil && !inc.attempting
+
 	if inc == nil {
 		inc = &incident{
 			id:        foundation.GenerateID(),
@@ -276,7 +284,12 @@ func (ls *loopState) raiseIncident(ctx context.Context, t *track) {
 	inc.attempts++
 	inc.lastAt = now
 	inc.state = incidentOpen
+	inc.attempting = false
 	inc.data = ls.snapshotIncidentScope(ctx, t)
+
+	if pinned {
+		ls.decScopePinned(ctx, t.scopePath)
+	}
 
 	t.updateState(TrackIncident)
 	ls.scheduleIncidentRetry(inc, t.lastErr)
@@ -570,7 +583,7 @@ func (ls *loopState) resolveIncident(
 
 	// released AFTER the continuations counted in, so the scope never drains
 	// in between.
-	ls.decScopePinned(ctx, inc.scopePath)
+	ls.releasePin(ctx, inc)
 
 	return nil
 }
@@ -617,7 +630,7 @@ func (ls *loopState) overtakeIncidents(
 		ls.closeIncident(inc, incidentOvertaken, nil)
 		ls.disarmBoundaries(inc.trackID)
 		delete(ls.position, inc.trackID)
-		ls.decScopePinned(ctx, inc.scopePath)
+		ls.releasePin(ctx, inc)
 	}
 
 	if overtaken {
@@ -916,7 +929,16 @@ func (ls *loopState) retryIncident(ctx context.Context, inc *incident) {
 	// only AFTER the spawn counted the new track in, so the scope never
 	// drains — and completes — in between (the MI per-instance scope would
 	// otherwise close under the retry).
-	ls.decScopePinned(ctx, inc.scopePath)
+	ls.releasePin(ctx, inc)
+	inc.attempting = true
+}
+
+// releasePin gives up the count by which inc keeps its scope open. While a retry
+// runs there is none: the track of the attempt has its own. Loop goroutine only.
+func (ls *loopState) releasePin(ctx context.Context, inc *incident) {
+	if !inc.attempting {
+		ls.decScopePinned(ctx, inc.scopePath)
+	}
 }
 
 // transferWatches re-keys the armed boundary watches from the failed attempt
@@ -1045,6 +1067,15 @@ func (ls *loopState) closeIncidentsOnProgress(t *track) {
 
 	ls.inst.refreshIncidentsSnap()
 	ls.rearmIncidentRetryTimer()
+}
+
+// closeIncidentsAtTheEnd does the same for an attempt whose step has no outgoing
+// flow: it succeeds without a move. A canceled track hasn't succeeded. Loop
+// goroutine only.
+func (ls *loopState) closeIncidentsAtTheEnd(t *track) {
+	if t.inState(TrackEnded) {
+		ls.closeIncidentsOnProgress(t)
+	}
 }
 
 // snapshotIncidentScope captures the failure-time data snapshot (ADR-036,

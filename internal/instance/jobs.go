@@ -120,8 +120,9 @@ func (ls *loopState) onJobWaiting(ctx context.Context, ev trackEvent) {
 	ls.jobs[jobID] = ev.track
 }
 
-// enqueueJob opens a transient root frame for the parked ServiceTask, binds its
-// operation input message from process scope, and enqueues the resulting job. The
+// enqueueJob opens a transient frame for the parked ServiceTask in the scope it runs
+// in, binds its operation input message there, as an in-process operation does
+// (ADR-021, §2.5), and enqueues the resulting job. The
 // frame is opened and discarded here (loop goroutine) so the bind stays
 // single-writer with the rest of scope access (SRD-036 §4.3).
 func (inst *Instance) enqueueJob(
@@ -130,7 +131,8 @@ func (inst *Instance) enqueueJob(
 	ew tasks.ExternalWorker,
 	jobID tasks.JobID,
 ) error {
-	frame, err := inst.sc.openFrame(ev.track.ID(), ev.node.ID())
+	frame, err := inst.sc.openFrameAt(
+		ev.track.ID(), ev.node.ID(), ev.track.scopePath)
 	if err != nil {
 		return err
 	}

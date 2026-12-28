@@ -215,7 +215,7 @@ func TestHintedWaiter(t *testing.T) {
 				Return(nil).Maybe()
 			mockHub.EXPECT().UnregisterEvent(mock.Anything, mock.Anything).
 				Return(nil).Maybe()
-			mockHub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+			mockHub.EXPECT().WaiterFired(mock.Anything, mock.Anything).Return(nil).Maybe()
 
 			w, err := waiters.NewTimeWaiter(mockHub, ep,
 				timerEDef(t), "h2", enginert.Default())

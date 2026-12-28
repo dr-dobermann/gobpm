@@ -482,16 +482,16 @@ func (_c *MockEventHub_UnregisterEvent_Call) RunAndReturn(run func(ep eventproc.
 }
 
 // WaiterFired provides a mock function for the type MockEventHub
-func (_mock *MockEventHub) WaiterFired(eDefID string) error {
-	ret := _mock.Called(eDefID)
+func (_mock *MockEventHub) WaiterFired(eDefID string, waiterID string) error {
+	ret := _mock.Called(eDefID, waiterID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for WaiterFired")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(string) error); ok {
-		r0 = returnFunc(eDefID)
+	if returnFunc, ok := ret.Get(0).(func(string, string) error); ok {
+		r0 = returnFunc(eDefID, waiterID)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -505,18 +505,24 @@ type MockEventHub_WaiterFired_Call struct {
 
 // WaiterFired is a helper method to define mock.On call
 //   - eDefID string
-func (_e *MockEventHub_Expecter) WaiterFired(eDefID any) *MockEventHub_WaiterFired_Call {
-	return &MockEventHub_WaiterFired_Call{Call: _e.mock.On("WaiterFired", eDefID)}
+//   - waiterID string
+func (_e *MockEventHub_Expecter) WaiterFired(eDefID any, waiterID any) *MockEventHub_WaiterFired_Call {
+	return &MockEventHub_WaiterFired_Call{Call: _e.mock.On("WaiterFired", eDefID, waiterID)}
 }
 
-func (_c *MockEventHub_WaiterFired_Call) Run(run func(eDefID string)) *MockEventHub_WaiterFired_Call {
+func (_c *MockEventHub_WaiterFired_Call) Run(run func(eDefID string, waiterID string)) *MockEventHub_WaiterFired_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 string
 		if args[0] != nil {
 			arg0 = args[0].(string)
 		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -527,7 +533,7 @@ func (_c *MockEventHub_WaiterFired_Call) Return(err error) *MockEventHub_WaiterF
 	return _c
 }
 
-func (_c *MockEventHub_WaiterFired_Call) RunAndReturn(run func(eDefID string) error) *MockEventHub_WaiterFired_Call {
+func (_c *MockEventHub_WaiterFired_Call) RunAndReturn(run func(eDefID string, waiterID string) error) *MockEventHub_WaiterFired_Call {
 	_c.Call.Return(run)
 	return _c
 }

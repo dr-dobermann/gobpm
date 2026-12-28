@@ -457,7 +457,7 @@ func (tw *timeWaiter) processTimerEvent(ctx context.Context) error {
 		// fail-fast: propagate it as a real fault so runTimerService logs it at
 		// Error (ADR-022, §2.3). On the normal path return the completion
 		// sentinel, which runTimerService recognizes and drops silently.
-		if err := tw.hub.WaiterFired(eDef.ID()); err != nil {
+		if err := tw.hub.WaiterFired(eDef.ID(), tw.id); err != nil {
 			return err
 		}
 

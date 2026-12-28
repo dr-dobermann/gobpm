@@ -234,7 +234,7 @@ func TestTimeWaiter(t *testing.T) {
 			ept := mockeventproc.NewMockEventProcessor(t)
 			mockHub := mockeventproc.NewMockEventHub(t)
 			mockHub.EXPECT().
-				WaiterFired(mock.Anything).
+				WaiterFired(mock.Anything, mock.Anything).
 				Return(nil).
 				Maybe()
 			ept.EXPECT().
@@ -288,7 +288,7 @@ func TestTimeWaiter(t *testing.T) {
 			epc := mockeventproc.NewMockEventProcessor(t)
 			mockHub := mockeventproc.NewMockEventHub(t)
 			mockHub.EXPECT().
-				WaiterFired(mock.Anything).
+				WaiterFired(mock.Anything, mock.Anything).
 				Return(nil).
 				Maybe()
 			epc.EXPECT().
@@ -579,7 +579,7 @@ func TestTimerWaiterHonorsInjectedClock(t *testing.T) {
 		})
 
 	mockHub := mockeventproc.NewMockEventHub(t)
-	mockHub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+	mockHub.EXPECT().WaiterFired(mock.Anything, mock.Anything).Return(nil).Maybe()
 
 	// a one-shot absolute Time timer one hour ahead of the injected clock.
 	// Service computes the delay as next.Sub(Clock().Now()) == one hour, so the
@@ -670,7 +670,7 @@ func TestDurationOnlyFires(t *testing.T) {
 	rt := enginert.Default().WithClock(clk)
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(mock.Anything, mock.Anything).Return(nil).Maybe()
 
 	var mu sync.Mutex
 	deliveries := 0
@@ -722,7 +722,7 @@ func TestARestoredRepeatingTimerKeepsItsInterval(t *testing.T) {
 	start := clk.Now()
 
 	hub := mockeventproc.NewMockEventHub(t)
-	hub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+	hub.EXPECT().WaiterFired(mock.Anything, mock.Anything).Return(nil).Maybe()
 
 	fired := make(chan time.Duration, 4)
 	mep := mockeventproc.NewMockEventProcessor(t)
@@ -819,7 +819,7 @@ func TestTheFirstWaitIsSetAtOnce(t *testing.T) {
 				}).Once()
 
 			hub := mockeventproc.NewMockEventHub(t)
-			hub.EXPECT().WaiterFired(mock.Anything).Return(nil).Maybe()
+			hub.EXPECT().WaiterFired(mock.Anything, mock.Anything).Return(nil).Maybe()
 
 			eDef := events.MustTimerEventDefinition(goexpr.Must(nil,
 				data.MustItemDefinition(values.NewVariable(start)),

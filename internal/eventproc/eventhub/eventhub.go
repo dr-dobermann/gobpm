@@ -56,8 +56,12 @@ type (
 		// waiter (SRD-027 FR-6). One entry per waiter (per catch eDef.ID()), not per
 		// processor; maintained under m alongside waiters at the register/remove sites.
 		signalIdx map[string][]eventproc.EventWaiter
-		events    []flow.EventDefinition
-		m         sync.RWMutex
+		// starting counts, by definition, the waiters that serve already and aren't
+		// registered yet. started says that one of them has been.
+		starting map[string]int
+		started  *sync.Cond
+		events   []flow.EventDefinition
+		m        sync.RWMutex
 		// state is read lock-free by Run/PropagateEvent and written by
 		// Start/Shutdown, so it lives in an atomic to stay race-free across those
 		// unsynchronized readers (registration/shutdown still serialize the map
@@ -76,13 +80,16 @@ func New(rt renv.EngineRuntime) (*EventHub, error) {
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
-	return &EventHub{
-			rt:        rt,
-			waiters:   map[string]eventproc.EventWaiter{},
-			signalIdx: map[string][]eventproc.EventWaiter{},
-			events:    []flow.EventDefinition{},
-		},
-		nil
+	eh := &EventHub{
+		rt:        rt,
+		waiters:   map[string]eventproc.EventWaiter{},
+		signalIdx: map[string][]eventproc.EventWaiter{},
+		starting:  map[string]int{},
+		events:    []flow.EventDefinition{},
+	}
+	eh.started = sync.NewCond(&eh.m)
+
+	return eh, nil
 }
 
 // getState reads the lock-free hub lifecycle state.
@@ -309,6 +316,8 @@ func (eh *EventHub) registerWaiter(
 		return nil
 	}
 
+	defer eh.endStart(eDef.ID())
+
 	// SLOW PATH — building and starting a waiter is FOREIGN work: a message
 	// waiter's Service subscribes to the host's broker, which may be remote and
 	// may block. Holding the hub's one lock across it stalled every
@@ -335,6 +344,20 @@ func (eh *EventHub) registerWaiter(
 	}
 
 	return eh.publishWaiter(ep, eDef, w)
+}
+
+// endStart ends what joinExistingWaiter has begun by not finding a waiter: the new one is
+// registered, or there is none.
+func (eh *EventHub) endStart(eDefID string) {
+	eh.m.Lock()
+	defer eh.m.Unlock()
+
+	eh.starting[eDefID]--
+	if eh.starting[eDefID] == 0 {
+		delete(eh.starting, eDefID)
+	}
+
+	eh.started.Broadcast()
 }
 
 // applyProcessorKeys is the foreign half of a join: it hands the joining
@@ -445,6 +468,8 @@ func (eh *EventHub) joinExistingWaiter(
 
 	w, ok := eh.waiters[eDef.ID()]
 	if !ok {
+		eh.starting[eDef.ID()]++
+
 		return false, nil, nil
 	}
 
@@ -452,6 +477,7 @@ func (eh *EventHub) joinExistingWaiter(
 	if errors.Is(err, eventproc.ErrWaiterOver) {
 		// it has ended and is about to say so
 		eh.dropWaiterLocked(eDef.ID(), w)
+		eh.starting[eDef.ID()]++
 
 		return false, nil, nil
 	}
@@ -704,7 +730,9 @@ func (eh *EventHub) UnregisterEvent(
 	// Stop OUTSIDE the lock: a message waiter's Stop unsubscribes from the
 	// host broker, which must never run under the hub lock (FIX-038 §1.1).
 	if w.State() == eventproc.WSRunned {
-		if err := w.Stop(); err != nil {
+		// A waiter may fire and end between the two: it refuses the stop, and
+		// there is nothing left to stop.
+		if err := w.Stop(); err != nil && !hasEnded(w) {
 			// A waiter that will not stop is still serving its subscription,
 			// so leaving it unmapped strands it: the next registration for
 			// this definition builds a SECOND waiter and subscribes again.
@@ -845,6 +873,13 @@ func (eh *EventHub) broadcastSignal(eDef flow.EventDefinition) error {
 	return nil
 }
 
+// hasEnded reports whether a waiter has come to its end by itself.
+func hasEnded(w eventproc.EventWaiter) bool {
+	st := w.State()
+
+	return st == eventproc.WSEnded || st == eventproc.WSFailed
+}
+
 // signalName returns the signal name of a SignalEventDefinition, or ("", false)
 // for any other event definition.
 func signalName(eDef flow.EventDefinition) (string, bool) {
@@ -971,12 +1006,13 @@ func (eh *EventHub) SignalCatchers(name string) int {
 	return total
 }
 
-// WaiterFired reports that the waiter for eDefID has fired. The EventHub is the
+// WaiterFired reports that the waiter waiterID of eDefID has fired. The EventHub is the
 // sole owner of waiter removal (ADR-006, §2.5): it removes the waiter iff it
 // has reached a terminal state (Ended/Failed) and keeps a still-running one (a
 // persistent message waiter, or a timer mid-cycle). A waiter never removes
-// itself — it sets its own state and reports here.
-func (eh *EventHub) WaiterFired(eDefID string) error {
+// itself — it sets its own state and reports here. If another waiter has taken its
+// place, the report says nothing about that one.
+func (eh *EventHub) WaiterFired(eDefID, waiterID string) error {
 	eDefID = strings.TrimSpace(eDefID)
 	if eDefID == "" {
 		return errs.New(
@@ -984,10 +1020,44 @@ func (eh *EventHub) WaiterFired(eDefID string) error {
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
+	waiterID = strings.TrimSpace(waiterID)
+	if waiterID == "" {
+		return errs.New(
+			errs.M("WaiterFired: the id of the waiter is empty"),
+			errs.C(errorClass, errs.EmptyNotAllowed),
+			errs.D(observability.AttrEventDefinitionID, eDefID))
+	}
+
+	if err := eh.retireFired(eDefID, waiterID); err != nil {
+		return err
+	}
+
+	// After the unlock: the fact goes through the redactor, the filter and the logger of
+	// the host, and one of them may call the hub again.
+	eh.reportEventFlow(observability.PhaseFired, map[string]string{
+		observability.AttrEventDefinitionID: eDefID,
+		observability.AttrWaiterID:          waiterID,
+	})
+
+	return nil
+}
+
+// retireFired removes the waiter that has fired if it has ended. Another one that has
+// taken its place stays.
+func (eh *EventHub) retireFired(eDefID, waiterID string) error {
 	eh.m.Lock()
 	defer eh.m.Unlock()
 
 	w, ok := eh.waiters[eDefID]
+
+	// A waiter serves before it is registered, and the broker may have kept a message
+	// for it. It mustn't take its early event for a sign that it is unknown and stop.
+	for !ok && eh.starting[eDefID] > 0 {
+		eh.started.Wait()
+
+		w, ok = eh.waiters[eDefID]
+	}
+
 	if !ok {
 		return errs.New(
 			errs.M("waiter isn't found"),
@@ -995,10 +1065,9 @@ func (eh *EventHub) WaiterFired(eDefID string) error {
 			errs.D(observability.AttrEventDefinitionID, eDefID))
 	}
 
-	eh.reportEventFlow(observability.PhaseFired, map[string]string{
-		observability.AttrEventDefinitionID: eDefID,
-		observability.AttrWaiterID:          w.ID(),
-	})
+	if w.ID() != waiterID {
+		return nil
+	}
 
 	switch w.State() {
 	case eventproc.WSEnded, eventproc.WSFailed:

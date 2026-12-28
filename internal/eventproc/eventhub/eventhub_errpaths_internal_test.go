@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dr-dobermann/gobpm/generated/mockeventproc"
@@ -224,6 +225,116 @@ func TestUnregisterEventStopFailure(t *testing.T) {
 	hub.m.Unlock()
 
 	require.ErrorContains(t, hub.UnregisterEvent(ep, def.ID()), "waiter stop failed")
+}
+
+// A timer may fire and end after the hub has seen it running and before it stops it. It
+// refuses the stop, and the unregistration succeeds: nothing listens any more.
+func TestUnregisterEventOfAWaiterThatEndsMeanwhile(t *testing.T) {
+	for _, end := range []eventproc.EventWaiterState{
+		eventproc.WSEnded, eventproc.WSFailed,
+	} {
+		t.Run(end.String(), func(t *testing.T) {
+			hub, err := New(enginert.Default())
+			require.NoError(t, err)
+			require.NoError(t, hub.Start(context.Background()))
+
+			def, err := events.NewTerminateEventDefinition()
+			require.NoError(t, err)
+
+			ep := mockeventproc.NewMockEventProcessor(t)
+			ep.EXPECT().ID().Return("ep").Maybe()
+
+			w := mockeventproc.NewMockEventWaiter(t)
+			w.EXPECT().RemoveEventProcessor(ep).Return(nil)
+			w.EXPECT().EventProcessors().Return(nil)
+			w.EXPECT().State().Return(eventproc.WSRunned).Once()
+			w.EXPECT().Stop().Return(errors.New("not running"))
+			w.EXPECT().State().Return(end)
+			w.EXPECT().ID().Return("w").Maybe()
+			w.EXPECT().EventDefinition().Return(def).Maybe()
+
+			hub.m.Lock()
+			hub.waiters[def.ID()] = w
+			hub.m.Unlock()
+
+			require.NoError(t, hub.UnregisterEvent(ep, def.ID()))
+			require.NotContains(t, hub.waiters, def.ID())
+		})
+	}
+}
+
+// FIX-049 T-18: a waiter that fires before it is registered isn't unknown. One that
+// couldn't be started is.
+func TestAWaiterFiresBeforeItIsRegistered(t *testing.T) {
+	for name, c := range map[string]struct {
+		state    eventproc.EventWaiterState
+		startErr error
+		known    bool
+		kept     bool
+	}{
+		"it goes on":             {state: eventproc.WSRunned, known: true, kept: true},
+		"it has ended":           {state: eventproc.WSEnded, known: true},
+		"it couldn't be started": {state: eventproc.WSFailed, startErr: errors.New("no")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				firesEarly(t, c.state, c.startErr, c.known, c.kept)
+			})
+		})
+	}
+}
+
+// firesEarly registers a waiter that fires while it is being started, in a bubble of
+// synctest.
+func firesEarly(
+	t *testing.T, state eventproc.EventWaiterState, startErr error, known, kept bool,
+) {
+	t.Helper()
+
+	hub, err := New(enginert.Default())
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	require.NoError(t, hub.Start(ctx))
+
+	def, err := events.NewTerminateEventDefinition()
+	require.NoError(t, err)
+
+	ep := mockeventproc.NewMockEventProcessor(t)
+	ep.EXPECT().ID().Return("ep").Maybe()
+
+	fired := make(chan error, 1)
+
+	w := mockeventproc.NewMockEventWaiter(t)
+	w.EXPECT().ID().Return("w").Maybe()
+	w.EXPECT().State().Return(state).Maybe()
+	w.EXPECT().EventDefinition().Return(def).Maybe()
+	w.EXPECT().Service(mock.Anything).RunAndReturn(
+		func(context.Context) error {
+			go func() { fired <- hub.WaiterFired(def.ID(), "w") }()
+
+			// until the report waits for the registration, or has its answer
+			synctest.Wait()
+			require.Empty(t, fired, "answered before the registration")
+
+			return startErr
+		})
+
+	err = hub.registerWaiter(ep, def, func(eventproc.EventHub,
+		eventproc.EventProcessor, flow.EventDefinition, renv.EngineRuntime,
+	) (eventproc.EventWaiter, error) {
+		return w, nil
+	})
+	require.Equal(t, startErr == nil, err == nil)
+	require.Equal(t, known, <-fired == nil)
+
+	hub.m.Lock()
+	defer hub.m.Unlock()
+
+	_, registered := hub.waiters[def.ID()]
+	require.Equal(t, kept, registered)
+	require.Empty(t, hub.starting)
 }
 
 // TestRemoveWaiterNotFound: removing a waiter that was never registered names
@@ -526,9 +637,12 @@ func (w *faultyWaiter) Stop() error {
 		w.onStop()
 	}
 
-	_ = w.countingWaiter.Stop()
+	// a waiter that will not stop goes on running
+	if w.stopErr != nil {
+		return w.stopErr
+	}
 
-	return w.stopErr
+	return w.countingWaiter.Stop()
 }
 
 // TestRegisterOnAStoppedHubIsRejectedAndTearsDown covers the branch the §1.3

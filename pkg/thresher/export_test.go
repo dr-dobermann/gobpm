@@ -78,7 +78,7 @@ func HoldAgain(th *Thresher) error {
 
 	for k, h := range held {
 		if err := th.HoldSubscription(
-			k.instanceID, k.trackID, h.eDef, h.convKeys, h.kind); err != nil {
+			k.instanceID, k.trackID, h.eDef, h.convKeys, h.kind, h.iteration); err != nil {
 			return err
 		}
 	}

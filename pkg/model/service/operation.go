@@ -285,9 +285,10 @@ func (o *messageOperation) produceOutput(
 	return nil, nil
 }
 
-// BindInput copies msg's item value from process scope (via r, by the item's
-// id, Ready-state checked) into the message and returns the bound item, or
-// (nil, nil) if msg carries no item. Operation implementors that accept an
+// BindInput returns the item of msg with the value it has in process scope (via r, by
+// the item's id, Ready-state checked), or (nil, nil) if msg carries no item. The item
+// is a new one for every call: msg belongs to the node, which all executions of the
+// instance share, and stays as it is. Operation implementors that accept an
 // input message use it to bind the message before running their logic.
 func BindInput(
 	ctx context.Context,
@@ -312,15 +313,23 @@ func BindInput(
 			errs.C(errorClass, errs.ConditionFailed))
 	}
 
+	own, err := msg.Clone()
+	if err != nil {
+		return nil, errs.New(
+			errs.M("couldn't copy operation's incoming message"),
+			errs.C(errorClass, errs.OperationFailed),
+			errs.E(err))
+	}
+
 	if err := data.CopyValue(
-		ctx, msg.Item().Structure(), d.Value()); err != nil {
+		ctx, own.Item().Structure(), d.Value()); err != nil {
 		return nil, errs.New(
 			errs.M("couldn't update operation's incoming message"),
 			errs.C(errorClass, errs.OperationFailed),
 			errs.E(err))
 	}
 
-	return msg.Item(), nil
+	return own.Item(), nil
 }
 
 var _ Operation = (*messageOperation)(nil)

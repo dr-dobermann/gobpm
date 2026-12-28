@@ -29,10 +29,6 @@ type CallActivity struct {
 	// itself owns no naming convention for it (ADR-023, §2.7).
 	calledNamespace string
 
-	// outcome stashes the child's completion (set by ProcessEvent on resume,
-	// read by Exec — the ServiceTask worker-outcome idiom).
-	outcome *exec.CallOutcome
-
 	activity
 
 	calledVersion int // 0 = latest-at-launch (ADR-019)
@@ -230,40 +226,35 @@ func (ca *CallActivity) paramNames(dir data.Direction) []string {
 	return names
 }
 
-// ProcessEvent stashes the call-completion the instance loop delivers to the
-// parked caller track when the child ends (the ServiceTask worker-outcome
-// idiom): the engine loop is the only producer. Exec reads it on resume.
+// ProcessEvent accepts the call-completion the instance loop delivers to the parked
+// caller track when the child ends, and refuses any other. The receiving execution
+// keeps it for Exec (ADR-006, §2.9.1).
 func (ca *CallActivity) ProcessEvent(
 	_ context.Context,
 	eDef flow.EventDefinition,
 ) error {
-	co, ok := eDef.(*exec.CallOutcome)
-	if !ok {
-		return errs.New(
-			errs.M("call activity %q expects a call-outcome event", ca.ID()),
-			errs.C(errorClass, errs.InvalidParameter),
-			errs.D(observability.AttrNodeID, ca.ID()))
-	}
+	_, err := deliveredAs[*exec.CallOutcome](ca, eDef, callDelivery)
 
-	ca.outcome = co
-
-	return nil
+	return err
 }
 
 // Exec runs after the child ended and the caller resumed. On a normal
 // completion the outputs are already committed into the caller's scope by the
 // loop, so the execution is the standard activity completion — select the
-// outgoing flows. On a child fault the stashed outcome carries the terminal
+// outgoing flows. On a child fault the delivered outcome carries the terminal
 // error: return it so the caller track faults and the §2.6 error chain catches
 // it at THIS node (a typed BpmnError → an Error boundary; otherwise uncaught).
 func (ca *CallActivity) Exec(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
 ) ([]*flow.SequenceFlow, error) {
-	if ca.outcome != nil {
-		if err := ca.outcome.Err(); err != nil {
-			return nil, err
-		}
+	co, delivered, err := deliveryOf[*exec.CallOutcome](ca, re, callDelivery)
+	if err != nil {
+		return nil, err
+	}
+
+	if delivered && co.Err() != nil {
+		return nil, co.Err()
 	}
 
 	return ca.selectOutgoing(ctx, re)

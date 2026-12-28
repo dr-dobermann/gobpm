@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `exec.WaitHolders.HoldSubscription` has a new parameter: the iteration that waits. It
+  concerns only those who implement the interface themselves (#406).
+- **`service.BindInput` no longer writes into the message it is given** (#406). *The
+  compiler does not show this change.* The value of the execution is in the item that it
+  returns; `msg.Item()` keeps the value of the definition. An operation of your own that
+  calls `BindInput` and then reads `msg.Item()` has to use the returned item.
 - **`Get` and `Update` of a list work on the whole list** (ADR-011 v.11). *The
   compiler does not show this change: check every `Get` and `Update` of an
   `Array` or a wrapped slice.* `Get` returns a slice of all elements, `Update`
@@ -161,6 +167,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A log redactor, an observation filter or a logger that looks at the engine doesn't
+  block it when an event has fired.** The hub called them while it held its own lock. (#406)
+- **An instance is released although some of its work was canceled early** (#406). A wait
+  that was canceled right after the instance had come back to memory seemed to go on, and
+  the instance stayed in memory.
+- **An instance whose parallel Sub-Process waits leaves memory** (#406). A
+  parallel Multi-Instance Sub-Process with human tasks, timers, messages or signals in
+  its body kept its instance in memory until the last of them. It is released now when
+  every iteration waits or has ended, as the sequential one is.
+- **A message or a repeating timer that comes at once doesn't stop its wait** (#406). An
+  event that arrived while its wait was being registered ended the wait silently, and later
+  events for it were lost.
+- **People who answer tasks of one released instance at once are all served** (#406). One
+  of several could get the error "is being rebuilt concurrently".
+- **Of several iterations with the same value one gets the message** (#406). When
+  parallel iterations waited for equal values of the iteration key, one message could
+  complete more than one of them. Each message serves the waiting iteration with the
+  lowest ordinals. If the broker refuses the subscription of such an iteration, the
+  iteration gets an incident; before, it subscribed in another way, and one message could
+  complete two iterations.
+- **A message that came before its iteration waits is not lost** (#406). The broker was
+  told the key of a parallel iteration before the engine knew the wait, so a message that
+  the broker had kept could be taken and given to nobody.
+- **A sequential Multi-Instance with an iteration correlation gets every message**
+  (#406). After the instance had left memory, or after a restart, the value of one
+  iteration was taken for a key of the conversation, and the message for the next one was
+  refused.
+- **An instance that leaves memory loses and repeats nothing** (#406). A Sub-Process
+  that ended at the moment of the release sometimes ran again. A boundary that ended an
+  activity of a released instance left the human tasks inside it open. After a release or
+  a restart, the results of parallel iterations could move to other places in the output
+  collection.
+- **Results that arrive together stay with their iterations** (#406). In a parallel
+  Sub-Process, one iteration could get the answer to a human task, the report of a
+  worker or the failure of a called process that belonged to another one.
+- **A retried step closes its incident** (#406). If the retry was caught by an Error
+  boundary, or the step had no outgoing flow, the incident stayed open and the instance
+  never completed. A boundary that interrupted a retry inside a Sub-Process ended the
+  Sub-Process at once, and after a restart during a retry the Sub-Process never ended.
+- **A task inside a Sub-Process gets its own data** (#406). An external-worker task
+  there couldn't take an input from its Sub-Process, and an assignee computed from such
+  data matched nobody. All jobs of one task shared one input, and Send Tasks that ran in
+  parallel sometimes sent the data of another iteration.
+- **A timer that fires while its wait is being withdrawn does no harm** (#406). The
+  withdrawal sometimes failed because the timer had just ended by itself, and the step
+  got an incident.
 - **`Cancel` reaches an instance that has left memory** (#405). An instance that
   waited for an operator to resolve its incident kept `Cancel` until its context
   ended and stayed as it was; a called instance outside memory outlived its

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -14,7 +16,13 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/clock/clocktest"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
+	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
+	"github.com/dr-dobermann/gobpm/pkg/model/data"
+	"github.com/dr-dobermann/gobpm/pkg/model/data/goexpr"
+	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
 	"github.com/dr-dobermann/gobpm/pkg/repository/memrepo"
@@ -325,7 +333,7 @@ func TestAnOutdatedAnswerKeepsTheHold(t *testing.T) {
 
 	def := wakeSignalDef(t, "out")
 	hold := func() {
-		require.NoError(t, th.HoldSubscription("i-1", "t-1", def, nil, exec.WaitNode))
+		require.NoError(t, th.HoldSubscription("i-1", "t-1", def, nil, exec.WaitNode, nil))
 	}
 	hold()
 
@@ -340,4 +348,313 @@ func TestAnOutdatedAnswerKeepsTheHold(t *testing.T) {
 	require.True(t, th.giveUpHold(h, again))
 	require.Empty(t, th.subs)
 	require.True(t, th.giveUpHold(h, again), "it is given up already")
+}
+
+// iterationKeyOf declares a key that is the payload of the message ORDER.
+func iterationKeyOf(t *testing.T) *bpmncommon.CorrelationKey {
+	t.Helper()
+	require.NoError(t, data.CreateDefaultStates())
+
+	read := goexpr.Must(nil, data.MustItemDefinition(values.NewVariable("")),
+		func(ctx context.Context, ds data.Source) (data.Value, error) {
+			d, err := ds.Find(ctx, "ORDER_in")
+			if err != nil {
+				return nil, err
+			}
+
+			return d.Value(), nil
+		})
+
+	re, err := bpmncommon.NewCorrelationPropertyRetrievalExpression(read,
+		bpmncommon.MustMessage("ORDER", data.MustItemDefinition(
+			values.NewVariable(""), foundation.WithID("ORDER_in"))))
+	require.NoError(t, err)
+
+	prop, err := bpmncommon.NewCorrelationProperty("orderProp", "string",
+		[]bpmncommon.CorrelationPropertyRetrievalExpression{*re})
+	require.NoError(t, err)
+
+	key, err := bpmncommon.NewCorrelationKey("order",
+		[]bpmncommon.CorrelationProperty{*prop})
+	require.NoError(t, err)
+
+	return key
+}
+
+// messageWith is an ORDER that has come with the payload.
+func messageWith(t *testing.T, payload string) flow.EventDefinition {
+	t.Helper()
+
+	return events.MustMessageEventDefinition(
+		bpmncommon.MustMessage("ORDER", data.MustItemDefinition(
+			values.NewVariable(payload), foundation.WithID("ORDER_in"))), nil)
+}
+
+// iterationHolds makes an engine hold the wait of each value, in this order, at one
+// catch of an instance.
+func iterationHolds(
+	t *testing.T, th *Thresher, instanceID string, values ...string,
+) (flow.EventDefinition, []*subHolder) {
+	t.Helper()
+
+	def := wakeMessageDef(t, "ORDER")
+	key := iterationKeyOf(t)
+	held := make([]*subHolder, len(values))
+
+	for i, v := range values {
+		track := "t-" + strconv.Itoa(i)
+		require.NoError(t, th.HoldSubscription(instanceID, track, def, nil,
+			exec.WaitNode, &exec.WaitIteration{Key: key, Value: v, Ordinals: []int{i}}))
+		held[i] = th.subs[subKey{instanceID, track, def.ID()}]
+	}
+
+	return def, held
+}
+
+// Another engine has the instance: every iteration answers so, whether the message is
+// for one of them or not, and none keeps its hold.
+func TestIterationsOfAnotherEngineReturnTheMessage(t *testing.T) {
+	for _, value := range []string{"a", "elsewhere"} {
+		t.Run(value, func(t *testing.T) {
+			th, cancel := armedWakeEngine(t, "engine-iter")
+			defer cancel()
+
+			rec := waitingRecord(t, th, "I")
+			rec.Lease = repository.Lease{Owner: "engine-9", Incarnation: 1,
+				Expiry: wakeEpoch.Add(time.Hour)}
+			saveAll(t, th, map[string]repository.InstanceRecord{"I": rec})
+
+			_, held := iterationHolds(t, th, "I", "a", "b")
+			msg := messageWith(t, value)
+
+			for _, h := range held {
+				require.ErrorIs(t, h.ProcessEvent(t.Context(), msg),
+					eventproc.ErrNotTaken)
+			}
+
+			require.Empty(t, th.subs)
+			require.ErrorIs(t, held[1].ProcessEvent(t.Context(), messageWith(t, "b")),
+				eventproc.ErrNotTaken, "a message after that isn't taken either")
+		})
+	}
+}
+
+// The record has gone on without this engine, and the wait isn't in it any more: what the
+// engine knows of the other iterations is as old, so the message goes back.
+func TestAGoneIterationReturnsTheMessage(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-gone")
+	defer cancel()
+
+	saveAll(t, th, map[string]repository.InstanceRecord{
+		"I": waitingRecord(t, th, "I")})
+
+	_, held := iterationHolds(t, th, "I", "a", "b")
+	msg := messageWith(t, "a")
+
+	for _, h := range []*subHolder{held[1], held[0]} {
+		require.ErrorIs(t, h.ProcessEvent(t.Context(), msg), eventproc.ErrNotTaken)
+	}
+
+	require.Empty(t, th.subs)
+}
+
+// One of the holds has been kept by a rebuilt instance since the answer: none goes.
+func TestHoldsAreGivenUpTogether(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-both")
+	defer cancel()
+
+	def, held := iterationHolds(t, th, "I", "a", "b")
+	before := th.siblingsOf(held[0])
+	require.Len(t, before, 2)
+
+	require.NoError(t, th.HoldSubscription("I", "t-1", def, nil, exec.WaitNode,
+		held[1].iteration))
+	require.False(t, th.giveUpHolds(before))
+	require.Len(t, th.subs, 2)
+
+	require.True(t, th.giveUpHolds(th.siblingsOf(held[0])))
+	require.Empty(t, th.subs)
+}
+
+// The outer ordinal decides first, and only waits of one catch in one instance are
+// compared.
+func TestTheLowestOrdinalsComeFirst(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-first")
+	defer cancel()
+
+	key, def := iterationKeyOf(t), wakeMessageDef(t, "ORDER")
+	hold := func(
+		instanceID, track string, def flow.EventDefinition, value string, ords ...int,
+	) *subHolder {
+		require.NoError(t, th.HoldSubscription(instanceID, track, def, nil,
+			exec.WaitNode, &exec.WaitIteration{Key: key, Value: value, Ordinals: ords}))
+
+		return th.subs[subKey{instanceID, track, def.ID()}]
+	}
+
+	hold("I", "t-1", def, "k", 1, 0)
+	first := hold("I", "t-2", def, "k", 0, 1)
+	hold("I", "t-3", def, "k", 0, 10)
+	other := hold("I", "t-4", def, "", 0, 0)
+	hold("another", "t-5", def, "k", 0, 0)
+	hold("I", "t-6", wakeMessageDef(t, "ORDER"), "k", 0, 0)
+
+	held := th.siblingsOf(other)
+	require.Len(t, held, 4)
+	require.Same(t, first, firstWith(held, "k"))
+	require.Same(t, other, firstWith(held, ""), "an empty value is a value")
+	require.Nil(t, firstWith(held, "nobody's"))
+}
+
+// A message without a key is not for the iteration with the empty value.
+func TestAMessageWithoutAKeyWakesNobody(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-nokey")
+	defer cancel()
+
+	saveAll(t, th, map[string]repository.InstanceRecord{
+		"I": waitingRecord(t, th, "I")})
+
+	_, held := iterationHolds(t, th, "I", "")
+
+	require.NoError(t, held[0].ProcessEvent(t.Context(), wakeMessageDef(t, "OTHER")))
+	require.Len(t, th.subs, 1)
+	require.Zero(t, leaseOf(t, th, "I"), "the instance isn't touched")
+}
+
+// FIX-049 T-19: requests that come together wait for their turn, however often others
+// come first.
+func TestACrowdTakesTheLatchInTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		th, err := New("engine-crowd", WithoutBanner(), WithoutStartupConfig())
+		require.NoError(t, err)
+
+		ctx, stop := context.WithCancel(t.Context())
+		require.NoError(t, th.Run(ctx))
+
+		const n = 50
+
+		got := make(chan error, n)
+
+		_, claimed := th.claimWake("I")
+		require.True(t, claimed)
+
+		for range n {
+			go func() {
+				err := th.awaitClaim(ctx, "I", "test")
+				if err == nil {
+					th.releaseWake("I")
+				}
+
+				got <- err
+			}()
+		}
+
+		// each time all of them wake up, and somebody else has the latch already
+		for range 2 * wakeDeliverAttempts {
+			synctest.Wait()
+
+			th.wakeMu.Lock()
+			close(th.waking["I"])
+			th.waking["I"] = make(chan struct{})
+			th.wakeMu.Unlock()
+		}
+
+		synctest.Wait()
+		require.Empty(t, got)
+		th.releaseWake("I")
+
+		for range n {
+			require.NoError(t, <-got)
+		}
+
+		stop()
+		synctest.Wait()
+	})
+}
+
+// A store that can't be read isn't a foreign message.
+func TestAnUnreadableRecordIsReported(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-unreadable")
+	defer cancel()
+
+	_, held := iterationHolds(t, th, "I", "a")
+
+	logs := &recLogger{}
+	th.cfg.logger = logs
+	th.cfg.repository = loadBoomRepo{th.cfg.repository}
+
+	require.NoError(t, held[0].ProcessEvent(t.Context(), wakeMessageDef(t, "OTHER")))
+	require.Equal(t, 1, logs.countWith("WARN:a message is dropped"))
+}
+
+// A holder that keeps its hold across a rebuild has to stand for the same iteration.
+func TestAHoldStandsForOneIteration(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-same")
+	defer cancel()
+
+	def, held := iterationHolds(t, th, "I", "a")
+	first := held[0]
+
+	hold := func(it *exec.WaitIteration) *subHolder {
+		require.NoError(t, th.HoldSubscription("I", "t-0", def, nil, exec.WaitNode, it))
+
+		return th.subs[subKey{"I", "t-0", def.ID()}]
+	}
+
+	same := *first.iteration
+	require.Same(t, first, hold(&same))
+
+	other := same
+	other.Value = "b"
+	require.NotSame(t, first, hold(&other))
+
+	moved := other
+	moved.Ordinals = []int{7}
+	second := hold(&moved)
+	require.Equal(t, []int{7}, second.iteration.Ordinals)
+
+	require.Nil(t, hold(nil).iteration)
+}
+
+// Only the message catch of a node tells its iterations apart, by a key.
+func TestAnIterationThatCannotBeCompared(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-refuses")
+	defer cancel()
+
+	key, def := iterationKeyOf(t), wakeMessageDef(t, "ORDER")
+	it := &exec.WaitIteration{Key: key, Value: "a"}
+
+	for name, c := range map[string]struct {
+		def  flow.EventDefinition
+		kind exec.WaitKind
+		it   *exec.WaitIteration
+		text string
+	}{
+		"no key":     {def, exec.WaitNode, &exec.WaitIteration{Value: "a"}, "without a key"},
+		"a boundary": {def, exec.WaitBoundary, it, "only for the message catch"},
+		"a signal": {wakeSignalDef(t, "go"), exec.WaitNode, it,
+			"only for the message catch"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorContains(t,
+				th.HoldSubscription("I", "t-0", c.def, nil, c.kind, c.it), c.text)
+			require.Empty(t, th.subs)
+		})
+	}
+}
+
+// The caller may use its iteration again for another hold.
+func TestAHoldKeepsItsOwnIteration(t *testing.T) {
+	th, cancel := armedWakeEngine(t, "engine-own")
+	defer cancel()
+
+	def := wakeMessageDef(t, "ORDER")
+	it := &exec.WaitIteration{Key: iterationKeyOf(t), Value: "a", Ordinals: []int{0}}
+	require.NoError(t, th.HoldSubscription("I", "t-0", def, nil, exec.WaitNode, it))
+
+	it.Value, it.Ordinals[0] = "b", 7
+
+	held := th.subs[subKey{"I", "t-0", def.ID()}].iteration
+	require.Equal(t, "a", held.Value)
+	require.Equal(t, []int{0}, held.Ordinals)
 }

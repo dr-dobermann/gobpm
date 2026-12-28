@@ -278,6 +278,106 @@ func TestIterationRoutingInInstance(t *testing.T) {
 	require.False(t, ok, "an undeclared key derives nothing")
 }
 
+// A held wait says which iteration waits: its declared key, its value and its ordinal.
+// A wait for a signal, and one without a declared key, say nothing.
+func TestAWaitNamesItsIteration(t *testing.T) {
+	sig, err := events.NewSignal("wi-sig", nil)
+	require.NoError(t, err)
+
+	for name, declared := range map[string]bool{"declared": true, "keyless": false} {
+		t.Run(name, func(t *testing.T) {
+			s, catchID := routedMIProcess(t, "wi-"+name, make(chan string, 2), declared)
+			inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
+				&recordingProducer{}, nil)
+			require.NoError(t, err)
+
+			defID := registeredConfirmID(t, inst, catchID)
+			def := firedConfirm(t, defID, "a")
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			require.NoError(t, inst.Run(ctx))
+
+			waits := func(def flow.EventDefinition) map[string][]int {
+				got := map[string][]int{}
+
+				if snap := inst.tracksSnap.Load(); snap != nil {
+					for _, tr := range *snap {
+						if it := tr.waitIteration(def); it != nil {
+							require.Equal(t, "iterKey", it.Key.Name)
+							got[it.Value] = it.Ordinals
+						}
+					}
+				}
+
+				return got
+			}
+
+			if !declared {
+				require.Eventually(t, func() bool {
+					return inst.State() == Terminated
+				}, 3*time.Second, time.Millisecond, "two waits without a key")
+				require.Empty(t, waits(def))
+
+				return
+			}
+
+			require.Eventually(t, func() bool { return len(waits(def)) == 2 },
+				3*time.Second, time.Millisecond)
+			require.Empty(t, waits(events.MustSignalEventDefinition(sig)))
+			require.Equal(t, map[string][]int{"a": {0}, "b": {1}}, waits(def))
+		})
+	}
+}
+
+// FIX-049 T-17: a hold brings the key of its own iteration only. That of another one
+// would call a message for which nobody waits yet.
+func TestAHoldBringsTheKeyOfItsIteration(t *testing.T) {
+	s, _ := routedMIProcess(t, "own-key", make(chan string, 2), true)
+	holders := newFakeHolders()
+	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
+		&recordingProducer{}, nil, WithWaitHolders(holders))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, inst.Run(ctx))
+
+	require.Eventually(t, func() bool { return holders.subCount() == 2 },
+		3*time.Second, time.Millisecond)
+
+	holders.mu.Lock()
+	defer holders.mu.Unlock()
+	require.ElementsMatch(t, [][]string{{"a"}, {"b"}}, holders.keys)
+}
+
+// FIX-049 T-21: a refused hold of an iteration with a key fails its wait: a subscription of the
+// instance beside the holds of the others would give one message to two iterations.
+func TestARefusedHoldOfAnIterationFailsItsWait(t *testing.T) {
+	s, _ := routedMIProcess(t, "refused", make(chan string, 2), true)
+	holders, hub := newFakeHolders(), &recordingProducer{}
+	holders.decline = true
+
+	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
+		hub, nil, WithWaitHolders(holders))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, inst.Run(ctx))
+
+	require.Eventually(t, func() bool { return len(inst.IncidentViews()) == 2 },
+		5*time.Second, time.Millisecond, "each iteration has an incident")
+
+	for _, inc := range inst.IncidentViews() {
+		require.Contains(t, inc.Cause, "declined")
+	}
+
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	require.Empty(t, hub.regIDs, "the instance subscribes nothing")
+}
+
 // failingAdder is a parent EventProducer whose subscription-extension
 // capability always fails, counting the receivers it was asked about —
 // the extendNode degradation branch.

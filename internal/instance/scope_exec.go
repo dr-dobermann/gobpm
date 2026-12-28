@@ -226,15 +226,22 @@ func (e *scopeExec) awaitDrain(ctx context.Context) error {
 	}
 }
 
-// awaits reports the drain this instance is parked for, which is the only
-// kind a composite instance can hold: the body's own waits belong to the
-// body's tracks, and they answer for themselves (FR-8).
+// awaits reports the drain this iteration is parked for, which is the only
+// kind a composite one can hold: the body's own waits belong to the
+// body's tracks, and they answer for themselves (FR-8). Once the scope has
+// drained the wait is over, though the goroutine may not have gone on yet.
 func (e *scopeExec) awaits() awaitKind {
-	if e.parked.Load() {
-		return awaitScope
+	if !e.parked.Load() {
+		return awaitNothing
 	}
 
-	return awaitNothing
+	select {
+	case <-e.drain:
+		return awaitNothing
+
+	default:
+		return awaitScope
+	}
 }
 
 // subscriber: a composite instance opens a scope and registers nothing —

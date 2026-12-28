@@ -354,9 +354,9 @@ func TestFailedRebuildKeepsTheSubscriptionSet(t *testing.T) {
 	require.NoError(t, th.HoldTimer(instID, trackID, wakeTimerDef(t),
 		wakeEpoch.Add(time.Hour), 0, exec.WaitNode))
 	require.NoError(t, th.HoldSubscription(instID, trackID,
-		wakeMessageDef(t, "cancel"), nil, exec.WaitNode))
+		wakeMessageDef(t, "cancel"), nil, exec.WaitNode, nil))
 	require.NoError(t, th.HoldSubscription(instID, trackID,
-		wakeSignalDef(t, "abort"), nil, exec.WaitNode))
+		wakeSignalDef(t, "abort"), nil, exec.WaitNode, nil))
 
 	th.subMu.Lock()
 	before := len(th.subs)

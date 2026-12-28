@@ -16,6 +16,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/stretchr/testify/require"
 )
 
@@ -165,27 +166,54 @@ func TestUnregisterEventFullChain(t *testing.T) {
 	hub.m.RUnlock()
 }
 
+// firedFacts keeps the ids of the waiters that have fired. It asks the hub at each fact, as
+// a filter of the host may do.
+type firedFacts struct {
+	hub  *EventHub
+	free []bool
+	ids  []string
+}
+
+func (f *firedFacts) Report(fact observability.Fact) {
+	if fact.Phase != observability.PhaseFired {
+		return
+	}
+
+	free := f.hub.m.TryLock()
+	if free {
+		f.hub.m.Unlock()
+	}
+
+	f.free = append(f.free, free)
+	f.ids = append(f.ids, fact.Details[observability.AttrWaiterID])
+}
+
 // TestWaiterFired covers the hub-owned removal contract (SRD-015 FR-1,
 // ADR-006, §2.5): the EventHub is the sole remover and reaps a waiter
 // only when it reports a terminal state. An empty id and an unknown waiter
 // are rejected; a terminal waiter (Ended/Failed) is removed; a still-running
 // one is kept.
 func TestWaiterFired(t *testing.T) {
-	hub, err := New(enginert.Default())
+	facts := &firedFacts{}
+	hub, err := New(enginert.Default().WithReporter(facts))
 	require.NoError(t, err)
 
+	facts.hub = hub
+
 	t.Run("empty id rejected", func(t *testing.T) {
-		err := hub.WaiterFired("   ")
-		require.Error(t, err)
+		for _, ids := range [][2]string{{"   ", "w"}, {"def", "  "}} {
+			err := hub.WaiterFired(ids[0], ids[1])
+			require.Error(t, err)
 
-		var ae *errs.ApplicationError
+			var ae *errs.ApplicationError
 
-		require.ErrorAs(t, err, &ae)
-		require.True(t, ae.HasClass(errs.EmptyNotAllowed))
+			require.ErrorAs(t, err, &ae)
+			require.True(t, ae.HasClass(errs.EmptyNotAllowed))
+		}
 	})
 
 	t.Run("unknown waiter rejected", func(t *testing.T) {
-		err := hub.WaiterFired("nope")
+		err := hub.WaiterFired("nope", "w")
 		require.Error(t, err)
 
 		var ae *errs.ApplicationError
@@ -211,7 +239,7 @@ func TestWaiterFired(t *testing.T) {
 			hub.waiters["term"] = w
 			hub.m.Unlock()
 
-			require.NoError(t, hub.WaiterFired("term"))
+			require.NoError(t, hub.WaiterFired("term", "term"))
 
 			hub.m.RLock()
 			_, ok := hub.waiters["term"]
@@ -219,6 +247,26 @@ func TestWaiterFired(t *testing.T) {
 			require.False(t, ok, "a terminal waiter must be removed")
 		})
 	}
+
+	// FIX-049 T-22: a waiter that has been replaced tells of itself only
+	t.Run("the waiter in its place kept", func(t *testing.T) {
+		w := mockeventproc.NewMockEventWaiter(t)
+		w.EXPECT().State().Return(eventproc.WSEnded).Maybe()
+		w.EXPECT().ID().Return("second")
+
+		hub.m.Lock()
+		hub.waiters["replaced"] = w
+		hub.m.Unlock()
+
+		facts.ids = nil
+		require.NoError(t, hub.WaiterFired("replaced", "first"))
+		require.Equal(t, []string{"first"}, facts.ids, "it tells who has fired")
+
+		hub.m.RLock()
+		_, ok := hub.waiters["replaced"]
+		hub.m.RUnlock()
+		require.True(t, ok, "the second one hasn't reported yet")
+	})
 
 	t.Run("running waiter kept", func(t *testing.T) {
 		w := mockeventproc.NewMockEventWaiter(t)
@@ -229,11 +277,15 @@ func TestWaiterFired(t *testing.T) {
 		hub.waiters["run"] = w
 		hub.m.Unlock()
 
-		require.NoError(t, hub.WaiterFired("run"))
+		require.NoError(t, hub.WaiterFired("run", "run"))
 
 		hub.m.RLock()
 		_, ok := hub.waiters["run"]
 		hub.m.RUnlock()
 		require.True(t, ok, "a running waiter must be kept")
 	})
+
+	require.NotEmpty(t, facts.free)
+	require.NotContains(t, facts.free, false,
+		"the host is told without the lock of the hub")
 }

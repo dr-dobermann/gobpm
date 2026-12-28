@@ -3,6 +3,7 @@ package exec
 import (
 	"time"
 
+	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
@@ -30,6 +31,21 @@ const (
 	// on (SRD-071 FR-9a).
 	WaitBoundary
 )
+
+// WaitIteration names the iteration that waits at a catch with an iteration
+// correlation (ADR-006, §2.9.3). It is data only: something that refers to the
+// instance would keep a released one in memory.
+type WaitIteration struct {
+	// Key is the declared correlation key. The holder derives its value from an
+	// arriving message.
+	Key *bpmncommon.CorrelationKey
+	// Value is the value of Key that the iteration waits for. It may be empty.
+	Value string
+	// Ordinals are those of the parallel iterations that the catch runs in, the
+	// outermost first. Of several iterations with one Value, the one with the lowest
+	// gets the message.
+	Ordinals []int
+}
 
 // WaitHolders is the engine-level DURABLE holder registry a dehydratable wait
 // registers with at ARM time (ADR-007, §2.4, SRD-071 FR-3): the trigger
@@ -72,13 +88,20 @@ type WaitHolders interface {
 	// conversation is therefore filtered by the broker and never wakes the
 	// instance; an empty slice subscribes wildcard, as an un-keyed wait does.
 	//
+	// iteration tells the iterations at one catch apart: one message is for one of
+	// them (ADR-006, §2.9.3). It is nil for a catch without an iteration
+	// correlation, for a signal and for a boundary.
+	//
 	// An error means the hold was NOT taken and the caller must keep the wait
-	// resident (registering its own subscription) rather than lose the trigger.
+	// resident (registering its own subscription) rather than lose the trigger. A
+	// wait with an iteration fails instead: one message could go to two iterations
+	// if a holder served one of them and the instance another.
 	HoldSubscription(
 		instanceID, trackID string,
 		eDef flow.EventDefinition,
 		convKeys []string,
 		kind WaitKind,
+		iteration *WaitIteration,
 	) error
 
 	// HoldTask registers a parked human task against the ENGINE, keyed to

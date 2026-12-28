@@ -24,6 +24,10 @@ import (
 type subHolder struct {
 	th   *Thresher
 	eDef flow.EventDefinition
+	// iteration names the iteration that waits, nil if the catch doesn't tell them
+	// apart. The holders of one catch in one instance share a turn.
+	iteration *exec.WaitIteration
+	turn      *messageTurn
 	foundation.BaseElement
 	instanceID string
 	// trackID changes when the wait moves to another track. Guarded by the
@@ -53,9 +57,15 @@ func (h *subHolder) CorrelationKeys() []string { return h.convKeys }
 // subscription). The one answer is eventproc.ErrNotTaken: the message goes back to the
 // broker (ADR-033, §2.8).
 func (h *subHolder) ProcessEvent(
-	_ context.Context, eDef flow.EventDefinition,
+	ctx context.Context, eDef flow.EventDefinition,
 ) error {
-	return h.th.wakeFromSubscription(h, eDef)
+	if h.iteration == nil {
+		return h.th.wakeFromSubscription(h, eDef)
+	}
+
+	return h.turn.once(eDef, func() error {
+		return h.th.wakeIteration(ctx, h, eDef)
+	})
 }
 
 // subKey identifies one held subscription — a track may hold several (the
@@ -66,6 +76,11 @@ type subKey struct {
 	eDefID     string
 }
 
+// key is where h is recorded. The caller holds the engine's subMu.
+func (h *subHolder) key() subKey {
+	return subKey{h.instanceID, h.trackID, h.eDef.ID()}
+}
+
 // HoldSubscription implements exec.WaitHolders (SRD-071 FR-7): register the
 // engine's own subscriber for a message/signal wait so the subscription
 // survives the instance's release. The instance then registers nothing itself.
@@ -74,9 +89,14 @@ func (t *Thresher) HoldSubscription(
 	eDef flow.EventDefinition,
 	convKeys []string,
 	kind exec.WaitKind,
+	iteration *exec.WaitIteration,
 ) error {
 	if eDef == nil {
 		return errNoHold("HoldSubscription: a nil EventDefinition isn't allowed")
+	}
+
+	if err := checkIteration(eDef, kind, iteration); err != nil {
+		return err
 	}
 
 	// Without a repository there is no checkpoint to wake from, so holding a
@@ -97,6 +117,7 @@ func (t *Thresher) HoldSubscription(
 		trackID:     trackID,
 		eDef:        eDef,
 		kind:        kind,
+		iteration:   ownIteration(iteration),
 		convKeys:    append([]string{}, convKeys...),
 	}
 
@@ -123,6 +144,7 @@ func (t *Thresher) HoldSubscription(
 		return nil
 	}
 
+	h.turn = t.turnOf(h)
 	t.subs[key] = h
 	t.subMu.Unlock()
 
@@ -180,7 +202,7 @@ func (t *Thresher) dropHold(key subKey, h, prev *subHolder) {
 
 // sameAs reports whether two holders of one key listen to the same thing.
 func (h *subHolder) sameAs(o *subHolder) bool {
-	return h.kind == o.kind &&
+	return h.kind == o.kind && sameIteration(h.iteration, o.iteration) &&
 		slices.Equal(
 			slices.Sorted(slices.Values(h.convKeys)),
 			slices.Sorted(slices.Values(o.convKeys)))
@@ -300,6 +322,7 @@ func (t *Thresher) wakeFromSubscription(
 	h *subHolder, eDef flow.EventDefinition,
 ) error {
 	for {
+		refused := t.siblingsOf(h)
 		pending, again := t.pendingOf(h, eDef)
 		err := t.wakeInstance(h.instanceID, pending)
 		message := h.eDef.Type() == flow.TriggerMessage
@@ -317,7 +340,9 @@ func (t *Thresher) wakeFromSubscription(
 			return nil
 		}
 
-		if t.giveUpHold(h, again) {
+		refused[h] = again
+
+		if t.giveUpHolds(refused) {
 			t.reportReturned(h, pending, err)
 
 			return eventproc.ErrNotTaken
@@ -355,15 +380,40 @@ func (t *Thresher) reportReturned(
 // was asked for when h.again was again. It reports false if the instance has come back
 // since and has kept the hold: then the answer is out of date, and the hold stays.
 func (t *Thresher) giveUpHold(h *subHolder, again int) bool {
-	kept := false
+	return t.giveUpHolds(map[*subHolder]int{h: again})
+}
 
-	t.dropSubscriptions(func(_ subKey, held *subHolder) bool {
-		kept = kept || held == h && h.again != again
+// giveUpHolds gives up several holds by the same rule, all of them or none.
+func (t *Thresher) giveUpHolds(refused map[*subHolder]int) bool {
+	t.subMu.Lock()
 
-		return held == h && h.again == again
-	})
+	dropped := map[subKey]*subHolder{}
 
-	return !kept
+	for h, again := range refused {
+		if t.subs[h.key()] != h {
+			continue // given up already
+		}
+
+		if h.again != again {
+			t.subMu.Unlock()
+
+			return false
+		}
+
+		dropped[h.key()] = h
+	}
+
+	for k := range dropped {
+		delete(t.subs, k)
+	}
+
+	t.subMu.Unlock()
+
+	for k, h := range dropped {
+		t.withdraw(k.instanceID, k.trackID, h)
+	}
+
+	return true
 }
 
 // reportDropOrFailure classifies a wake's outcome: nothing to say on success, a

@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -553,6 +554,7 @@ func (ls *loopState) spawn(ctx context.Context, t *track) {
 	if ls.stopping || t.interrupted {
 		// no end will be reported, so the holds of a restored wait go here
 		t.releaseHolds()
+		ls.withdrawRestoredTask(ctx, t)
 		t.stop()
 		t.updateState(TrackCanceled)
 
@@ -747,6 +749,7 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 		ls.compensationTrackEnded(ctx, ev.track, false)
 		ls.active--
 		delete(ls.iter, ev.track.ID())
+		ls.closeIncidentsAtTheEnd(ev.track)
 		ls.decScope(ctx, ev.track)
 		ls.flipNotParked(ev.track)
 		ls.clearPosition(ev.track)
@@ -963,6 +966,8 @@ type msgSub struct {
 	track   *track
 	keyName string
 	value   string
+	// ords are the ordinals of the iterations the track belongs to.
+	ords []int
 }
 
 // addMsgSub records a parked track's message subscription (SRD-085
@@ -1000,9 +1005,12 @@ func (ls *loopState) addMsgSub(id string, t *track) {
 		return
 	}
 
-	ls.msgIdx[id] = append(subs, msgSub{
-		track: t, keyName: keyName, value: value,
-	})
+	sub := msgSub{track: t, keyName: keyName, value: value}
+	if keyName != "" {
+		sub.ords = ls.inst.iterationOrdinals(t.scopePath)
+	}
+
+	ls.msgIdx[id] = append(subs, sub)
 }
 
 // resolveMsgSub picks the ONE subscription an arriving message serves
@@ -1010,7 +1018,10 @@ func (ls *loopState) addMsgSub(id string, t *track) {
 // routes directly (the pre-SRD-085 contract); keyed subscriptions
 // route by deriving the declared key's envelope-side value and
 // matching it — no match leaves every waiter parked for the next
-// message. Runs on the loop goroutine.
+// message. Of several that match, the one with the lowest ordinals gets it
+// (ADR-006, §2.9.3), as with the holders of a released instance. All
+// subscriptions of one definition belong to one catch, so they have one key.
+// Runs on the loop goroutine.
 func (ls *loopState) resolveMsgSub(
 	ctx context.Context, subs []msgSub, eDef flow.EventDefinition,
 ) *track {
@@ -1022,14 +1033,26 @@ func (ls *loopState) resolveMsgSub(
 		return subs[0].track
 	}
 
-	for _, sub := range subs {
-		derived, ok := ls.inst.corr.deriveNamed(ctx, eDef, sub.keyName)
-		if ok && derived == sub.value {
-			return sub.track
+	derived, ok := ls.inst.corr.deriveNamed(ctx, eDef, subs[0].keyName)
+
+	var first *msgSub
+
+	for i, sub := range subs {
+		if ok && derived == sub.value &&
+			(first == nil || slices.Compare(sub.ords, first.ords) < 0) {
+			first = &subs[i]
 		}
 	}
 
-	return nil
+	if first == nil {
+		ls.inst.Logger().Debug("no iteration waits for the message",
+			observability.AttrInstanceID, ls.inst.ID(),
+			observability.AttrEventDefinitionID, eDef.ID())
+
+		return nil
+	}
+
+	return first.track
 }
 
 // dispatchToParked sends a fired event to its parked-and-undelivered track. The target is
@@ -1383,6 +1406,12 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 		ls.matchErrorScopeChain(ctx, ev.track)
 
 	incident := false
+
+	// an Error boundary interrupts the step: if this was a retry, the model has
+	// decided what the operator would have (ADR-036, §2.4).
+	if caught {
+		ls.closeIncidentsOvertaken(ctx, ev.track.ID())
+	}
 
 	if !caught {
 		ls.reportUncaught(ev.track)
@@ -1815,6 +1844,13 @@ func (ls *loopState) dehydratableParked(ctx context.Context) []*track {
 	// back: a released instance wakes on a trigger, and only a held wait
 	// has one.
 	if len(parked) == 0 {
+		return nil
+	}
+
+	// a track that has ended reads as terminal before the loop has applied its
+	// end: until then its scope is open and its host waits in the record. The
+	// loop still counts it, and looks again after the event.
+	if ls.active != len(parked)+len(hosts) {
 		return nil
 	}
 

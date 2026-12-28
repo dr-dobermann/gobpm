@@ -79,7 +79,7 @@ type WaitHolders interface {
     HoldTimer(instanceID, trackID string, eDef flow.EventDefinition,
         deadline time.Time, cycles int, kind WaitKind) error
     HoldSubscription(instanceID, trackID string, eDef flow.EventDefinition,
-        convKeys []string, kind WaitKind) error
+        convKeys []string, kind WaitKind, iteration *WaitIteration) error
     HoldTask(instanceID, trackID, taskID string) error
     ReleaseWaits(instanceID, trackID string)
     MoveWaits(instanceID, fromTrackID, toTrackID string)
@@ -92,6 +92,13 @@ on. The two wake differently: a node's trigger fires *through* that node, so it
 travels with the wake; a boundary's does not belong to the parked node at all,
 so the wake names the boundary, and it fires over the guarded track, at once in a
 live instance and after the rebuild in a released one.
+
+`WaitIteration` names the iteration that waits at a catch with an iteration
+correlation: the declared key, the value it waits for and its ordinals. The engine
+holds one wait for each parallel iteration, and a message wakes the one whose value it
+has; of several with the same value, the one with the lowest ordinals. If the engine
+can't hold such a wait, the iteration gets an incident instead of a subscription of its
+own. For every other wait it is `nil`.
 
 **Implemented by the engine, consumed by the instance loop** — you do not
 implement this. It is documented because it explains the guarantee: at arm time

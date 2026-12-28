@@ -660,6 +660,7 @@ func restoredTrack(
 	// in memory. Whoever ends the track must still withdraw them, or a hold of a
 	// finished instance would wake it.
 	t.holding.Store(true)
+	t.restored = true
 
 	t.restoreTimers(rec)
 
