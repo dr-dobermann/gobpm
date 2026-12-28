@@ -310,11 +310,12 @@ The benchmarks of §1 become permanent, in `pkg/model/data/adapters`.
 
 | # | Content | Requirements |
 |---|---|---|
+| M0 | the Russian twins of ADR-011 and ADR-034, before the code that refers to them | FR-8 |
 | M1 | the diff, the clone, the benchmarks | FR-1, FR-2, NFR-1 |
 | M2 | the views over the unexported interface; `Wrap` of a `data.Value`; the reference to ADR-011 §2.9.5 in `ApplyOutputMapping`, which means dynamic values and not adapters | §3.3, part of FR-4 |
 | M3 | tables | FR-3, FR-4, FR-5 |
 | M4 | the generator | FR-6, FR-7 |
-| M5 | guides, example, changelog, Russian twins of ADR-011 and ADR-034 | FR-8 |
+| M5 | guides, example, changelog | FR-8 |
 
 ## §8 Open questions
 
