@@ -893,6 +893,11 @@ func TestCloneOfOwnFrozenViews(t *testing.T) {
 	require.Error(t, got.Vals[0].Update(ctxb(), inner{2}))
 	require.Error(t, got.Vals[1].Update(ctxb(), sync.Mutex{})) //nolint:govet // refused
 	require.NoError(t, got.Vals[2].Update(ctxb(), inner{6}))
+
+	rec.(data.Value).Lock()
+	soon(t, func() { _ = got.Vals[1].Get(ctxb()) }) // it has the lock of the clone
+	rec.(data.Value).Unlock()
+
 	require.Equal(t, inner{5}, other.Get(ctxb()))
 	require.Equal(t, 1, got.Vals[3].Get(ctxb()))
 	require.Equal(t, []int{1}, got.Vals[4].Get(ctxb()))
@@ -901,6 +906,28 @@ func TestCloneOfOwnFrozenViews(t *testing.T) {
 	for _, v := range got.Vals[3:] {
 		require.Error(t, v.Update(ctxb(), v.Get(ctxb())))
 	}
+}
+
+// TestCloneOfListInsideItself: a list and a map that hold their own view hold that of the
+// clone in the clone.
+func TestCloneOfListInsideItself(t *testing.T) {
+	src := &knot{Vals: make([]data.Value, 1), Map: map[string]data.Value{}}
+	rec := adapters.MustWrap(src).(data.Record)
+
+	vals, m := fieldOf(t, rec, "vals"), fieldOf(t, rec, "map")
+	src.Vals[0], src.Map["k"] = vals, m
+
+	var list, dict data.Value
+
+	soon(t, func() { list, dict = vals.Clone(), m.Clone() })
+
+	el, err := list.(data.Collection).GetAt(ctxb(), 0)
+	require.NoError(t, err)
+	require.Same(t, list, el)
+
+	el, err = dict.(data.Map).Entry(ctxb(), "k")
+	require.NoError(t, err)
+	require.Same(t, dict, el)
 }
 
 // TestCloneOfViewOfRoot: another view of the root, which a pointer has led to, shows the

@@ -241,7 +241,9 @@ the commit-diff reports a `DataChange` fact per changed path:
   share the target. The factory and that `Clone` run under the lock of the wrapped
   struct, so they must not read the struct through its own view.
 - **A type that is already a value.** A type that implements `data.Value` itself
-  participates as-is — the passthrough kind, no wrapping needed. If you wrap it all the
+  participates as-is — the passthrough kind, no wrapping needed. Its `Clone` runs under
+  the lock of the struct that holds it, so it must not read that struct through a view,
+  also not through one that it holds. If you wrap it all the
   same, its exposed fields are shown.
 
 ## See also

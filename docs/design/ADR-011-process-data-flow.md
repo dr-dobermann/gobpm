@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft |
+| Status | Accepted |
 | Version | v.12 |
 | Date | 2026-12-28 |
 | Owner | Ruslan Gabitov |

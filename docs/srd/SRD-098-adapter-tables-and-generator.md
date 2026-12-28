@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft |
+| Status | Accepted |
 | Date | 2026-12-28 |
 | Owner | Ruslan Gabitov |
 | Implements | [ADR-011 v.12](../design/ADR-011-process-data-flow.md) §2.9.5 (which adapter answers, tables, the generator), §2.9.1 (the clone), §2.9.4 (the diff) |
@@ -243,7 +243,7 @@ taken in the package.
 untouched:
 
 - `-type` is absent or empty, or names a type that isn't in the package, isn't a
-  struct, has type parameters or is a `data.Value`;
+  defined struct type, has type parameters or is a `data.Value`;
 - a type of the package that would get a table, or that stands anywhere in the type of
   a visible field, is declared in a file with a build constraint, by a `//go:build` line
   or by its name (`order_linux.go`). It may be another type or absent elsewhere, and the
@@ -260,7 +260,8 @@ untouched:
 - a generic struct that is reached with more than 100 sets of type arguments, or more than
   100 lists and maps in each other: a type that leads to itself with ever longer
   arguments would never end;
-- a `gobpm_adapters.go` without the header, since it isn't the generator's.
+- a `gobpm_adapters.go` without the header or that is a link, since it isn't the
+  generator's.
 
 The old generated file isn't read as a part of the package: after a renamed field it
 doesn't compile, and the run has to repair exactly that. The new file is written
@@ -358,4 +359,43 @@ None.
 
 ## §10 Implementation summary
 
-Filled after the landing.
+### §10.1 Commits
+
+| M | Commit | Landed |
+|---|---|---|
+| — | `548144f3` | ADR-011 v.12, ADR-034 v.3, this document |
+| M0 | `b8b138fa` | the Russian twins |
+| M1 | `77fd6010` | the diff and the clone, the benchmarks; T-1, T-2, T-12 |
+| M2 | `8c5e213e` | the views over places, the choice of the adapter at every use; T-4 |
+| M3 | `2af44ad0` | the tables; T-3, T-5, T-6, T-7 |
+| M4 | `9812ad79` | the generator and the example; T-8 to T-11 |
+| M5 | `7f4296af` | the guides, the READMEs, the changelog |
+| M6 | `5a039221` | the findings of the first external review; SAD-001 no longer promises one reflection per type |
+| M7 | `ef67ab76` | the findings of the second one |
+
+### §10.2 The figures of NFR-2
+
+i9-12950HX, 4 CPUs, the least of 5 to 6 runs in turns with master 5e20d76f.
+
+| Operation | master | `reflect` | table |
+|---|---|---|---|
+| read a field | 60 ns | 54 ns | 49 ns |
+| read `items[5].price` | 282 ns | 200 ns | 199 ns |
+| write a field | 56 ns | 51 ns | 47 ns |
+| clone, 10 items | 1262 ns | 496 ns | 497 ns |
+| clone, 1000 items | 85.5 µs | 2.7 µs | 2.7 µs |
+| diff of equal values, 10 items | 10.0 µs | 7.9 µs | 7.9 µs |
+| diff of equal values, 1000 items | 832 µs | 646 µs | 610 µs |
+
+The diff of 1000 items makes 14 515 allocations instead of 20 426. An instance of five
+tasks that each commit 1000 items takes 3.6 to 4.0 ms instead of 4.2 to 4.9. With 10
+items it takes 2 to 4 % more, which is about the spread of the runs.
+
+The prototype of §1 promised more for a table (42, 150 and 32 ns). In use a table is a
+little faster than reflection or as fast; what it is for is the check of the fields by
+the compiler.
+
+### §10.3 Where the landing differs from the draft
+
+- The repairs of the clone that §5 lists were found while the two ways were compared.
+- The check that library code calls no `Must` function skips `testdata`.
