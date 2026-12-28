@@ -61,3 +61,9 @@ func TestFactoryRejectsAForeignPointer(t *testing.T) {
 		_, _ = ti.customView(reflect.ValueOf(&registrySubject{X: 1}))
 	})
 }
+
+// TestGivenPanics: a value of another type than its place is a defect of the package.
+func TestGivenPanics(t *testing.T) {
+	require.Equal(t, 1, given[int](1))
+	require.Panics(t, func() { given[int]("x") })
+}

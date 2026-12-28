@@ -52,8 +52,8 @@ func (n *names) add(typeName, name string) error {
 }
 
 // walk finds the visible fields of a struct type: exported and not excluded by their
-// tag. It is the only place that reads the fields of a type; every access after it
-// goes by the kept index (ADR-011, §2.9.5).
+// tag. Reflection reads the fields of a type only here; every access after it goes by
+// the kept index (ADR-011, §2.9.5).
 func walk(ti *typeInfo) (*structFields, error) {
 	t := ti.goType
 	if t.Kind() != reflect.Struct {
@@ -82,19 +82,29 @@ func walk(ti *typeInfo) (*structFields, error) {
 	return sf, nil
 }
 
-// fieldName resolves a field's process name from its gobpm tag: "-" excludes,
-// empty means the Go name, anything else renames (the part before a comma —
-// the standard tag convention; options after it are a recognized future). An
-// unexported field has no name.
+// fieldName returns the process name of a field, if a process sees it: an unexported
+// field has none.
 func fieldName(f reflect.StructField) (string, bool) {
-	tag := f.Tag.Get("gobpm")
-	if tag == "-" || !f.IsExported() {
+	if !f.IsExported() {
 		return "", false
 	}
 
-	name, _, _ := strings.Cut(tag, ",")
+	return FieldName(f.Name, f.Tag)
+}
+
+// FieldName returns the name that a process has for an exported field with the given Go
+// name and tag. The key gobpm of the tag excludes the field by "-", which gives false,
+// keeps the Go name if it is empty, and renames the field otherwise; what follows a comma
+// is reserved and ignored. The adapter by reflection and the generator of tables use it.
+func FieldName(goName string, tag reflect.StructTag) (string, bool) {
+	val := tag.Get("gobpm")
+	if val == "-" {
+		return "", false
+	}
+
+	name, _, _ := strings.Cut(val, ",")
 	if name == "" {
-		name = f.Name
+		name = goName
 	}
 
 	return name, true

@@ -54,7 +54,7 @@ type structPlace[P any] interface {
 	fieldInfo(i int) *typeInfo
 	field(i int, mu *sync.Mutex) (data.Value, error)
 	resolveField(ctx context.Context, op string, i int, v any) (any, error)
-	storeField(i int, v any)
+	storeField(i int, v any) error
 }
 
 // listPlace holds a slice.
@@ -98,13 +98,13 @@ type mapPlace[P any] interface {
 }
 
 // fieldView builds the view of a field: the held value itself for a data.Value, a
-// live view for anything else. A nil interface and a nil pointer to a struct are
-// absent.
+// live view for anything else. A field of the type data.Value that
+// holds none, and a nil pointer to a struct or in a data.Value, are absent.
 func fieldView[P part](p P, name string, mu *sync.Mutex) (data.Value, error) {
 	switch p.kind() {
 	case kindValue:
 		v, ok := p.load().(data.Value)
-		if !ok {
+		if !ok || data.IsNil(v) {
 			return nil, absent("Field: %q holds no value", name)
 		}
 
@@ -119,8 +119,8 @@ func fieldView[P part](p P, name string, mu *sync.Mutex) (data.Value, error) {
 	return p.view(mu)
 }
 
-// elemView builds the view of an element of a list. Only a struct and a type with a
-// factory get one: any other element is given as Go copies it.
+// elemView builds the view of an element of a list. Only a struct, a pointer to one and a
+// type with a factory get one: any other element is given as Go copies it.
 func elemView[P part](p P, i int, mu *sync.Mutex) (any, error) {
 	switch p.kind() {
 	case kindCustom, kindRecord:
@@ -134,14 +134,20 @@ func elemView[P part](p P, i int, mu *sync.Mutex) (any, error) {
 		return p.view(mu)
 	}
 
-	return p.load(), nil
+	el := p.load()
+	if v, ok := el.(data.Value); ok && data.IsNil(v) {
+		return nil, absent("element %d holds no value", i)
+	}
+
+	return el, nil
 }
 
 // entryView builds the view of an entry of a map. Go gives no address of a map
 // value, so p holds a copy of it, and the view of a composite can be read but not
 // written (freeze). The copy of a pointer leads to the same struct: the view of such
-// an entry shows what is changed there later, and so shares the lock of the map. An
-// entry that is a data.Value is given as it is.
+// an entry shows what is changed there later, and so shares the lock of the map. The
+// same holds for the elements of a list and of a map in the entry. An entry that is a
+// data.Value is given as it is.
 func entryView[P part](p P, mu *sync.Mutex) (any, error) {
 	switch p.kind() {
 	case kindLeaf:
@@ -149,7 +155,7 @@ func entryView[P part](p P, mu *sync.Mutex) (any, error) {
 
 	case kindValue:
 		v, ok := p.load().(data.Value)
-		if !ok {
+		if !ok || data.IsNil(v) {
 			return nil, absent("a map entry holds no value")
 		}
 

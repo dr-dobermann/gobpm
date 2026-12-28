@@ -731,7 +731,8 @@ object that a described and an undescribed part share stays shared once in a clo
 cloned without it. It remains in three places:
 
 - when the table is registered, to check it;
-- to name a type, and to tell in a clone whether a map was met before;
+- to name a type, to see that a pointer is nil, to tell in a clone whether a pointer, a
+  list or a map was met before, and to put the clone of a `data.Value` into its place;
 - to store a value whose type differs from the type of the field, though Go lets it
   be assigned, such as a `[]string` in a field of a named slice type.
 

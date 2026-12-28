@@ -14,7 +14,8 @@ import (
 // error naming op and target.
 //
 // A data.Value that is stored as it is, is cloned first: it may be a view into the
-// very struct it is stored in, and share its lock.
+// very struct it is stored in, and share its lock. If its clone is of a type that doesn't
+// fit, the value itself is stored.
 //
 // It must be called before the lock of the struct is taken, for the same reason.
 func coerce(
@@ -26,7 +27,7 @@ func coerce(
 		return fit, nil
 	}
 
-	if dv, ok := v.(data.Value); ok {
+	if dv, ok := v.(data.Value); ok && !data.IsNil(dv) {
 		if fit, ok := assigned(target, dv.Get(ctx)); ok {
 			return fit, nil
 		}

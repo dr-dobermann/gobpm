@@ -40,7 +40,10 @@ func (p reflPart) view(mu *sync.Mutex) (data.Value, error) {
 		return p.of.recordView(p.v, mu, false)
 
 	case kindPointer:
-		return p.of.elem().recordView(p.v.Elem(), mu, true)
+		return p.of.elem().behindPointer(p.v.Elem(), mu)
+
+	case kindValue:
+		return p.of.behindPointer(p.v, mu)
 
 	case kindList:
 		return &sliceCollection[reflList]{at: reflList{p}, mu: mu}, nil
@@ -75,7 +78,7 @@ func (s reflStruct) store(v any)               { s.v.Set(reflect.ValueOf(v)) }
 func (s reflStruct) fieldInfo(i int) *typeInfo { return s.fields.fields[i].info }
 
 func (s reflStruct) clone() reflStruct {
-	dst, c := cloneRoot(s.v)
+	dst, c := cloneRefl(s.v)
 	s.fields.detach(c, dst)
 
 	return reflStruct{v: dst, fields: s.fields}
@@ -98,7 +101,11 @@ func (s reflStruct) resolveField(
 	return coerce(ctx, op, s.fieldInfo(i).goType, v)
 }
 
-func (s reflStruct) storeField(i int, v any) { s.part(i).store(v) }
+func (s reflStruct) storeField(i int, v any) error {
+	s.part(i).store(v)
+
+	return nil
+}
 
 // ******************** list ********************
 
@@ -135,7 +142,7 @@ func (l reflList) resolve(v any) (any, error) {
 }
 
 func (l reflList) clone() reflList {
-	dst, c := cloneRoot(l.v)
+	dst, c := cloneRefl(l.v)
 	c.detachList(dst, l.of)
 
 	return reflList{reflPart{v: dst, of: l.of}}
@@ -213,7 +220,7 @@ func (m reflMap) resolve(ctx context.Context, op string, v any) (any, error) {
 }
 
 func (m reflMap) clone() reflMap {
-	dst, c := cloneRoot(m.v)
+	dst, c := cloneRefl(m.v)
 	c.detachMap(dst, m.of)
 
 	return reflMap{reflPart{v: dst, of: m.of}}

@@ -27,6 +27,34 @@ type benchOrder struct {
 	Total int         `gobpm:"total"`
 }
 
+// The same order for a table.
+type (
+	tableItem  benchItem
+	tableBuyer benchBuyer
+	tableOrder struct {
+		ID    string
+		Buyer tableBuyer
+		Items []tableItem
+		Total int
+	}
+)
+
+func init() {
+	adapters.MustDescribe(
+		adapters.Field("sku", func(i *tableItem) *string { return &i.SKU }),
+		adapters.Field("price", func(i *tableItem) *int { return &i.Price }))
+	adapters.MustDescribe(
+		adapters.Field("name", func(b *tableBuyer) *string { return &b.Name }),
+		adapters.Field("city", func(b *tableBuyer) *string { return &b.City }))
+	adapters.MustDescribe(
+		adapters.Field("id", func(o *tableOrder) *string { return &o.ID }),
+		adapters.Part("buyer", func(o *tableOrder) *tableBuyer { return &o.Buyer },
+			adapters.Of[tableBuyer]()),
+		adapters.Part("items", func(o *tableOrder) *[]tableItem { return &o.Items },
+			adapters.List[[]tableItem](adapters.Of[tableItem]())),
+		adapters.Field("total", func(o *tableOrder) *int { return &o.Total }))
+}
+
 // benchData builds an order of n items.
 func benchData(n int) *benchOrder {
 	o := &benchOrder{ID: "o-1", Total: 1000, Buyer: benchBuyer{"Ann", "Omsk"}}
@@ -43,6 +71,16 @@ var tiers = []struct {
 	build func(n int) data.Value
 }{
 	{"reflect", func(n int) data.Value { return adapters.MustWrap(benchData(n)) }},
+	{"table", func(n int) data.Value {
+		src := benchData(n)
+
+		o := &tableOrder{ID: src.ID, Buyer: tableBuyer(src.Buyer), Total: src.Total}
+		for _, i := range src.Items {
+			o.Items = append(o.Items, tableItem(i))
+		}
+
+		return adapters.MustWrap(o)
+	}},
 	{"dynamic", func(n int) data.Value {
 		o := benchData(n)
 

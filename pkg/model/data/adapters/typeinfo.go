@@ -37,10 +37,12 @@ const (
 // the first use of the type and kept for good.
 //
 // The adapter of the type is chosen at every use and not once (ADR-011, §2.9.5), as
-// a factory may be registered at any time.
+// a factory or a table may be registered at any time.
 type typeInfo struct {
 	goType  reflect.Type
 	factory atomic.Pointer[factory]
+	// table is what Describe has registered for a struct type.
+	table atomic.Pointer[structAdapter]
 	// elem is the info of what a pointer, a list or a map leads to.
 	elem func() *typeInfo
 	// walk returns the fields of a struct type, found by reflection once.
@@ -128,8 +130,12 @@ type structAdapter interface {
 	plain() bool
 }
 
-// adapter returns the way to the fields of a struct type.
+// adapter returns the way to the fields of a struct type: its table, or reflection.
 func (ti *typeInfo) adapter() (structAdapter, error) {
+	if t := ti.table.Load(); t != nil {
+		return *t, nil
+	}
+
 	fields, err := ti.walk()
 	if err != nil {
 		return nil, err
@@ -176,9 +182,10 @@ var copyableTypes = map[reflect.Type]bool{
 
 // handle reports whether a pointer to a struct of the type is a handle, such as
 // *sql.DB or *sync.Mutex: no path goes inside it, and its copy would be broken. A
-// type with a factory is none: the factory says how to read and to clone it.
+// type with a factory is none, nor is a data.Value: both say how to read and to clone
+// them.
 func (ti *typeInfo) handle() bool {
-	return ti.kind() != kindCustom && !copyableTypes[ti.goType] && ti.size() == 0
+	return ti.kind() == kindRecord && !copyableTypes[ti.goType] && ti.size() == 0
 }
 
 // recordView builds the view of the struct el, which lies in its parent or behind a
@@ -196,4 +203,14 @@ func (ti *typeInfo) recordView(
 	}
 
 	return sa.view(el, mu, behindPtr && ti.handle()), nil
+}
+
+// behindPointer builds the view of a struct that a pointer leads to. One of a named
+// type, such as type P *V, has no methods, so it isn't a data.Value though V is one.
+func (ti *typeInfo) behindPointer(el reflect.Value, mu *sync.Mutex) (data.Value, error) {
+	if ti.kind() == kindValue {
+		return given[data.Value](el.Addr().Interface()), nil
+	}
+
+	return ti.recordView(el, mu, true)
 }

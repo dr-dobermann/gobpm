@@ -455,3 +455,252 @@ func TestCloneOfWrappedValue(t *testing.T) {
 	src.N = 2
 	require.Equal(t, 1, fieldOf(t, c, "n").Get(ctxb()))
 }
+
+// TestPointerHeldAsAny: a list of any keeps a pointer that is no data.Value as Go copies
+// it, and a field that holds the same pointer is cloned all the same, in either order.
+func TestPointerHeldAsAny(t *testing.T) {
+	type box struct {
+		Before []any `gobpm:"before"`
+		P      *part `gobpm:"p"`
+		After  []any `gobpm:"after"`
+	}
+
+	p := &part{"a"}
+
+	got, ok := adapters.MustWrap(&box{Before: []any{p}, P: p, After: []any{p}}).
+		Clone().Get(ctxb()).(box)
+	require.True(t, ok)
+	require.NotSame(t, p, got.P)
+	require.Same(t, p, got.Before[0])
+	require.Same(t, p, got.After[0])
+}
+
+// valueStruct is a data.Value with a visible field; valueRef points to it and has no
+// methods.
+type (
+	valueStruct struct {
+		data.Value
+		N int
+	}
+	valueRef *valueStruct
+	valueBox struct{ P valueRef }
+)
+
+// TestValueBehindNamedPointer: a data.Value stays itself behind a pointer without
+// methods, with a table and without one.
+func TestValueBehindNamedPointer(t *testing.T) {
+	type tabled valueBox
+
+	require.NoError(t, adapters.Describe(adapters.Part("P",
+		func(b *tabled) *valueRef { return &b.P },
+		adapters.Pointer[valueRef](adapters.Of[valueStruct]()))))
+
+	v := &valueStruct{Value: values.NewVariable(1)}
+
+	for _, root := range []any{&valueBox{v}, &tabled{v}} {
+		require.Same(t, v, fieldOf(t, adapters.MustWrap(root).(data.Record), "P"))
+	}
+}
+
+type nilValue struct{ data.Value }
+
+// TestNilValueIsAbsent: a nil pointer of a type that is a data.Value has no value, and
+// no method of it is called.
+func TestNilValueIsAbsent(t *testing.T) {
+	type box struct {
+		V *nilValue            `gobpm:"v"`
+		I data.Value           `gobpm:"i"`
+		N int                  `gobpm:"n"`
+		M map[string]*nilValue `gobpm:"m"`
+	}
+
+	rec := adapters.MustWrap(&box{I: (*nilValue)(nil),
+		M: map[string]*nilValue{"k": nil}}).(data.Record)
+
+	for _, name := range []string{"v", "i"} {
+		_, err := rec.Field(ctxb(), name)
+		require.True(t, data.IsAbsent(err), name)
+	}
+
+	_, err := fieldOf(t, rec, "m").(data.Map).Entry(ctxb(), "k")
+	require.True(t, data.IsAbsent(err))
+
+	require.ErrorContains(t, rec.SetField(ctxb(), "n", (*nilValue)(nil)),
+		"isn't assignable to int")
+	_ = rec.(data.Value).Clone()
+
+	list := adapters.MustWrap(&struct{ L []*nilValue }{[]*nilValue{nil}}).(data.Record)
+	_, err = fieldOf(t, list, "L").(data.Collection).GetAt(ctxb(), 0)
+	require.True(t, data.IsAbsent(err))
+}
+
+// TestSharedUnderTwoTypes: an object stays shared if two types lead to it, and a ring
+// through a named pointer leads back to the root.
+func TestSharedUnderTwoTypes(t *testing.T) {
+	type (
+		ref  *part
+		ref2 *part
+		list []*part
+		dict map[string]*part
+		box  struct {
+			R  ref              `gobpm:"r"`
+			R2 ref2             `gobpm:"r2"`
+			P  *part            `gobpm:"p"`
+			L  []*part          `gobpm:"l"`
+			NL list             `gobpm:"nl"`
+			M  map[string]*part `gobpm:"m"`
+			NM dict             `gobpm:"nm"`
+			V  valueList        `gobpm:"v"`
+			V2 valueList        `gobpm:"v2"`
+			A  data.Value       `gobpm:"a"`
+			A2 data.Value       `gobpm:"a2"`
+			X  data.Value       `gobpm:"x"`
+			Y  data.Value       `gobpm:"y"`
+		}
+	)
+
+	p := &part{"a"}
+	l, m := []*part{p}, map[string]*part{"k": p}
+	v := valueList{1}
+	odd := &strayValue{values.NewVariable(1)}
+
+	got, ok := adapters.MustWrap(&box{P: p, R: p, R2: p, L: l, NL: l, M: m, NM: m,
+		V: v, V2: v, A: odd, A2: odd,
+		X: v, Y: listValue(v)}).Clone().Get(ctxb()).(box)
+	require.True(t, ok)
+
+	require.NotSame(t, p, got.P)
+	require.Same(t, got.P, (*part)(got.R))
+	require.Same(t, got.P, (*part)(got.R2))
+	require.Same(t, &got.L[0], &got.NL[0])
+	require.Same(t, &got.V[0], &got.V2[0])
+	require.NotSame(t, &v[0], &got.V[0])
+	require.Same(t, got.A, got.A2)
+	require.IsType(t, valueList{}, got.X)
+	require.IsType(t, listValue{}, got.Y)
+
+	got.M["new"] = p
+	require.Contains(t, got.NM, "new")
+	require.NotContains(t, m, "new")
+
+	root := &ringOfNamed{X: 1}
+	root.Next = root
+	c := adapters.MustWrap(root).Clone().(data.Record)
+	require.NoError(t, c.SetField(ctxb(), "X", values.NewVariable(2)))
+	require.Equal(t, 2,
+		fieldOf(t, fieldOf(t, c, "Next").(data.Record), "X").Get(ctxb()))
+}
+
+type (
+	ringRef     *ringOfNamed
+	ringOfNamed struct {
+		Next ringRef
+		X    int
+	}
+)
+
+// cell is a data.Value by its pointer, tag by itself; both have a hidden part that only
+// their own Clone copies.
+type (
+	cell struct {
+		Label int
+		buf   []byte
+	}
+	cellRef *cell
+	tag     struct{ buf []byte }
+	tagRef  *tag
+)
+
+func (c *cell) Get(context.Context) any           { return string(c.buf) }
+func (c *cell) Update(context.Context, any) error { return nil }
+func (c *cell) Lock()                             {}
+func (c *cell) Unlock()                           {}
+func (c *cell) Type() string                      { return "cell" }
+func (c *cell) Clone() data.Value                 { return &cell{c.Label, append([]byte{}, c.buf...)} }
+
+func (g tag) Get(context.Context) any           { return string(g.buf) }
+func (g tag) Update(context.Context, any) error { return nil }
+func (g tag) Lock()                             {}
+func (g tag) Unlock()                           {}
+func (g tag) Type() string                      { return "tag" }
+func (g tag) Clone() data.Value                 { return tag{append([]byte{}, g.buf...)} }
+
+// textKeys and intKeys are maps that are data.Value; the clone of the first is the second.
+type (
+	textKeys map[string]int
+	intKeys  map[int]int
+)
+
+func (textKeys) Get(context.Context) any           { return nil }
+func (textKeys) Update(context.Context, any) error { return nil }
+func (textKeys) Lock()                             {}
+func (textKeys) Unlock()                           {}
+func (textKeys) Type() string                      { return "" }
+func (textKeys) Clone() data.Value                 { return intKeys{1: 1} }
+
+func (intKeys) Get(context.Context) any           { return nil }
+func (intKeys) Update(context.Context, any) error { return nil }
+func (intKeys) Lock()                             {}
+func (intKeys) Unlock()                           {}
+func (intKeys) Type() string                      { return "" }
+func (k intKeys) Clone() data.Value               { return k }
+
+// TestValueIsClonedByItself: what a data.Value hides is cloned by its own Clone, also if a
+// part that sees only the fields has met the object before, and if a pointer without
+// methods leads to it. A clone of another type goes only where it fits.
+func TestValueIsClonedByItself(t *testing.T) {
+	type box struct {
+		Ref  cellRef
+		Own  *cell
+		Any  []any
+		Tag  tagRef
+		Text data.Value
+		Same textKeys
+	}
+
+	c, g, m := &cell{1, []byte("a")}, &tag{[]byte("a")}, textKeys{"k": 1}
+
+	got, ok := adapters.MustWrap(&box{Ref: c, Own: c, Any: []any{c}, Tag: g,
+		Text: m, Same: m}).Clone().Get(ctxb()).(box)
+	require.True(t, ok)
+
+	c.buf[0], g.buf[0] = 'b', 'b'
+
+	require.Equal(t, "a", got.Own.Get(ctxb()))
+	require.Same(t, got.Own, got.Any[0])
+	require.Equal(t, "a", (*tag)(got.Tag).Get(ctxb()))
+	require.IsType(t, intKeys{}, got.Text)
+	require.Equal(t, m, got.Same)
+}
+
+// ownRing is a data.Value that is built on its own adapter and leads to itself.
+type ownRing struct {
+	data.Value
+	Self *ownRing `gobpm:"self"`
+	N    int      `gobpm:"n"`
+}
+
+func (r *ownRing) Clone() data.Value {
+	got, ok := adapters.MustWrap(r).Clone().Get(ctxb()).(ownRing)
+	if !ok {
+		return nil
+	}
+
+	return &got
+}
+
+// TestRingOfWrappedValue: a data.Value whose Clone wraps itself, and that leads to itself,
+// is cloned to its end.
+func TestRingOfWrappedValue(t *testing.T) {
+	r := &ownRing{N: 1}
+	r.Self = r
+
+	c, ok := adapters.MustWrap(r).Clone().(data.Record)
+	require.True(t, ok)
+	require.NoError(t, c.SetField(ctxb(), "n", values.NewVariable(2)))
+
+	self, ok := fieldOf(t, c, "self").(*ownRing)
+	require.True(t, ok)
+	require.Equal(t, 2, self.N)
+	require.Equal(t, 1, r.N)
+}

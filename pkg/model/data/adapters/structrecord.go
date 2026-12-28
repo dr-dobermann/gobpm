@@ -21,8 +21,7 @@ type structRecord[P structPlace[P]] struct {
 	handle bool
 }
 
-// Keys returns the participating field names in declaration order
-// (tag-renamed; gobpm:"-" and unexported fields absent).
+// Keys returns the names of the fields that a process sees, in the order of the struct.
 func (r *structRecord[P]) Keys() []string {
 	return append([]string{}, r.at.names().list...)
 }
@@ -68,9 +67,7 @@ func (r *structRecord[P]) SetField(
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	r.at.storeField(i, fresh)
-
-	return nil
+	return r.at.storeField(i, fresh)
 }
 
 // Get returns the native Go object — a copy of the dereferenced struct value
@@ -142,9 +139,7 @@ func (r *structRecord[P]) updateField(
 		r.mu.Lock()
 		defer r.mu.Unlock()
 
-		r.at.storeField(i, fresh)
-
-		return nil
+		return r.at.storeField(i, fresh)
 	}
 
 	view, err := r.Field(ctx, name)

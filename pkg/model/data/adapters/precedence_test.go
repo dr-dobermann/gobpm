@@ -351,3 +351,263 @@ func TestWrapOfValueRefused(t *testing.T) {
 		require.True(t, ae.HasClass(tt.class), name)
 	}
 }
+
+// tableFor describes a struct type by one scalar with the name "table".
+func tableFor[T any](t *testing.T, at func(*T) *int) {
+	t.Helper()
+
+	require.NoError(t, adapters.Describe(adapters.Field("table", at)))
+}
+
+// requireTable checks that a table answers at every place.
+func requireTable(t *testing.T, got map[string]any) {
+	t.Helper()
+
+	require.Len(t, got, 3)
+
+	for where, v := range got {
+		rec, ok := v.(data.Record)
+		require.True(t, ok, where)
+		require.Equal(t, []string{"table"}, rec.Keys(), where)
+	}
+}
+
+// TestTableAmongAdapters (SRD-098 T-4): a table goes before reflection and after a
+// factory and the value itself, whichever came first, and a later one reaches the parts
+// of an object that is wrapped already.
+func TestTableAmongAdapters(t *testing.T) {
+	type (
+		plain        struct{ N int }
+		factoryFirst struct{ N int }
+		tableFirst   struct{ N int }
+	)
+
+	rec := adapters.MustWrap(&spots[plain]{L: []plain{{1}},
+		M: map[string]plain{"k": {1}}}).(data.Record)
+	held, ok := fieldOf(t, rec, "f").(data.Record)
+	require.True(t, ok)
+
+	tableFor(t, func(p *plain) *int { return &p.N })
+	requireTable(t, at(t, plain{1}))
+	requireTable(t, at(t, &plain{1}))
+	requireTable(t, seen(t, rec))
+	require.Equal(t, []string{"N"}, held.Keys())
+	require.Equal(t, []string{"N"}, held.(data.Value).Clone().(data.Record).Keys())
+	require.Equal(t, []string{"table"}, adapters.MustWrap(&plain{}).(data.Record).Keys())
+
+	factoryFor[factoryFirst](t, "factory")
+	tableFor(t, func(p *factoryFirst) *int { return &p.N })
+	requireMarks(t, "factory", at(t, factoryFirst{1}))
+	require.Equal(t, "factory", adapters.MustWrap(&factoryFirst{}).Get(ctxb()))
+
+	tableFor(t, func(p *tableFirst) *int { return &p.N })
+	kept := adapters.MustWrap(&tableFirst{})
+	factoryFor[tableFirst](t, "factory")
+	requireMarks(t, "factory", at(t, tableFirst{1}))
+	require.Equal(t, []string{"table"}, kept.Clone().(data.Record).Keys())
+
+	// a data.Value is described only for the case that the host wraps it
+	tableFor(t, func(o *tabledValue) *int { return &o.N })
+
+	v := tabledValue{Value: values.NewVariable(1)}
+	for where, got := range at(t, v) {
+		require.Equal(t, v, got, where)
+	}
+
+	require.Equal(t, []string{"table"}, adapters.MustWrap(&v).(data.Record).Keys())
+}
+
+// tabledValue is a data.Value with a table.
+type tabledValue struct {
+	data.Value
+	N int
+}
+
+func (v tabledValue) Clone() data.Value { return tabledValue{v.Value.Clone(), v.N} }
+
+// TestFactoryInsideTable (SRD-098 T-4): a described part asks for a factory of its type
+// first, whatever its shape is.
+func TestFactoryInsideTable(t *testing.T) {
+	type (
+		num  int
+		list []int
+		dict map[string]int
+		ptr  *part
+		box  struct {
+			Num   num
+			List  list
+			Dict  dict
+			Ptr   ptr
+			Nums  []num
+			Lists []list
+			Dicts map[string]dict
+		}
+	)
+
+	require.NoError(t, adapters.Describe(
+		adapters.Field("num", func(b *box) *num { return &b.Num }),
+		adapters.Part("list", func(b *box) *list { return &b.List },
+			adapters.List[list](adapters.Scalar[int]())),
+		adapters.Part("dict", func(b *box) *dict { return &b.Dict },
+			adapters.Map[dict](adapters.Scalar[int]())),
+		adapters.Part("ptr", func(b *box) *ptr { return &b.Ptr },
+			adapters.Pointer[ptr](adapters.Of[part]())),
+		adapters.Part("nums", func(b *box) *[]num { return &b.Nums },
+			adapters.List[[]num](adapters.Scalar[num]())),
+		adapters.Part("lists", func(b *box) *[]list { return &b.Lists },
+			adapters.List[[]list](adapters.List[list](adapters.Scalar[int]()))),
+		adapters.Part("dicts", func(b *box) *map[string]dict { return &b.Dicts },
+			adapters.Map[map[string]dict](adapters.Map[dict](adapters.Scalar[int]())))))
+
+	src := &box{List: list{1}, Dict: dict{"a": 1}, Ptr: &part{"a"}, Nums: []num{1},
+		Lists: []list{{1}}, Dicts: map[string]dict{"k": {"a": 1}}}
+	rec := adapters.MustWrap(src).(data.Record)
+	held := map[string]data.Value{"list": fieldOf(t, rec, "list"), "dict": fieldOf(t, rec, "dict")}
+
+	factoryFor[num](t, "late")
+	require.NoError(t, adapters.Register(func(l *list) data.Value {
+		return coinView{Value: values.NewVariable("late"),
+			fresh: func() any { return list{(*l)[0] + 100} }}
+	}))
+	require.NoError(t, adapters.Register(func(*dict) data.Value {
+		return coinView{Value: values.NewVariable("late"),
+			fresh: func() any { return dict{"cloned": 1} }}
+	}))
+	require.NoError(t, adapters.Register(func(*ptr) data.Value {
+		return coinView{Value: values.NewVariable("late"),
+			fresh: func() any { return ptr(&part{"cloned"}) }}
+	}))
+
+	for _, name := range []string{"num", "list", "dict", "ptr"} {
+		require.Equal(t, "late", fieldOf(t, rec, name).Get(ctxb()), name)
+	}
+
+	for _, name := range []string{"nums", "lists"} {
+		el, err := fieldOf(t, rec, name).(data.Collection).GetAt(ctxb(), 0)
+		require.NoError(t, err)
+		require.Equal(t, "late", el.(data.Value).Get(ctxb()), name)
+	}
+
+	en, err := fieldOf(t, rec, "dicts").(data.Map).Entry(ctxb(), "k")
+	require.NoError(t, err)
+	require.Equal(t, "late", en.(data.Value).Get(ctxb()))
+
+	// a clone asks the factories for the parts, and leaves what is in hand as it was
+	got, ok := rec.(data.Value).Clone().Get(ctxb()).(box)
+	require.True(t, ok)
+	require.Equal(t, list{101}, got.List)
+	require.Equal(t, dict{"cloned": 1}, got.Dict)
+	require.Equal(t, "cloned", got.Ptr.Name)
+	require.Equal(t, []list{{101}}, got.Lists)
+	require.Equal(t, map[string]dict{"k": {"cloned": 1}}, got.Dicts)
+
+	require.Equal(t, []int{1}, held["list"].Clone().Get(ctxb()))
+	require.Equal(t, dict{"a": 1}, held["dict"].Clone().Get(ctxb()))
+}
+
+// TestFactoryBehindDescribedPointer (SRD-098 T-4): a described pointer to a type with a
+// factory is cloned by the factory; if the clone doesn't fit, the pointer stays.
+func TestFactoryBehindDescribedPointer(t *testing.T) {
+	type (
+		good struct{ N *int }
+		bad  struct{ N *int }
+		box  struct {
+			Good, Same *good
+			Bad, None  *bad
+		}
+	)
+
+	clones := 0
+
+	require.NoError(t, adapters.Register(func(g *good) data.Value {
+		return coinView{Value: values.NewVariable(*g.N),
+			fresh: func() any { clones++; return good{newInt(*g.N)} }}
+	}))
+	require.NoError(t, adapters.Register(func(b *bad) data.Value {
+		return coinView{Value: values.NewVariable(*b.N),
+			fresh: func() any { return "no bad" }}
+	}))
+
+	goods := adapters.Pointer[*good](adapters.Of[good]())
+	bads := adapters.Pointer[*bad](adapters.Of[bad]())
+
+	require.NoError(t, adapters.Describe(
+		adapters.Part("good", func(b *box) **good { return &b.Good }, goods),
+		adapters.Part("same", func(b *box) **good { return &b.Same }, goods),
+		adapters.Part("bad", func(b *box) **bad { return &b.Bad }, bads),
+		adapters.Part("none", func(b *box) **bad { return &b.None }, bads)))
+
+	g := &good{newInt(1)}
+	src := &box{Good: g, Same: g, Bad: &bad{newInt(1)}}
+	rec := adapters.MustWrap(src).(data.Record)
+	require.Equal(t, 1, fieldOf(t, rec, "good").Get(ctxb()))
+
+	got, ok := rec.(data.Value).Clone().Get(ctxb()).(box)
+	require.True(t, ok)
+
+	*g.N = 2
+	require.Equal(t, 1, *got.Good.N)
+	require.Same(t, got.Good, got.Same)
+	require.Equal(t, 1, clones)
+	require.Same(t, src.Bad, got.Bad)
+	require.Nil(t, got.None)
+}
+
+// TestPairsBehindShapes (SRD-098 T-4, T-6): what a described part leads to keeps its own
+// rules: a handle stays one, a factory goes before a table in a clone, a struct whose
+// fields are all excluded is a scalar, and a named pointer is shared with a part that
+// has no table.
+func TestPairsBehindShapes(t *testing.T) {
+	type (
+		handle struct{ n int }
+		both   struct{ N *int }
+		closed struct {
+			N int `gobpm:"-"`
+		}
+		ref   *part
+		plain struct{ P ref }
+		box   struct {
+			Plain  []plain
+			Ref    ref
+			H      *handle
+			Both   both
+			Boths  []both
+			Closed closed
+		}
+	)
+
+	require.NoError(t, adapters.Describe[handle]())
+	require.NoError(t, adapters.Describe(
+		adapters.Field("n", func(b *both) **int { return &b.N })))
+	require.NoError(t, adapters.Register(func(b *both) data.Value {
+		return coinView{Value: values.NewVariable(*b.N),
+			fresh: func() any { return both{newInt(*b.N)} }}
+	}))
+	require.NoError(t, adapters.Describe(
+		adapters.Part("plain", func(b *box) *[]plain { return &b.Plain },
+			adapters.List[[]plain](adapters.Of[plain]())),
+		adapters.Part("ref", func(b *box) *ref { return &b.Ref },
+			adapters.Pointer[ref](adapters.Of[part]())),
+		adapters.Part("h", func(b *box) **handle { return &b.H },
+			adapters.Pointer[*handle](adapters.Of[handle]())),
+		adapters.Part("both", func(b *box) *both { return &b.Both }, adapters.Of[both]()),
+		adapters.Part("boths", func(b *box) *[]both { return &b.Boths },
+			adapters.List[[]both](adapters.Of[both]())),
+		adapters.Field("closed", func(b *box) *closed { return &b.Closed })))
+
+	p := &part{"a"}
+	src := &box{Plain: []plain{{p}}, Ref: p, H: &handle{1},
+		Both: both{newInt(1)}, Boths: []both{{newInt(1)}}}
+	rec := adapters.MustWrap(src).(data.Record)
+	require.Error(t, fieldOf(t, rec, "h").Update(ctxb(), handle{2}))
+
+	got, ok := rec.(data.Value).Clone().Get(ctxb()).(box)
+	require.True(t, ok)
+	require.NotSame(t, p, (*part)(got.Ref))
+	require.Same(t, (*part)(got.Ref), (*part)(got.Plain[0].P))
+	require.Same(t, src.H, got.H)
+
+	*src.Both.N, *src.Boths[0].N = 2, 2
+	require.Equal(t, 1, *got.Both.N)
+	require.Equal(t, 1, *got.Boths[0].N)
+}
