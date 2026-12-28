@@ -1,7 +1,7 @@
 # native-structs
 
 The host's **own Go struct as process data** — native-struct adapters
-(ADR-011 v.6 §2.9.5 / SRD-045, the S4 slice).
+(ADR-011 §2.9.5).
 
 `adapters.Wrap(&order)` returns a **live** `Record` view — wrap, not convert:
 
@@ -15,10 +15,11 @@ The host's **own Go struct as process data** — native-struct adapters
   per-path `DataChange` facts over them (`Value_Added receipt`,
   `Value_Updated receipt.sum`).
 
-Reflection runs **once per type**, at the first `Wrap`, cached — field access
-afterwards is a cached-index accessor. A type you can't modify plugs in via
-`adapters.Register[T]` (the Marshaler-analog seam); a type implementing
-`data.Value` itself participates as-is.
+`Receipt` is read by **reflection**: `Wrap` needs nothing else. `Order` and its `Item`
+have a **table**, written by `go generate` into `gobpm_adapters.go`. A process sees no
+difference; the compiler does: rename a field of `Order` and the build fails until the
+generator has run again. A type you can't modify plugs in via `adapters.Register[T]`; a
+type implementing `data.Value` itself participates as-is.
 
 ```mermaid
 flowchart LR
@@ -29,11 +30,12 @@ flowchart LR
     xor -->|default| standard((standard))
 ```
 
-`process.go` holds the host types + the model, `observer.go` the DataChange
+`types.go` holds the host types, `gobpm_adapters.go` the generated tables,
+`process.go` the model, `observer.go` the DataChange
 printer, `main.go` the wrap + live write + run.
 
 ```bash
-go run .
+go run .        # go generate, after a change of Order or Item
 ```
 
 ```
