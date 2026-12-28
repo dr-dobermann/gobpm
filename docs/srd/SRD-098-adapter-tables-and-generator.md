@@ -277,15 +277,19 @@ reflection unless that package has a table of its own.
 
 ## §5 Compatibility
 
-The API only grows. The order of ADR-011 §2.9.5 changes three results, all without a
-table:
+The API only grows. The rules of ADR-011 §2.9.1 and §2.9.5 change these results, all
+without a table:
 
 - `Wrap` of a `data.Value` without visible fields returns the value (FR-4);
 - `Wrap` of a pointer to a string-keyed map whose type has a factory gives the view of
   the factory; today the factory is ignored;
 - a factory registered after the first `Wrap` of a struct also serves the fields of
   that struct type; today a field that was classified as a scalar, a list or a map stays
-  so.
+  so;
+- the clone of a wrapped `data.Value` with a visible field is made by its fields; today
+  its own `Clone` is called, which may be built on that very view;
+- a `data.Value` that several parts of one object hold is cloned once; today each part
+  gets a clone of its own.
 
 ## §6 Tests
 

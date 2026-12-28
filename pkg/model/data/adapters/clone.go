@@ -3,32 +3,25 @@ package adapters
 import (
 	"context"
 	"reflect"
-	"slices"
-	"time"
 
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 )
 
 // In this file is the clone of a host object (ADR-011, §2.9.1): it shares
 // nothing with the original that a path can reach. The parts are told apart by
-// classifyType, the same classification that decides where a path can go.
+// their typeInfo, which also decides where a path can go. A view is cloned by the
+// adapter it was built with, its parts by the adapters they have now.
 
-// cloneNative returns an addressable clone of a host value.
-func cloneNative(src reflect.Value) reflect.Value {
-	dst := reflect.New(src.Type()).Elem()
-	dst.Set(src)
+// cloneRoot starts the clone of the value that a view shows: it returns an
+// addressable shallow copy of it and the cloner for its parts.
+func cloneRoot(src reflect.Value) (reflect.Value, cloner) {
+	dst := shallowCopy(src)
+	root := src.Addr()
 
-	c := cloner{seen: map[visit]reflect.Value{}}
-
-	// A struct that points back to its root meets the clone of the root.
-	if src.CanAddr() {
-		root := src.Addr()
-		c.seen[visit{typ: root.Type(), ptr: root.Pointer()}] = dst.Addr()
-	}
-
-	c.detach(dst)
-
-	return dst
+	// A pointer that leads back to the root meets the clone of the root.
+	return dst, cloner{seen: map[visit]reflect.Value{
+		{typ: root.Type(), ptr: root.Pointer()}: dst.Addr(),
+	}}
 }
 
 // cloneHeld replaces the data.Value that el is or holds, if any, by its clone.
@@ -38,15 +31,15 @@ func cloneHeld(el reflect.Value) {
 		return
 	}
 
-	if cv := reflect.ValueOf(v.Clone()); cv.IsValid() &&
-		cv.Type().AssignableTo(el.Type()) {
-		el.Set(cv)
+	if fresh, ok := assigned(el.Type(), v.Clone()); ok {
+		el.Set(reflect.ValueOf(fresh))
 	}
 }
 
-// holdsValues reports whether an element of type t may be or hold a data.Value.
-func holdsValues(fi fieldInfo, t reflect.Type) bool {
-	return fi.kind == kindPassthrough || t.Kind() == reflect.Interface
+// holdsValues reports whether a value of the type may be or hold a data.Value,
+// whatever adapter the type has.
+func (ti *typeInfo) holdsValues() bool {
+	return ti.own == kindValue || ti.goType.Kind() == reflect.Interface
 }
 
 // visit identifies a pointer, a slice or a map that has been cloned. The type is
@@ -66,133 +59,149 @@ type cloner struct {
 
 // detach replaces everything that dst, an addressable shallow copy, still shares
 // with the original.
-func (c cloner) detach(dst reflect.Value) {
-	fi := classifyType(dst.Type())
-
-	switch fi.kind {
-	case kindPassthrough:
-		cloneHeld(dst)
+func (c cloner) detach(dst reflect.Value, ti *typeInfo) {
+	switch ti.kind() {
+	case kindValue:
+		c.detachWhole(dst, cloneHeld)
 
 	case kindCustom:
-		if fresh, ok := registeredClone(dst.Addr()); ok {
-			dst.Set(fresh)
-		}
+		c.detachWhole(dst, func(el reflect.Value) {
+			if fresh, ok := ti.customClone(el.Addr()); ok {
+				el.Set(reflect.ValueOf(fresh))
+			}
+		})
 
 	case kindRecord:
-		if !fi.isPtr {
-			c.detachFields(dst)
-
-			return
+		// a type that can't be adapted has no field a path could enter
+		if sa, err := ti.adapter(); err == nil {
+			sa.detach(c, dst)
 		}
 
-		if _, ok := customFor(dst.Type().Elem()); ok {
-			c.detachRegistered(dst)
+	case kindPointer:
+		c.detachPointer(dst, ti.elem())
 
-			return
-		}
-
-		if isHandle(dst.Type().Elem()) {
-			return
-		}
-
-		c.once(dst, 0, func() reflect.Value {
-			return reflect.New(dst.Type().Elem())
-		}, func(fresh reflect.Value) {
-			fresh.Elem().Set(dst.Elem())
-			c.detach(fresh.Elem())
-		})
-
-	case kindCollection:
-		c.once(dst, dst.Len(), func() reflect.Value {
-			return reflect.MakeSlice(dst.Type(), dst.Len(), dst.Len())
-		}, func(fresh reflect.Value) {
-			reflect.Copy(fresh, dst)
-
-			if plainElem(dst.Type()) {
-				return
-			}
-
-			for i := range fresh.Len() {
-				c.detachElem(fresh.Index(i))
-			}
-		})
+	case kindList:
+		c.detachList(dst, ti)
 
 	case kindMap:
-		c.once(dst, 0, func() reflect.Value {
-			return reflect.MakeMapWithSize(dst.Type(), dst.Len())
-		}, func(fresh reflect.Value) {
-			plain := plainElem(dst.Type())
-
-			iter := dst.MapRange()
-			for iter.Next() {
-				if plain {
-					fresh.SetMapIndex(iter.Key(), iter.Value())
-
-					continue
-				}
-
-				// a map value isn't addressable: detach a boxed copy of it
-				box := reflect.New(dst.Type().Elem()).Elem()
-				box.Set(iter.Value())
-				c.detachElem(box)
-
-				fresh.SetMapIndex(iter.Key(), box)
-			}
-		})
+		c.detachMap(dst, ti)
 
 	case kindLeaf:
 		// opaque: no path goes inside, so it stays as Go assigns it
 	}
 }
 
-// plainElem reports whether the elements of a list or a map of the type t have
-// nothing to detach, so that the copy Go makes of them is a clone. All elements have
-// one type, and one answer serves them. An element of type any may hold a data.Value
-// (detachElem).
-func plainElem(t reflect.Type) bool {
-	return t.Elem().Kind() != reflect.Interface && isPlain(t.Elem())
-}
+// detachWhole replaces a value that is cloned as a whole, by its own Clone or by a
+// factory. If it is or holds a pointer, the clone is remembered like that of any
+// other pointer.
+func (c cloner) detachWhole(dst reflect.Value, clone func(el reflect.Value)) {
+	ref := reflect.ValueOf(dst.Interface()) // what an interface holds
 
-// isPlain reports whether detach does nothing for a value of type t.
-func isPlain(t reflect.Type) bool {
-	fi := classifyType(t)
-
-	if fi.kind != kindRecord || fi.isPtr {
-		return fi.kind == kindLeaf
-	}
-
-	return !slices.ContainsFunc(navigable(t), func(f fieldInfo) bool {
-		return !isPlain(t.Field(f.index).Type)
-	})
-}
-
-// copyableTypes are the struct types without a navigable field that Go allows to copy:
-// behind a pointer they are data, not a handle.
-var copyableTypes = map[reflect.Type]bool{
-	reflect.TypeFor[time.Time](): true,
-}
-
-// isHandle reports whether a pointer to a struct of type t is a handle, such as
-// *sql.DB or *sync.Mutex: no path goes inside it, and its copy would be broken. A
-// Register-ed type is none: its factory says how to read and to clone it.
-func isHandle(t reflect.Type) bool {
-	if _, ok := customFor(t); ok || copyableTypes[t] {
-		return false
-	}
-
-	return len(navigable(t)) == 0
-}
-
-// detachElem detaches an element of a slice or a map. One of type any may hold a
-// data.Value, which a path enters there, unlike in a field of type any.
-func (c cloner) detachElem(dst reflect.Value) {
-	if dst.Kind() == reflect.Interface {
-		cloneHeld(dst)
+	if ref.Kind() != reflect.Pointer || ref.IsNil() {
+		clone(dst)
 
 		return
 	}
 
-	c.detach(dst)
+	key := visit{typ: ref.Type(), ptr: ref.Pointer()}
+
+	// a clone of another type may have fitted an interface and not fit here
+	if fresh, ok := c.seen[key]; ok && fresh.Type().AssignableTo(dst.Type()) {
+		dst.Set(fresh)
+
+		return
+	}
+
+	clone(dst)
+
+	c.seen[key] = reflect.ValueOf(dst.Interface())
+}
+
+// detachPointer detaches a pointer to a struct of the type target. If a factory of
+// the target can't clone the value, the pointer stays: a copy as Go makes it could
+// be broken, like that of a mutex, or half shared.
+func (c cloner) detachPointer(dst reflect.Value, target *typeInfo) {
+	if target.handle() {
+		return
+	}
+
+	custom := target.kind() == kindCustom
+
+	c.once(dst, 0, func() reflect.Value {
+		if !custom {
+			fresh := reflect.New(target.goType)
+			fresh.Elem().Set(dst.Elem())
+
+			return fresh
+		}
+
+		val, ok := target.customClone(dst.Elem().Addr())
+		if !ok {
+			return reflect.ValueOf(dst.Interface())
+		}
+
+		fresh := reflect.New(target.goType)
+		fresh.Elem().Set(reflect.ValueOf(val))
+
+		return fresh
+	}, func(fresh reflect.Value) {
+		if !custom {
+			c.detach(fresh.Elem(), target)
+		}
+	})
+}
+
+// detachList detaches a slice of the type ti.
+func (c cloner) detachList(dst reflect.Value, ti *typeInfo) {
+	c.once(dst, dst.Len(), func() reflect.Value {
+		return reflect.MakeSlice(dst.Type(), dst.Len(), dst.Len())
+	}, func(fresh reflect.Value) {
+		reflect.Copy(fresh, dst)
+
+		if ti.plainElems() {
+			return
+		}
+
+		for i := range fresh.Len() {
+			c.detachElem(fresh.Index(i), ti.elem())
+		}
+	})
+}
+
+// detachMap detaches a map of the type ti.
+func (c cloner) detachMap(dst reflect.Value, ti *typeInfo) {
+	c.once(dst, 0, func() reflect.Value {
+		return reflect.MakeMapWithSize(dst.Type(), dst.Len())
+	}, func(fresh reflect.Value) {
+		plain := ti.plainElems()
+
+		iter := dst.MapRange()
+		for iter.Next() {
+			if plain {
+				fresh.SetMapIndex(iter.Key(), iter.Value())
+
+				continue
+			}
+
+			// a map value isn't addressable: detach a boxed copy of it
+			box := shallowCopy(iter.Value())
+			c.detachElem(box, ti.elem())
+
+			fresh.SetMapIndex(iter.Key(), box)
+		}
+	})
+}
+
+// detachElem detaches an element of a slice or a map. One of type any may hold a
+// data.Value, which a path enters there, unlike in a field of type any.
+func (c cloner) detachElem(dst reflect.Value, ti *typeInfo) {
+	if dst.Kind() == reflect.Interface && ti.kind() != kindCustom {
+		c.detachWhole(dst, cloneHeld)
+
+		return
+	}
+
+	c.detach(dst, ti)
 }
 
 // once replaces a non-nil reference in dst by a clone, made and filled at the
@@ -218,58 +227,16 @@ func (c cloner) once(
 	dst.Set(fresh)
 }
 
-// detachFields detaches the fields of a struct a path can enter.
-func (c cloner) detachFields(dst reflect.Value) {
-	for _, fi := range navigable(dst.Type()) {
-		c.detach(dst.Field(fi.index))
-	}
-}
-
-// navigable returns the fields of a struct type a path can enter. A type the
-// builder refuses (two fields of one name) has none.
-func navigable(t reflect.Type) []fieldInfo {
-	ta, err := adapterFor(t)
+// customClone clones *ptr, whose type has a factory, through the view the factory
+// builds. It reports false if there is no view, or if neither the clone of the view
+// nor its Get fits the Go type.
+func (ti *typeInfo) customClone(ptr reflect.Value) (any, bool) {
+	view, err := ti.customView(ptr)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 
-	return ta.fields
-}
-
-// detachRegistered replaces dst, a pointer to a value of a Register-ed type, by one
-// to its clone. If the factory can't clone the value, the pointer stays: a copy as
-// Go makes it could be broken, like that of a mutex, or half shared.
-func (c cloner) detachRegistered(dst reflect.Value) {
-	c.once(dst, 0, func() reflect.Value {
-		val, ok := registeredClone(dst)
-		if !ok {
-			return reflect.ValueOf(dst.Interface())
-		}
-
-		fresh := reflect.New(dst.Type().Elem())
-		fresh.Elem().Set(val)
-
-		return fresh
-	}, func(reflect.Value) {})
-}
-
-// registeredClone clones *ptr, whose type has a Register-ed factory, through the
-// view the factory builds. It reports false if there is no view, or if neither the
-// clone of the view nor its Get fits the Go type.
-func registeredClone(ptr reflect.Value) (reflect.Value, bool) {
-	t := ptr.Type().Elem()
-
-	ta, ok := customFor(t)
-	if !ok {
-		return reflect.Value{}, false
-	}
-
-	view, err := ta.view(ptr)
-	if err != nil {
-		return reflect.Value{}, false
-	}
-
-	fresh, err := coerce(context.Background(), "Clone", t, view.Clone())
+	fresh, err := coerce(context.Background(), "Clone", ti.goType, view.Clone())
 
 	return fresh, err == nil
 }

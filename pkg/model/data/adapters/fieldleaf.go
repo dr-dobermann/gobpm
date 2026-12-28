@@ -2,7 +2,6 @@ package adapters
 
 import (
 	"context"
-	"reflect"
 	"sync"
 
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
@@ -12,23 +11,22 @@ import (
 // (SRD-045 §4.5 — the opaque default): whole-value reads and type-checked
 // writes through the live field, no structural navigation. Unlike the S1
 // read-only scalarLeaf, a fieldLeaf is a live, writable window.
-type fieldLeaf struct {
-	fld reflect.Value
-	mu  *sync.Mutex
-	typ string
+type fieldLeaf[P leafPlace[P]] struct {
+	at P
+	mu *sync.Mutex
 }
 
 // Get returns a copy of the field's value.
-func (l *fieldLeaf) Get(_ context.Context) any {
+func (l *fieldLeaf[P]) Get(_ context.Context) any {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	return l.fld.Interface()
+	return l.at.load()
 }
 
 // Update writes value through to the live field (type-checked).
-func (l *fieldLeaf) Update(ctx context.Context, value any) error {
-	rv, err := coerce(ctx, "Update", l.fld.Type(), value)
+func (l *fieldLeaf[P]) Update(ctx context.Context, value any) error {
+	fresh, err := l.at.resolve(ctx, "Update", value)
 	if err != nil {
 		return err
 	}
@@ -36,34 +34,30 @@ func (l *fieldLeaf) Update(ctx context.Context, value any) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	l.fld.Set(rv)
+	l.at.store(fresh)
 
 	return nil
 }
 
 // Lock locks the root mutex shared with every view into the wrapped struct.
-func (l *fieldLeaf) Lock() { l.mu.Lock() }
+func (l *fieldLeaf[P]) Lock() { l.mu.Lock() }
 
 // Unlock unlocks the shared root mutex.
-func (l *fieldLeaf) Unlock() { l.mu.Unlock() }
+func (l *fieldLeaf[P]) Unlock() { l.mu.Unlock() }
 
-// Type returns the cached field type name.
-func (l *fieldLeaf) Type() string { return l.typ }
+func (l *fieldLeaf[P]) viewName() string { return "*adapters.fieldLeaf" }
+
+// Type returns the name of the field's type.
+func (l *fieldLeaf[P]) Type() string { return l.at.typeName() }
 
 // Clone returns a detached leaf holding a copy of the field's value, with
 // its own mutex — independent of the live struct.
-func (l *fieldLeaf) Clone() data.Value {
+func (l *fieldLeaf[P]) Clone() data.Value {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	cp := reflect.New(l.fld.Type()).Elem()
-	cp.Set(l.fld)
-
-	return &fieldLeaf{fld: cp, mu: &sync.Mutex{}, typ: l.typ}
+	return &fieldLeaf[P]{at: l.at.copied(), mu: &sync.Mutex{}}
 }
 
-// compile-time interface check (the values-package idiom).
-var (
-	fieldLeafChecker *fieldLeaf
-	_                data.Value = fieldLeafChecker
-)
+// compile-time interface check.
+var _ data.Value = (*fieldLeaf[reflPart])(nil)

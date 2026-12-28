@@ -101,6 +101,7 @@ func TestEdgeCases(t *testing.T) {
 
 		all := col.GetAll(ctxb()) // falls back to the raw nil element
 		require.Len(t, all, 2)
+		require.Equal(t, (*Shipping)(nil), all[1])
 	})
 
 	t.Run("collection coercion", func(t *testing.T) {
