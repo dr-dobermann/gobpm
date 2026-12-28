@@ -1,7 +1,7 @@
 # FIX-051 «Tasks inside a Sub-Process get the data of others or none»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-27.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/subprocess-tasks-release` (found by the tests of FIX-050).
@@ -137,7 +137,29 @@ operation can't take the item of an iteration).
 
 ## §8 Implementation summary
 
-Filled after landing.
+### §8.1 Commits
+
+| Commit | Subject |
+|---|---|
+| `8cd35906` | docs: decide how parallel iterations wait, wake and get their results |
+| `1ed79ace` | fix: give a task inside a Sub-Process its own data |
+| `dc5bf93e` | fix: close the findings of the first external review (FIX-049) |
+
+### §8.2 What the plan did not have
+
+The external review asked for a second function beside `BindInput`, because its callers
+don't see the change. The reason of §3.1 stands: no caller can get the data of others. The
+changelog and the guide to operations name the change instead.
+
+### §8.3 Verification
+
+`make ci` with PostgreSQL passes on `6a5d984d`, the last commit that changes code: 16 of 16
+steps, 97.4 % of the 427 changed lines covered; `make lock-sweep` is clean. T-1, T-2 and T-3
+failed before the change in every run, T-5 in five runs of five.
+
+### §8.4 Backlog
+
+#417 and #418 (§7).
 
 ---
 

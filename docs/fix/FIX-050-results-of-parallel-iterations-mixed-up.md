@@ -1,7 +1,7 @@
 # FIX-050 «Results that arrive together for parallel iterations are mixed up»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-27.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/subprocess-tasks-release` (found while FIX-049 was prepared).
@@ -171,7 +171,29 @@ worker task).
 
 ## §8 Implementation summary
 
-Filled after landing.
+### §8.1 Commits
+
+| Commit | Subject |
+|---|---|
+| `8cd35906` | docs: decide how parallel iterations wait, wake and get their results |
+| `2ad0fee2` | fix: keep results that arrive together with their iterations |
+
+### §8.2 What the plan did not have
+
+- **The data of a task inside a Sub-Process.** T-1 and T-2 couldn't be written: a worker task
+  there didn't find its input, and an assignee was nobody. That is FIX-051.
+- **The incident of a retried step.** T-9 left an open incident behind. That is FIX-052.
+
+### §8.3 Verification
+
+`make ci` with PostgreSQL passes on `6a5d984d`, the last commit that changes code: 16 of 16
+steps, 97.4 % of the 427 changed lines covered; `make lock-sweep` is clean. T-1, T-2, T-3
+and T-5 passed 100 times on each of one, two, three and four processors with the race
+detector. T-7 and T-8 failed before the change in every run.
+
+### §8.4 Backlog
+
+None.
 
 ---
 

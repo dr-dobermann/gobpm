@@ -1,7 +1,7 @@
 # FIX-049 «An instance with a parallel Sub-Process never leaves memory, and one that does may repeat or lose work»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-27.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/subprocess-tasks-release`.
@@ -368,7 +368,61 @@ of a released instance); SRD-085 (the iteration correlation); #411, #412, #415.
 
 ## §8 Implementation summary
 
-Filled after landing.
+### §8.1 Commits
+
+| Commit | Subject |
+|---|---|
+| `8cd35906` | docs: decide how parallel iterations wait, wake and get their results |
+| `20ef3789` | fix: let a timer end while its wait is withdrawn |
+| `5b62d3f1` | fix: lose and repeat nothing when an instance is released |
+| `29a9d1b5` | fix: tell the key of an iteration from that of a conversation |
+| `48ad3b3e` | docs: bring the Russian ADR-006 to v.6 |
+| `dbe069f9` | fix: give a message to one of the iterations that wait |
+| `2d59321d` | fix: serve an early event and a crowd of answers |
+| `e39b05a6` | fix: release an instance whose parallel Sub-Process waits |
+| `3b503e8b` | fix: end a track that is stopped before it runs |
+| `6596916b` | test: let a restored compensation start whenever it can |
+| `7714fd0a` | test: wait until the loop knows each iteration that waits |
+| `5ae893d9` | test: count a clock that goes on during a look |
+| `dc5bf93e` | fix: close the findings of the first external review (FIX-049) |
+| `6a5d984d` | fix: tell the host of a fired event without the lock of the hub |
+
+### §8.2 What the plan did not have
+
+- **A message that comes before its wait** (§1.8). Found by the check of the milestone that
+  gives a message to one iteration. The second cause, in the hub, came to light in the same
+  runs.
+- **A crowd of answers** (§1.9). Found by the load tests of FIX-050 on released instances.
+- **A track that is stopped before it runs** (§1.10). Found by 14,000 runs of
+  the tests of the keys: one of them failed, on one processor.
+- **A timer that ends while its wait is withdrawn.** The hub read the state of the timer,
+  the timer fired and ended, and it refused the stop; the step got an incident. The hub
+  takes such a refusal for a success now. It has no section of its own here.
+- **A refused hold and a waiter that has been replaced** (T-21, T-22). First external
+  review.
+- **A Receive Task that is a parallel Multi-Instance itself.** Its key expression can't
+  read the data of its iteration, so it ends in an incident; it never worked. The guide
+  promised it, and tells now to use a message catch in a parallel Sub-Process.
+- **Tests that depended on the scheduler.** Two expected a goroutine to have begun its work,
+  one a wait to be known as soon as it could be read, one a clock to stand still during a
+  look. They wait for the fact itself.
+- **An event reported under the lock of the hub.** Found while the second review was worked
+  in: the filter, the redactor and the logger of the host ran under it (T-22).
+
+### §8.3 Verification
+
+`make ci` with PostgreSQL passes on `6a5d984d`, the last commit that changes code: 16 of 16
+steps, 97.4 % of the 427 changed lines covered; `make lock-sweep` is clean. The tests of
+`internal/instance`, `pkg/thresher`, the event hub and its waiters, and
+`pkg/model/activities` ran 15 times each with the race detector without a failure. T-1, T-5,
+T-12, T-17 and T-19 passed 500 times on each of one, two, three and four processors with the
+race detector.
+
+### §8.4 Backlog
+
+- A message boundary inside a parallel activity (§6): #416.
+- A Receive Task that is a parallel Multi-Instance and reads the data of its iteration for
+  its key: an issue of its own.
 
 ---
 

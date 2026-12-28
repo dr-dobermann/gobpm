@@ -1,7 +1,7 @@
 # FIX-052 «A retried step leaves its incident open or its Sub-Process miscounted»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-27.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/subprocess-tasks-release` (found by FIX-050 T-9).
@@ -123,7 +123,26 @@ runs should be refused. ADR-036 v.2 is silent on it, and today it is accepted.
 
 ## §8 Implementation summary
 
-Filled after landing.
+### §8.1 Commits
+
+| Commit | Subject |
+|---|---|
+| `6b86de5d` | fix: settle the incident of a retried step |
+
+### §8.2 What the plan did not have
+
+A second retry before the first has ended (T-7) kept the count of the scope twice. Found by
+the check of the milestone.
+
+### §8.3 Verification
+
+`make ci` with PostgreSQL passes on `6a5d984d`, the last commit that changes code: 16 of 16
+steps, 97.4 % of the 427 changed lines covered; `make lock-sweep` is clean.
+
+### §8.4 Backlog
+
+The question of §7, whether a second operation on a running retry should be refused, is
+open in ADR-036 and has no issue yet.
 
 ---
 
