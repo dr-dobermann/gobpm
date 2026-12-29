@@ -12,9 +12,10 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
-// timerHold is one dehydratable timer's durable firing plan (SRD-071 FR-6): the
-// absolute deadline the engine timer service keeps on behalf of a released
-// instance, keyed by (instanceID, trackID), plus the trigger it fires with.
+// timerHold is one dehydratable timer's durable firing plan (ADR-007, §2.4):
+// the absolute deadline the engine timer service keeps on behalf of a released
+// instance, keyed by (instanceID, trackID, event definition), plus the trigger
+// it fires with.
 type timerHold struct {
 	eDef     flow.EventDefinition
 	deadline time.Time
@@ -28,9 +29,8 @@ type timerHold struct {
 	// on or to a boundary guarding it — the two wake differently (exec.WaitKind).
 	kind exec.WaitKind
 	// firing marks a wake in progress for this hold, so a later scan does not
-	// re-enter one that is slow or already failing (FIX-027 §3.2.1). Cleared by
-	// deferHold when the wake fails; the hold is deleted outright when it
-	// succeeds.
+	// re-enter one that is slow or already failing. Cleared by deferHold when
+	// the wake fails; the hold is deleted outright when it succeeds.
 	firing bool
 }
 
@@ -39,9 +39,9 @@ type timerHold struct {
 //
 // A track can hold more than one deadline: an Event-Based Gateway racing two
 // timers arms one per arm, and a wait guarded by a timer boundary holds its
-// own deadline alongside the boundary's (SRD-071 FR-9a). Keyed by track alone,
-// the second hold overwrote the first — and if the lost one was the earlier
-// deadline, the wait fired late with nothing to show why.
+// own deadline alongside the boundary's (ADR-007, §2.4). Keyed by track alone,
+// the second hold would overwrite the first — and if the lost one was the
+// earlier deadline, the wait would fire late with nothing to show why.
 func holdKey(instanceID, trackID, eDefID string) string {
 	return instanceID + "|" + trackID + "|" + eDefID
 }
@@ -52,12 +52,13 @@ func trackPrefix(instanceID, trackID string) string {
 	return instanceID + "|" + trackID + "|"
 }
 
-// timerService is the engine-level DURABLE timer holder (SRD-071 FR-6, closes
+// timerService is the engine-level DURABLE timer holder (ADR-007, §2.4,
 // #84): a single goroutine over a set of absolute deadlines keyed by
-// (instanceID, trackID), replacing the O(waits) per-waiter hub goroutines for
-// dehydratable timers. At the nearest deadline it wakes that instance through
-// `wake`. It runs on the injected clock, so a test drives it deterministically
-// by advancing that clock; production uses the wall clock.
+// (instanceID, trackID, event definition), replacing the O(waits) per-waiter
+// hub goroutines for dehydratable timers. At the nearest deadline it wakes
+// that instance through `wake`. It runs on the injected clock, so a test
+// drives it deterministically by advancing that clock; production uses the
+// wall clock.
 type timerService struct {
 	clk clock.Clock
 	// wake returns whether the hold is done with. A hold is the released
@@ -66,10 +67,10 @@ type timerService struct {
 	wake  func(instanceID string, pending *instance.PendingTrigger) bool
 	holds map[string]timerHold
 	// arming holds the IN-FLIGHT HoldTimer calls, so a release landing in the
-	// middle of an arm can tell that arm it lost (FIX-037 §1.5). Keyed by the
-	// arming call's own token, NOT by track: the entry lives only for the
-	// duration of one HoldTimer, so the map is bounded by concurrent arms
-	// rather than growing with every track the engine has ever seen.
+	// middle of an arm can tell that arm it lost. Keyed by the arming call's own
+	// token, NOT by track: the entry lives only for the duration of one
+	// HoldTimer, so the map is bounded by concurrent arms rather than growing
+	// with every track the engine has ever seen.
 	arming map[uint64]string // token → the track prefix being armed
 	// kick re-runs the loop's deadline computation after a hold is added or
 	// removed (buffered depth 1 — a coalescing signal, never blocks the caller).
@@ -78,7 +79,7 @@ type timerService struct {
 	mu         sync.Mutex
 	// backoff pushes a failed wake's next attempt out. Without it the hold is
 	// still due the instant the wake returns, so the loop would re-fire it
-	// immediately and spin — retrying as fast as it turns (FIX-027 §3.2.1).
+	// immediately and spin — retrying as fast as it turns.
 	backoff time.Duration
 }
 
@@ -104,7 +105,7 @@ func newTimerService(
 // nearest-deadline loop schedules the retry — no extra machinery, and no spin
 // (the hold would otherwise still be due and re-fire at once). The instance
 // therefore self-heals as soon as the cause clears, with no scan of the store
-// and no engine restart (FIX-027 §3.1.A).
+// and no engine restart (ADR-007, §2.4).
 func (ts *timerService) deferHold(h timerHold, next time.Time) {
 	ts.mu.Lock()
 
@@ -123,7 +124,7 @@ func (ts *timerService) deferHold(h timerHold, next time.Time) {
 }
 
 // beginArm announces an in-flight arm for a track and returns its token. The
-// caller MUST pass the token to hold (FIX-037 §1.5).
+// caller MUST pass the token to hold.
 func (ts *timerService) beginArm(instanceID, trackID string) uint64 {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -143,7 +144,7 @@ func (ts *timerService) beginArm(instanceID, trackID string) uint64 {
 // register its deadline after that release had already scanned and found
 // nothing, leaving a zombie deadline that later wakes the instance for a track
 // that no longer exists. It is the timer counterpart of HoldSubscription's
-// record→arm→confirm (FIX-036 §3.2.4).
+// record→arm→confirm.
 func (ts *timerService) hold(h timerHold, token uint64) bool {
 	ts.mu.Lock()
 
@@ -198,7 +199,7 @@ func (ts *timerService) releaseAll(prefix string) {
 	}
 
 	// Cancel any arm still in flight for these waits, so a hold that began
-	// before this release cannot land after it (FIX-037 §1.5).
+	// before this release cannot land after it.
 	for token, p := range ts.arming {
 		if strings.HasPrefix(p, prefix) {
 			delete(ts.arming, token)
@@ -301,13 +302,13 @@ func (ts *timerService) run(ctx context.Context) {
 // fireDue wakes every instance whose deadline has passed, surrendering a hold
 // only once its wake has actually succeeded: a fired one-shot timer must not
 // fire twice (ADR-033, §2.5), but a hold is the released instance's ONLY way
-// back, so it must outlive an attempt that failed (FIX-027 §2.1). A due hold is
-// marked firing for the duration — later scans skip it, so a slow or failing
+// back, so it must outlive an attempt that failed (ADR-007, §2.4). A due hold
+// is marked firing for the duration — later scans skip it, so a slow or failing
 // wake is never re-entered — then released on success or deferred on failure.
 //
 // The wake runs inline on the service goroutine: it rebuilds and continues the
-// instance, so a slow wake serializes the next fire — acceptable for the
-// single-engine scope (SRD-071 §4.2).
+// instance, so a slow wake delays the next fire. That is acceptable while the service
+// wakes the instances of one engine only.
 func (ts *timerService) fireDue(ctx context.Context) {
 	now := ts.clk.Now()
 

@@ -5,27 +5,28 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
-// adHocAdmitted maps a node's type to why it is not admitted inside an Ad-Hoc
-// Sub-Process in this slice; an absent key is admitted. A table rather than a
-// switch: the containment rule is a classification, and the second slice lifts
-// entries out of it rather than editing branches (SRD-074 §3.3).
+// adHocRejected maps a node's type to why it is not admitted inside an Ad-Hoc
+// Sub-Process; an absent key is admitted. A table rather than a switch: the
+// containment rule is a classification, and widening it lifts entries out of
+// the table rather than editing branches (ADR-035, §2.8).
 var adHocRejected = map[flow.NodeType]string{
 	flow.GatewayNodeType: "a gateway routes tokens along sequence flows, and " +
 		"an ad-hoc container has none — routing is the Router's answer",
 	flow.EventNodeType: "events inside an ad-hoc container arrive with the " +
 		"token-flow slice; a start or end event never belongs in one " +
-		"(BPMN §13.3.5 admits only intermediate events)",
+		"(ADR-035, §2.8)",
 }
 
-// validateAdHocShape enforces the Ad-Hoc containment rule (ADR-035, §2.8):
-// this slice admits leaf Tasks and plain embedded Sub-Processes, so an inner
-// element the Router could not sensibly select — a gateway, an event, a
-// sequence flow — is rejected by name rather than accepted and ignored.
+// validateAdHocShape enforces the Ad-Hoc containment rule (ADR-035, §2.8): it
+// admits Tasks, Call Activities and Sub-Processes, an Ad-Hoc one too, that are
+// neither Event Sub-Processes nor Transactions; an inner element the Router could
+// not sensibly select — a gateway, an event, a sequence flow — is rejected by name
+// rather than accepted and ignored.
 //
-// The "a container must state how it finishes" rule (§2.9) is enforced earlier,
-// at construction: WithAdHoc rejects a nil Router and every refining option
-// requires it, so a routerless ad-hoc container cannot be built in the first
-// place and needs no check here.
+// That a container needs a Router (ADR-035, §2.9) is enforced earlier, at
+// construction: WithAdHoc rejects a nil Router and every refining
+// option requires it, so a routerless ad-hoc container cannot be built in the
+// first place and needs no check here.
 func (sp *SubProcess) validateAdHocShape(ee *[]error) {
 	if fc := len(sp.Flows()); fc != 0 {
 		*ee = append(*ee, errs.New(

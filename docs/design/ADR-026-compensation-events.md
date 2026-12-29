@@ -176,9 +176,9 @@ surface** — the handler sees the world as it was when the work finished, not
 the current state. Handler **writes** go to the *current* live scope through
 the normal commit path (compensation exists to change current state — e.g.
 issue a refund record — while *reading* what the completed work knew).
-Snapshots are per-ledger-entry; for a loop/MI activity each completed instance
-snapshots separately (per §13.5.5's per-instance rule — MI compensation
-specifics ride ADR-025, §2.10's deferral).
+Snapshots are per-ledger-entry; for a loop/MI activity each completed iteration
+snapshots separately (per §13.5.5's per-instance rule). The engine doesn't compensate
+iterations yet.
 
 ### 2.6 Unresolved compensation is logged, never silent, never a fault
 
@@ -333,7 +333,7 @@ proportional to completed compensable work for the life of the enclosing scope
 
 **Follow-ups this conception sets up:** default recursive compensation (§2.3),
 `compensate-on-terminate` activation (§2.8), Transaction/Cancel (#91, §2.9), MI
-compensation (ADR-025, §2.10).
+compensation (ADR-025).
 
 ## Document History
 

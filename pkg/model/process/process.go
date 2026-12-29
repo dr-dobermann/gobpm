@@ -44,9 +44,9 @@ type Process struct {
 	// artifacts is ordered, not keyed: artifacts have no name, and
 	// declaration order is what a round-trip reproduces (ADR-039).
 	artifacts []artifacts.Artifact
-	// ioSpec is the process's declared I/O contract (ADR-040, §2.1): one
-	// input set, one output set, nil when the process declares none — the
-	// permissive, contract-less process (§2.5).
+	// ioSpec is the process's declared I/O contract (ADR-040, §2.1): one input
+	// set, one output set, nil when the process declares none — the permissive,
+	// contract-less process (ADR-040, §2.5).
 	ioSpec *data.InputOutputSpecification
 	name   string
 	foundation.BaseElement
@@ -124,16 +124,16 @@ func (p *Process) Name() string {
 	return p.name
 }
 
-// Roles returns the resource roles declared on the Process itself
-// (BPMN Table 10.1 — the resources responsible for the Process, as distinct
-// from an Activity's own). They are carried and validated, but contribute to no
-// task's eligibility (ADR-020, §2.5.4).
+// Roles returns the resource roles declared on the Process itself (the
+// resources responsible for the Process, as distinct from an Activity's own).
+// They are carried and validated, but contribute to no task's eligibility
+// (ADR-020, §2.5.4).
 func (p *Process) Roles() []*hi.ResourceRole {
 	return slices.Collect(maps.Values(p.roles))
 }
 
 // LaneSets returns a copy of the Process's lane sets, in declaration order.
-// Lanes are carried and never executed (SRD-076).
+// Lanes are carried and never executed (SAD-001, §14).
 func (p *Process) LaneSets() []*lanes.LaneSet {
 	return slices.Clone(p.laneSets)
 }
@@ -173,15 +173,15 @@ func (p *Process) Properties() []*data.Property {
 	return slices.Collect(maps.Values(p.properties))
 }
 
-// DataObjects returns the Process-level Data Objects (SRD-063 FR-1).
+// DataObjects returns the Process-level Data Objects (ADR-030, §2.1).
 func (p *Process) DataObjects() []*dataobjects.DataObject {
 	return slices.Collect(maps.Values(p.dataObjects))
 }
 
-// addDataObject registers a Data Object on the Process (SRD-063 FR-1). A
-// DataObject is a scope-resident named container (ADR-030, §2.1), so its name
-// must be unique among the Process's Data Objects and must not collide with a
-// Property — they share one scope name-space.
+// addDataObject registers a Data Object on the Process. A DataObject is a
+// scope-resident named container (ADR-030, §2.1), so its name must be unique
+// among the Process's Data Objects and must not collide with a Property: both
+// are seeded into one scope and addressed by name.
 func (p *Process) addDataObject(do *dataobjects.DataObject) error {
 	name := do.Name()
 	if _, ok := p.dataObjects[name]; ok {
@@ -204,13 +204,13 @@ func (p *Process) addDataObject(do *dataobjects.DataObject) error {
 }
 
 // DataStoreReferences returns the Process-level Data Store References
-// (SRD-068 FR-3).
+// (ADR-030, §2.6).
 func (p *Process) DataStoreReferences() []*datastores.DataStoreReference {
 	return slices.Collect(maps.Values(p.dataStoreRefs))
 }
 
-// addDataStoreRef registers a Data Store Reference on the Process (SRD-068
-// FR-3). A reference is a flow-scope handle to an engine-global store — it is
+// addDataStoreRef registers a Data Store Reference on the Process (ADR-030,
+// §2.6). A reference is a flow-scope handle to an engine-global store — it is
 // NOT seeded into scope (its data lives in the engine registry), so its name
 // need only be unique among the Process's references.
 func (p *Process) addDataStoreRef(r *datastores.DataStoreReference) error {
@@ -414,35 +414,34 @@ func (p *Process) Validate() error {
 
 	p.validateTopLevelStarts(&ee)
 
-	// A Cancel End Event is invalid at the top level (BPMN §10.7 — "MAY NOT be
-	// used in any other type of Sub-Process or Process"; ADR-028, §2.6): a Process
-	// is never a Transaction, so it passes isTransaction=false.
+	// A Cancel End Event is invalid at the top level (ADR-028, §2.6): a Process is
+	// never a Transaction, so it passes isTransaction=false.
 	if err := events.ValidateCancelEndPlacement(p.Nodes(), false); err != nil {
 		ee = append(ee, err)
 	}
 
-	// Link pairing (ADR-006, §2.8, SRD-057 §3.3): every Link name in this
-	// top-level container must have exactly one target catch and ≥1 source
-	// throw. A nested Sub-Process validates its own Link namespace via its own
-	// Validate hook (above), so this pass is single-level by construction.
+	// Link pairing (ADR-006, §2.8): every Link name in this top-level container
+	// must have exactly one target catch and ≥1 source throw. A nested
+	// Sub-Process validates its own Link namespace via its own Validate hook
+	// (above), so this pass is single-level by construction.
 	if err := events.ValidateLinkPairing(p.Nodes()); err != nil {
 		ee = append(ee, err)
 	}
 
-	// A compensation handler lives outside the normal flow (SRD-059 FR-2).
+	// A compensation handler lives outside the normal flow (ADR-026, §2.3).
 	if err := activities.ValidateCompensationPlacement(p.Nodes()); err != nil {
 		ee = append(ee, err)
 	}
 
 	// An authorizing role cannot name its people through a directory the engine
-	// doesn't have (ADR-020, §2.5.4, SRD-075 FR-5). The Process passes its
-	// own roles too — it is not one of its own nodes.
+	// doesn't have (ADR-020, §2.5.4). The Process passes its own roles too — it
+	// is not one of its own nodes.
 	if err := activities.ValidateResourceRoles(
 		p.Nodes(), p.Roles()); err != nil {
 		ee = append(ee, err)
 	}
 
-	// A lane may only place nodes of its own container (SRD-076 FR-8). Lanes
+	// A lane may only place nodes of its own container (SAD-001, §14). Lanes
 	// attach no behavior, so this is the only place the engine reads one.
 	if err := lanes.ValidateLaneSets(p.laneSets, p.Nodes()); err != nil {
 		ee = append(ee, err)
@@ -517,11 +516,11 @@ func ioClash(name string, dir data.Direction, with string) error {
 }
 
 // validateTopLevelStarts rejects a Conditional trigger on a top-level Start Event
-// (ADR-006, §2.7): a Process is the TOP-LEVEL container, and BPMN Table 10.84
-// forbids the condition to reference process data — the engine exposes no legal
+// (ADR-006, §2.7): a Process is the TOP-LEVEL container, and BPMN forbids the
+// condition to reference process data — the engine exposes no legal
 // static-attribute surface. The StartEvent itself stays constructible with it
 // (context-free), because the same type is the event-sub-process start, where the
-// condition legally reads the enclosing scope (§10.4.3).
+// condition legally reads the enclosing scope.
 func (p *Process) validateTopLevelStarts(ee *[]error) {
 	for _, n := range p.nodes {
 		en, ok := n.(flow.EventNode)

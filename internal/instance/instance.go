@@ -73,8 +73,8 @@ type Instance struct {
 	// the RUNTIME subtree and carried across a hydrate (ADR-020, §2.4.2).
 	performers *performers
 	// iterations records what each iterated activity did — the durable half of
-	// §2.9's attributes, keyed by activity id so two concurrent iterations
-	// stay distinguishable (ADR-025, §2.9.2).
+	// the iteration runtime attributes, keyed by activity id so two concurrent
+	// iterations stay distinguishable (ADR-025, §2.9.2).
 	iterations      *iterations
 	iterationOwners *iterationOwners
 	now             func() time.Time
@@ -83,14 +83,14 @@ type Instance struct {
 	s               *snapshot.Snapshot
 	tracks          map[string]*track
 	// incidents is the durable record of unhandled failures (ADR-036, §2.1),
-	// keyed by incident id. Mutated only on the loop goroutine; carried into
-	// the checkpoint by the persistence slice (SRD-079 §3.3). incidentsSnap
-	// is its projection for lock-free reads off the loop.
+	// keyed by incident id. Mutated only on the loop goroutine; carried into the
+	// checkpoint (ADR-036, §2.5). incidentsSnap is its projection for lock-free
+	// reads off the loop.
 	incidents map[string]*incident
-	// pendingIncidentOp is an operator op riding a rebuild (SRD-079 §3.6),
-	// consumed once by the loop before its park decision.
+	// pendingIncidentOp is an operator op riding a rebuild, consumed once by the
+	// loop before its park decision.
 	pendingIncidentOp *incidentRequest
-	// pendingCancel is an operator cancel riding a rebuild (FIX-038 §1.10).
+	// pendingCancel is an operator cancel riding a rebuild.
 	pendingCancel *cancelRequest
 	// incidentsSnap is the copy-on-write projection IncidentViews serves —
 	// rebuilt by the loop after every incident mutation (the tracksSnap
@@ -99,11 +99,11 @@ type Instance struct {
 	loopDone      chan struct{}
 	// settled is closed when the instance reaches a TERMINAL state — and only
 	// then. loopDone closes on EVERY loop exit, dehydration included, so it
-	// cannot answer "has this instance finished?" any more (SRD-071): a
-	// released instance has no loop but is very much still in flight. The
-	// engine owns this channel per instance ID and hands the SAME one to each
-	// rebuild, so a caller waiting on it waits across dehydration cycles.
-	// nil for an instance nobody is waiting on.
+	// cannot answer "has this instance finished?": a released instance has no
+	// loop but is very much still in flight. The engine owns this channel per
+	// instance ID and hands the SAME one to each rebuild, so a caller waiting on
+	// it waits across dehydration cycles. nil for an instance nobody is waiting
+	// on.
 	settled chan struct{}
 	// lost is closed when the instance stops belonging to this engine (ADR-033,
 	// §2.8). newOwner is the engine that has it then, empty if none does. It is
@@ -112,65 +112,62 @@ type Instance struct {
 	newOwner string
 	// engineStop is closed when the engine is being stopped; nil without an engine.
 	engineStop <-chan struct{}
-	// parentInstanceID/callNodeID are the call linkage (SRD-050): when set,
-	// report stamps them on every fact so a child instance's trace stitches
+	// parentInstanceID/callNodeID are the call linkage (ADR-023, §2.7): when
+	// set, report stamps them on every fact so a child instance's trace stitches
 	// back to its caller's Call Activity node. Empty for a top-level instance.
 	parentInstanceID string
 	callNodeID       string
-	// cpOwner arms checkpointing (SRD-070 FR-4); its int-sized siblings
-	// (cpTTL/cpRecVersion/cpIncarnation) sit at the struct tail, outside
-	// the GC pointer scan (fieldalignment). cpGroup is the engine's
-	// group every record is stamped with (SRD-078 FR-2, ADR-033, §2.8).
+	// cpOwner arms checkpointing; its int-sized siblings
+	// (cpTTL/cpRecVersion/cpIncarnation) sit at the struct tail, outside the GC
+	// pointer scan (fieldalignment). cpGroup is the engine's group every record
+	// is stamped with (ADR-033, §2.8).
 	cpOwner string
 	cpGroup string
 	// waitHeld reports whether a parked track's wait has an engine-level holder
-	// that can wake a released instance (SRD-071 FR-2). nil (the default, and
+	// that can wake a released instance (ADR-007, §2.4). nil (the default, and
 	// production without an injected WaitHolders) means "nothing held" — the
 	// instance never dehydrates a wait it cannot wake. When WithWaitHolders is
 	// set, New wires this to read each track's `held` flag (set at arm time when
 	// a holder accepted the wait). Tests may inject their own predicate.
 	waitHeld func(*track) bool
-	// restoredGroups are the checkpoint-recorded parallel Multi-Instance
-	// open sets the loop adopts at start (SRD-082 FR-4); nil for a fresh
-	// instance.
+	// restoredGroups are the checkpoint-recorded parallel Multi-Instance open
+	// sets the loop adopts at start (ADR-033, §2.10); nil for a fresh instance.
 	restoredGroups []checkpoint.MIGroupRecord
-	// restoredLeafOrdinals maps a Schema-5 MI group's host track to the
-	// ordinals its LEAF instances were still running (SRD-090.A FR-7).
-	// Those instances were recorded as tracks, which is where the ordinals
-	// come from; the group's Open list names scopes, which a leaf has none
-	// of. nil for a fresh instance and for a Schema-6+ document.
+	// restoredLeafOrdinals maps a Schema-5 MI group's host track to the ordinals
+	// its LEAF instances were still running. Those instances were recorded as
+	// tracks, which is where the ordinals come from; the group's Open list names
+	// scopes, which a leaf has none of. nil for a fresh instance and for a
+	// Schema-6+ document.
 	restoredLeafOrdinals map[string][]int
-	// restoredScopes are the checkpoint-recorded open scopes, carrying
-	// the track that opened each and the ordinal it stands for (Schema
-	// 7, SRD-090.A M3c); nil for a fresh instance, and carrying no host
-	// for a Schema ≤ 6 document, which the adoption derives instead.
+	// restoredScopes are the checkpoint-recorded open scopes, carrying the track
+	// that opened each and the ordinal it stands for (Schema 7); nil for a fresh
+	// instance, and carrying no host for a Schema ≤ 6 document, which the
+	// adoption derives instead.
 	restoredScopes []checkpoint.ScopeRecord
-	// restoredSweeps are the checkpoint-recorded resolving compensation
-	// sweeps the loop resumes at start (SRD-082 FR-6); nil for a fresh
-	// instance.
+	// restoredSweeps are the checkpoint-recorded resolving compensation sweeps
+	// the loop resumes at start (ADR-033, §2.10); nil for a fresh instance.
 	restoredSweeps []checkpoint.SweepRecord
-	// restoredCalls are the checkpoint-recorded in-flight Call
-	// Activities the loop re-links at start (SRD-082 FR-7); nil for a
-	// fresh instance.
+	// restoredCalls are the checkpoint-recorded in-flight Call Activities the
+	// loop re-links at start (ADR-033, §2.10); nil for a fresh instance.
 	restoredCalls []checkpoint.CallRecord
-	// restoredAdHoc are the checkpoint-recorded Ad-Hoc containers'
-	// routing states the loop adopts at start (SRD-083 FR-3); nil for
-	// a fresh instance.
+	// restoredAdHoc are the checkpoint-recorded Ad-Hoc containers' routing
+	// states the loop adopts at start (ADR-033, §2.10); nil for a fresh
+	// instance.
 	restoredAdHoc []checkpoint.AdHocRecord
-	// callReattach re-finds a recorded child instance through the
-	// engine (SRD-082 FR-7) — nil when no engine seam was wired, which
-	// makes a restored in-flight call a loud failure.
+	// callReattach re-finds a recorded child instance through the engine
+	// (ADR-033, §2.10) — nil when no engine seam was wired, which makes a
+	// restored in-flight call a loud failure.
 	callReattach CallReattacher
 	// childRelease gives a called instance back to the group.
 	childRelease func(childID string, reason error)
-	// restoredLedgers is the checkpoint-rebuilt compensation ledger the
-	// loop adopts at start (SRD-070 FR-6); nil for a fresh instance.
+	// restoredLedgers is the checkpoint-rebuilt compensation ledger the loop
+	// adopts at start (ADR-033, §2.1, item 6); nil for a fresh instance.
 	restoredLedgers map[scope.DataPath][]*ledgerEntry
 	// boundaryPlans are the armed-boundary firing plans read back from the
-	// checkpoint (SRD-071 FR-9a), consumed as the loop re-arms each boundary.
-	// Written once by restoreTracks before the loop starts and read only on
-	// the loop goroutine, so it needs no lock. Empty for a fresh instance and
-	// for one restored from a Schema-1 document.
+	// checkpoint (ADR-033, §2.1, item 5), consumed as the loop re-arms each
+	// boundary. Written once by restoreTracks before the loop starts and read
+	// only on the loop goroutine, so it needs no lock. Empty for a fresh
+	// instance and for one restored from a Schema-1 document.
 	boundaryPlans map[boundaryKey]checkpoint.BoundaryRecord
 	// firedArm is the boundary that the wake came for. The arm fires it at once.
 	// Written by Restore, cleared by the loop when the initial arms are done.
@@ -181,7 +178,7 @@ type Instance struct {
 	obsMu      sync.RWMutex
 	obsID      uint64
 	// dehydrationPins suppresses release while a synchronous interaction is in
-	// flight (SRD-071 FR-8). A human task is IDLE by definition, so an instance
+	// flight (ADR-020, §2.1). A human task is IDLE by definition, so an instance
 	// hydrated to service a Take/Complete would release again before the action
 	// could land — the action would never win. The engine pins it across the
 	// call; the loop's detector honors the pin.
@@ -190,9 +187,9 @@ type Instance struct {
 	// unsavedEnd says that the instance has finished and its record doesn't. It is
 	// written before settled is closed, and read after.
 	unsavedEnd atomic.Bool
-	// The checkpoint cursors (SRD-070 FR-4): the lease TTL, the CAS
-	// record version, the lease fencing incarnation (grows on reclaim,
-	// SRD-071+). Non-pointer tail — see cpOwner above.
+	// The checkpoint cursors (ADR-033, §2.8): the lease TTL, the CAS record
+	// version, the lease fencing incarnation (grows with every claim).
+	// Non-pointer tail — see cpOwner above.
 	cpTTL         time.Duration
 	cpRecVersion  int64
 	cpIncarnation int64
@@ -237,8 +234,8 @@ func validatedTemplate(
 }
 
 // seedBoundaryPlans loads the recorded armed-boundary plans so the loop's
-// re-arm can pin each deadline instead of recomputing it (SRD-071 FR-9a).
-// Called by restoreTracks before the loop starts.
+// re-arm can pin each deadline instead of recomputing it (ADR-033, §2.1, item
+// 5). Called by restoreTracks before the loop starts.
 func (inst *Instance) seedBoundaryPlans(rr []checkpoint.BoundaryRecord) {
 	if len(rr) == 0 {
 		return
@@ -278,7 +275,7 @@ func (inst *Instance) takeBoundaryPlan(
 }
 
 // PinResident suppresses dehydration until the matching UnpinResident, so a
-// synchronous interaction (a human-task Take/Complete, SRD-071 FR-8) is
+// synchronous interaction (a human-task Take/Complete, ADR-020, §2.1) is
 // guaranteed a live loop to run against. Pins nest.
 func (inst *Instance) PinResident() {
 	inst.dehydrationPins.Add(1)
@@ -305,7 +302,7 @@ func (inst *Instance) recheckIdle() {
 // in memory. It exists so the engine's own tests can assert the pin BALANCE:
 // every caller that takes a pin must hand back exactly one, and a path that
 // returns without pinning while its caller unpins unconditionally underflows
-// this counter (FIX-037 §1.2).
+// this counter.
 func (inst *Instance) ResidentPins() int32 {
 	return inst.dehydrationPins.Load()
 }
@@ -317,9 +314,9 @@ func (inst *Instance) pinnedResident() bool {
 }
 
 // WithPendingIncidentOp hands a rebuild the operator's incident operation that
-// caused it (SRD-079 §3.6): a parked instance has no loop to deliver to, so
-// the op rides the rebuild — the PendingTrigger shape — and the fresh loop
-// applies it BEFORE deciding whether to park again. The verdict lands on resp.
+// caused it: a parked instance has no loop to deliver to, so the op rides the
+// rebuild — the PendingTrigger shape — and the fresh loop applies it BEFORE
+// deciding whether to park again. The verdict lands on resp.
 func WithPendingIncidentOp(
 	op IncidentOp, incidentID string, resp chan error,
 ) Option {
@@ -330,13 +327,12 @@ func WithPendingIncidentOp(
 	}
 }
 
-// WithPendingCancel hands a rebuild an operator's CANCEL (FIX-038 §1.10), the
-// same shape WithPendingIncidentOp uses: a parked instance has no loop to
-// cancel, so the request rides the rebuild and the fresh loop tears the
-// instance down BEFORE deciding whether to park again. Without it, canceling a
-// dehydrated instance canceled a context whose loop had already exited — the
-// request was lost and the next wake resumed the instance as if nothing had
-// happened.
+// WithPendingCancel hands a rebuild an operator's CANCEL, the same shape
+// WithPendingIncidentOp uses: a parked instance has no loop to cancel, so the
+// request rides the rebuild and the fresh loop tears the instance down BEFORE
+// deciding whether to park again. Without it, canceling a dehydrated instance
+// canceled a context whose loop had already exited — the request was lost and
+// the next wake resumed the instance as if nothing had happened.
 func WithPendingCancel(resp chan error) Option {
 	return func(cfg *newConfig) {
 		cfg.pendingCancel = &cancelRequest{resp: resp}
@@ -350,9 +346,9 @@ type cancelRequest struct {
 }
 
 // WithSettledSignal gives the instance the channel to close when it reaches a
-// TERMINAL state (SRD-071). The engine owns it per instance ID and passes the
-// same channel to every rebuild, so a host waiting for completion is not woken
-// by a mere dehydration — which releases the loop without finishing anything.
+// TERMINAL state. The engine owns it per instance ID and passes the same
+// channel to every rebuild, so a host waiting for completion is not woken by a
+// mere dehydration — which releases the loop without finishing anything.
 func WithSettledSignal(ch chan struct{}) Option {
 	return func(cfg *newConfig) {
 		cfg.settled = ch
@@ -374,9 +370,10 @@ func (inst *Instance) markSettled() {
 	}
 }
 
-// WithResidentPin builds the instance already pinned (SRD-071 FR-8): the engine
-// rebuilds an instance to service a task action, and the rebuild must not
-// release again before the action arrives. The engine unpins when it is done.
+// WithResidentPin builds the instance already pinned (ADR-020, §2.1): the
+// engine rebuilds an instance to service a task action, and the rebuild must
+// not release again before the action arrives. The engine unpins when it is
+// done.
 func WithResidentPin() Option {
 	return func(cfg *newConfig) {
 		cfg.residentPin = true
@@ -384,9 +381,9 @@ func WithResidentPin() Option {
 }
 
 // wireWaitHeld points the idle detector's "is this wait wakeable?" gate at each
-// track's arm-time `held` flag (SRD-071 FR-2/FR-3): with a durable holder
-// registry a wait releases only if its holder accepted it. Without holders the
-// predicate stays nil and no wait ever releases.
+// track's arm-time `held` flag (ADR-007, §2.4): with a durable holder registry
+// a wait releases only if its holder accepted it. Without holders the predicate
+// stays nil and no wait ever releases.
 func (inst *Instance) wireWaitHeld() {
 	if inst.waitHolders == nil {
 		return
@@ -395,8 +392,8 @@ func (inst *Instance) wireWaitHeld() {
 	inst.waitHeld = func(t *track) bool { return t.held.Load() }
 }
 
-// newInstanceIdentity mints the instance's BaseElement — a restored
-// instance keeps its recorded identity (SRD-070 FR-6).
+// newInstanceIdentity mints the instance's BaseElement — a restored instance
+// keeps its recorded identity (ADR-033, §2.1, item 1).
 func newInstanceIdentity(restoredID string) (*foundation.BaseElement, error) {
 	if restoredID == "" {
 		return foundation.NewBaseElement()
@@ -407,7 +404,7 @@ func newInstanceIdentity(restoredID string) (*foundation.BaseElement, error) {
 
 // newConfig holds the optional parameters of New. Its zero value builds a
 // normal instance (entry-node seeding); withBornEvent switches it to a
-// born-from-event instance (SRD-015).
+// born-from-event instance (ADR-015, §2.2).
 type newConfig struct {
 	// cpExpiry is when the lease of the claim runs out; zero for a new instance.
 	cpExpiry     time.Time
@@ -416,61 +413,61 @@ type newConfig struct {
 	convKeyName  string
 	convKeyValue string
 	// parentInstanceID/callNodeID are the call linkage stamped on every fact a
-	// child instance emits (SRD-050 FR-4); empty for a top-level instance.
+	// child instance emits (ADR-023, §2.7); empty for a top-level instance.
 	parentInstanceID string
 	callNodeID       string
-	// cpOwner arms consistent-cut checkpointing (SRD-070 FR-4): the
-	// lease owner (engine id); cpGroup the engine's group stamped on
-	// every record (SRD-078 FR-2). Empty owner = volatile instance
-	// (today's default); restoredID keeps a restored instance's identity
-	// (SRD-070 FR-6). The int-sized checkpoint cursors sit at the tail.
+	// cpOwner arms consistent-cut checkpointing: the lease owner (engine id);
+	// cpGroup the engine's group stamped on every record (ADR-033, §2.8). Empty
+	// owner = volatile instance (the default); restoredID keeps a restored
+	// instance's identity. The int-sized checkpoint cursors sit at the tail.
 	cpOwner    string
 	cpGroup    string
 	restoredID string
-	// pendingIncidentOp is an operator incident operation riding a rebuild
-	// (SRD-079 §3.6) — applied by the loop before its park decision.
+	// pendingIncidentOp is an operator incident operation riding a rebuild —
+	// applied by the loop before its park decision.
 	pendingIncidentOp *incidentRequest
-	// pendingCancel is an operator cancel riding a rebuild (FIX-038 §1.10).
+	// pendingCancel is an operator cancel riding a rebuild.
 	pendingCancel *cancelRequest
 	// invoker launches child instances for the Call Activities this instance
-	// runs (SRD-050 FR-3); nil for a library embedder without a thresher — a
-	// call then fails fast with a classified no-invoker error.
+	// runs; nil for a library embedder without a thresher — a call then fails
+	// fast with a classified no-invoker error.
 	invoker exec.ProcessInvoker
-	// waitHolders is the engine's durable wait-holder registry (SRD-071 FR-3):
-	// a dehydratable timer registers its deadline here at arm time. nil for a
-	// library embedder or a volatile instance — every wait then stays resident.
+	// waitHolders is the engine's durable wait-holder registry: a dehydratable
+	// wait — a timer's deadline, a message or signal subscription, a human task —
+	// is registered with it when it is armed. nil for a library embedder or a
+	// volatile instance — every wait then stays resident.
 	waitHolders exec.WaitHolders
-	// callReattach re-finds a recorded child instance through the engine
-	// at restore (SRD-082 FR-7); nil without an engine seam.
+	// callReattach re-finds a recorded child instance through the engine at
+	// restore (ADR-033, §2.10); nil without an engine seam.
 	callReattach CallReattacher
 	// childRelease gives a called instance back to the group; nil without an engine.
 	childRelease func(childID string, reason error)
-	// settled is the engine's per-instance-ID terminal signal (SRD-071).
+	// settled is the engine's per-instance-ID terminal signal.
 	settled chan struct{}
 	// engineStop is the engine's stop signal; nil without an engine.
 	engineStop <-chan struct{}
 	// rootData is committed into the root scope at construction — the Call
-	// Activity's inputs (SRD-050), the same injection point as an event
-	// payload (bindEventPayload). Its len/cap and the checkpoint cursors
-	// below fall outside the GC pointer scan (fieldalignment): cpTTL is
-	// the lease's validity window, cpRecVersion/cpIncarnation seed the
-	// restored fencing chain (SRD-070 FR-7).
+	// Activity's inputs (ADR-023, §2.7), the same injection point as an event
+	// payload (bindEventPayload). Its len/cap and the checkpoint cursors below
+	// fall outside the GC pointer scan (fieldalignment): cpTTL is the lease's
+	// validity window, cpRecVersion/cpIncarnation seed the restored fencing
+	// chain (ADR-033, §2.8).
 	rootData      []data.Data
 	cpTTL         time.Duration
 	cpRecVersion  int64
 	cpIncarnation int64
-	// residentPin starts the instance pinned against dehydration (SRD-071 FR-8).
+	// residentPin starts the instance pinned against dehydration.
 	residentPin bool
 }
 
 // newOption tunes New. The born-event / conversation-key options are exposed
-// publicly via NewFromEvent rather than the bare option; WithInvoker is the one
-// option the engine passes directly, via the exported Option alias below.
+// publicly via NewFromEvent rather than the bare option; the options that the
+// engine passes directly have the exported Option type below.
 type newOption func(*newConfig)
 
 // Option is the exported handle for a New option the engine passes across the
-// package boundary (WithInvoker). It aliases the internal option type so the
-// public constructors keep a single option shape.
+// package boundary. It aliases the internal option type so the public
+// constructors keep a single option shape.
 type Option = newOption
 
 // withBornEvent makes New build a born-from-event instance: the instantiating
@@ -484,8 +481,8 @@ func withBornEvent(startNodeID string, eDef flow.EventDefinition) newOption {
 }
 
 // withRootData seeds data into the new instance's root scope at construction —
-// the Call Activity's inputs (SRD-050 FR-4), committed at the same point as an
-// event payload (bindEventPayload). Exposed publicly via NewChild. An empty
+// the Call Activity's inputs (ADR-023, §2.7), committed at the same point as
+// an event payload (bindEventPayload). Exposed publicly via NewChild. An empty
 // slice is a no-op.
 func withRootData(dd []data.Data) newOption {
 	return func(c *newConfig) {
@@ -494,14 +491,14 @@ func withRootData(dd []data.Data) newOption {
 }
 
 // WithRootData is the exported twin of withRootData for the host's start
-// request (ADR-040, §2.2, SRD-093 FR-6): the values the engine binds through
-// the process's declared inputs at launch — or, for a contract-less process,
-// commits into the root scope as they are.
+// request (ADR-040, §2.2): the values the engine binds through the process's
+// declared inputs at launch — or, for a contract-less process, commits into
+// the root scope as they are.
 func WithRootData(dd []data.Data) Option {
 	return withRootData(dd)
 }
 
-// withCallLinkage stamps the call linkage (SRD-050 FR-4) onto every fact the
+// withCallLinkage stamps the call linkage (ADR-023, §2.7) onto every fact the
 // instance emits, stitching a child's trace back to its caller. Exposed via
 // NewChild. Empty ids leave the instance top-level (unstamped).
 func withCallLinkage(parentInstanceID, callNodeID string) newOption {
@@ -512,11 +509,9 @@ func withCallLinkage(parentInstanceID, callNodeID string) newOption {
 }
 
 // WithInvoker sets the ProcessInvoker the instance uses to launch child
-// instances for its Call Activities (SRD-050 FR-3). The engine (thresher) passes
-// itself; left unset (nil), a Call Activity fails fast with a classified
-// no-invoker error (a library embedder without a thresher). It is the one New
-// option the engine passes across the package boundary — the born-event and
-// conversation-key options ride their dedicated constructors.
+// instances for its Call Activities. The engine (thresher) passes itself; left
+// unset (nil), a Call Activity fails fast with a classified no-invoker error (a
+// library embedder without a thresher).
 func WithInvoker(inv exec.ProcessInvoker) Option {
 	return func(c *newConfig) {
 		c.invoker = inv
@@ -524,15 +519,15 @@ func WithInvoker(inv exec.ProcessInvoker) Option {
 }
 
 // CallReattacher re-finds a recorded child instance through the engine
-// (SRD-082 FR-7): the returned handle behaves like the one InvokeProcess
+// (ADR-033, §2.10): the returned handle behaves like the one InvokeProcess
 // returned before the restart — Done from the engine's settled registry,
 // outcome and outputs resolved when the child settles.
 type CallReattacher func(childID string) (exec.ChildProcess, error)
 
-// WithCallReattacher wires the engine seam a RESTORED instance re-links
-// its in-flight Call Activities through (SRD-082 FR-7). The engine
-// (thresher) passes its own re-attach; left unset, a restored call is a
-// loud failure — never a silent drop.
+// WithCallReattacher wires the engine seam a RESTORED instance re-links its
+// in-flight Call Activities through (ADR-033, §2.10). The engine (thresher)
+// passes its own re-attach; left unset, a restored call is a loud failure —
+// never a silent drop.
 func WithCallReattacher(f CallReattacher) Option {
 	return func(c *newConfig) {
 		c.callReattach = f
@@ -547,18 +542,20 @@ func WithChildRelease(f func(childID string, reason error)) Option {
 	}
 }
 
-// WithWaitHolders sets the engine's durable wait-holder registry (SRD-071 FR-3):
-// a dehydratable timer registers its deadline with it at arm time so the engine
-// can wake the instance after it releases its goroutines. The engine (thresher)
-// passes itself; left unset (nil), every wait stays resident and no instance
-// ever dehydrates (a library embedder without a thresher, or checkpointing off).
+// WithWaitHolders sets the engine's durable wait-holder registry (ADR-007,
+// §2.4): a dehydratable wait — a timer's deadline, a message or signal
+// subscription, a human task — is registered with it when it is armed, so the
+// engine can wake the instance after it releases its goroutines. The engine
+// (thresher) passes itself; left unset (nil), every wait stays resident and no
+// instance ever dehydrates (a library embedder without a thresher, or
+// checkpointing off).
 func WithWaitHolders(wh exec.WaitHolders) Option {
 	return func(c *newConfig) {
 		c.waitHolders = wh
 	}
 }
 
-// withConversationKey seeds the new instance's conversation key (SRD-017 §4.5)
+// withConversationKey seeds the new instance's conversation key (ADR-016, §2.4)
 // before createTracks runs, so an in-instance receiver reached directly off the
 // born start subscribes keyed to it (createTracks parks receivers during
 // construction — the seed must precede it). An empty name/value is ignored.
@@ -672,7 +669,7 @@ func New(
 	}
 
 	// Seed the initial root data: the born-from-event payload (resolving the
-	// fired start node) and/or the Call Activity inputs (SRD-050).
+	// fired start node) and/or the Call Activity inputs.
 	bornStart, serr := inst.seedInitialData(&cfg)
 	if serr != nil {
 		return nil, serr
@@ -683,14 +680,14 @@ func New(
 	// no transition after it.
 	inst.announceCreated()
 
-	// Seed the conversation key BEFORE createTracks (SRD-017 §4.5): createTracks
-	// parks an in-instance receiver reached directly off the born start, and the
-	// receiver must subscribe keyed to this conversation, so the key has to be
-	// present first.
+	// Seed the conversation key BEFORE createTracks: createTracks parks an
+	// in-instance receiver reached directly off the born start, and the receiver
+	// must subscribe keyed to this conversation, so the key has to be present
+	// first.
 	inst.corr.associate(cfg.convKeyName, cfg.convKeyValue)
 
-	// A restored instance rebuilds its track table from the checkpoint
-	// (SRD-070 FR-6) — start seeding would double-run the entry nodes.
+	// A restored instance rebuilds its track table from the checkpoint (ADR-033,
+	// §2.5) — start seeding would double-run the entry nodes.
 	if cfg.restoredID == "" {
 		if err := inst.createTracks(bornStart, cfg.bornEvent); err != nil {
 			return nil, err
@@ -706,9 +703,9 @@ func New(
 
 // seedInitialData commits the instance's construction-time root data and returns
 // the resolved born-from-event start node (nil for a normally-seeded instance).
-// Two sources, both at the root scope: a born-from-event payload (SRD-015 — its
-// start node resolved so createTracks seeds from its outgoing flows instead of
-// parking it) and the Call Activity inputs (SRD-050 — bindRootData no-ops when
+// Two sources, both at the root scope: a born-from-event payload (ADR-015, §2.2
+// — its start node resolved so createTracks seeds from its outgoing flows
+// instead of parking it) and the Call Activity inputs (bindRootData no-ops when
 // empty). A child is never also born-from-event, so the two never overlap.
 func (inst *Instance) seedInitialData(cfg *newConfig) (flow.Node, error) {
 	var bornStart flow.Node
@@ -735,9 +732,9 @@ func (inst *Instance) seedInitialData(cfg *newConfig) (flow.Node, error) {
 	}
 
 	// A born start never runs as a node, so its output associations — the
-	// standard's route from a message payload into the process inputs or a
-	// data object (§10.4.2's Start/End case) — run here, before the contract
-	// is checked (ADR-040, §2.7, SRD-094 FR-5).
+	// standard's route from a message payload into the process inputs or a data
+	// object (the Start/End case) — run here, before the contract is checked
+	// (ADR-040, §2.7).
 	flush := noFlush
 
 	if bornStart != nil {
@@ -764,14 +761,14 @@ func (inst *Instance) seedInitialData(cfg *newConfig) (flow.Node, error) {
 	return bornStart, nil
 }
 
-// NewFromEvent creates an Instance born from an event-triggered start (SRD-015):
-// the instantiating start node (startNodeID) is treated as already fired. The
-// message payload carried by eDef is bound into the instance root scope and the
-// initial track(s) start on the start node's outgoing flow target(s), rather
+// NewFromEvent creates an Instance born from an event-triggered start (ADR-015,
+// §2.2): the instantiating start node (startNodeID) is treated as already fired.
+// The message payload carried by eDef is bound into the instance root scope and
+// the initial track(s) start on the start node's outgoing flow target(s), rather
 // than the start node being parked as a waiter. The auto-instantiation path
 // (Thresher.launchInstanceFromEvent) uses this; StartProcess keeps using New.
 // keyName/keyValue seed the conversation key the start trigger correlated on
-// (SRD-017 §4.5); both empty for an uncorrelated start.
+// (ADR-016, §2.4); both empty for an uncorrelated start.
 func NewFromEvent(
 	s *snapshot.Snapshot,
 	parentRoot scope.DataPath,
@@ -806,14 +803,14 @@ func NewFromEvent(
 		}, opts...)...)
 }
 
-// NewChild creates an instance launched by a Call Activity (SRD-050 FR-4): a
-// CHILD instance rooted at the top (scope.EmptyDataPath — the isolation
-// contract, no scope walk-up to the caller), seeded with the caller-resolved
-// inputs (already cloned across the boundary) and stamped with the call linkage
-// so its facts stitch back to the caller. It mirrors NewFromEvent's role as the
-// public wrapper over the private options; the thresher's InvokeProcess uses it.
-// A nil snapshot, an empty parent instance id, or an empty call node id is
-// rejected — the linkage is the contract that makes a child's trace attributable.
+// NewChild creates an instance launched by a Call Activity (ADR-023, §2.7): a
+// CHILD instance rooted at the top (scope.EmptyDataPath — the isolation contract,
+// no scope walk-up to the caller), seeded with the caller-resolved inputs
+// (already cloned across the boundary) and stamped with the call linkage so its
+// facts stitch back to the caller. It mirrors NewFromEvent's role as the public
+// wrapper over the private options; the thresher's InvokeProcess uses it. A nil
+// snapshot, an empty parent instance id, or an empty call node id is rejected —
+// the linkage is the contract that makes a child's trace attributable.
 func NewChild(
 	s *snapshot.Snapshot,
 	er engrenv.EngineRuntime,
@@ -858,15 +855,14 @@ func (inst *Instance) emit(ev trackEvent) {
 	}
 }
 
-// createTrack creates all initial tracks of the Instance.
 // seedableEntry reports whether n should seed an initial track: a no-incoming,
 // non-gateway, non-boundary node that is not the already-fired born start
-// (SRD-015 §4.4), not a scope-armed Event Sub-Process handler (ADR-023,
-// §2.10 / SRD-052 FR-3), not a Link event node — a Link catch (target) has
-// no incoming by design but is reached only via the redirect, and a Link throw
-// (source) is reached through its own incoming flow (ADR-006, §2.8) — and
-// not a compensation handler, which is flow-less by design and runs only when
-// compensation is thrown (ADR-026, §2.3, SRD-059 FR-2).
+// (ADR-015, §2.2), not a scope-armed Event Sub-Process handler (ADR-023,
+// §2.10), not a Link event node — a Link catch (target) has no incoming by
+// design but is reached only via the redirect, and a Link throw (source) is
+// reached through its own incoming flow (ADR-006, §2.8) — and not a
+// compensation handler, which is flow-less by design and runs only when
+// compensation is thrown (ADR-026, §2.3).
 func seedableEntry(n, bornStart flow.Node) bool {
 	if bornStart != nil && n.ID() == bornStart.ID() {
 		return false
@@ -892,6 +888,9 @@ func seedableEntry(n, bornStart flow.Node) bool {
 	return len(n.Incoming()) == 0 && n.NodeType() != flow.GatewayNodeType
 }
 
+// createTracks builds the initial tracks of the instance: one for each seedable
+// entry of the process graph and, for an instance born from an event, those that
+// follow the fired start.
 func (inst *Instance) createTracks(
 	bornStart flow.Node, bornEvent flow.EventDefinition,
 ) error {
@@ -914,8 +913,9 @@ func (inst *Instance) createTracks(
 
 	// A Parallel-start Event-Based gateway seeds differently: the arm whose event
 	// instantiated the process runs its continuation while the OTHER arms re-arm as
-	// in-instance waiters keyed to the seeded conversation (SRD-025 §4.3). Completion
-	// stays automatic — a waiting arm track keeps the instance active until it fires.
+	// in-instance waiters keyed to the seeded conversation (ADR-005, §2.12.4).
+	// Completion stays automatic — a waiting arm track keeps the instance active
+	// until it fires.
 	if ps, ok := bornStart.(interface{ ParallelStart() bool }); ok &&
 		ps.ParallelStart() {
 		return inst.seedParallelStart(bornStart, bornEvent)
@@ -938,13 +938,14 @@ func (inst *Instance) createTracks(
 	return nil
 }
 
-// seedParallelStart seeds a Parallel-start Event-Based gateway instance (SRD-025 §4.3):
-// the arm whose event instantiated the process (resolved via the gate's ArmFor over the
-// born event) is pre-fired — tracks on its outgoing target(s), its payload already bound
-// at root — while every OTHER arm is seeded as a track AT the arm node, which
-// run()->checkNodeType arms as a waiter keyed to the seeded conversation key. The waiting
-// arms keep the instance active until they fire, so BPMN's "completes only once all
-// events have occurred" (§13.2) is automatic — no explicit completion counter.
+// seedParallelStart seeds a Parallel-start Event-Based gateway instance (ADR-005,
+// §2.12.4): the arm whose event instantiated the process (resolved via the gate's ArmFor
+// over the born event) is pre-fired — tracks on its outgoing target(s), its payload
+// already bound at root — while every OTHER arm is seeded as a track AT the arm node,
+// which newTrack->checkNodeType arms at construction as a waiter keyed to the seeded
+// conversation key. The waiting arms keep the instance active until they fire, so
+// BPMN's "completes only once all events have occurred" (ADR-005, §2.12.3) is
+// automatic — no explicit completion counter.
 func (inst *Instance) seedParallelStart(
 	gate flow.Node, bornEvent flow.EventDefinition,
 ) error {
@@ -995,16 +996,16 @@ func (inst *Instance) seedParallelStart(
 	return nil
 }
 
-// ParentID returns the caller instance's id for a Call Activity child,
-// "" for a root instance (SRD-082 FR-7 — the discovery separation).
+// ParentID returns the caller instance's id for a Call Activity child, "" for
+// a root instance (instance discovery tells a child from a root by it).
 func (inst *Instance) ParentID() string { return inst.parentInstanceID }
 
 // CallNodeID returns the caller's Call Activity node id for a child,
 // "" for a root instance.
 func (inst *Instance) CallNodeID() string { return inst.callNodeID }
 
-// ProcessID returns the key of the process this instance runs
-// (SRD-084 FR-3 — the discovery process axis).
+// ProcessID returns the key of the process this instance runs (the key that
+// instance discovery filters by).
 func (inst *Instance) ProcessID() string { return inst.s.ProcessID }
 
 // Version returns the pinned process version this instance runs.

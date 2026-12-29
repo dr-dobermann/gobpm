@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# check-tool-pins.sh (FIX-025) — detect newer releases of the pinned dev
-# tools and, if any, bump their `*_VERSION` pin in the Makefile (Dependabot
-# can't see version strings embedded in build tooling). The Makefile is the
-# only place a pin is written: the workflows install through `make`, and this
-# script must never edit a workflow, since the GITHUB_TOKEN that pushes its
-# bump may not (FIX-042). Writes
-# `changed=true|false` to $GITHUB_OUTPUT and, when it bumped anything, the PR
-# body to /tmp/pin-notes.md. A no-op run exits 0. Run from the repo root.
+# check-tool-pins.sh — detect newer releases of the pinned dev tools and, if
+# any, bump their `*_VERSION` pin in the Makefile (Dependabot can't see
+# version strings embedded in build tooling). The Makefile is the only place a
+# pin is written: the workflows install through `make`, and this script must
+# never edit a workflow, since the GITHUB_TOKEN that pushes its bump may not.
+# Writes `changed=true|false` to $GITHUB_OUTPUT and, when it bumped anything,
+# the PR body to /tmp/pin-notes.md. A no-op run exits 0. Run from the repo
+# root.
 #
 # Go tools resolve through `proxy.golang.org/<module>/@latest` (the highest
 # release, pre-releases excluded) — no GitHub API, no rate limits. The docs
-# toolchain (SRD-080) resolves through the equivalent PyPI JSON endpoint,
-# marked by a `pypi:` source prefix.
+# toolchain resolves through the equivalent PyPI JSON endpoint, marked by a
+# `pypi:` source prefix.
 set -euo pipefail
 
 makefile="Makefile"

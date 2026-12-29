@@ -19,9 +19,9 @@ import (
 //
 // It is a second index, parallel to refIndex's nodes and flows, and
 // deliberately not merged with them: nothing in it is a flow element, so a
-// nodes-keyed lookup that also held messages would let a
-// <sequenceFlow sourceRef="msg1"> resolve to a message and fail later
-// with a type error far from its cause (SRD-089.D §4.5).
+// nodes-keyed lookup that also held messages would let a <sequenceFlow
+// sourceRef="msg1"> resolve to a message and fail later with a type error far
+// from its cause.
 type catalog struct {
 	messages    map[string]*bpmncommon.Message
 	signals     map[string]*events.Signal
@@ -32,12 +32,11 @@ type catalog struct {
 	// document, and the four maps alone could not see a collision between
 	// two of them.
 	kinds map[string]string
-	// itemRefs records the payload type reference each element named in
-	// the file (a message's itemRef, an escalation's structureRef, …), ""
-	// for none. The model gets a placeholder for it (§4.1), so this is the
-	// only place §10.4.2 p217's match — an event's data parameter carries
-	// the item of the definition it pairs with — can be checked as the
-	// file wrote both sides (SRD-094 FR-7).
+	// itemRefs records the payload type reference each element named in the file
+	// (a message's itemRef, an escalation's structureRef, …), "" for none. The
+	// model does not hold it (ADR-024, §2.9), so this is the only place the
+	// match of ADR-040, §2.7 — an event's data parameter carries the item of the
+	// definition it pairs with — can be checked as the file wrote both sides.
 	itemRefs map[string]string
 }
 
@@ -67,8 +66,9 @@ type catalogSpec struct {
 	// code is errorCode or escalationCode; a message and a signal have
 	// none.
 	code string
-	// structure is the payload type reference, kept only long enough to
-	// report it — it names a type this converter cannot resolve (§4.1).
+	// structure is the payload type reference, reported as lost and kept for the
+	// event parameters' item match — it names a type this converter cannot
+	// resolve.
 	structure string
 	docs      []docSpec
 }
@@ -97,10 +97,10 @@ var codeAttrs = map[string]string{
 	tagEscalation: "escalationCode",
 }
 
-// structureLoss is why a catalog object's payload type does not survive
-// the import. Reported rather than dropped: a structure silently
-// discarded is how a host discovers at run time that its message has no
-// payload (SRD-089.D §4.1).
+// structureLoss is why a catalog object's payload type does not survive the
+// import. Reported rather than dropped: a structure silently discarded is how
+// a host discovers at run time that its message has no payload (ADR-024,
+// §2.9).
 const structureLoss = "names a type in an external XSD or WSDL this converter " +
 	"does not have and cannot fetch, while an ItemDefinition needs a Go value; " +
 	"the element imports carrying no payload structure — build the message in " +
@@ -133,9 +133,9 @@ func (p *parser) parseCatalogElement(se xml.StartElement) error {
 	spec := catalogSpec{
 		local: local,
 		id:    id,
-		// All four constructors demand a non-empty name and BPMN makes it
-		// optional, so an unnamed object takes its id — the answer .A
-		// already gave for nodes (§4.2).
+		// All four constructors demand a non-empty name and BPMN makes it optional,
+		// so an unnamed object takes its id — the answer given for nodes too
+		// (ADR-024, §2.5).
 		name:      fallbackName(id, attrValue(se, "name")),
 		code:      strings.TrimSpace(attrValue(se, codeAttrs[local])),
 		structure: strings.TrimSpace(attrValue(se, structureAttrs[local])),
@@ -232,8 +232,8 @@ func (p *parser) parseCatalogChild(se xml.StartElement) (*docSpec, error) {
 
 // addMessage files a <message>.
 //
-// NewMessage rejects a nil item, so the message gets the empty
-// placeholder §4.1 chose over refusing a document that is entirely legal.
+// NewMessage rejects a nil item, so the message gets the empty placeholder
+// chosen over refusing a document that is entirely legal (ADR-024, §2.9).
 func (c *catalog) addMessage(s catalogSpec) error {
 	item, err := emptyItem(s.id)
 	if err != nil {

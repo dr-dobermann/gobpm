@@ -175,8 +175,8 @@ func (idef *ItemDefinition) String() string {
 type ItemAwareElement struct {
 	subject *ItemDefinition
 	// name is an optional human/scope name for the element. When set (e.g. a
-	// DataObject names its IAE after itself, SRD-063 FR-5) Name() returns it;
-	// otherwise Name() falls back to the ItemDefinition id, as before.
+	// DataObject names its IAE after itself, ADR-030, §2.3) Name() returns it;
+	// otherwise Name() falls back to the ItemDefinition id.
 	name      string
 	dataState SrcState
 	foundation.BaseElement
@@ -368,8 +368,8 @@ func (iae *ItemAwareElement) ItemDefinition() *ItemDefinition {
 // ------------------- foundation.Namer interface -----------------------------
 
 // Name returns the name of the ItemAwareElement: its explicit name when set
-// (SRD-063 FR-5), otherwise the ItemDefinition id (its historical value), or the
-// element id if there is no subject.
+// (ADR-030, §2.3), otherwise the ItemDefinition id, or the element id if there
+// is no subject.
 func (iae *ItemAwareElement) Name() string {
 	if iae.name != "" {
 		return iae.name
@@ -382,9 +382,10 @@ func (iae *ItemAwareElement) Name() string {
 	return iae.ID()
 }
 
-// SetName sets the ItemAwareElement's explicit name (SRD-063 FR-5): a DataObject
-// names its IAE after itself so the runtime resolves the per-instance DataObject
-// in scope by name, not by the ItemDefinition id it shares with its bound param.
+// SetName sets the ItemAwareElement's explicit name (ADR-030, §2.3): a
+// DataObject names its IAE after itself so the runtime resolves the per-instance
+// DataObject in scope by name, not by the ItemDefinition id it shares with its
+// bound param.
 func (iae *ItemAwareElement) SetName(name string) {
 	iae.name = name
 }

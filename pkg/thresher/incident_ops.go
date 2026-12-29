@@ -14,11 +14,11 @@ import (
 var errResident = errors.New("the instance has been brought back")
 
 // wakeForIncidentOp rebuilds a parked instance from its checkpoint and applies
-// the operator's incident operation on the fresh loop (SRD-079 §3.6). The op
-// rides the rebuild as a pending request — the trigger-absent hydration shape
-// (SRD-071 FR-8) — so it is applied BEFORE the loop's park decision and can
-// never be lost to an immediate re-park: a retry or resolve spawns the
-// continuation that keeps the loop alive, a drop closes and parks again.
+// the operator's incident operation on the fresh loop. The op rides the
+// rebuild as a pending request — a hydration with no trigger — so it is
+// applied BEFORE the loop's park decision and can never be lost to an
+// immediate re-park: a retry or resolve spawns the continuation that keeps the
+// loop alive, a drop closes and parks again.
 func (t *Thresher) wakeForIncidentOp(
 	ctx context.Context,
 	h *InstanceHandle,
@@ -31,13 +31,12 @@ func (t *Thresher) wakeForIncidentOp(
 		instance.WithPendingIncidentOp(op, incidentID, resp))
 }
 
-// cancelParked cancels an instance whose loop has already exited (FIX-038
-// §1.10). A dehydrated instance has no loop to observe a context cancellation,
-// so InstanceHandle.Cancel used to cancel a context nobody was reading: the
-// request vanished and the next wake resumed the instance as if it had never
-// been made. The cancel rides a rebuild instead, exactly as an incident
-// operation does, and the fresh loop tears the instance down before its park
-// decision.
+// cancelParked cancels an instance whose loop has already exited. A dehydrated
+// instance has no loop to observe a context cancellation, so a canceled
+// context would be read by nobody: the request would vanish and the next wake
+// would resume the instance as if it had never been made. The cancel rides a
+// rebuild instead, exactly as an incident operation does, and the fresh loop
+// tears the instance down before its park decision.
 func (t *Thresher) cancelParked(ctx context.Context, h *InstanceHandle) error {
 	resp := make(chan error, 1)
 
@@ -51,11 +50,10 @@ func (t *Thresher) cancelParked(ctx context.Context, h *InstanceHandle) error {
 // again. op names the request in the failure message; opt is the carrier, and
 // resp is the channel that carrier answers on.
 //
-// The two callers were near-copies, and the copy is what let FIX-038 §1.9's fix
-// land in one of them only: an incident-op rebuild adopted the new instance
-// object without re-attaching the handle's observers, so a host's subscription
-// went quiet at the first operator retry — the very defect the handle-owned
-// registry exists to prevent.
+// Both callers go through it, so neither can adopt the new instance object
+// without re-attaching the handle's observers, without which a host's
+// subscription would go quiet at the first operator retry — the very defect the
+// handle-owned registry exists to prevent.
 func (t *Thresher) rebuildForOp(
 	ctx context.Context,
 	h *InstanceHandle,

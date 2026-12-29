@@ -41,9 +41,9 @@ type timeWaiter struct {
 	// interval is the period of the cycles that follow a recorded deadline; zero
 	// if every wait of the timer is as long as the first.
 	interval time.Duration
-	// hinted marks a restored waiter (SRD-070 FR-6): next/cyclesLeft
-	// came from the checkpoint's recorded plan, not re-evaluation — an
-	// overdue deadline fires once, immediately.
+	// hinted marks a restored waiter: next/cyclesLeft came from the checkpoint's
+	// recorded plan, not re-evaluation — an overdue deadline fires once,
+	// immediately (ADR-033, §2.5).
 	hinted bool
 	m      sync.Mutex
 }
@@ -86,11 +86,11 @@ func NewTimeWaiter(
 		processors: []eventproc.EventProcessor{ep},
 	}
 
-	// A restored track hints the RECORDED firing plan (SRD-070 FR-6):
-	// the checkpoint's absolute deadline REPLACES expression parsing — a
-	// re-evaluated Duration would restart, a past absolute Time would be
-	// rejected by the parse validation, and an overdue deadline must
-	// fire once, immediately.
+	// A restored track hints the RECORDED firing plan (ADR-033, §2.5): the
+	// checkpoint's absolute deadline REPLACES expression parsing (only a cycle's
+	// interval is evaluated again) — a re-evaluated Duration would restart, a
+	// past absolute Time would be rejected by the parse validation, and an
+	// overdue deadline must fire once, immediately.
 	if h, isHinter := ep.(DeadlineHinter); isHinter {
 		if deadline, cycles, hintOK := h.TimerDeadlineHint(eDef.ID()); hintOK {
 			tw.next = deadline
@@ -242,8 +242,8 @@ func (tw *timeWaiter) AddEventProcessor(ep eventproc.EventProcessor) error {
 // RemoveEventProcessor removes the ep EventProcessor from the waiter's
 // processors list — the mirror of AddEventProcessor (same value comparison).
 // It returns ObjectNotFound if ep was never registered, so the EventHub can
-// tell an idempotent "already gone" from a real failure (FIX-003 B); the hub
-// stops and drops the waiter once its last processor leaves.
+// tell an idempotent "already gone" from a real failure; the hub stops and
+// drops the waiter once its last processor leaves.
 func (tw *timeWaiter) RemoveEventProcessor(ep eventproc.EventProcessor) error {
 	if ep == nil {
 		return errs.New(
@@ -342,38 +342,33 @@ func (tw *timeWaiter) Service(ctx context.Context) error {
 	return nil
 }
 
-// runTimerService runs the timer waiter service in a background goroutine.
-//
-// tw.stopCh has exactly ONE closing owner — Stop() — whose close is atomic
-// with the state check under tw.m. The ctx.Done branch here does NOT close
-// the channel: this goroutine is its only reader and it returns immediately,
-// so the close would signal nothing while racing Stop()'s close
-// (panic: close of closed channel — audit 1.3 / FIX-003 A).
-//
-// The wait is driven by tw.rt.Clock().After, NOT time.NewTicker / time.After,
-// and the channel is re-armed after every fire; first is the wait that Service has
-// set. This exists for test determinism (FIX-012): the runtime Clock is an injectable
-// abstraction (ADR-004 — "tests inject fake"), and routing the wait
-// through it lets a test substitute a clocktest.Clock and drive the timer with
-// Advance() instead of really sleeping for tw.duration. With the default syscl
-// Clock, After(d) is time.After(d), so production wall-clock behavior is
-// identical to the former ticker — the change costs nothing in production and
-// unlocks deterministic timer tests (and any future simulation/replay clock).
-// Re-arming per iteration covers both shapes uniformly: a one-shot timer
-// (cyclesLeft == 0) exits after the first fire because processTimerEvent
-// returns a completion error, while a cyclic timer re-arms the next interval.
-//
-// Do NOT "simplify" this back to time.NewTicker / time.After: it silently
-// re-breaks every fake-clock timer test (the goroutine would sleep on real
-// time while validation honors the injected clock — the exact split this FIX
-// removed).
-// errTimerCompleted is the internal control-flow signal processTimerEvent
-// returns when a one-shot or cycle-exhausted timer terminates normally — a
-// package sentinel so runTimerService can errors.Is-discriminate it from a
-// real delivery/hub fault (ADR-022, §2.3). It is never surfaced to callers.
-// (The deeper error-as-control-flow refactor is FIX-022 §8.3 backlog.)
+// errTimerCompleted is the internal control-flow signal processTimerEvent returns
+// when a one-shot or cycle-exhausted timer terminates normally — a package sentinel
+// so runTimerService can errors.Is-discriminate it from a real delivery/hub fault
+// (ADR-022, §2.3). It is never surfaced to callers.
 var errTimerCompleted = errors.New("timer completed")
 
+// runTimerService runs the timer waiter service in a background goroutine.
+//
+// tw.stopCh has exactly ONE closing owner — Stop() — whose close is atomic with the
+// state check under tw.m. The ctx.Done branch here does NOT close the channel: this
+// goroutine is its only reader and it returns immediately, so the close would signal
+// nothing while racing Stop()'s close (panic: close of closed channel).
+//
+// The wait is driven by tw.rt.Clock().After, NOT time.NewTicker / time.After, and the
+// channel is re-armed after every fire; first is the wait that Service has set. This
+// exists for test determinism: the runtime Clock is an injectable abstraction (ADR-004
+// — "tests inject fake"), and routing the wait through it lets a test substitute a
+// clocktest.Clock and drive the timer with Advance() instead of really sleeping for
+// tw.duration. With the default syscl Clock, After(d) is time.After(d), so in
+// production the timer waits on the wall clock; the next interval of a cycle is counted
+// from the end of the delivery. Re-arming per iteration covers both shapes uniformly: a
+// one-shot timer (cyclesLeft == 0) exits after the first fire because processTimerEvent
+// returns a completion error, while a cyclic timer re-arms the next interval.
+//
+// Do NOT "simplify" this to time.NewTicker / time.After: it would silently break
+// every fake-clock timer test (the goroutine would sleep on real time while
+// validation honors the injected clock).
 func (tw *timeWaiter) runTimerService(ctx context.Context, first <-chan time.Time) {
 	defer close(tw.done) // signal goroutine exit for EventHub.Shutdown drain
 
@@ -440,8 +435,8 @@ func (tw *timeWaiter) processTimerEvent(ctx context.Context) error {
 		}
 	}
 
-	// Decrement first, THEN test the terminal condition (FIX-012): a Cycle of N
-	// must deliver exactly N events. Testing before the decrement spent one
+	// Decrement first, THEN test the terminal condition: a Cycle of N must
+	// deliver exactly N events. Testing before the decrement would spend one
 	// extra cycle (N+1 deliveries). A one-shot timer enters with cyclesLeft == 0
 	// and ends here on its first fire (0 -> -1, which is <= 0).
 	tw.m.Lock()
@@ -520,11 +515,11 @@ func (tw *timeWaiter) Done() <-chan struct{} {
 
 var _ eventproc.EventWaiter = (*timeWaiter)(nil)
 
-// TimerPlan computes a timer definition's firing plan without arming a
-// waiter (SRD-070 FR-3): the absolute deadline the FIRST firing lands
-// on and the remaining cycle count. The checkpoint records it at
-// park time so a restored Duration timer re-arms at the ORIGINAL
-// deadline instead of restarting (SRD-070 §4.2).
+// TimerPlan computes a timer definition's firing plan without arming a waiter
+// (ADR-033, §2.1, item 5): the absolute deadline the FIRST firing lands on
+// and the remaining cycle count. The checkpoint records it at park time so a
+// restored Duration timer re-arms at the ORIGINAL deadline instead of
+// restarting.
 func TimerPlan(
 	eDefI flow.EventDefinition,
 	ep eventproc.EventProcessor,
@@ -557,11 +552,12 @@ func TimerPlan(
 	return deadline, tw.cyclesLeft, nil
 }
 
-// DeadlineHinter is an optional EventProcessor capability (SRD-070
-// FR-6): a RESTORED track hints the checkpoint-recorded firing plan for
-// its timer definition, and the waiter arms at that absolute deadline
-// instead of re-evaluating the expressions. ok=false means "no hint —
-// evaluate normally" (every non-restored processor).
+// DeadlineHinter is an optional EventProcessor capability (ADR-033, §2.1,
+// item 5): a RESTORED track hints the checkpoint-recorded firing plan for its
+// timer definition, and the waiter arms at that absolute deadline instead of
+// re-evaluating the expressions (only the interval of a cycle is evaluated again).
+// ok=false means "no hint — evaluate normally"
+// (every non-restored processor).
 type DeadlineHinter interface {
 	TimerDeadlineHint(eDefID string) (deadline time.Time, cyclesLeft int, ok bool)
 }

@@ -61,7 +61,7 @@ type SignalEventDefinition struct {
 	definition
 }
 
-// Compile-time conformance (FIX-011): GetItemsList must override the embedded
+// Compile-time conformance: GetItemsList must override the embedded
 // definition's empty implementation; a misspelling would silently report no
 // items.
 var _ flow.EventDefinition = (*SignalEventDefinition)(nil)
@@ -126,12 +126,11 @@ func (sed *SignalEventDefinition) CheckItemDefinition(iDefID string) bool {
 	return sed.signal.structure.ID() == iDefID
 }
 
-// GetItemsList returns a list of data.ItemDefinition the EventDefinition
-// is based on. It overrides the embedded definition's empty implementation so a
-// signal's payload is reported (the method was previously misspelled
-// GetItemList and never overrode flow.EventDefinition — FIX-011).
-// If EventDefinition isn't based on any data.ItemDefinition, empty list
-// will be returned.
+// GetItemsList returns a list of data.ItemDefinition the EventDefinition is
+// based on. It overrides the embedded definition's empty implementation so a
+// signal's payload is reported (a method of another name would not override
+// flow.EventDefinition). If EventDefinition isn't based on any
+// data.ItemDefinition, empty list will be returned.
 func (sed *SignalEventDefinition) GetItemsList() []*data.ItemDefinition {
 	idd := make([]*data.ItemDefinition, 0, 1)
 

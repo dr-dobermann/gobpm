@@ -105,7 +105,7 @@ func decodeNode(ctx context.Context, n node) (data.Value, error) {
 		return decodeArray(ctx, n)
 
 	case kindNil:
-		return nil, nil // an explicit staging hole (SRD-082 FR-4)
+		return nil, nil // an explicit staging hole
 
 	default:
 		dec, ok := scalarDecoders[n.Kind]

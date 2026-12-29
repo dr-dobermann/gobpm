@@ -67,10 +67,10 @@ func New(opts ...Option) *Repo {
 }
 
 // Save stores the record under its ID with compare-and-set semantics
-// (SRD-070 FR-5): rec.RecVersion must equal the stored version (0
-// creates); the stored version increments on success. A mismatch fails
-// with errs.ConcurrentUpdate — the fencing every adapter mirrors. The
-// record must carry its creator's engine group (SRD-078 FR-1).
+// (ADR-033, §2.3): rec.RecVersion must equal the stored version (0 creates);
+// the stored version increments on success. A mismatch fails with
+// errs.ConcurrentUpdate — the fencing every adapter mirrors. The record must
+// carry its creator's engine group (ADR-033, §2.8).
 func (r *Repo) Save(_ context.Context, rec repository.InstanceRecord) error {
 	if rec.ID == "" {
 		return errs.New(
@@ -113,9 +113,8 @@ func (r *Repo) Save(_ context.Context, rec repository.InstanceRecord) error {
 			r.evictTerminalLocked()
 		}
 	} else if _, tracked := r.termSet[rec.ID]; tracked {
-		// A terminal record revived to a non-terminal status leaves the
-		// eviction ledger — an Active instance must never be evicted
-		// (SRD-078 FR-9, audit remediation row 11).
+		// A terminal record revived to a non-terminal status leaves the eviction
+		// ledger — an Active instance must never be evicted.
 		delete(r.termSet, rec.ID)
 		r.termOrder = removeFirst(r.termOrder, rec.ID)
 	}
@@ -175,9 +174,9 @@ func (r *Repo) ListInFlight(
 
 	ids := make([]string, 0, len(r.records))
 	for id, rec := range r.records {
-		// Claimable is defined by EXCLUSION — non-terminal and not
-		// suspended — so a growing status vocabulary (e.g. SRD-079's
-		// StatusActiveIncidents) lists automatically.
+		// Claimable is defined by EXCLUSION — non-terminal and not suspended — so a
+		// growing status vocabulary (e.g. StatusActiveIncidents) lists
+		// automatically.
 		if rec.Group == group &&
 			!rec.Status.IsTerminal() &&
 			rec.Status != repository.StatusSuspended &&
@@ -191,8 +190,8 @@ func (r *Repo) ListInFlight(
 	return ids, nil
 }
 
-// RegisterGroup establishes the engine group in the registry (SRD-078
-// FR-1), idempotently.
+// RegisterGroup establishes the engine group in the registry (ADR-033, §2.8),
+// idempotently.
 func (r *Repo) RegisterGroup(_ context.Context, group string) error {
 	if group == "" {
 		return errs.New(
@@ -225,7 +224,7 @@ func (r *Repo) GroupExists(_ context.Context, group string) (bool, error) {
 }
 
 // ClusterCompatibility declares memrepo unfit to back a multi-engine
-// deployment (renv.ClusterAware, SRD-078 FR-3): the store lives in one
+// deployment (renv.ClusterAware, SAD-001, §13.5): the store lives in one
 // process, so engines on other nodes can never see its records.
 func (r *Repo) ClusterCompatibility() (bool, string) {
 	return false, "in-memory; state is not shared across nodes"

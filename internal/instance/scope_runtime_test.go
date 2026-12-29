@@ -450,7 +450,6 @@ func TestScopeDoneSentinel(t *testing.T) {
 	require.NotEmpty(t, sd.ID())
 }
 
-// TestScopeRuntimeDirect — the deterministic direct-drive of the branches
 // scopeQueueFixture builds a plain composite and a host track standing on
 // it, with a loop state that is NOT running — the white-box pieces the
 // scope-open and re-entry-queue tests drive directly.
@@ -505,6 +504,7 @@ func scopeQueueFixture(
 	return inst, ls, host, node
 }
 
+// TestScopeRuntimeDirect — the deterministic direct-drive of the branches
 // integration timing can't pin: queueing, reopen, and the failure paths.
 func TestScopeRuntimeDirect(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())

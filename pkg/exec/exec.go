@@ -34,9 +34,9 @@ type SynchronizingJoin interface {
 }
 
 // FlowChecker answers reachability for a synchronizing join. It is implemented
-// by the instance (which owns the static node graph and the live track
-// positions) and is consulted only from the instance loop, so the live-token
-// set it reads is consistent (ADR-005, §2.10, SRD-022 §6).
+// by the instance package over a snapshot of the live track positions and is
+// consulted only from the instance loop, so the live-token set it reads is
+// consistent (ADR-005, §2.10).
 type FlowChecker interface {
 	// CheckFlows returns the subset of flows still reachable for node — those
 	// with a live token somewhere on a backward path from the flow's source to

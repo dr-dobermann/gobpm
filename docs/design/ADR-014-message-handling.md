@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Version | v.2 |
-| Date | 2026-06-14 (v.2 2026-08-08) |
+| Version | v.3 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
@@ -120,14 +120,18 @@ ADR-011 deferred):
 
 - **`MessageProducer`** — binds its `Message` from process scope and **publishes**
   it to the broker. Implemented by `SendTask` and the **throw** message event.
+  The payload of a throw event is the first of these that is ready: the item filled by
+  an input association, a datum of the scope with the same item definition, the value that
+  the message itself declares. Only a message without an item is sent without a payload. A
+  Send Task takes the first two only, and fails if there is none or it is not ready.
 - **`MessageConsumer`** — **subscribes** for its `Message`, and on arrival binds
   the payload into process scope. Implemented by `ReceiveTask` and the **catch**
   message event.
 
 The seam is two interfaces, not one: BPMN message handling is genuinely
 directional (send/throw vs receive/catch), and a node is one or the other. The
-task and the event of the same direction share the *same* producer/consumer
-implementation, so the message choreography (bind → publish, or subscribe →
+task and the event of the same direction share the *same* publishing and the
+*same* subscription and differ only in where the payload comes from (above), so the message choreography (bind → publish, or subscribe →
 bind) lives in exactly one place per direction and the activity/event wrapper
 only adapts it to its execution shape (an activity completes; an event fires a
 token).
@@ -313,6 +317,7 @@ Advisory, not gating — for the implementing SRD(s) and later work:
 
 | Version | Date | Author | Change |
 |---|---|---|---|
+| v.3 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.2: what a sent message carries when nothing filled its item.** |
 | v.2 | 2026-08-08 | Ruslan Gabitov | **Wording sync with ADR-006, §2.9.1** — the words "the waiter carries the arrived payload to the node" in §2.5 described the retired node-resident capture: since SRD-085 the payload is a property of the DELIVERY, captured by the receiving execution and bound from its own execution context (N concurrent executions of one shared node made a node slot corrupt by construction — the parallel-MI case). No mechanism owned by THIS ADR changes; the delivery contract lives in ADR-006, §2.9. |
 | v.1 | 2026-06-14 | Ruslan Gabitov | Draft. Decides message handling: messages travel the `MessageBroker` (external channel) while the EventHub stays the internal wait machine, bridged by a new `MessageWaiter` (peer of the timer waiter); a directional **producer/consumer seam** (`MessageProducer` = `SendTask` + throw message event; `MessageConsumer` = `ReceiveTask` + catch message event) carries one bind→publish / subscribe→bind choreography per direction (the seam first deferred from ADR-011, §2.6). `SendTask` publishes and completes; `ReceiveTask` waits via the `MessageWaiter`, then binds the payload to scope. **Phased core**: correlation routes by message name now (key-derivation deferred), and message-triggered instantiation is deferred (§2.8); the vestigial `Operation` field on the tasks is removed (service-operation-backed send is a deferred alternative). Refines ADR-001; sibling to ADR-006 and ADR-011. |
 | v.1 | 2026-06-16 | Ruslan Gabitov | Status Draft → **Accepted**: the decided scope is fully implemented by the task-half SRD (`SendTask`/`ReceiveTask` + `MessageWaiter`) and the event-half SRD (intermediate throw/catch message events + the `MessageProducer`/`MessageConsumer` seam in `pkg/model/msgflow`). No content change; the §2.8 deferrals (correlation-key derivation, message-triggered instantiation, boundary message events, service-operation-backed messaging) remain open for their named follow-ups. RU twin added. |

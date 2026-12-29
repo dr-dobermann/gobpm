@@ -1,10 +1,9 @@
--- SRD-078 FR-5 — the adapter's initial objects. Executed with
--- search_path set to the adapter's schema; every name is unqualified
--- on purpose.
+-- ADR-033, §2.7 — the adapter's initial objects. Executed with search_path
+-- set to the adapter's schema; every name is unqualified on purpose.
 
--- The engine-group registry (FR-1, ADR-033, §2.8): records may
--- reference established groups only — the FKs below turn the rule
--- into a database guarantee.
+-- The engine-group registry (ADR-033, §2.8): records may reference
+-- established groups only — the FKs below turn the rule into a database
+-- guarantee.
 CREATE TABLE groups (
     group_name text        PRIMARY KEY,
     created_at timestamptz NOT NULL DEFAULT now()
@@ -27,9 +26,9 @@ CREATE TABLE tenants (
 CREATE UNIQUE INDEX tenants_one_default_per_group
     ON tenants (engine_group) WHERE is_default;
 
--- Instance checkpoints. Deliberately NO CHECK constraint on status:
--- the vocabulary is append-only (SRD-079 adds a non-terminal status),
--- and DDL must not reject a status a newer engine writes.
+-- Instance checkpoints. Deliberately NO CHECK constraint on status: the
+-- vocabulary is append-only (ADR-037, §2.4), and DDL must not reject a status
+-- a newer engine writes.
 CREATE TABLE instances (
     id                text        PRIMARY KEY,
     engine_group      text        NOT NULL REFERENCES groups (group_name),

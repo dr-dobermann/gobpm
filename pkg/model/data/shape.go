@@ -58,7 +58,8 @@ func infoFor(name string, v Value) FieldInfo {
 
 // SchemaAt lists the shape at one level of v addressed by path ("" = v itself):
 // a record's fields, a list's element slot ("[]"), or a scalar leaf. It is
-// general over Value — a scalar is a valid answer, not an error (§4.7).
+// general over Value — a scalar is a valid answer, not an error (ADR-011,
+// §2.9.1).
 func SchemaAt(ctx context.Context, v Value, path string) ([]FieldInfo, error) {
 	node, err := resolveInto(ctx, v, path)
 	if err != nil {

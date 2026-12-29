@@ -11,7 +11,7 @@ import (
 const dateOnly = "2006-01-02"
 
 // ParseDateTime parses an ISO 8601 date-time into a time.Time — the form BPMN's
-// timeDate carries (Table 10.101).
+// timeDate carries (BPMN Table 10.101).
 //
 // Accepted: the RFC 3339 profile with an offset or Z (2011-03-11T12:13:14Z,
 // 2026-08-03T15:00:00+05:00) and a bare calendar date (2011-03-11), read as

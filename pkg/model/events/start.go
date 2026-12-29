@@ -18,9 +18,9 @@ import (
 
 var startTriggers = set.New[flow.EventTrigger](
 	flow.TriggerCompensation, // only for in-line Sub-Processes
-	// only for event Sub-Processes (ADR-006, §2.7): a top-level
-	// placement is rejected by process validation — Table 10.84 forbids a
-	// top-level start condition to reference process data.
+	// only for event Sub-Processes (ADR-006, §2.7): a top-level placement is
+	// rejected by process validation — a top-level start condition can't
+	// reference process data.
 	flow.TriggerConditional,
 	flow.TriggerError,      // only for in-line Sub-Processes
 	flow.TriggerEscalation, // only for in-line Sub-Processes
@@ -62,9 +62,9 @@ func NewStartEvent(
 	sc := startConfig{
 		name:  name,
 		props: map[string]*data.Property{},
-		// interrupting defaults to true — the BPMN default for an event
-		// sub-process start (§13.5.4); WithNonInterrupting flips it. The flag
-		// applies only to event-sub-process starts (SRD-052).
+		// interrupting defaults to true — the BPMN default for an event sub-process
+		// start (BPMN §13.5.4); WithNonInterrupting flips it. The flag applies only
+		// to event-sub-process starts.
 		interrurpting: true,
 		baseOpts:      []options.Option{},
 		defs:          []flow.EventDefinition{},

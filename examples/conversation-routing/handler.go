@@ -16,7 +16,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
 )
 
-// newHandler builds the conversation handler (SRD-017 phase-2c):
+// newHandler builds the conversation handler (ADR-016, §2.4):
 //
 //	start("order placed", keyed by orderId)   <- instantiates + seeds the key
 //	  -> await("payment received")            <- keyed in-instance receiver

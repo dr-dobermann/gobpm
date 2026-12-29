@@ -28,13 +28,13 @@ type TaskInfo struct {
 	// Eligible is the task's assignment triad resolved when it was distributed
 	// (ADR-020, §2.7). It carries no instance data — only the identifiers that
 	// may act — so it is safe on this pre-authorization announcement, and it lets
-	// the engine authorize an actor without a resident instance (SRD-073 FR-5a).
+	// the engine authorize an actor without a resident instance.
 	Eligible Eligibility
 
-	// Priority is BPMN's taskPriority instance attribute (Table 10.14), reported
-	// here because ordering an inbox is exactly what a distributor does with it.
-	// The engine assigns the value no meaning and acts on it nowhere
-	// (ADR-020, §2.11); zero when the model set none.
+	// Priority is BPMN's taskPriority instance attribute, reported here because
+	// ordering an inbox is exactly what a distributor does with it. The engine
+	// assigns the value no meaning and acts on it nowhere (ADR-020, §2.11); zero
+	// when the model set none.
 	Priority int
 }
 

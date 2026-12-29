@@ -6,8 +6,8 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 )
 
-// IOSpecAdder is what a callable's config implements to take its declared
-// I/O parameters — the PropertyAdder pattern one type over (SRD-093 §4.1).
+// IOSpecAdder is what a callable's config implements to take its declared I/O
+// parameters — the PropertyAdder pattern one type over.
 //
 // It deliberately does NOT embed options.Configurator: nothing here calls
 // Validate, so requiring it would force every container config to carry a

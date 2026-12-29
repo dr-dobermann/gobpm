@@ -69,15 +69,15 @@ func (s incidentState) open() bool {
 }
 
 // incident is the durable record of a failure the model did not handle
-// (ADR-036, §2.1, SRD-079 §3.1). The failing track ends (TrackIncident); the
-// incident carries everything a future attempt needs: the node, the scope
-// binding, the lineage, the cause and the attempt history. Mutated only on the
-// loop goroutine.
+// (ADR-036, §2.1). The failing track ends (TrackIncident); the incident
+// carries everything a future attempt needs: the node, the scope binding, the
+// lineage, the cause and the attempt history. Mutated only on the loop
+// goroutine.
 type incident struct {
 	firstAt time.Time
 	lastAt  time.Time
-	// retryAt is the scheduled policy-retry deadline; zero unless the state
-	// is incidentRetryScheduled (SRD-079 §3.4).
+	// retryAt is the scheduled policy-retry deadline; zero unless the state is
+	// incidentRetryScheduled.
 	retryAt    time.Time
 	id         string
 	nodeID     string
@@ -104,7 +104,7 @@ type incident struct {
 }
 
 // IncidentView is the lock-free, read-only projection of one incident, served
-// off the loop through Instance.IncidentViews (SRD-079 §3.6).
+// off the loop through Instance.IncidentViews (ADR-036, §2.6).
 type IncidentView struct {
 	FirstAt    time.Time
 	LastAt     time.Time
@@ -196,7 +196,7 @@ func (inst *Instance) openIncidents() int {
 
 // openIncidentAt finds the open incident for a node+scope, if any — a repeated
 // failure of the same failure point re-arms its incident rather than opening a
-// second one (SRD-079 §3.1). Loop goroutine only.
+// second one (ADR-036, §2.1). Loop goroutine only.
 func (inst *Instance) openIncidentAt(
 	nodeID string,
 	path scope.DataPath,
@@ -246,11 +246,11 @@ func isModeledErrorEnd(t *track) bool {
 	return errors.As(t.lastErr, &be)
 }
 
-// raiseIncident turns a failed track into an incident (ADR-036, §2.2, SRD-079
-// §3.2): the track ends in TrackIncident, and the instance-level record opens —
-// or, for a repeated failure of the same node+scope, re-arms with the new cause.
-// The raise is the failure's single handling point (ADR-022, §2.1), so the one
-// Error log record lives here. Called only from the loop goroutine.
+// raiseIncident turns a failed track into an incident (ADR-036, §2.2): the track
+// ends in TrackIncident, and the instance-level record opens — or, for a
+// repeated failure of the same node+scope, re-arms with the new cause. The raise
+// is the failure's single handling point (ADR-022, §2.1), so the one Error log
+// record lives here. Called only from the loop goroutine.
 func (ls *loopState) raiseIncident(ctx context.Context, t *track) {
 	step := t.currentStep()
 	node := step.node
@@ -332,8 +332,8 @@ var incidentStateFromName = func() map[string]incidentState {
 	return m
 }()
 
-// incidentRecords serializes the incident table for the checkpoint (SRD-079
-// §3.3) — open AND closed, ordered by first raise (then id): a dead-lettered
+// incidentRecords serializes the incident table for the checkpoint (ADR-036,
+// §2.5) — open AND closed, ordered by first raise (then id): a dead-lettered
 // incident's record is the durable dead letter. Loop goroutine only.
 func (inst *Instance) incidentRecords() []checkpoint.IncidentRecord {
 	if len(inst.incidents) == 0 {
@@ -379,9 +379,9 @@ func (inst *Instance) incidentRecords() []checkpoint.IncidentRecord {
 	return out
 }
 
-// restoreIncidents rebuilds the incident table from a checkpoint document
-// (SRD-079 FR-5). An unknown state name is a corrupt document — loud and
-// per-instance, per ADR-033, §2.5.
+// restoreIncidents rebuilds the incident table from a checkpoint document. An
+// unknown state name is a corrupt document — loud and per-instance, per
+// ADR-033, §2.5.
 func (inst *Instance) restoreIncidents(doc *checkpoint.Document) error {
 	for i := range doc.Incidents {
 		rec := &doc.Incidents[i]
@@ -425,8 +425,8 @@ func (inst *Instance) restoreIncidents(doc *checkpoint.Document) error {
 	return nil
 }
 
-// IncidentOp enumerates the operator's incident operations (ADR-036, §2.6,
-// SRD-079 §3.6), submitted through SubmitIncidentOp and applied on the loop.
+// IncidentOp enumerates the operator's incident operations (ADR-036, §2.6),
+// submitted through SubmitIncidentOp and applied on the loop.
 type IncidentOp uint8
 
 const (
@@ -454,7 +454,7 @@ type incidentRequest struct {
 // loop and waits for its verdict. The boolean reports DELIVERY: false means
 // the loop has exited (an incident park or a dehydration) and the engine must
 // rebuild the instance from its checkpoint before re-submitting — the same
-// not-lost-to-the-race contract as the wake path (SRD-071 NFR-1).
+// not-lost-to-the-race contract as the wake path.
 func (inst *Instance) SubmitIncidentOp(
 	ctx context.Context,
 	op IncidentOp,
@@ -481,9 +481,9 @@ func (inst *Instance) SubmitIncidentOp(
 	}
 }
 
-// handleIncidentRequest applies one operator operation on the loop goroutine
-// (NFR-2): validation names the incident, and every op persists under the
-// incident checkpoint transition.
+// handleIncidentRequest applies one operator operation on the loop goroutine:
+// validation names the incident, and every op persists under the incident
+// checkpoint transition.
 func (ls *loopState) handleIncidentRequest(
 	ctx context.Context,
 	req incidentRequest,
@@ -601,7 +601,7 @@ func (ls *loopState) dropIncident(inc *incident) {
 }
 
 // closeIncidentsOvertaken closes the open incident of a host an interrupting
-// boundary just canceled (ADR-036, §2.4, FR-9): the model made the operator's
+// boundary just canceled (ADR-036, §2.4): the model made the operator's
 // decision. The pin releases — the boundary's exception-flow track, spawned in
 // the same scope, stands in. Loop goroutine only.
 func (ls *loopState) closeIncidentsOvertaken(
@@ -739,7 +739,7 @@ func nodeInContainers(n flow.Node, id string) (flow.Node, bool) {
 }
 
 // incidentPolicyCarrier is the capability a node or the engine runtime offers
-// to drive automatic incident retries (SRD-079 §3.5). Read by assertion so
+// to drive automatic incident retries (ADR-036, §2.3). Read by assertion so
 // neither the flow.Node nor the renv.EngineRuntime contract grows a method.
 type incidentPolicyCarrier interface {
 	IncidentRetryPolicy() tasks.RetryPolicy
@@ -765,7 +765,7 @@ func (ls *loopState) resolveIncidentRetryPolicy(
 }
 
 // scheduleIncidentRetry consults the policy for a just-raised incident
-// (SRD-079 §3.4): a positive verdict flips it to retry-scheduled with its
+// (ADR-036, §2.3): a positive verdict flips it to retry-scheduled with its
 // deadline and announces it; otherwise the incident stays open for the
 // operator. Loop goroutine only.
 //
@@ -806,7 +806,7 @@ func (ls *loopState) scheduleIncidentRetry(inc *incident, cause error) {
 
 // rearmIncidentRetryTimer points the loop's single retry channel at the
 // earliest pending deadline — one Clock.After per instance, never one per
-// retry (NFR-3). A nil channel blocks its select case. Loop goroutine only.
+// retry. A nil channel blocks its select case. Loop goroutine only.
 func (ls *loopState) rearmIncidentRetryTimer() {
 	var earliest time.Time
 
@@ -862,12 +862,12 @@ func (ls *loopState) applyDueIncidentRetries(ctx context.Context) {
 	ls.rearmIncidentRetryTimer()
 }
 
-// retryIncident is the respawn (ADR-036, §2.2 and §2.3, SRD-079 §3.4): a fresh
-// track re-enters the failed node, bound by the incident RECORD — scope path,
+// retryIncident is the respawn (ADR-036, §2.2 and §2.3): a fresh track
+// re-enters the failed node, bound by the incident RECORD — scope path,
 // segment, lineage — so it works identically after a restore, where the failed
 // track object no longer exists. The armed boundary watches transfer to the
-// new attempt instead of re-arming (FR-6: failing repeatedly must not reset an
-// SLA clock). Loop goroutine only.
+// new attempt instead of re-arming (ADR-036, §2.4: failing repeatedly must not
+// reset an SLA clock). Loop goroutine only.
 func (ls *loopState) retryIncident(ctx context.Context, inc *incident) {
 	node, ok := ls.incidentNode(inc)
 	if !ok {
@@ -942,8 +942,8 @@ func (ls *loopState) releasePin(ctx context.Context, inc *incident) {
 }
 
 // transferWatches re-keys the armed boundary watches from the failed attempt
-// to its retry (FR-6): the watches — and a timer boundary's running deadline —
-// carry over, they are never rebuilt. Loop goroutine only.
+// to its retry (ADR-036, §2.4): the watches — and a timer boundary's running
+// deadline — carry over, they are never rebuilt. Loop goroutine only.
 func (ls *loopState) transferWatches(oldTrackID string, nt *track) {
 	ws, ok := ls.watchers[oldTrackID]
 	if !ok {
@@ -1036,7 +1036,7 @@ func (ls *loopState) adoptRestoredIncidents(ctx context.Context) error {
 }
 
 // closeIncidentsOnProgress closes an open incident whose current attempt just
-// moved PAST the incident's node — the retry succeeded (SRD-079 §3.4). No
+// moved PAST the incident's node — the retry succeeded (ADR-036, §2.3). No
 // scope pin releases here: the retry already took the pin over as its own
 // live count, which the attempt's eventual normal end releases. Loop
 // goroutine only.

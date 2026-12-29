@@ -45,15 +45,15 @@ const (
 type (
 	// EventHub processes all registration requests from EventProcessors
 	// for specific eventDefinition.
-	// On every pair EventProcessor - eventDefinition EventHub creates
-	// personal eventWaiter and runs its Service in separate go-routine.
+	// It keeps one eventWaiter per eventDefinition; the processors that are
+	// registered for the definition share it.
 	EventHub struct {
 		ctx     context.Context
 		rt      renv.EngineRuntime
 		waiters map[string]eventproc.EventWaiter
 		// signalIdx groups the registered signal waiters by signal name, so a thrown
 		// signal reaches its catchers by an O(1) name lookup instead of scanning every
-		// waiter (SRD-027 FR-6). One entry per waiter (per catch eDef.ID()), not per
+		// waiter (ADR-017, §2). One entry per waiter (per catch eDef.ID()), not per
 		// processor; maintained under m alongside waiters at the register/remove sites.
 		signalIdx map[string][]eventproc.EventWaiter
 		// starting counts, by definition, the waiters that serve already and aren't
@@ -105,10 +105,11 @@ func (eh *EventHub) setState(s hubState) {
 	eh.state.Store(uint32(s))
 }
 
-// reportEventFlow announces an event-definition's flow through the hub
-// (SRD-041 §3.4 EventFlow): registration, delivery, drop, or unregistration.
-// The event_definition_id (and waiter/signal identity, where the caller has it)
-// travels in details; the hub's failure logs stay Logger() diagnostics.
+// reportEventFlow announces an event-definition's flow through the hub (EventFlow,
+// ADR-013, §2.6): registration, delivery, fire, drop, or unregistration. The
+// event_definition_id (for a signal broadcast, the signal name) and the waiter id,
+// where the caller has it, travel in details; the hub's failure logs stay Logger()
+// diagnostics.
 func (eh *EventHub) reportEventFlow(
 	phase observability.Phase,
 	details map[string]string,
@@ -125,10 +126,10 @@ func (eh *EventHub) reportEventFlow(
 // PropagateEvent calls will observe, and flips the started flag.
 //
 // Start MUST be called exactly once before Run. Returning from Start
-// establishes a happens-before edge — any caller that observes the
-// successful return is guaranteed to see the hub in the started state and the
-// stored ctx, without needing additional synchronization. This is the
-// motivation for splitting Start from Run; see FIX-001.
+// establishes a happens-before edge — any caller that observes the successful
+// return is guaranteed to see the hub in the started state and the stored
+// ctx, without needing additional synchronization. This is the motivation for
+// splitting Start from Run.
 func (eh *EventHub) Start(ctx context.Context) error {
 	if eh.getState() != hubNotStarted {
 		return errs.New(
@@ -191,10 +192,10 @@ func (eh *EventHub) RegisterEvent(
 }
 
 // RegisterPersistentEvent registers a persistent instance-starter subscription
-// (SRD-015): the waiter built by waiters.CreatePersistentWaiter fires for every
-// matching message and is retained until UnregisterEvent/Stop, unlike the
-// single-shot in-instance receiver RegisterEvent builds. Only message triggers
-// are accepted (CreatePersistentWaiter enforces it).
+// (ADR-015, §2.2): the waiter built by waiters.CreatePersistentWaiter fires for
+// every matching message and is retained until UnregisterEvent/Stop, unlike the
+// single-shot in-instance receiver RegisterEvent builds. Only message and
+// signal triggers are accepted (CreatePersistentWaiter enforces it).
 func (eh *EventHub) RegisterPersistentEvent(
 	ep eventproc.EventProcessor,
 	eDef flow.EventDefinition,
@@ -258,7 +259,7 @@ func checkProcessor(ep eventproc.EventProcessor, method string) error {
 // waiterBuilder builds the waiter a registration installs — either the
 // single-shot waiters.CreateWaiter or the persistent
 // waiters.CreatePersistentWaiter. Extracting it lets RegisterEvent and
-// RegisterPersistentEvent share the one critical section below.
+// RegisterPersistentEvent share registerWaiter below.
 type waiterBuilder func(
 	eventproc.EventHub,
 	eventproc.EventProcessor,
@@ -269,24 +270,24 @@ type waiterBuilder func(
 // registerWaiter is the shared lookup→build→start→insert path for both
 // RegisterEvent and RegisterPersistentEvent.
 //
-// The lookup and the insert run under ONE critical section so two concurrent
-// registrations of the same eDef.ID() can't both miss the existence check and
-// both create a waiter — the second insert would orphan the first waiter and
-// its serving goroutine (audit 1.5 / FIX-003 C).
+// The lookup and the insert are two critical sections, because the waiter is built
+// and started between them, unlocked. Two concurrent registrations of the same
+// eDef.ID() may therefore both build one; publishWaiter installs the first, and
+// the other registration joins it and stops its own, so that no waiter and no
+// serving goroutine is orphaned.
 //
 // What may run under eh.m is decided by ONE property: whether the call is
 // FOREIGN — whether it can reach the host (a broker, a processor, a logger the
 // host supplied). Foreign work does not run under the engine's one lock, no
 // matter how briefly it usually takes, because "usually" is a property of the
-// host's network and not of this engine (FIX-038 §1.1).
+// host's network and not of this engine.
 //
 // Re-entrancy is a WEAKER test and answering it is not enough. AddEventProcessor
-// still never re-enters eh.m — that is why the comment this replaces read as
-// true for as long as it did — but it was for a while allowed to call the host's
-// broker, and holding eh.m across that stalled every registration, lookup and
-// unregistration in the engine behind one host call (FIX-041 §1.1). So: before
-// adding a call inside this lock, ask what it can reach, not what it can
-// re-enter.
+// never re-enters eh.m, but a call that never re-enters the lock can still reach
+// the host's broker, and holding eh.m across that would stall every
+// registration, lookup and unregistration in the engine behind one host call.
+// So: before adding a call inside this lock, ask what it can reach, not what it
+// can re-enter.
 //
 // Under the lock: the registry map, the signal index, AddEventProcessor.
 // Outside it: build, Service, Stop, ApplyProcessorKeys.
@@ -320,9 +321,9 @@ func (eh *EventHub) registerWaiter(
 
 	// SLOW PATH — building and starting a waiter is FOREIGN work: a message
 	// waiter's Service subscribes to the host's broker, which may be remote and
-	// may block. Holding the hub's one lock across it stalled every
+	// may block. Holding the hub's one lock across it would stall every
 	// registration, unregistration and lookup in the engine behind one host
-	// call (FIX-038 §1.1). It happens here, unlocked.
+	// call. So it happens here, unlocked.
 	w, err = build(eh, ep, eDef, eh.rt)
 	if err != nil {
 		return errs.New(
@@ -370,8 +371,8 @@ func (eh *EventHub) endStart(eDefID string) {
 // routes no envelope for a key it has not been given, and an unmatched envelope
 // waits in its inbox until a subscription wants it (ADR-006, §2.4). It also
 // means a concurrent UnregisterEvent SEES the processor, so it cannot tear the
-// waiter down while this registration is still attaching to it — the stranding
-// FIX-038 §1.3 fixed, which applying keys before registering would reopen.
+// waiter down while this registration is still attaching to it. Applying keys
+// before registering would let it do so and strand the registration.
 //
 // A failure undoes the registration: the caller reports a failed registration,
 // and a processor listed against a waiter nobody registered it with would
@@ -404,11 +405,11 @@ func (eh *EventHub) applyProcessorKeys(
 //
 // Both outcomes are real. A key refused after an earlier one landed leaves a
 // key-set the port cannot repair — there is no RemoveKey — so the waiter sheds
-// the whole subscription and is DEAD (FIX-041 §3.1 D2). Left mapped it would be
+// the whole subscription and is DEAD (ADR-006, §2.5). Left mapped it would be
 // joined by every later registration for the same definition and deliver to none
-// of them, which is FIX-038 §1.3's stranding arrived at from the other
-// direction; the processors already parked on it lose their registration, which
-// is the cost §3.2 B3 accepts and the reason this logs at Error.
+// of them, which strands those registrations; the processors already parked on
+// it lose their registration, which is an accepted cost and the reason this logs
+// at Error.
 //
 // But a key refused as the FIRST of the join's set changes nothing: the
 // subscription is exactly as it was, the waiter keeps serving everyone parked
@@ -524,8 +525,8 @@ func (eh *EventHub) publishWaiter(
 	if !stopped && !lost {
 		eh.waiters[eDef.ID()] = w
 
-		// A new signal waiter joins the name index (SRD-027 FR-6); the join
-		// paths create no waiter and leave the index untouched.
+		// A new signal waiter joins the name index; the join paths create no waiter
+		// and leave the index untouched.
 		if name, ok := signalName(eDef); ok {
 			eh.signalIdx[name] = append(eh.signalIdx[name], w)
 		}
@@ -589,10 +590,10 @@ func (eh *EventHub) stopUnusedWaiter(w eventproc.EventWaiter) {
 }
 
 // Shutdown stops every registered waiter and waits — bounded by ctx — for their
-// service goroutines to exit, so none outlives the hub (ADR-006, §2.5,
-// SRD-019). It marks the hub stopped (further registration is rejected) and
-// removes every waiter from the registry even if its Stop returns an error, so a
-// failed Stop never leaks the registry entry. Idempotent.
+// service goroutines to exit, so none outlives the hub (ADR-006, §2.5). It marks
+// the hub stopped (further registration is rejected) and removes every waiter
+// from the registry even if its Stop returns an error, so a failed Stop never
+// leaks the registry entry. Idempotent.
 func (eh *EventHub) Shutdown(ctx context.Context) error {
 	eh.m.Lock()
 	if eh.getState() == hubStopped {
@@ -614,8 +615,8 @@ func (eh *EventHub) Shutdown(ctx context.Context) error {
 
 	// Report AFTER the unlock: Reporter() is the engine's producer, which fans
 	// the fact out to HOST observers and through the host's log redactor. Under
-	// the hub lock it was the same shape §1.1 removes from the registration
-	// path — an embedder's code deciding how long the hub stays locked.
+	// the hub lock it would be the shape the registration path avoids — an
+	// embedder's code deciding how long the hub stays locked.
 	eh.rt.Reporter().Report(observability.Fact{
 		Kind:  observability.KindHubState,
 		Phase: observability.PhaseStopped,
@@ -681,22 +682,20 @@ func (eh *EventHub) UnregisterEvent(
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
-	// The emptiness check and the removal must be ONE critical section. Read
-	// under RLock, release, then check-and-remove let a concurrent
-	// registerWaiter find this waiter still mapped and attach a processor to
-	// it — after which this call stopped and unmapped it, and that
-	// registration's events never arrived, with no error anywhere
-	// (FIX-038 §1.3).
+	// The emptiness check and the removal must be ONE critical section. Reading
+	// under RLock, releasing, then check-and-removing would let a concurrent
+	// registerWaiter find this waiter still mapped and attach a processor to it
+	// — after which this call would stop and unmap it, and that registration's
+	// events would never arrive, with no error anywhere.
 	eh.m.Lock()
 
 	w, ok := eh.waiters[eDefID]
 	if !ok {
 		eh.m.Unlock()
 
-		// ObjectNotFound (not InvalidParameter): a missing waiter is an
-		// "already gone" condition the instance treats as idempotent —
-		// the fired-timer path self-removes the waiter before the track
-		// unregisters (FIX-003 B).
+		// ObjectNotFound (not InvalidParameter): a missing waiter is an "already
+		// gone" condition the instance treats as idempotent — on the fired-timer
+		// path the hub may have removed the waiter before the track unregisters.
 		return errs.New(
 			errs.M("couldn't find waiter for the event definition"),
 			errs.C(errorClass, errs.ObjectNotFound),
@@ -727,8 +726,8 @@ func (eh *EventHub) UnregisterEvent(
 		return nil
 	}
 
-	// Stop OUTSIDE the lock: a message waiter's Stop unsubscribes from the
-	// host broker, which must never run under the hub lock (FIX-038 §1.1).
+	// Stop OUTSIDE the lock: a message waiter's Stop unsubscribes from the host
+	// broker, which must never run under the hub lock.
 	if w.State() == eventproc.WSRunned {
 		// A waiter may fire and end between the two: it refuses the stop, and
 		// there is nothing left to stop.
@@ -781,8 +780,8 @@ func (eh *EventHub) PropagateEvent(
 	}
 
 	// A signal is a broadcast publication matched by NAME, not by the throw's
-	// eDef.ID() (throw and catch are distinct nodes — ADR-006, §2.1, SRD-020):
-	// fan out to every catcher of the same signal name.
+	// eDef.ID() (throw and catch are distinct nodes — ADR-006, §2.1): fan out to
+	// every catcher of the same signal name.
 	if eDef.Type() == flow.TriggerSignal {
 		return eh.broadcastSignal(eDef)
 	}
@@ -792,10 +791,10 @@ func (eh *EventHub) PropagateEvent(
 	eh.m.RUnlock()
 
 	if !ok {
-		// ADR-006, §2.4: propagating to no registered waiter is a logged no-op,
-		// not an error. A signal thrown with no live catcher is simply not
-		// caught (BPMN §10.5.1); the hub is a live dispatcher, not a store, so
-		// there is nothing to buffer and nothing to fail.
+		// ADR-006, §2.4: propagating to no registered waiter is a logged no-op, not
+		// an error. A signal thrown with no live catcher is simply not caught; the
+		// hub is a live dispatcher, not a store, so there is nothing to buffer and
+		// nothing to fail.
 		eh.reportEventFlow(observability.PhaseDropped, map[string]string{
 			observability.AttrEventDefinitionID: eDef.ID(),
 		})
@@ -826,12 +825,13 @@ func (eh *EventHub) PropagateEvent(
 }
 
 // broadcastSignal delivers a thrown signal to every registered catcher of the
-// same signal name — the BPMN broadcast publication strategy (ADR-006, §2.1,
-// BPMN §10.5.1). It matches by name (not eDef.ID(): throw and catch are distinct
-// nodes) via the O(1) signal-name index (SRD-027 FR-6) instead of scanning the
-// waiter registry. No catcher in reach is a logged no-op, not an error (§2.4).
-// Each fired catcher self-unregisters as it resumes (track.ProcessEvent), so the
-// hub removes the emptied waiters (and their index entries).
+// same signal name — the BPMN broadcast publication strategy (ADR-006, §2.1). It
+// matches by name (not eDef.ID(): throw and catch are distinct nodes) via the
+// O(1) signal-name index (ADR-017, §2) instead of scanning the waiter registry.
+// No catcher in reach is a logged no-op, not an error (ADR-006, §2.4). Each
+// catching track self-unregisters as it resumes (track.deliver), so the hub
+// removes the emptied waiters (and their index entries); an instance-starter
+// stays subscribed.
 func (eh *EventHub) broadcastSignal(eDef flow.EventDefinition) error {
 	name, ok := signalName(eDef)
 	if !ok {
@@ -858,11 +858,11 @@ func (eh *EventHub) broadcastSignal(eDef flow.EventDefinition) error {
 	})
 
 	// Fan out off the lock: each delivery resumes a catcher's track, which
-	// self-unregisters (track.ProcessEvent) — that removal needs eh.m. Process
+	// self-unregisters (track.deliver) — that removal needs eh.m. Process
 	// is best-effort and logs per catcher, so it returns nil today; the
-	// defensive branch keeps a would-be future error visible instead of
-	// silent, without stopping the broadcast (it must reach every catcher —
-	// FIX-007). ADR-022, §2.3(2).
+	// defensive branch keeps a would-be future error visible instead of silent,
+	// without stopping the broadcast (it must reach every catcher). ADR-022,
+	// §2.3, item 2.
 	for _, w := range targets {
 		if err := w.Process(eDef); err != nil {
 			eh.rt.Logger().Debug("signal waiter delivery returned an error",
@@ -921,8 +921,8 @@ func (eh *EventHub) RemoveWaiter(eDefID string) error {
 // of the registry and its name index. It cannot fail, which is the point:
 // UnregisterEvent's emptiness check and this removal must happen under ONE
 // acquisition, or a concurrent registration slips between them and attaches a
-// processor to a waiter this call is about to stop and unmap (FIX-038 §1.3).
-// Caller holds eh.m.
+// processor to a waiter this call is about to stop and unmap. Caller holds
+// eh.m.
 func (eh *EventHub) dropWaiterLocked(eDefID string, w eventproc.EventWaiter) {
 	eh.removeWaiterFromIndex(w)
 	delete(eh.waiters, eDefID)
@@ -948,9 +948,9 @@ func (eh *EventHub) remapUnstopped(eDefID string, w eventproc.EventWaiter) {
 	}
 }
 
-// removeWaiterFromIndex drops a signal waiter from signalIdx in step with its removal from the
-// registry (SRD-027 FR-6); a non-signal waiter is a no-op. Called under eh.m by every path that
-// deletes from eh.waiters, so the name index never outlives the registry.
+// removeWaiterFromIndex drops a signal waiter from signalIdx in step with its removal
+// from the registry; a non-signal waiter is a no-op. Called under eh.m by every path
+// that deletes from eh.waiters, so the name index never outlives the registry.
 func (eh *EventHub) removeWaiterFromIndex(w eventproc.EventWaiter) {
 	if name, ok := signalName(w.EventDefinition()); ok {
 		eh.signalIdxRemove(name, w)
@@ -958,7 +958,7 @@ func (eh *EventHub) removeWaiterFromIndex(w eventproc.EventWaiter) {
 }
 
 // signalIdxRemove drops waiter w from signalIdx[name], removing the name key entirely when
-// its last waiter goes so no empty slice lingers (SRD-027 FR-6). Called under eh.m.
+// its last waiter goes so no empty slice lingers. Called under eh.m.
 func (eh *EventHub) signalIdxRemove(name string, w eventproc.EventWaiter) {
 	ws := eh.signalIdx[name]
 
@@ -982,11 +982,11 @@ func (eh *EventHub) signalIdxRemove(name string, w eventproc.EventWaiter) {
 // SignalCatchers reports how many catch processors are currently subscribed
 // for the signal name — a waiter carrying several processors (a second
 // instance of the same shared-id catch joins the existing waiter rather than
-// creating one) contributes each of them. It is a readiness probe for tests
-// (FIX-021): a catcher's token parks BEFORE its hub registration runs, so an
-// observed parked token alone does not mean a thrown signal already has a
-// catcher. Deliberately NOT part of the eventproc.EventHub contract — callers
-// reach it via a type assertion on the concrete hub.
+// creating one) contributes each of them. It is a readiness probe for tests:
+// a catcher's token parks BEFORE its hub registration runs, so an observed
+// parked token alone does not mean a thrown signal already has a catcher.
+// Deliberately NOT part of the eventproc.EventHub contract — callers reach it
+// via a type assertion on the concrete hub.
 func (eh *EventHub) SignalCatchers(name string) int {
 	eh.m.RLock()
 	defer eh.m.RUnlock()
@@ -1079,7 +1079,7 @@ func (eh *EventHub) retireFired(eDefID, waiterID string) error {
 }
 
 // AddEventKey extends the broker subscription of the waiter registered for
-// eDefID with correlation key (SRD-017 §4.5 lazy association): a parked
+// eDefID with correlation key (lazy association, ADR-016, §2.4): a parked
 // in-instance message receiver becomes reachable by a key its instance learned
 // after it parked. A missing waiter (the receiver isn't parked) and a
 // non-keyable waiter (a timer, with no keyed subscription) are benign no-ops.

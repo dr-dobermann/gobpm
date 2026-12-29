@@ -223,8 +223,7 @@ func seriesKey(attrs []observability.Attr) string {
 	parts := make([]string, len(sorted))
 	for i, a := range sorted {
 		// Include the value's type: %v alone renders int(1), int64(1) and "1"
-		// identically, collapsing type-distinct attribute sets onto one series
-		// key (FIX-014 1.10).
+		// identically, collapsing type-distinct attribute sets onto one series key.
 		parts[i] = fmt.Sprintf("%s=%T:%v", a.Key, a.Value, a.Value)
 	}
 

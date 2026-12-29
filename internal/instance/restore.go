@@ -21,11 +21,10 @@ import (
 	engrenv "github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
-// WithCheckpointCursor seeds the restored instance's CAS record version
-// and lease incarnation from the claimed record (SRD-070 FR-7) — the
-// engine passes what its claim advanced them to, so the instance's next
-// checkpoint continues the fencing chain. expiry is when the lease of the claim runs
-// out; it bounds the last save (ADR-033, §2.8).
+// WithCheckpointCursor seeds the restored instance's CAS record version and lease
+// incarnation from the claimed record — the engine passes what its claim advanced
+// them to, so the instance's next checkpoint continues the fencing chain. expiry is
+// when the lease of the claim runs out; it bounds the last save (ADR-033, §2.8).
 func WithCheckpointCursor(
 	recVersion, incarnation int64, expiry time.Time,
 ) Option {
@@ -41,15 +40,16 @@ func WithCheckpointCursor(
 // on from, never an instance failure.
 const CorrelationDropClass = "WAKE_CORRELATION_DROP"
 
-// PendingTrigger carries a trigger that accompanies a hydration, turning
-// a cold RE-ENTER into a wake-on-trigger CONTINUATION (ADR-007, §2.3,
-// SRD-071 FR-4). The single discriminator of Restore's two modes:
-//   - pending == nil — cold restart (SRD-070): the woken wait re-ARMS
-//     (subscriptions re-register, a timer re-arms at its recorded deadline).
-//   - pending != nil — wake: the named track re-enters its wait node with
-//     the trigger already in hand and FIRES THROUGH it, never re-arming, as
-//     a continuation fork (its persisted prev inherits the dehydrated
-//     track's lineage without appending it — bounded across cycles, §4.1).
+// PendingTrigger carries a trigger that accompanies a hydration, turning a
+// cold RE-ENTER into a wake-on-trigger CONTINUATION (ADR-007, §2.3). The
+// single discriminator of Restore's two modes:
+//   - pending == nil — cold restart: the woken wait re-ARMS (subscriptions
+//     re-register, a timer re-arms at its recorded deadline).
+//   - pending != nil — wake, unless it is a boundary's: the named track
+//     re-enters its wait node with the trigger already in hand and FIRES
+//     THROUGH it, never re-arming, as a continuation fork (its persisted prev
+//     inherits the dehydrated track's lineage without appending it — bounded
+//     across cycles).
 type PendingTrigger struct {
 	// Deadline is the time that a timer was armed for.
 	Deadline time.Time
@@ -72,19 +72,18 @@ type PendingTrigger struct {
 	Boundary bool
 }
 
-// Restore rebuilds an instance from its checkpoint document over a
-// fresh clone of the PINNED process version (SRD-070 FR-6): the
-// recorded scopes reopen and their data recommits, conversation keys
-// and the compensation ledger rebuild, and every recorded live track
-// respawns at its node with RE-ENTER semantics — subscriptions
-// re-register, tasks re-announce, jobs re-enqueue (the ADR-033, §2.3
-// at-least-once effects); a recorded timer re-arms at its RECORDED
-// deadline through the DeadlineHinter seam.
+// Restore rebuilds an instance from its checkpoint document over a fresh
+// clone of the PINNED process version (ADR-033, §2.5): the recorded scopes
+// reopen and their data recommits, conversation keys and the compensation
+// ledger rebuild, and every recorded live track respawns at its node with
+// RE-ENTER semantics — subscriptions re-register, tasks re-announce, jobs
+// re-enqueue (the ADR-033, §2.3 at-least-once effects); a recorded timer
+// re-arms at its RECORDED deadline through the DeadlineHinter seam.
 //
-// A non-nil pending turns the RE-ENTER into a wake-on-trigger CONTINUATION
-// for the named track (ADR-007, §2.3, SRD-071 FR-4): it fires through
-// the wait node with the trigger in hand instead of re-arming, while its
-// still-waiting siblings re-arm normally.
+// A non-nil pending, unless it is a boundary's, turns the RE-ENTER into a
+// wake-on-trigger CONTINUATION for the named track (ADR-007, §2.3): it fires
+// through the wait node with the trigger in hand instead of re-arming, while
+// its still-waiting siblings re-arm normally.
 func Restore(
 	doc *checkpoint.Document,
 	s *snapshot.Snapshot,
@@ -190,32 +189,31 @@ func (inst *Instance) restoreFrom(
 		return err
 	}
 
-	// the parallel open sets, the resolving sweeps, the in-flight calls
-	// and the ad-hoc routing states ride to the loop's adoption (SRD-082
-	// FR-4/FR-6/FR-7, SRD-083 FR-3) — the substrates are loop-owned.
+	// the parallel open sets, the resolving sweeps, the in-flight calls and the
+	// ad-hoc routing states ride to the loop's adoption (ADR-033, §2.10) — the
+	// substrates are loop-owned.
 	inst.restoredGroups = doc.MIGroups
 	inst.restoredSweeps = doc.Sweeps
 	inst.restoredCalls = doc.Calls
 	inst.restoredAdHoc = doc.AdHoc
 
-	// the scope table rides too, for the half of it the data plane does
-	// not carry: OpenPaths replays the paths, but only the record says
-	// which track opened each and which ordinal it is (Schema 7,
-	// SRD-090.A M3c).
+	// the scope table rides too, for the half of it the data plane does not
+	// carry: OpenPaths replays the paths, but only the record says which track
+	// opened each and which ordinal it is (Schema 7; ADR-025, §2.9.3a).
 	inst.restoredScopes = doc.Scopes
 
-	// a recorded caller re-PARKS instead of re-invoking its child — the
-	// adoption re-links to the recorded child; a second InvokeProcess
-	// would duplicate the child instance (SRD-082 FR-7).
+	// a recorded caller re-PARKS instead of re-invoking its child — the adoption
+	// re-links to the recorded child; a second InvokeProcess would duplicate the
+	// child instance (ADR-033, §2.10).
 	for i := range doc.Calls {
 		if tr, ok := inst.tracks[doc.Calls[i].TrackID]; ok {
 			tr.callRestored = true
 		}
 	}
 
-	// a recorded wait-throw thrower re-PARKS instead of re-entering its
-	// throw node — a second evCompensate would double-compensate
-	// (SRD-082 FR-6). Marked here, before any track goroutine exists.
+	// a recorded wait-throw thrower re-PARKS instead of re-entering its throw
+	// node — a second evCompensate would double-compensate (ADR-033, §2.10).
+	// Marked here, before any track goroutine exists.
 	for i := range doc.Sweeps {
 		if id := doc.Sweeps[i].ThrowerTrack; id != "" {
 			if tr, ok := inst.tracks[id]; ok {
@@ -305,10 +303,10 @@ func (inst *Instance) restoreScopes(
 	return nil
 }
 
-// restoreLedgers rebuilds the compensation ledger the loop adopts at
-// start. The capture flattened folded children (SRD-070 M3); they
-// restore as sibling entries under their recorded scope path — full
-// folded fidelity rides SRD-071+.
+// restoreLedgers rebuilds the compensation ledger the loop adopts at start.
+// The capture flattens folded children; they restore as sibling entries under
+// their recorded scope path — the order holds, the nesting is lost (ADR-033,
+// §5).
 func (inst *Instance) restoreLedgers(
 	ctx context.Context, doc *checkpoint.Document,
 ) error {
@@ -333,8 +331,8 @@ func (inst *Instance) restoreLedgers(
 	return nil
 }
 
-// ledgerEntryFromRecord rebuilds one ledger entry — the shared decoder
-// of the ledger table and the sweep queues (SRD-082 FR-6).
+// ledgerEntryFromRecord rebuilds one ledger entry — the shared decoder of the
+// ledger table and the sweep queues.
 func ledgerEntryFromRecord(
 	ctx context.Context, rec *checkpoint.LedgerRecord,
 ) (*ledgerEntry, error) {
@@ -361,15 +359,15 @@ func ledgerEntryFromRecord(
 
 // legacyLeafIterations names the track records a SCHEMA-5 document carries for
 // the instances of a parallel LEAF Multi-Instance, which must not be rebuilt
-// as tracks (SRD-090.A FR-7).
+// as tracks.
 //
 // Schema 5 spawned a track per instance of a parallel leaf and kept it out of
-// the iteration routing with a `leafPlain` marker. SRD-090.A M2b made a leaf
-// instance an execution rather than a track and deleted both — so restoring
-// such a record now produces a track standing on the iterated node, which
-// reaches execFor, builds a decorator of its OWN over the same activity, and
-// fans the whole thing out again. The body runs N extra times per stray
-// record, and nothing fails: the work is simply done more than once.
+// the iteration routing with a `leafPlain` marker. A leaf instance is an
+// execution, not a track (ADR-025, §2.13), so restoring such a record as one
+// would produce a track standing on the iterated node, which reaches execFor,
+// builds a decorator of its OWN over the same activity, and fans the whole
+// thing out again. The body runs N extra times per stray record, and nothing
+// fails: the work is simply done more than once.
 //
 // The host is the one the group names; every other record on the same node is
 // an instance. A COMPOSITE group is untouched — its instances were child
@@ -436,18 +434,18 @@ func trackRecordByID(
 	return nil
 }
 
-// restoreTracks rebuilds the live tracks at their recorded nodes for
-// the loop to spawn — the re-enter respawn. When pending names a track,
-// that one becomes a wake-on-trigger continuation fork (fires through its
-// wait node) while its siblings re-arm normally (SRD-071 FR-4).
+// restoreTracks rebuilds the live tracks at their recorded nodes for the loop
+// to spawn — the re-enter respawn. When pending names a track, and isn't a
+// boundary's (takeFiredArm), that one becomes a wake-on-trigger continuation fork
+// (fires through its wait node) while its siblings re-arm normally (ADR-007, §2.3).
 func (inst *Instance) restoreTracks(
 	doc *checkpoint.Document, pending *PendingTrigger,
 ) error {
 	// The armed boundaries go in BEFORE the tracks: the loop arms a track's
 	// boundaries as it spawns it, and each arm looks its recorded plan up here
-	// so a duration-based deadline is restored rather than recomputed
-	// (SRD-071 FR-9a). A Schema-1 document carries none and every boundary
-	// simply re-arms fresh, which is what that document was written expecting.
+	// so a duration-based deadline is restored rather than recomputed (ADR-007,
+	// §2.4). A Schema-1 document carries none and every boundary simply re-arms
+	// fresh, which is what that document was written expecting.
 	inst.seedBoundaryPlans(doc.Boundaries)
 
 	pending, err := inst.takeFiredArm(pending)
@@ -461,9 +459,8 @@ func (inst *Instance) restoreTracks(
 	for i := range doc.Tracks {
 		rec := &doc.Tracks[i]
 
-		// a Schema-5 parallel LEAF instance is not a track any more
-		// (SRD-090.A FR-7) — rebuilding it as one would re-decorate the
-		// activity, see below.
+		// a Schema-5 parallel LEAF instance isn't a track — rebuilding it as one
+		// would re-decorate the activity, see legacyLeafIterations.
 		if legacy[rec.ID] {
 			continue
 		}
@@ -503,15 +500,15 @@ func (inst *Instance) restoreTracks(
 }
 
 // continuationTrack builds the wake-on-trigger continuation fork for a
-// dehydrated wait (ADR-007, §2.3, SRD-071 FR-4): a FRESH track re-entering
-// the recorded wait node with the trigger already loaded in evtCh. It is NOT
-// re-armed — recordBornWaiter skips a woken track — so run() reads the
-// preloaded trigger and fires straight through the node to the outgoing flow.
-// Its persisted prev INHERITS the dehydrated track's lineage without appending
-// the dehydrated track id, so repeated dehydrate/wake cycles do not grow it
-// (§4.1). Prepared node input (a task's outputs) is committed into the track's
-// scope before it fires; a message binds its own payload in the node's
-// ProcessEvent, a timer has none.
+// dehydrated wait (ADR-007, §2.3): a FRESH track re-entering the recorded wait
+// node with the trigger already loaded in evtCh. It is NOT re-armed —
+// recordBornWaiter skips a woken track — so run() reads the preloaded trigger
+// and fires straight through the node to the outgoing flow. Its persisted prev
+// INHERITS the dehydrated track's lineage without appending the dehydrated
+// track id, so repeated dehydrate/wake cycles do not grow it. Prepared node
+// input (a task's outputs) is committed into the track's scope before it
+// fires; a message binds its own payload in the node's ProcessEvent, a timer
+// has none.
 func (inst *Instance) continuationTrack(
 	node flow.Node,
 	rec *checkpoint.TrackRecord,
@@ -541,8 +538,8 @@ func (inst *Instance) continuationTrack(
 		scopePath:   scope.DataPath(rec.ScopePath),
 		scopeSeg:    rec.ScopeSeg,
 		loopCounter: rec.LoopCounter,
-		// a woken track may be an ad-hoc-routed activity: keep the
-		// assignment, or its settle would skip the Router (SRD-083 FR-3).
+		// a woken track may be an ad-hoc-routed activity: keep the assignment, or
+		// its settle would skip the Router (ADR-035, §2.2).
 		adHocActivity: rec.AdHocActivity,
 	}
 
@@ -558,11 +555,11 @@ func (inst *Instance) continuationTrack(
 	}
 
 	// A WOKEN ITERATED ACTIVITY keeps its executor set, exactly as a track
-	// restored the ordinary way does (SRD-090.A FR-7). Without it the
-	// decorator resumes from zero — re-running instances a restore had
-	// already found complete — and, for a fan-out over human work, every
-	// instance mints a fresh parked-work identity, so the task handles the
-	// distributor is holding name nothing (ADR-020, §2.12).
+	// restored the ordinary way does (ADR-025, §2.13). Without it the decorator
+	// resumes from zero — re-running instances a restore had already found
+	// complete — and, for a fan-out over human work, every instance mints a
+	// fresh parked-work identity, so the task handles the distributor is holding
+	// name nothing (ADR-020, §2.12).
 	//
 	// It is easy to miss here because a continuation is built from the wake
 	// rather than from the record, and everything else it needs travels on
@@ -647,11 +644,11 @@ func restoredTrack(
 		scopePath:   scope.DataPath(rec.ScopePath),
 		scopeSeg:    rec.ScopeSeg,
 		loopCounter: rec.LoopCounter,
-		// the recorded human-task id: parkHumanTask REUSES it rather than
-		// minting, so the id a human holds survives rehydration (SRD-071 FR-8).
+		// the recorded human-task id: parkHumanTask REUSES it rather than minting,
+		// so the id a human holds survives rehydration (ADR-020, §2.2).
 		taskID: rec.TaskID,
-		// the recorded routed-activity assignment: the adoption rebuilds
-		// the container's running counts from it (SRD-083 FR-3).
+		// the recorded routed-activity assignment: the adoption rebuilds the
+		// container's running counts from it.
 		adHocActivity: rec.AdHocActivity,
 	}
 
@@ -668,13 +665,13 @@ func restoredTrack(
 		return nil, err
 	}
 
-	// a recorded own-iteration position: the decorator resumes at the
-	// recorded pass instead of iterating from zero (SRD-082 FR-3).
+	// a recorded own-iteration position: the decorator resumes at the recorded
+	// pass instead of iterating from zero (ADR-033, §2.10).
 	//
-	// A LEAF activity's set is Iteration (Schema 6, SRD-090.A FR-6/FR-7);
-	// a Schema-5 document has only the MI mirror, which for a leaf meant
-	// the same sequential position — so it seeds the same field and the
-	// old document restores to the same live state (FR-7).
+	// A LEAF activity's set is Iteration (Schema 6); a Schema-5 document has
+	// only the MI mirror, which for a leaf meant the same sequential position —
+	// so it seeds the same field and the old document restores to the same live
+	// state.
 	t.miSeed = rec.MI
 	t.iterSeed = rec.Iteration
 
@@ -695,7 +692,7 @@ func restoredTrack(
 }
 
 // TimerDeadlineHint implements the waiters.DeadlineHinter capability
-// (SRD-070 FR-6): a restored track pins its recorded firing plan; a
+// (ADR-007, §2.4): a restored track pins its recorded firing plan; a
 // normally-armed track hints nothing and the waiter evaluates as usual.
 func (t *track) TimerDeadlineHint(eDefID string) (time.Time, int, bool) {
 	if !t.timerHinted {

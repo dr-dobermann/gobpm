@@ -7,7 +7,7 @@
 | Date | 2026-08-10 (v.1 accepted 2026-08-04) |
 | Owner | Ruslan Gabitov |
 | Refines | [SAD-001](SAD-001-vision-and-architecture.md), §10 (persistence as the state of record — this ADR makes *failure* part of that record), [ADR-021](ADR-021-service-task-execution-model.md), §2.8 (the first-class Incident construct this ADR was deferred to), [ADR-022](ADR-022-error-propagation-and-logging-policy.md) (the propagation policy whose "goroutine top" consequence this refines) |
-| Related | [ADR-001](ADR-001-execution-model.md) (tracks and token projection), [ADR-007](ADR-007-in-memory-long-waits.md) (the wait model an incident joins), [ADR-013](ADR-013-instance-observability.md) (the `Incident` phase reserved in the fact taxonomy; §2.13's iteration view shares this ADR's iteration section), [ADR-017](ADR-017-channel-based-event-processing.md) (the loop as sole state owner), [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md), §2.13 and §2.14 (the node execution model, and the iteration granularity §2.8 below realizes), [ADR-026](ADR-026-compensation-events.md) (the completion ledger interaction), [ADR-033](ADR-033-persistence-and-state.md) (the checkpoint an incident rides) |
+| Related | [ADR-001](ADR-001-execution-model.md) (tracks and token projection), [ADR-007](ADR-007-in-memory-long-waits.md) (the wait model an incident joins), [ADR-013](ADR-013-instance-observability.md) (the `Incident` phase reserved in the fact taxonomy; §2.13's iteration view shares this ADR's iteration section), [ADR-017](ADR-017-channel-based-event-processing.md) (the loop as sole state owner), [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md), §2.13 and §2.14 (the node execution model, and the iteration granularity that §2.4a below realizes), [ADR-026](ADR-026-compensation-events.md) (the completion ledger interaction), [ADR-033](ADR-033-persistence-and-state.md) (the checkpoint an incident rides) |
 
 ## 1. Context & problem
 
@@ -146,6 +146,11 @@ is deliberately conservative (retry helps transient faults, and a
 deterministic bug retried N times is N identical failures — the attempt
 count and unchanged cause make that visible rather than noisy).
 
+**A retry closes the incident when it succeeds.** The incident stays open while the new
+execution runs. It is closed as resolved once that execution has completed the failed
+node. If it fails there again, the same incident counts one more attempt; if a handler
+catches that failure, the incident is closed as overtaken (§2.4).
+
 ### 2.4 Interactions — the three contract questions
 
 **Boundary events.** An incident does not complete the activity, so armed
@@ -258,9 +263,13 @@ The engine owns the *primitives*; any operator UX composes them:
 | Operation | Meaning |
 |---|---|
 | **Query** | Open incidents by instance, node, cause class, age; the *active with incidents* predicate at the store level |
-| **Retry now** | Spawn the re-entering track immediately (§2.3), regardless of the policy's remaining attempts |
+| **Retry now** | Spawn the fresh execution immediately (§2.3), regardless of the policy's remaining attempts |
 | **Resolve** | Close the incident as handled-outside-the-engine: a fresh track spawns from the node's **outgoing flows** — as if the node completed with the scope's current data, without re-executing it — the operator asserts the work's effect exists |
-| **Give up** | Close as dead-lettered (§2.5); the track is cancelled and the instance may then be terminated or compensated by the operator's next act |
+| **Give up** | Close as dead-lettered (§2.5); the track is cancelled, and the operator may then cancel the instance |
+
+**A dead-lettered incident still holds its scope.** Neither the scope nor the instance
+completes by itself after *Give up*. The scope ends only if it is canceled from outside,
+and the instance only if the operator cancels it.
 
 **Skip / move-token is deliberately absent** — relocating a token is an
 intervention primitive with its own semantics (where may it land, what
@@ -270,9 +279,10 @@ honest majority: the operator fixed the world and the process may proceed.
 
 ### 2.7 Observability
 
-The reserved `Incident` phase in the ADR-013 taxonomy activates:
+The phase `Incident` of the kind `Fault` (ADR-013, §2.6) reports every step of an incident:
 raised, retry-scheduled, retried, resolved, dead-lettered, overtaken — each a
-fact on the stream, carrying the incident's identity and cause class. The
+fact on the stream, carrying the incident's identity; raised also carries the cause and
+its class, if it has one. The
 stream remains announcement, not record (§2.1): a lost fact loses a
 notification, never the incident.
 
@@ -289,7 +299,7 @@ notification, never the incident.
 | One failure ⇒ one handling point ⇒ at most one log record; goroutine tops are the fault boundary | ADR-022, §2.1, §2.3 |
 | Checkpoint transitions gate persistence; a step is atomic — recovery re-enters the node; effects at-least-once, state exactly-once | ADR-033, §2.1, §2.2 and §2.3 |
 | The fact stream is best-effort, lossy, read-only by design — never load-bearing state | ADR-013 |
-| `Incident` is a reserved, unused phase in the fact taxonomy | ADR-013 (JobState catalog and reserved slots) |
+| `Incident` was a reserved, unused phase in the fact taxonomy when this was decided | ADR-013 |
 | The completion ledger records completed work only | ADR-026, §2.1 (the ledger), §2.7 (its lifecycle) |
 | Camunda alignment: incident on retries-exhausted and on uncaught error, instance stays alive, operator retries/resolves | Camunda 7 incident semantics (the project's declared alignment target) |
 
@@ -334,4 +344,4 @@ notification, never the incident.
 | Version | Date | Author | Change |
 |---|---|---|---|
 | v.1 | 2026-08-04 | Ruslan Gabitov | Initial decision: incident as terminal track + durable instance-level record, continuation by respawn (the dehydration pattern); two-layer retry; boundary/compensation/MI contracts; checkpoint extension; resolution primitives |
-| v.2 | 2026-08-10 | Ruslan Gabitov | **Draft.** Reconciles the incident contract with the node execution model of ADR-025, and corrects one promise that predates iterated calls. §2.4's per-instance granularity — an inner instance's failure raises the incident on that instance alone, retry re-runs only it, completed instances are never re-run — was already v.1's contract and is unchanged; what changes is the identity it rests on. v.1 said the per-instance SCOPE identified the incident; ADR-025, §2.2 now decides that a leaf activity's iterations have no scope, so the identity is the instance **ordinal**, which every iterated activity has, and a retried instance is re-created at that ordinal with its item and counter recomputed rather than persisted (§2.4 fixes cardinality once). The completion rule gains its sharper reason: assembly is positional, so completing around an unresolved ordinal would publish a collection with a hole. New **§2.4a** adds the **iteration section** to the record — the same shape ADR-013, §2.13 puts on the token (kind, total, completed, failing ordinal) — because a bare ordinal names the retry unit without supplying what a retry must know: which instances must NOT re-run, knowledge the record must carry rather than re-derive, most of all after a restart where the retry is performed by an engine that never saw the failure. One vocabulary across the token view, the durable record and the incident; the ordinal is the join key. §2.1's Call Activity row corrected: the retry unit for a failed child of an **iterated** call is that instance's child, not the activity — "re-run the whole Call Activity" would discard four completed children because the third failed. §2.2/§2.3's "fresh track spawned from the record" generalizes to a fresh **execution**, which costs nothing because the contract was already record-based rather than track-based. The references to ADR-013, ADR-025 and ADR-033 updated. |
+| v.2 | 2026-08-10 | Ruslan Gabitov | **Draft.** Reconciles the incident contract with the node execution model of ADR-025, and corrects one promise that predates iterated calls. §2.4's per-instance granularity — an inner instance's failure raises the incident on that instance alone, retry re-runs only it, completed instances are never re-run — was already v.1's contract and is unchanged; what changes is the identity it rests on. v.1 said the per-instance SCOPE identified the incident; ADR-025, §2.2 now decides that a leaf activity's iterations have no scope, so the identity is the instance **ordinal**, which every iterated activity has, and a retried instance is re-created at that ordinal with its item and counter recomputed rather than persisted (ADR-025, §2.4 fixes cardinality once). The completion rule gains its sharper reason: assembly is positional, so completing around an unresolved ordinal would publish a collection with a hole. New **§2.4a** adds the **iteration section** to the record — the same shape ADR-013, §2.13 puts on the token (kind, total, completed, failing ordinal) — because a bare ordinal names the retry unit without supplying what a retry must know: which instances must NOT re-run, knowledge the record must carry rather than re-derive, most of all after a restart where the retry is performed by an engine that never saw the failure. One vocabulary across the token view, the durable record and the incident; the ordinal is the join key. §2.1's Call Activity row corrected: the retry unit for a failed child of an **iterated** call is that instance's child, not the activity — "re-run the whole Call Activity" would discard four completed children because the third failed. §2.2/§2.3's "fresh track spawned from the record" generalizes to a fresh **execution**, which costs nothing because the contract was already record-based rather than track-based. The references to ADR-013, ADR-025 and ADR-033 updated. |

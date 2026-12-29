@@ -497,9 +497,19 @@ For code only:
 
 - **Name the reason, not the landing.** A comment says why the code is as it is and
   refers to the SAD or the ADR that decides it. An SRD or a FIX tells how one change
-  was made, and the code shows that itself, so new and changed code does not refer
-  to one. If no SAD or ADR gives the reason, either it is missing there and is added
-  first, or the reason is local and the comment states it in words.
+  was made, and the code shows that itself, so code does not refer to one. If no SAD
+  or ADR gives the reason, either it is missing there and is added first, or the
+  reason is local and the comment states it in words. Where the code differs from an
+  ADR, the comment names the issue: `(#430)`.
+- **BPMN only for its own text.** If the code carries out a rule of the standard, and no
+  SAD or ADR decides anything about it, the comment names the standard:
+  `BPMN §10.4.1, Table 10.57`. Where a SAD or an ADR decides, only that is named.
+- **The document stands directly before the place**: `BPMN §13.4`, `ADR-023, §2.6`. A
+  bare `§13.4` and a bare `Table 10.57` are errors.
+- **The same holds for every text that the program prints** and for files that are not
+  Go: the Makefile, the workflows, the scripts, SQL.
+- `TestCodeNamesTheReason` in `internal/lintcfg` checks these forms. It can't tell
+  whether the named section gives the reason.
 - **Tests are the exception:** a test may name the requirement or the defect it
   proves, `SRD-090.D T-13`.
 

@@ -53,8 +53,8 @@ type Operation interface {
 	// Errors returns the error classes the operation may return.
 	Errors() []string
 
-	// Clone returns a per-instance copy of the operation, or an error when
-	// a carried element cannot be rebuilt (FIX-026 — never panics).
+	// Clone returns a per-instance copy of the operation, or an error when a
+	// carried element cannot be rebuilt (ADR-022, §2.3: it never panics).
 	Clone() (Operation, error)
 
 	// Execute runs the operation against the per-execution reader r and returns
@@ -66,7 +66,7 @@ type Operation interface {
 	// it, returning the bound input item (nil if the operation has no input
 	// message). A worker-dispatched ServiceTask uses it to build the job payload:
 	// the worker is the executor, so the operation contributes only its input
-	// contract (ADR-021, §2.5, SRD-036).
+	// contract (ADR-021, §2.5).
 	BindInputOnly(
 		ctx context.Context, r DataReader,
 	) (*data.ItemDefinition, error)
@@ -150,7 +150,7 @@ func MustOperation(
 // reference, while the incoming and outgoing messages get fresh per-instance
 // carriers (via Message.Clone) so the exec-time mutation of their item values is
 // not shared across concurrent instances. It errors instead of panicking when a
-// carrier cannot be rebuilt (FIX-026).
+// carrier cannot be rebuilt (ADR-022, §2.3).
 func (o *messageOperation) Clone() (Operation, error) {
 	var (
 		inMsg, outMsg *bpmncommon.Message

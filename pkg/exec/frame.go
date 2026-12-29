@@ -9,7 +9,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
-// The node data protocol (ADR-010, SRD-007):
+// The node data protocol (ADR-010, §2.3):
 //
 //  1. The track opens an execution Frame for the node on the instance's data
 //     plane.
@@ -50,11 +50,12 @@ type Frame interface {
 	GetDataByID(id string) (data.Data, error)
 
 	// GetData returns the data resolved by name, frame-first then walking the
-	// container scopes (SRD-063 FR-5 resolves a DataObject by its scope name).
+	// container scopes (a DataObject is resolved by its name in the scope,
+	// ADR-030, §2.1).
 	GetData(name string) (data.Data, error)
 
 	// DataStores returns the engine-global Data Store registry a
-	// DataStoreReference association resolves its store from (SRD-068 FR-4). It
+	// DataStoreReference association resolves its store from (ADR-030, §2.6). It
 	// is shared across instances; a nil registry means none is wired for this
 	// frame (a transient evaluation frame), and a store-backed association fails
 	// fast rather than dereferencing it.
@@ -69,18 +70,17 @@ type Frame interface {
 	ExpressionEngine() expression.Engine
 
 	// RecordDataMovement notes a Data Object / Data Store read or write for
-	// observability (SRD-063 / SRD-068): the reroute records each movement and
-	// the track reports them as KindDataObject / KindDataStore facts after the
-	// node's data phases. engineStore selects Data Store vs Data Object, write
-	// selects outbound vs inbound; storeRef is empty for a Data Object.
+	// observability (ADR-013, §2.6): the data associations record each movement
+	// and the track reports them as KindDataObject / KindDataStore facts after
+	// the node's data phases. engineStore selects Data Store vs Data Object,
+	// write selects outbound vs inbound; storeRef is empty for a Data Object.
 	RecordDataMovement(engineStore, write bool, name, storeRef string)
 
-	// SetReceived stages the payload item captured from THIS delivery's
-	// fired event definition (ADR-006, §2.9.1, SRD-085 FR-1): the
-	// receiving execution captures at delivery, the frame carries, and a
-	// catch node's UploadData binds from Received — never from node
-	// state, so N concurrent deliveries can never observe each other's
-	// payloads. nil clears.
+	// SetReceived stages the payload item captured from THIS delivery's fired
+	// event definition (ADR-006, §2.9.1): the receiving execution captures at
+	// delivery, the frame carries, and a catch node's UploadData binds from
+	// Received — never from node state, so N concurrent deliveries can never
+	// observe each other's payloads. nil clears.
 	SetReceived(item *data.ItemDefinition)
 
 	// Received returns the payload item staged by SetReceived, nil when

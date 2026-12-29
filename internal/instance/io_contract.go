@@ -11,15 +11,15 @@ import (
 )
 
 // bindContract binds the launch's delivered data through the process's
-// declared input parameters (ADR-040, §2.2, SRD-093 FR-4/FR-5). It runs once,
-// at construction, after the raw delivery was committed: for each declared
-// input the delivered datum of its name is bound into an instance of the
-// DECLARED parameter — the declaration's item as the template, so the value
-// is type-checked here — and that parameter replaces the raw datum in the
-// root scope. A required input with no datum refuses the launch, and so does
-// a delivered datum naming no declared input: with a contract, the boundary
-// is strict both ways. A contract-less process (nil IOSpec) is untouched —
-// the permissive path of ADR-040, §2.5.
+// declared input parameters (ADR-040, §2.2). It runs once, at construction,
+// after the raw delivery was committed: for each declared input the delivered
+// datum of its name is bound into an instance of the DECLARED parameter — the
+// declaration's item as the template, so the value is type-checked here — and
+// that parameter replaces the raw datum in the root scope. A required input
+// with no datum refuses the launch, and so does a delivered datum naming no
+// declared input: with a contract, the boundary is strict both ways. A
+// contract-less process (nil IOSpec) is untouched — the permissive path of
+// ADR-040, §2.5.
 func (inst *Instance) bindContract(cfg *newConfig) error {
 	ios := inst.s.IOSpec
 	if ios == nil {
@@ -71,9 +71,9 @@ func (inst *Instance) bindContract(cfg *newConfig) error {
 }
 
 // refuseUndeclared refuses a delivered datum the contract does not declare
-// (SRD-093 FR-5): a misspelled input fails once, at the boundary, naming
-// the stray datum and the declared set, instead of leaving a datum under
-// the wrong name and a required input missing.
+// (ADR-040, §2.9): a misspelled input fails once, at the boundary, naming the
+// stray datum and the declared set, instead of leaving a datum under the
+// wrong name and a required input missing.
 func (inst *Instance) refuseUndeclared(
 	delivered map[string]data.Data,
 	declared map[string]*data.Parameter,
@@ -149,12 +149,12 @@ func bindDeclared(in *data.Parameter, d data.Data) (*data.Parameter, error) {
 }
 
 // collectOutputs reads the declared outputs from the root scope at normal
-// completion and copies them into the instance's result (ADR-040, §2.3,
-// SRD-093 FR-8) — the contract's committed values, available after the
-// instance is reaped. A required output that is absent or not Ready is the
-// fault the caller reports: the process claimed a result it did not produce.
-// An optional output not produced is skipped. A contract-less process has
-// no result surface and is untouched.
+// completion and copies them into the instance's result (ADR-040, §2.3) — the
+// contract's committed values, available after the instance is reaped. A
+// required output that is absent or not Ready is the fault the caller
+// reports: the process claimed a result it did not produce. An optional
+// output not produced is skipped. A contract-less process has no result
+// surface and is untouched.
 func (ls *loopState) collectOutputs() error {
 	inst := ls.inst
 
@@ -203,10 +203,10 @@ func (ls *loopState) collectOutputs() error {
 }
 
 // Outputs returns the instance's declared result — the outputs read at its
-// normal completion (SRD-093 FR-9). Empty before completion, after an
-// abnormal end, and for a contract-less process. Every call hands out its
-// own copy of each value: the result is a committed value, never a live
-// view (ADR-040, §2.3a), and a reader mutating what it got must not reach the
+// normal completion (ADR-040, §2.3). Empty before completion, after an
+// abnormal end, and for a contract-less process. Every call hands out its own
+// copy of each value: the result is a committed value, never a live view
+// (ADR-040, §2.3a), and a reader mutating what it got must not reach the
 // instance's record or another reader.
 func (inst *Instance) Outputs() []data.Data {
 	stored := inst.result.Load()

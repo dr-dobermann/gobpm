@@ -11,23 +11,23 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 )
 
-// The §8.4.1 artifacts are model-only carriers (ADR-039): parsed and
-// preserved into the container's artifact collection, never executed. The
+// The standard's artifacts are model-only carriers (ADR-039, §2.1): parsed
+// and preserved into the container's artifact collection, never executed. The
 // parsers here are registered in processParsers, so an artifact inside a
 // <subProcess> works with no second registration — the dataElements
-// arrangement (SRD-092 FR-7).
+// arrangement.
 
 // annotationSpec is a <textAnnotation> as read, buffered for pass 2 like
 // every other spec: its container may not be constructible until then.
 type annotationSpec struct {
 	id, text, textFormat string
-	// container is the id of the declaring container, "" for the process —
-	// the same convention as nodeSpec (SRD-089.E §4.1).
+	// container is the id of the declaring container, "" for the process — the
+	// same convention as nodeSpec.
 	container string
 }
 
-// groupSpec is a <group> as read; categoryValueRef resolves in pass 2
-// through the document's category-value lookup (SRD-092 FR-8).
+// groupSpec is a <group> as read; categoryValueRef resolves in pass 2 through
+// the document's category-value lookup (ADR-039, §2.3).
 type groupSpec struct {
 	id, categoryValueRef, container string
 }
@@ -200,10 +200,10 @@ func withDeclaredID(id string) []options.Option {
 	return []options.Option{foundation.WithID(id)}
 }
 
-// buildCarriedArtifacts materializes the document's carrier artifacts:
-// every textAnnotation, then every group with its categoryValueRef resolved
-// to the value it embeds (SRD-092 FR-7/FR-8). A group whose ref resolves to
-// nothing the document declared is dropped with a report (FR-10) — the file
+// buildCarriedArtifacts materializes the document's carrier artifacts: every
+// textAnnotation, then every group with its categoryValueRef resolved to the
+// value it embeds (ADR-039, §2.3). A group whose ref resolves to nothing the
+// document declared is dropped with a report (ADR-039, §2.6) — the file
 // survives, and the host is told which reference failed.
 func buildCarriedArtifacts(p *parser, asm *assembly) error {
 	for _, s := range asm.annots {

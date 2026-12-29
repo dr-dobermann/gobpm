@@ -27,8 +27,7 @@ type Category struct {
 }
 
 // NewCategory creates a new Category and returns its pointer, or an error on
-// an invalid option (FIX-026 — caller options are validated, never a
-// deferred panic).
+// an invalid option (caller options are validated, never a deferred panic).
 func NewCategory(
 	name string,
 	baseOpts ...options.Option,

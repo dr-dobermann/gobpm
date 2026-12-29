@@ -7,7 +7,7 @@ import (
 )
 
 // AdHocOrdering constrains how many inner activities of an Ad-Hoc Sub-Process
-// may be live at once (BPMN §13.3.5 `ordering`).
+// may be live at once (`ordering`, ADR-035, §2.5).
 type AdHocOrdering string
 
 const (
@@ -76,17 +76,19 @@ func (s *adHocSpec) CompletionCondition() data.FormalExpression {
 	return s.completion
 }
 
-// WithAdHoc makes the SubProcess an Ad-Hoc Sub-Process (BPMN §13.3.5,
-// ADR-035) routed by r: inner activities carry no fixed order, and r
-// answers which of them may run next each time the container's scope opens and
-// each time an inner activity settles. An empty answer ends the container.
+// WithAdHoc makes the SubProcess an Ad-Hoc Sub-Process (ADR-035, §2.2) routed
+// by r: inner activities carry no fixed order, and r answers which of them may
+// run next each time the container's scope opens and each time an inner
+// activity settles. An empty answer ends the asking track; the container
+// completes when its scope drains.
 //
 // The ordering defaults to AdHocParallel and remaining instances are canceled
-// when routing stops (the metamodel's cancelRemainingInstances default);
-// WithAdHocOrdering, WithAdHocManualSelection, WithAdHocCancelRemaining and
-// WithAdHocCompletion adjust that. A nil Router is rejected — routing is never
-// implied, and in particular never inferred from the order elements were added
-// (ADR-035, §2.9).
+// when the completion condition fires (the metamodel's
+// cancelRemainingInstances default, ADR-035, §2.7); WithAdHocOrdering,
+// WithAdHocManualSelection, WithAdHocCancelRemaining and WithAdHocCompletion
+// adjust that. A nil Router is rejected — routing is never implied, and in
+// particular never inferred from the order elements were added (ADR-035,
+// §2.9).
 //
 // Mutually exclusive with WithTriggeredByEvent and WithTransaction.
 func WithAdHoc(r adhoc.Router) SubProcessOption {
@@ -109,8 +111,8 @@ func WithAdHoc(r adhoc.Router) SubProcessOption {
 }
 
 // WithAdHocOrdering sets how many inner activities may run at once
-// (BPMN §13.3.5 `ordering`). It applies only to an Ad-Hoc Sub-Process, so it
-// must follow WithAdHoc.
+// (`ordering`, ADR-035, §2.5). It applies only to an Ad-Hoc Sub-Process, so
+// it must follow WithAdHoc.
 func WithAdHocOrdering(o AdHocOrdering) SubProcessOption {
 	return SubProcessOption(func(cfg *subProcessConfig) error {
 		if o != AdHocParallel && o != AdHocSequential {
@@ -147,8 +149,9 @@ func WithAdHocManualSelection() SubProcessOption {
 }
 
 // WithAdHocCancelRemaining sets what happens to inner activities still running
-// when routing stops (BPMN §13.3.5 `cancelRemainingInstances`): true — the
-// metamodel default — cancels them, false waits for them to finish.
+// when the completion condition fires (`cancelRemainingInstances`, ADR-035,
+// §2.7): true — the metamodel default — cancels them, false waits for them to
+// finish.
 func WithAdHocCancelRemaining(cancel bool) SubProcessOption {
 	return SubProcessOption(func(cfg *subProcessConfig) error {
 		if err := cfg.requireAdHoc("WithAdHocCancelRemaining"); err != nil {
@@ -161,11 +164,10 @@ func WithAdHocCancelRemaining(cancel bool) SubProcessOption {
 	})
 }
 
-// WithAdHocCompletion attaches BPMN's `completionCondition` (§13.3.5): it is
-// evaluated after each inner activity settles and, when true, ends the
-// container. It composes with the Router rather than competing with it — a true
-// condition is the empty answer, otherwise the Router decides (ADR-035,
-// §2.4).
+// WithAdHocCompletion attaches BPMN's `completionCondition`: it is evaluated
+// after each inner activity settles and, when true, ends the container. It
+// composes with the Router rather than competing with it — a true condition is
+// the empty answer, otherwise the Router decides (ADR-035, §2.4).
 func WithAdHocCompletion(expr data.FormalExpression) SubProcessOption {
 	return SubProcessOption(func(cfg *subProcessConfig) error {
 		if expr == nil {

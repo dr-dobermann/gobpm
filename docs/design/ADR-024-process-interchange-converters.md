@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Version | v.7 |
-| Date | 2026-08-28 |
+| Version | v.8 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [SAD-001](SAD-001-vision-and-architecture.md), §4 N7 / §5 / §9 / §14, [ADR-002](ADR-002-extension-architecture.md), [ADR-019](ADR-019-definition-versioning.md), [ADR-003](ADR-003-module-layout.md) |
 
@@ -163,6 +163,14 @@ identity back, so a registered definition round-trips it. A missing or blank `id
 is an import error, never a silent auto-id: the standard requires `id` on flow
 elements, and inventing one discards the modeller's own naming.
 
+**An id is unique in the whole document**, over all elements that a reference can name.
+A second element with the same id is refused, because a reference to it could mean
+either.
+
+**An element without a name takes its id as the name** if the model demands a name for
+it. The standard makes it optional. An export then writes this name. A start or end
+event, a gateway and a sequence flow stay without one.
+
 ### 2.6 The export element subset
 
 Export covers the executable core: `definitions` and `process`; none start and
@@ -193,6 +201,9 @@ Export lagging import is a real asymmetry, and §5 records its cost; §7 records
 that closing it is the immediate successor work rather than an open-ended
 future.
 
+**What an export cannot write.** An export that meets a node of a type outside the
+table, or a condition without a source text, fails and names it.
+
 ### 2.7 Namespaces and unsupported-element feedback
 
 The importer matches on **namespace URI plus local name**, never on a prefix
@@ -211,6 +222,10 @@ structurally and semantically equivalent — same nodes, ids, flows, conditions 
 gateway kinds — and **not** byte-identical XML. Formatting, attribute order,
 dropped diagram interchange and namespace-prefix normalisation legitimately
 differ.
+
+**Two exports of one model are equal byte for byte**, so a changed model gives a readable
+difference. The nodes are written in the order of reading: breadth-first from the start
+events along the flows, and then, while a node is left, from the one with the lowest id.
 
 This is an **engine choice**: the standard requires no lossless textual
 round-trip for Process Execution Conformance, and a modeller-grade round-trip is a
@@ -245,6 +260,29 @@ definition **meaning the same thing**. A Choreography fails that test outright. 
 text annotation passes it and is carried anyway, because the §2.3.2 loading
 obligation cuts across the test the same way it does for lanes — the model holds
 what the diagram states.
+
+**The types of data.** An `itemDefinition` whose `structureRef` names a built-in type of
+XML Schema becomes a typed value:
+
+| Type of XML Schema | Value |
+|---|---|
+| `string`, `normalizedString`, `token`, `anyURI`, `QName` | a string |
+| `boolean` | a boolean |
+| `int`, `integer`, `long`, `short`, `byte`, `decimal`, `double`, `float` | a `float64`, the integers included, because that is the only number an expression returns (ADR-032, §2.3) |
+| `dateTime`, `date`, `time` | a time |
+
+Every other type, one of an imported schema or one without a prefix included, becomes an
+empty record, and the report (§2.15) names it. The document is not refused:
+a process may only pass such data on.
+
+**The payload of a message, a signal, an error and an escalation is not resolved.** If
+the document names one, the report says that it was lost. A message and an escalation,
+which cannot exist without an item, get an empty one.
+
+**A service task needs a worker to run.** Its operation is imported as a contract
+without an implementation, and nothing can attach one later. If the dialect (§2.14)
+names a worker topic, the task goes to that worker; otherwise it fails when it is
+reached.
 
 ### 2.10 Expressions: one supported language, one translated dialect
 
@@ -468,9 +506,11 @@ type DocumentImporter interface {
 ```
 
 `Import` keeps its meaning and its signature — **the** process of the document —
-and becomes precise about the ambiguous cases: a document with exactly one
-executable process returns it; a document with none, or with several, is an error
-naming what it found and pointing at the document-level call. Nothing existing
+and becomes precise about the ambiguous cases. A document with one process returns it,
+whether it is marked `isExecutable` or not, because many modellers leave the mark out. A
+document with several returns the one that is marked; if none is, or more than one, that is
+an error naming what it found and pointing at the document-level call. The process of a
+global task (§2.13) is not counted, and a document without any other is an error too. Nothing existing
 breaks, no format is forced to implement the capability, and the collaboration
 obligation is met without modelling Collaboration.
 
@@ -530,6 +570,22 @@ Two rules bound the classes:
 A reader who cannot tell "not yet" from "not ever" either waits for something that
 will not arrive or rebuilds something that is already correct, which is why the
 three classes differ in wording and not only in outcome.
+
+Two rules of reading belong to no class, because they concern elements that are mapped:
+
+- **An intermediate or a boundary event has one definition.** One with several is refused, and so
+  is the None Intermediate Throw Event of the standard, which has none: it does nothing,
+  and the model has no such element.
+- **A parameter without a type takes that of its partner.** An input or output of a task
+  that names no item adopts the item of the data element that its association joins. A
+  data element never adopts: it is read by several nodes, so its type cannot depend on
+  one of them. An element that a parameter adopts from has to have a type
+  itself, otherwise the document is refused. If an
+  input association has several sources, the parameter adopts the item of the first. If an
+  output association has several, only the first of these parameters adopts. A parameter
+  of a task that adopts nothing gets an empty item. A parameter of an event always takes
+  the item of the event definition at the same position, and one without such a definition
+  is refused.
 
 ## 3. Standard grounding
 
@@ -778,3 +834,4 @@ None.
 | v.5 | 2026-08-17 | `<import>` is mapped rather than skipped: collected by namespace and bound to the `<itemDefinition>` whose `structureRef` prefix resolves to it, with an unreferenced one reported. A disposition-row correction; no contract change. |
 | v.6 | 2026-08-26 | The standard's three artifacts are **parsed and preserved** into the model-only artifact tier and `category`/`categoryValue` consumed as resolution input ([ADR-039](ADR-039-standard-artifacts.md)), on the same two-obligation reading as lanes. §2.16 absorbs the boundary rule that a separate, now retired ADR carried: the three classes, the never-compensate and capability-lands-first rules, and what each refusal owes its reader. |
 | v.7 | 2026-08-28 | **Global tasks import as callable processes, a qualified `calledElement` carries its namespace, and §2.10 records the delimiter override.** Each global task becomes a process in the document's set — its id, its `ioSpecification` as the contract of [ADR-040](ADR-040-process-io-contract.md), its task built by the same reading as the in-process form — because [ADR-023](ADR-023-sub-process-and-call-activity.md), §2.7 decides a global task is a callable process the registry serves; row M records the reversal of v.4's refusal. A `calledElement` is read as a QName: an own-namespace prefix collapses to the key, an imported namespace rides with the call activity for the engine's resolver, an undeclared one is refused. §2.10 is corrected: the `${…}` delimiters decide the language whatever a document declares, which is what the converter has done since the JUEL translator landed while this ADR described the opposite order — a declaration now decides only the bodies the delimiters do not touch (row J restated). The document is also **rewritten for currency** — the version blockquotes, the superseded-fence notes, the "added in v.N" splitters and the resolved-questions ledger are gone, and the standard pins are re-verified. |
+| v.8 | 2026-12-29 | **Draft.** **§2.5: ids are unique in a document, and a missing name is taken from the id.** **§2.6: what an export cannot write.** **§2.8: an export is deterministic.** **§2.9: the types of imported data, unresolved payloads, and service tasks without a worker.** **§2.15: a document with one process returns it, whether it is marked executable or not.** **§2.16: one definition per intermediate event, and which parameter adopts a type.** |

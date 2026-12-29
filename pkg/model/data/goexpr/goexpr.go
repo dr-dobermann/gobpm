@@ -181,7 +181,7 @@ func (ge *GExpression) Evaluate(
 	}
 
 	// A user GExpFunc may legitimately return (nil, nil); reject it as a
-	// classified error rather than nil-dereferencing res.Get below (FIX-010).
+	// classified error rather than nil-dereferencing res.Get below.
 	if res == nil {
 		return nil,
 			errs.New(

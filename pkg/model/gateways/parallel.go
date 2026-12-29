@@ -96,7 +96,7 @@ func (pg *ParallelGateway) Node() flow.Node {
 }
 
 // Exec activates every outgoing sequence flow of the gateway, unconditionally
-// (BPMN 2.0 §13.4.1): no condition evaluation, no default flow, and it cannot
+// (ADR-005, §2.2): no condition evaluation, no default flow, and it cannot
 // fail. The same rule drives the diverging split (1->N) and, for a converging
 // or mixed gateway, the continuation of the surviving track.
 func (pg *ParallelGateway) Exec(

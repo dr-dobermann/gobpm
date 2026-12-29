@@ -226,7 +226,7 @@ func (c *ElementsContainer) ValidateFlows() error {
 	return nil
 }
 
-// cloneFlowErr classifies a cloned-flow rebuild failure (FIX-026).
+// cloneFlowErr classifies a cloned-flow rebuild failure.
 func cloneFlowErr(flowID string, err error) error {
 	return errs.New(
 		errs.M("couldn't rebuild cloned flow"),
@@ -235,7 +235,7 @@ func cloneFlowErr(flowID string, err error) error {
 		errs.D(observability.AttrFlowID, flowID))
 }
 
-// defaultFlowErr classifies a default-flow remap failure (FIX-026).
+// defaultFlowErr classifies a default-flow remap failure.
 func defaultFlowErr(nodeID, flowID string, err error) error {
 	return errs.New(
 		errs.M("couldn't remap default flow onto its clone"),
@@ -305,12 +305,12 @@ func WireClonedGraph(
 	}
 
 	// 3. rebind each boundary event onto its cloned host activity. The cloned
-	//    activities start with no boundaries (the clone contract leaves them
-	//    for this step), so re-attaching the cloned boundary points BOTH
-	//    cross-references (host→boundary and boundary→host) at the cloned
-	//    nodes — a boundary fire then acts on this graph, not the shared
-	//    source (SRD-029 M3a). Iterating the originals gives the host mapping
-	//    via the boundary's AttachedTo.
+	//    activities start with no boundaries (the clone contract leaves them for
+	//    this step), so re-attaching the cloned boundary points BOTH
+	//    cross-references (host→boundary and boundary→host) at the cloned nodes
+	//    — a boundary fire then acts on this graph, not the shared source.
+	//    Iterating the originals gives the host mapping via the boundary's
+	//    AttachedTo.
 	for id, n := range srcNodes {
 		origBE, ok := n.(BoundaryEvent)
 		if !ok {
@@ -346,9 +346,9 @@ func WireClonedGraph(
 
 	// 4. resolve Link edges: pair each Link throw source to its same-name catch
 	//    target within this cloned node set and record the resolved target on
-	//    the throw (ADR-006, §2.8, SRD-057). Confined to this container level
-	//    — the "single Process level" rule — because WireClonedGraph runs per
-	//    level (top-level snapshot and each Sub-Process inner graph).
+	//    the throw (ADR-006, §2.8). Confined to this container level — the
+	//    "single Process level" rule — because WireClonedGraph runs per level
+	//    (top-level snapshot and each Sub-Process inner graph).
 	resolveLinkEdges(clonedNodes)
 
 	return clonedFlows, nil

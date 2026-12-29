@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Version | v.1 |
-| Date | 2026-07-22 |
+| Version | v.2 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [SAD-001](SAD-001-vision-and-architecture.md), §11 (extension architecture) and non-goal **N2** ("no DMN engine; may integrate via `BusinessRuleTask` calling an external DMN engine"), [ADR-002](ADR-002-extension-architecture.md), §4.1 and §4.2 (the engine-level extension pattern this ADR instantiates: interface + in-core default + injection), [ADR-012](ADR-012-execution-layering.md) (the `exec.NodeExecutor` contract the task implements) |
 
@@ -84,6 +84,13 @@ evaluation — a task never deploys; deployment is the embedder's platform
 operation. It is honored as a sibling **Deployer capability** (deploy a
 definition artifact into the engine) that deployable engines implement
 beside the seam.
+
+*The engine of rules reports its own changes.* A rule engine may implement a second
+sibling capability, `ReporterBinder`. When the process engine is created, it gives
+the rule engine its reporter, and the rule engine then reports each decision that is registered or deployed as a fact of
+the kind `Rules` (ADR-013, §2.6), with names and counts only. A change that failed is
+not reported, because the caller gets the error. Until a reporter is bound nothing is
+reported.
 
 ### 2.2 Decision addressing — a reference string, resolved by the engine
 
@@ -247,3 +254,4 @@ the other GlobalTask variants.
 |---|---|---|---|
 | v.1 (Accepted) | 2026-07-24 | Ruslan Gabitov | Accepted with the accompanying SRD's landing: the seam, the gorules default, the task semantics and the DMN-minimal component contract are in the engine; the Decision Table conception (the Rule behavior interface under a data-declared table) remains the named follow-up. |
 | v.1 | 2026-07-22 | Ruslan Gabitov | Draft conception. The Business Rule Task executes the standard's minimal clause (§13.3.3 — call on activation, complete on return) against a **pluggable Business Rule Engine seam** in the ADR-002 shape: a one-method, industry-tight `rules.Engine` interface (evaluate a **decision reference** against the read-only data surface → one structured result item), wired through the five-point extension pattern (config field, default, injection option, runtime accessor, startup printout). **Batteries included**: the in-core default is a bounded Go **decision registry** (named Go decision functions — useful, testable, zero external deps); any DMN/rules service replaces it wholesale behind the same interface (SAD-001 N2 keeps DMN external). Decision addressing by opaque ref and the single-result shape are explicit engine choices (the base metamodel is silent). Result commit rides the ordinary frame path; failures ride the ordinary fault machinery. Script Engine decided pluggable as well (same interface-plus-default shape); its conception deferred to the script/expression workstream, with this seam as the template. **DMN-minimal component contract**: Evaluate returns the decision result rows (a list of records) with the task-side 1×1 scalar fold; deployment is a Deployer capability beside the seam (the task never deploys); a rule is decided to be a behavior interface (match + yield) under a data-declared table, its declaration deferred to the table-engine conception. Standard-grounded against the vendored extract (§13.3.3, §10.2.5 model, the `##`-hint convention). Implementation rides the accompanying SRD. |
+| v.2 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1: the capability `ReporterBinder`**, by which a rule engine reports its registrations and deployments. |

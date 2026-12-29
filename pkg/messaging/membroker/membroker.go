@@ -4,11 +4,11 @@
 // messages cannot grow unbounded (the bounded-in-memory-defaults principle,
 // ADR-002, §4.2).
 //
-// Delivery is most-specific (SRD-017, ADR-016, §2.3): a keyed subscription — one
-// whose key-set contains the message's correlation key — is preferred over a
-// wildcard subscription, so a follow-up message routes to the conversation that
-// owns it rather than to the engine-level instance-starter. A subscription's
-// key-set can grow at runtime via AddKey (lazy secondary-key association).
+// Delivery is most-specific (ADR-016, §2.3): a keyed subscription — one whose
+// key-set contains the message's correlation key — is preferred over a wildcard
+// subscription, so a follow-up message routes to the conversation that owns it
+// rather than to the engine-level instance-starter. A subscription's key-set can
+// grow at runtime via AddKey (lazy secondary-key association).
 package membroker
 
 import (
@@ -83,8 +83,8 @@ type brokerSub struct {
 func (h brokerSub) C() <-chan messaging.Envelope { return h.sub.ch }
 
 // AddKey adds key to the subscription's key-set and drains any already-buffered
-// envelopes that now match (lazy secondary-key association, SRD-017). An empty
-// key is rejected.
+// envelopes that now match (lazy secondary-key association, ADR-016, §2.4). An
+// empty key is rejected.
 func (h brokerSub) AddKey(key string) error {
 	if key == "" {
 		return errs.New(

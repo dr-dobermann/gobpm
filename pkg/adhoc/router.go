@@ -1,12 +1,13 @@
 // Package adhoc carries the routing contract of the Ad-Hoc Sub-Process
-// (BPMN §13.3.5, ADR-035): the host-supplied decision that replaces
-// sequence-flow succession inside an ad-hoc container.
+// (ADR-035, §2.2): the host-supplied decision that replaces sequence-flow
+// succession inside an ad-hoc container.
 //
 // An ad-hoc container holds activities whose order is not fixed by the model.
 // Which of them may run — and when the container is finished — is answered by
 // a Router the modeler attaches to the Sub-Process. The engine consults it
 // when the container's scope opens and again after each inner activity
-// settles; an empty answer ends the ad-hoc work.
+// settles; an empty answer ends the asking track, and the ad-hoc work ends
+// when the scope drains.
 package adhoc
 
 import (

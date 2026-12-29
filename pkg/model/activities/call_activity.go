@@ -15,11 +15,10 @@ import (
 
 // CallActivity invokes a separately registered process as a CHILD instance
 // (ADR-023, §2.7): the reuse boundary. The caller's token parks while the
-// child runs its own isolated instance; the declared Input/Output
-// parameters are the call contract (§10.4 direct mapping — no data
-// associations), matched by name. The callable resolves through the
-// engine's registry AT CALL TIME: latest-at-launch by default, or the
-// version pinned via WithCalledVersion.
+// child runs its own isolated instance; the declared Input/Output parameters
+// are the call contract (direct mapping — no data associations), matched by
+// name. The callable resolves through the engine's registry AT CALL TIME:
+// latest-at-launch by default, or the version pinned via WithCalledVersion.
 type CallActivity struct {
 	calledKey string
 
@@ -191,7 +190,7 @@ func (ca *CallActivity) Validate() error {
 
 // CallInputs returns the names of the declared Input parameters — the call
 // contract's inputs the loop resolves at the caller's scope and hands the child
-// (SRD-050 §10.4 direct mapping, by name). Empty when the activity declares no
+// (direct mapping by name, ADR-023, §2.7). Empty when the activity declares no
 // IoSpec (a call that passes no data).
 func (ca *CallActivity) CallInputs() []string {
 	return ca.paramNames(data.Input)
@@ -199,7 +198,7 @@ func (ca *CallActivity) CallInputs() []string {
 
 // CallOutputs returns the names of the declared Output parameters — the call
 // contract's return values the loop reads from the completed child and commits
-// into the caller's scope (SRD-050 §10.4, by name).
+// into the caller's scope (by name, ADR-023, §2.7).
 func (ca *CallActivity) CallOutputs() []string {
 	return ca.paramNames(data.Output)
 }
@@ -242,8 +241,9 @@ func (ca *CallActivity) ProcessEvent(
 // completion the outputs are already committed into the caller's scope by the
 // loop, so the execution is the standard activity completion — select the
 // outgoing flows. On a child fault the delivered outcome carries the terminal
-// error: return it so the caller track faults and the §2.6 error chain catches
-// it at THIS node (a typed BpmnError → an Error boundary; otherwise uncaught).
+// error: return it so the caller track faults and the error chain (ADR-023,
+// §2.6) catches it at THIS node (a typed BpmnError → an Error boundary;
+// otherwise uncaught).
 func (ca *CallActivity) Exec(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,

@@ -100,10 +100,10 @@ func createIOSpecs(ac *activityConfig) (*data.InputOutputSpecification, error) {
 }
 
 // WithIncidentRetryPolicy sets the activity's incident retry policy (ADR-036,
-// §2.3, SRD-079 §3.5): after an unhandled failure of this activity opens an
-// incident, the policy decides whether — and after what backoff — the engine
-// re-enters the node on its own before an operator is needed. Without it (and
-// without an engine-wide default) every incident waits for an operator.
+// §2.3): after an unhandled failure of this activity opens an incident, the
+// policy decides whether — and after what backoff — the engine re-enters the
+// node on its own before an operator is needed. Without it (and without an
+// engine-wide default) every incident waits for an operator.
 func WithIncidentRetryPolicy(p tasks.RetryPolicy) ActivityOption {
 	f := func(cfg *activityConfig) error {
 		if p == nil {

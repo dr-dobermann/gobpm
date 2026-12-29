@@ -15,8 +15,8 @@ type LoopCharacteristics interface {
 	isLoopCharacteristics()
 }
 
-// StandardLoopCharacteristics is a sequential, condition-driven loop (BPMN
-// §13.3.6): the inner activity runs repeatedly while loopCondition holds,
+// StandardLoopCharacteristics is a sequential, condition-driven loop (ADR-025,
+// §2.3): the inner activity runs repeatedly while loopCondition holds,
 // optionally bounded by loopMaximum. testBefore selects a pre-tested (while) or
 // post-tested (do-while, the default) loop.
 type StandardLoopCharacteristics struct {
@@ -40,7 +40,7 @@ type StandardLoopOption func(*StandardLoopCharacteristics) error
 
 // WithTestBefore makes the loop pre-tested (a while loop): loopCondition is
 // checked before each run, so zero iterations are possible. Without it the loop
-// is post-tested (a do-while, the BPMN §13.3.6 default): it runs once, then
+// is post-tested (a do-while, the default, ADR-025, §2.3): it runs once, then
 // tests.
 func WithTestBefore() StandardLoopOption {
 	return func(sl *StandardLoopCharacteristics) error {
@@ -71,7 +71,8 @@ func WithLoopMaximum(n int) StandardLoopOption {
 
 // NewStandardLoop creates a StandardLoopCharacteristics from a boolean
 // loopCondition and options. loopCondition must be non-nil and evaluate to a
-// bool (BPMN §13.3.6). It returns an error on an invalid condition or option.
+// bool (ADR-025, §2.3). It returns an error on an invalid condition or
+// option.
 func NewStandardLoop(
 	loopCondition data.FormalExpression,
 	opts ...StandardLoopOption,
@@ -118,7 +119,7 @@ func (sl *StandardLoopCharacteristics) LoopCondition() data.FormalExpression {
 }
 
 // TestBefore reports whether the loop is pre-tested (a while loop). False is a
-// post-tested do-while loop (the BPMN §13.3.6 default).
+// post-tested do-while loop (the default, ADR-025, §2.3).
 func (sl *StandardLoopCharacteristics) TestBefore() bool {
 	return sl.testBefore
 }

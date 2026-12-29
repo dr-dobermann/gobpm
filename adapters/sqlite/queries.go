@@ -50,10 +50,10 @@ func buildQueries() queries {
 			" rec_version, lease_owner, lease_incarnation, lease_expiry" +
 			" FROM instances WHERE id = ?",
 		del: "DELETE FROM instances WHERE id = ?",
-		// lease_expiry is RFC 3339 in UTC, so this string comparison is a
-		// chronological one — see SRD-091 §3.2. An encoding without that
-		// property (epoch seconds as TEXT, or a local time) would make this
-		// WHERE clause silently wrong rather than fail.
+		// lease_expiry is fixed-width RFC 3339 in UTC, so this string comparison is
+		// a chronological one — see ADR-037, §2.4. An encoding without that
+		// property (epoch seconds as TEXT, or a local time) would make this WHERE
+		// clause silently wrong rather than fail.
 		list: "SELECT id FROM instances" +
 			" WHERE engine_group = ? AND status NOT IN " + claimExcluded +
 			" AND (lease_owner = '' OR lease_expiry <= ?)" +

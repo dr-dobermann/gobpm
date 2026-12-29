@@ -11,8 +11,8 @@ type standard struct{}
 
 // Standard returns the BPMN-shaped Router: every inner activity is enabled
 // until it has run, and the container ends once all of them have. This is the
-// closest thing §13.3.5 describes to a normal ad-hoc container — the activities
-// are available, in no particular order, each performed once.
+// conformance shape of a normal ad-hoc container (ADR-035, §2.9) — the
+// activities are available, in no particular order, each performed once.
 //
 // Under the default parallel ordering the whole remaining set starts at once,
 // which is the standard's "initially all enabled"; under manual selection the

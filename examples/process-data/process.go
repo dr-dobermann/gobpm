@@ -72,7 +72,7 @@ func buildProcess(done chan<- string) (*demo, error) {
 
 	// Register the DataObjects on the Process too, so each instance seeds them
 	// into its own scope and the branch results flow into the per-instance
-	// objects (SRD-063).
+	// objects (ADR-030, §2.2).
 	for _, e := range []flow.Element{
 		start, split, greetA, greetB, endA, endB, resultA, resultB,
 	} {

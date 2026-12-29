@@ -102,9 +102,9 @@ func emptyScriptRegistry() *script.Registry {
 // The override setters below all guard against a nil argument by keeping the
 // bundled default rather than erasing it. These are fluent (return *Runtime for
 // chaining), so they cannot report an error; a silently-erased default would
-// surface only later as a nil-deref far from the call (the FIX-020 bug class — a
-// setter must not let bad input replace a working default). The public option API
-// (thresher.WithXxx) rejects a nil with an explicit error instead.
+// surface only later as a nil-deref far from the call: a setter must not let bad
+// input replace a working default. The public option API (thresher.WithXxx)
+// rejects a nil with an explicit error instead.
 
 // WithClock overrides the clock and returns the Runtime for chaining. A nil clock
 // is ignored (the bundled default is kept).
@@ -131,8 +131,8 @@ func (r *Runtime) WithExpressionRegistry(reg *expression.Registry) *Runtime {
 // WithRuleEngine overrides the Business Rule Engine and returns the Runtime. A
 // nil engine is ignored (the bundled default is kept). An engine with the
 // registrar-audit capability gets the runtime's sink bound at set time
-// (SRD-069 FR-3) — apply WithReporter first when a custom sink should
-// receive the registrar facts.
+// (ADR-027, §2.1) — apply WithReporter first when a custom sink should receive
+// the registrar facts.
 func (r *Runtime) WithRuleEngine(e rules.Engine) *Runtime {
 	if e != nil {
 		r.ruleEng = e
@@ -225,7 +225,7 @@ func (r *Runtime) Reporter() observability.Reporter {
 }
 
 // WithReporter overrides the observable-event sink and returns the Runtime
-// for chaining. A nil sink is ignored (the echo-only default is kept).
+// for chaining. A nil sink leaves the current one unchanged.
 func (r *Runtime) WithReporter(s observability.Reporter) *Runtime {
 	if s != nil {
 		r.reporter = s
@@ -262,7 +262,7 @@ func (r *Runtime) WithWorkerRetryPolicy(p tasks.RetryPolicy) *Runtime {
 }
 
 // IncidentRetryPolicy returns the engine-wide default incident retry policy
-// (SRD-079 §3.5). nil — the deliberate default — means no automatic retry:
+// (ADR-036, §2.3). nil — the deliberate default — means no automatic retry:
 // every incident waits for an operator unless its activity opts in.
 func (r *Runtime) IncidentRetryPolicy() tasks.RetryPolicy {
 	return r.incidentRetryPolicy

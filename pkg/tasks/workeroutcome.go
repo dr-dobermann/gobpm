@@ -12,7 +12,7 @@ import (
 const workerOutcomeTrigger flow.EventTrigger = "ServiceTaskWorkerOutcome"
 
 // OutcomeKind classifies a WorkerOutcome into one of the four ADR-021, §2.6 kinds.
-// The parked ServiceTask dispatches on it at resume (SRD-037 §3.5).
+// The parked ServiceTask dispatches on it at resume.
 type OutcomeKind uint8
 
 const (
@@ -24,8 +24,9 @@ const (
 	// OutcomeStatus is a worker-declared Business Status — write StatusValue to the
 	// WithStatus variable, complete normally.
 	OutcomeStatus
-	// OutcomeFault is a raw fault — the engine ErrorMapper classifies Fault{code,body}
-	// at resume.
+	// OutcomeFault is a technical fault: no business outcome has been made of it.
+	// Whether it is retried is decided before it is delivered; one that reaches
+	// the ServiceTask fails the task.
 	OutcomeFault
 )
 
@@ -50,9 +51,9 @@ func (k OutcomeKind) String() string {
 // WorkerOutcome is the synthetic event a worker's report rides back into the
 // instance loop: it implements flow.EventDefinition, so it flows through the
 // parked track's event channel exactly like a UserTask completion (ADR-021,
-// §2.4, SRD-036 §3.2). Its Kind selects which field is meaningful. It never
-// reaches the EventHub or correlation, so its Type is an internal sentinel and it
-// exposes no ItemDefinitions.
+// §2.4). Its Kind selects which field is meaningful. It never reaches the
+// EventHub or correlation, so its Type is an internal sentinel and it exposes no
+// ItemDefinitions.
 type WorkerOutcome struct {
 	status   data.Value
 	output   []data.Data
@@ -68,7 +69,7 @@ type WorkerOutcome struct {
 // committed output (nil if the operation produced none). The output is already
 // shaped — the policy owner (the dispatcher under EngineAuthoritative, the worker
 // under WorkerTrusted) applied WithOutputMapping before this outcome is built, so
-// the track only commits it (SRD-039 §3.4).
+// the track only commits it (ADR-021, §2.6).
 func NewWorkerComplete(jobID JobID, output []data.Data) *WorkerOutcome {
 	return &WorkerOutcome{
 		BaseElement: foundation.EmptyBaseElement(),
@@ -101,8 +102,8 @@ func NewWorkerStatus(jobID JobID, value data.Value) *WorkerOutcome {
 	}
 }
 
-// NewWorkerFault builds a raw-fault outcome for job jobID; the engine ErrorMapper
-// classifies fault's {code, body} at resume.
+// NewWorkerFault builds the technical-fault outcome for job jobID. The task is
+// failed with it at resume; nothing classifies it again.
 func NewWorkerFault(jobID JobID, fault Fault) *WorkerOutcome {
 	return &WorkerOutcome{
 		BaseElement: foundation.EmptyBaseElement(),

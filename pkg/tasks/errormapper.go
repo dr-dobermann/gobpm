@@ -9,11 +9,12 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/expression"
 )
 
-// Fault is a worker's raw (unclassified) terminal fault (ADR-021, §2.6, SRD-037).
-// Code is a protocol/domain status (an HTTP status once a remote transport
-// exists, ADR-004); Body is the response payload; Cause is the diagnostic Go
-// error. The engine ErrorMapper classifies {Code, Body}; an all-empty Fault
-// (only Cause) matches no rule and falls through to the default technical outcome.
+// Fault is a worker's raw (unclassified) terminal fault (ADR-021, §2.6). Code is a
+// protocol/domain status (an HTTP status once a remote transport exists, ADR-004);
+// Body is the response payload; Cause is the diagnostic Go error. The engine
+// ErrorMapper classifies {Code, Body}; an all-empty Fault (only Cause) matches no
+// rule that names a code; unless a catch-all rule takes it, the outcome is the
+// default, technical one.
 type Fault struct {
 	Body  *data.ItemDefinition
 	Cause error
@@ -42,8 +43,8 @@ type Status struct {
 	Value data.Value
 }
 
-// Technical yields a technical fault: it feeds the retry policy (SRD-038) and is
-// terminal for now (SRD-037). It is also the implicit default when no rule matches.
+// Technical yields a technical fault: it feeds the retry policy (ADR-021, §2.7). It
+// is also the implicit default when no rule matches.
 type Technical struct{}
 
 func (BpmnError) mappedOutcome() {}
@@ -61,8 +62,8 @@ type Rule struct {
 
 // ErrorMapper classifies a raw worker Fault into a MappedOutcome. The declarative
 // RuleMapper covers the common cases; a custom implementation covers imperative
-// ones the rule list can't express (ADR-021, §2.6). It is evaluated at resume with
-// the execution's expression engine (SRD-037 §4.1).
+// ones the rule list can't express (ADR-021, §2.6). It is evaluated when a worker
+// reports a fault, with the expression engine bound to the dispatcher.
 type ErrorMapper interface {
 	Classify(ctx context.Context, ee expression.Engine, f Fault) (MappedOutcome, error)
 }
@@ -123,7 +124,7 @@ func (m *RuleMapper) Classify(
 
 // faultSource is the transient data.Source that exposes a Fault's code and body to
 // a Rule.BodyClause FormalExpression — the same shape a gateway condition reads
-// from the runtime environment (SRD-037 §3.3, §4.5; validated against goexpr).
+// from the runtime environment (validated against goexpr).
 type faultSource struct {
 	body *data.ItemDefinition
 	code string

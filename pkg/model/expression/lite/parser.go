@@ -23,7 +23,7 @@ type litNode struct {
 }
 
 // refNode carries a data reference — a bare name or a structural path,
-// resolved verbatim through src.Find (SRD-067 §4.1).
+// resolved verbatim through src.Find (ADR-032, §2.3).
 type refNode struct {
 	path string
 
@@ -55,8 +55,8 @@ type binNode struct {
 	base
 }
 
-// builtins is the whole builtin set (SRD-067 FR-3) — anything richer
-// belongs to a FEEL adapter.
+// builtins is the whole builtin set (ADR-032, §2.3) — anything richer belongs
+// to a FEEL adapter.
 var builtins = map[string]struct{}{
 	"has":  {},
 	"len":  {},
@@ -293,9 +293,8 @@ func (p *parser) parsePrimary() (node, error) {
 	}
 }
 
-// parseRefOrCall finishes a tkRef primary: followed by '(' it is a
-// builtin call (unknown names are loud at parse time, FR-3); otherwise a
-// data reference.
+// parseRefOrCall finishes a tkRef primary: followed by '(' it is a builtin
+// call (unknown names are loud at parse time); otherwise a data reference.
 func (p *parser) parseRefOrCall(t token) (node, error) {
 	if p.cur().kind != tkLParen {
 		return refNode{path: t.text, base: at(t.off)}, nil

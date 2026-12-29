@@ -10,13 +10,13 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// The completion ledger (ADR-026, §2.1, SRD-059 FR-3): each open scope's ordered
-// record of the compensable activities that completed inside it, with the data
-// snapshot captured at each Completed (FR-4). Loop-owned — appended on the loop
+// The completion ledger (ADR-026, §2.1): each open scope's ordered record of the
+// compensable activities that completed inside it, with the data snapshot
+// captured at each Completed (ADR-026, §2.5). Loop-owned — appended on the loop
 // goroutine at evMoved (a leaf) and completeScope (a composite), folded
-// child→parent at scope completion, discarded when the enclosing scope
-// finishes. Activities that never completed never enter — the presumed-abort
-// principle. Models without compensation handlers allocate nothing (NFR-2).
+// child→parent at scope completion, discarded when the enclosing scope finishes.
+// Activities that never completed never enter — the presumed-abort principle.
+// Models without compensation handlers keep no entries.
 
 // ledgerEntry is one compensable completion.
 type ledgerEntry struct {
@@ -29,7 +29,7 @@ type ledgerEntry struct {
 	handlerID   string
 	handlerName string
 	// snapshot is the value-copy of the data visible at the activity's scope
-	// path at its Completed (FR-4) — the handler's future read surface.
+	// path at its Completed (ADR-026, §2.5) — the handler's future read surface.
 	snapshot []data.Data
 	// folded is a completed child Sub-Process's ledger, reparented here at the
 	// child scope's completion (ADR-026, §2.1).
@@ -87,8 +87,8 @@ func opensChildScope(node flow.Node) bool {
 // successful completion — a failed node arrives as evFailed and a canceled one
 // never moves, so this hook is inherently the presumed-abort filter). The
 // snapshot arrives ON the event — captured by the track at the completion
-// itself (FR-4), because a downstream node may commit newer values before this
-// hook runs.
+// itself (ADR-026, §2.5), because a downstream node may commit newer values
+// before this hook runs.
 func (ls *loopState) recordLeafCompletion(ev trackEvent, departed flow.Node) {
 	if opensChildScope(departed) {
 		return
@@ -116,18 +116,16 @@ func (ls *loopState) recordLeafCompletion(ev trackEvent, departed flow.Node) {
 // completeScope hook, BEFORE the data plane closes — the last point its data
 // is readable): the Sub-Process becomes the parent scope's entry when it has
 // its own handler (a Compensation boundary or a compensation Event
-// Sub-Process, FR-7) or when its child ledger is non-empty (folded entries
-// stay addressable by a targeted throw).
+// Sub-Process, ADR-026, §2.3) or when its child ledger is non-empty (folded
+// entries stay addressable by a targeted throw).
 //
-// An ITERATED composite's scopes are skipped (drivesOwnIteration covers
-// every shape the off-loop decorators drive), so such an activity cannot be
-// compensated at all — a later throw finds nothing to address, silently.
+// An ITERATED composite's scopes are skipped (drivesOwnIteration covers every
+// shape the off-loop decorators drive), so such an activity cannot be
+// compensated at all — a throw that targets it is reported unresolved.
 //
-// This used to rest on a deferral in ADR-025, §2.10, and that deferral no
-// longer exists: §2.10 was refreshed in v.3 and hands MI compensation to
-// ADR-026, which states the per-instance rule, while §2.10 supplies the
-// ordinal addressability it consumes. Both halves are decided and neither
-// is implemented — #327, which is what this skip now waits for.
+// ADR-026, §2.5 has each completed iteration snapshot separately, and
+// ADR-025, §2.10 supplies the ordinal that addresses it. Neither is
+// implemented — #327, which is what this skip waits for.
 func (ls *loopState) recordScopeCompletion(
 	path scope.DataPath,
 	entry *scopeEntry,
@@ -174,7 +172,8 @@ func (ls *loopState) recordScopeCompletion(
 }
 
 // compensationHandlerAt returns the scope's armed compensation Event
-// Sub-Process watch, or nil (FR-7: recorded at fold time, never hub-armed).
+// Sub-Process watch, or nil (ADR-026, §2.3: recorded at fold time, never
+// hub-armed).
 func (ls *loopState) compensationHandlerAt(
 	path scope.DataPath,
 ) *scopeHandlerWatch {
@@ -188,12 +187,12 @@ func (ls *loopState) compensationHandlerAt(
 }
 
 // appendLedgerEntry assigns the completion ordinal, appends the entry, and
-// reports it Eligible (NFR-3). snap is the track-captured snapshot for a leaf
-// (FR-4 — captured at the completion itself); nil for a composite, whose
-// snapshot is captured here on the loop (safe: completeScope runs before the
-// host resumes, so nothing races the child's drained data). A capture failure
-// is an invariant violation — the entry's future handler could not be
-// guaranteed its read surface — so it fails the instance loudly.
+// reports it Eligible (ADR-026, §2.7). snap is the track-captured snapshot
+// for a leaf (captured at the completion itself, ADR-026, §2.5); nil for a
+// composite, whose snapshot is captured here on the loop (safe: completeScope
+// runs before the host resumes, so nothing races the child's drained data). A
+// capture failure is an invariant violation — the entry's future handler
+// could not be guaranteed its read surface — so it fails the instance loudly.
 func (ls *loopState) appendLedgerEntry(
 	path scope.DataPath,
 	le *ledgerEntry,
@@ -233,8 +232,9 @@ func (ls *loopState) appendLedgerEntry(
 
 // discardLedgers drops the ledgers of path and every scope under it — the
 // normal end of the eligibility window (the enclosing scope finished or was
-// canceled; ADR-006, §2.3). Every never-compensated entry is reported Discarded
-// so the observer stream accounts for where it went (NFR-3).
+// canceled; ADR-006, §2.3). Every entry left in them is reported Discarded, so the
+// observer stream accounts for where it went (ADR-026, §2.7). The entries folded
+// into one go with it and aren't reported separately.
 func (ls *loopState) discardLedgers(path scope.DataPath) {
 	for p, book := range ls.ledgers {
 		if !underScope(p, path) {

@@ -1,7 +1,7 @@
 // Package localdispatcher provides the engine's default WorkerDispatcher
-// (ADR-021, §2.4, SRD-036): an in-memory fetch-and-lock job store with per-job
-// lock state and a local worker pool. It needs zero extra infrastructure; a
-// durable store (ADR-009) and a remote transport (ADR-004) are alternative
+// (ADR-021, §2.4): an in-memory fetch-and-lock job store with per-job lock
+// state and a local worker pool. It needs zero extra infrastructure; a durable
+// store (ADR-009) and a remote transport (ADR-004) are alternative
 // implementations of the same tasks.WorkerDispatcher interface.
 package localdispatcher
 
@@ -60,8 +60,8 @@ type Dispatcher struct {
 	clk        clock.Clock
 	sink       tasks.JobCompletionSink
 	logger     observability.Logger
-	reporter   observability.Reporter // the engine's observation seam (SRD-041)
-	exprEngine expression.Engine      // classifies a raw fault's ErrorMapper (SRD-038)
+	reporter   observability.Reporter // the engine's observation seam
+	exprEngine expression.Engine      // classifies a raw fault's ErrorMapper
 	byID       map[tasks.JobID]*jobEntry
 	byTopic    map[tasks.Topic][]*jobEntry
 	workers    map[tasks.Topic]WorkerFunc
@@ -92,7 +92,7 @@ func New(clk clock.Clock, maxLock time.Duration) *Dispatcher {
 		logger: slog.Default(),
 		// The single-non-nil-Reporter invariant (ADR-013, §2.7a): the
 		// dispatcher always holds a Reporter. Default is echo-only; the engine
-		// overrides it with the shared producer via BindReporter at startup.
+		// overrides it with the shared producer via BindReporter.
 		reporter: observability.NewEchoReporter(slog.Default()),
 		byID:     map[tasks.JobID]*jobEntry{},
 		byTopic:  map[tasks.Topic][]*jobEntry{},
@@ -103,7 +103,7 @@ func New(clk clock.Clock, maxLock time.Duration) *Dispatcher {
 }
 
 // BindSink sets the completion sink the dispatcher delivers Complete/Fail
-// outcomes to. The engine binds itself at startup.
+// outcomes to. The engine binds itself when it is created.
 func (d *Dispatcher) BindSink(sink tasks.JobCompletionSink) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -114,7 +114,7 @@ func (d *Dispatcher) BindSink(sink tasks.JobCompletionSink) {
 // BindLogger sets the dispatcher's logger from the engine's runtime config at
 // startup (tasks.LoggerBinder), so the pool's lifecycle logs use the embedder's
 // configured logger. A nil logger is ignored — the slog.Default() set in New is
-// kept, never erased (logging is on by default; FIX-020 class).
+// kept, never erased (logging is on by default).
 func (d *Dispatcher) BindLogger(logger observability.Logger) {
 	if logger == nil {
 		return
@@ -135,7 +135,7 @@ func (d *Dispatcher) BindLogger(logger observability.Logger) {
 	}
 }
 
-// BindReporter installs the engine's shared Reporter at startup
+// BindReporter installs the engine's shared Reporter
 // (tasks.ReporterBinder, ADR-013, §2.7a), so the dispatcher's JobState facts
 // land on the one engine seam (echo + observers). A nil reporter is ignored —
 // the echo-only default set in New is kept (the non-nil-Reporter invariant; a
@@ -153,9 +153,9 @@ func (d *Dispatcher) BindReporter(reporter observability.Reporter) {
 }
 
 // reportFact announces a JobState fact through the dispatcher's Reporter (the
-// seam echoes it at the §2.6 level and fans it out). It reads d.reporter under
-// d.mu, so callers already holding d.mu use reportFactLocked. Job-lifecycle facts
-// are the catalog record — the emitter never also Logger()s them (ADR-013,
+// seam echoes it at the ADR-013, §2.6 level and fans it out). It reads d.reporter
+// under d.mu, so callers already holding d.mu use reportFactLocked. Job-lifecycle
+// facts are the catalog record — the emitter never also Logger()s them (ADR-013,
 // §2.7a). (Distinct from report(), which delivers a completion outcome to the
 // JobCompletionSink.)
 func (d *Dispatcher) reportFact(f observability.Fact) {
@@ -181,10 +181,10 @@ func jobFact(phase observability.Phase, details map[string]string) observability
 }
 
 // BindExpressionEngine sets the engine the dispatcher uses to run a Job's
-// ErrorMapper when it classifies a raw fault engine-side (EngineAuthoritative,
-// SRD-038). Bound at startup (tasks.ExpressionEngineBinder). A nil engine is
-// ignored — a dispatcher with no bound engine treats every raw fault as the
-// default technical outcome (no mapper can run).
+// ErrorMapper when it classifies a raw fault (ADR-021, §2.6). The
+// engine calls it when it is created (tasks.ExpressionEngineBinder). A nil
+// engine is ignored — a dispatcher with no bound engine treats every raw fault
+// as the default technical outcome (no mapper can run).
 func (d *Dispatcher) BindExpressionEngine(ee expression.Engine) {
 	if ee == nil {
 		return
@@ -359,11 +359,12 @@ func (d *Dispatcher) ExtendLock(
 }
 
 // Complete reports a successful outcome and removes the job from the store. Under
-// EngineAuthoritative the dispatcher owns output mapping (SRD-039 §3.4): it shapes
-// the worker's raw output via the job's Policy.OutputMapping (over the bound
-// expression engine) into the final committed data before delivering, so the
+// EngineAuthoritative the dispatcher owns output mapping (ADR-021, §2.6): it
+// shapes the worker's raw output via the job's Policy.OutputMapping (over the
+// bound expression engine) into the final committed data before delivering, so the
 // track only commits. A required output path the body doesn't satisfy is a
-// contract violation — reported as a terminal technical fault, not retried.
+// contract violation — reported as a terminal technical fault, not retried by the
+// job's RetryPolicy (#431).
 func (d *Dispatcher) Complete(
 	ctx context.Context,
 	jobID tasks.JobID,
@@ -393,9 +394,9 @@ func (d *Dispatcher) Complete(
 }
 
 // mapOutput shapes a worker's raw completion output into the final committed data
-// (SRD-039 §3.4): a nil output commits nothing; a job with Policy.OutputMapping
+// (ADR-021, §2.5): a nil output commits nothing; a job with Policy.OutputMapping
 // runs ApplyOutputMapping (a required path the body doesn't satisfy errors); an
-// unmapped output is committed directly (the M3 direct-reconciliation default).
+// unmapped output is committed directly (the direct reconciliation default).
 func mapOutput(
 	ctx context.Context,
 	ee expression.Engine,
@@ -418,7 +419,7 @@ func mapOutput(
 	return []data.Data{datum}, nil
 }
 
-// jobOutputErr classifies a job output datum build failure (FIX-026).
+// jobOutputErr classifies a job output datum build failure.
 func jobOutputErr(outputID string, err error) error {
 	return fmt.Errorf(
 		"localdispatcher: couldn't build job output datum %q: %w",
@@ -447,9 +448,9 @@ func (d *Dispatcher) ReportStatus(
 }
 
 // Fail reports a raw fault. The dispatcher classifies it engine-side via the
-// job's Policy.ErrorMapper (EngineAuthoritative, SRD-038 §3.4): a Business Error
-// or Status is a terminal verdict delivered to the sink; a Technical fault is
-// run through the Policy.RetryPolicy — a retry re-arms the job for a later
+// job's Policy.ErrorMapper whatever the job's trust mode (#431): a Business
+// Error or Status is a terminal verdict delivered to the sink; a Technical fault
+// is run through the Policy.RetryPolicy — a retry re-arms the job for a later
 // re-fetch (no delivery, the track stays parked), an exhausted policy delivers
 // the terminal fault. Classification runs outside d.mu while the reporting
 // worker still holds the job's (unexpired) lock, so no concurrent fetch can take
@@ -481,7 +482,7 @@ func (d *Dispatcher) Fail(
 		return d.report(ctx, jobID, workerID, outcome)
 	}
 
-	// Technical fault — consult the retry policy (SRD-038 §3.4, FR-7/FR-8).
+	// Technical fault — consult the retry policy (ADR-021, §2.7).
 	return d.retryOrExhaust(ctx, jobID, workerID, policy, fault)
 }
 
@@ -551,7 +552,7 @@ func retryDecision(
 }
 
 // classify runs the job's ErrorMapper over a raw fault and returns the mapped
-// outcome (SRD-038 §3.4): a Business Error / Status verdict, or a technical
+// outcome (ADR-021, §2.6): a Business Error / Status verdict, or a technical
 // OutcomeFault. A nil policy / nil mapper / nil engine, or a mapper error, falls
 // through to the technical outcome. The caller retries a technical outcome (via
 // the RetryPolicy) before it becomes terminal; a verdict is delivered as-is.
@@ -619,7 +620,7 @@ func (d *Dispatcher) report(
 	// The terminal JobState: the outcome kind maps to the phase (Completed for a
 	// success, BusinessError for a worker-declared BPMN error / status,
 	// TechnicalFault for a raw fault). One emission at the single delivery point
-	// (SRD-041 §3.4).
+	// (ADR-013, §2.7).
 	d.reportFact(jobFact(outcomePhase[outcome.Kind()], map[string]string{
 		observability.AttrJobID:    string(jobID),
 		observability.AttrWorkerID: string(workerID),
@@ -730,7 +731,7 @@ func (d *Dispatcher) runWorker(
 
 		for _, lj := range jobs {
 			// WorkerTrusted: the worker runs the policy in-process and reports a
-			// verdict (SRD-039 M10). Otherwise (EngineAuthoritative / no policy) the
+			// verdict (ADR-021, §2.6). Otherwise (EngineAuthoritative / no policy) the
 			// worker returns raw and the dispatcher owns the policy.
 			if lj.Policy != nil && lj.Policy.Trust == tasks.WorkerTrusted {
 				d.runTrusted(ctx, lj, workerID, fn)
@@ -761,7 +762,7 @@ func (d *Dispatcher) runWorker(
 	}
 }
 
-// runTrusted runs a WorkerTrusted job's policy in-process (SRD-039 M10, FR-7): it
+// runTrusted runs a WorkerTrusted job's policy in-process (ADR-021, §2.7): it
 // calls fn, maps a success, honors a *WorkerError's self-classification (or the
 // fallback ErrorMapper for a plain error), and retries a technical fault within
 // the held lock window — reporting only a final verdict, which the dispatcher
@@ -814,7 +815,7 @@ func (d *Dispatcher) runTrusted(
 
 		// Still technical — retry in-process, but only if the backoff fits inside
 		// the held lock window; otherwise report the terminal fault (exhausted),
-		// never letting the lock lapse into a re-fetch (NFR-2).
+		// never letting the lock lapse into a re-fetch.
 		backoff, retry := retryDecision(lj.Policy, attempt, err)
 		if !retry || !d.clk.Now().Add(backoff).Before(lj.Deadline) {
 			d.reportTrusted(ctx, lj.ID, workerID, outcome)

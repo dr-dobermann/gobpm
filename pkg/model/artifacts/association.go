@@ -10,8 +10,8 @@ import (
 type AssociationDirection string
 
 const (
-	// DirectionNone represents no association direction — the standard's
-	// default (§8.4.1). The string values are the spec's own literals.
+	// DirectionNone represents no association direction — the standard's default
+	// (ADR-039, §2.5). The string values are the spec's own literals.
 	DirectionNone AssociationDirection = "None"
 	// DirectionOne represents one-way association direction.
 	DirectionOne AssociationDirection = "One"
@@ -19,7 +19,7 @@ const (
 	DirectionBoth AssociationDirection = "Both"
 )
 
-// validDirections is the standard's closed enumeration (§8.4.1).
+// validDirections is the standard's closed enumeration (ADR-039, §2.5).
 var validDirections = map[AssociationDirection]struct{}{
 	DirectionNone: {},
 	DirectionOne:  {},
@@ -41,8 +41,8 @@ type Association struct {
 // NewAssociation creates an association from source to target.
 //
 // Both ends are mandatory — the standard's schema requires sourceRef and
-// targetRef (§8.4.1) — so a nil end is refused. An empty direction takes the
-// standard's own default None (§8.4.1); anything outside the §8.4.1
+// targetRef (ADR-039, §2.5) — so a nil end is refused. An empty direction
+// takes the standard's own default None; anything outside the standard's
 // enumeration is refused.
 func NewAssociation(
 	source, target foundation.Identifyer,

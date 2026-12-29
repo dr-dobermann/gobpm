@@ -59,12 +59,11 @@ func (o RcvTaskOption) IsNil() bool {
 	return o == nil
 }
 
-// WithIterationCorrelation declares how a concurrently-waiting
-// iteration of this ReceiveTask (a parallel leaf Multi-Instance,
-// SRD-086 FR-4) is addressed by an arriving message (ADR-006,
-// §2.9.3): keyName names a declared process CorrelationKey — its
-// retrieval expressions derive the envelope-side value — and expr,
-// evaluated at registration over the iteration's scope (where the
+// WithIterationCorrelation declares how a concurrently-waiting iteration of
+// this ReceiveTask (a parallel leaf Multi-Instance) is addressed by an
+// arriving message (ADR-006, §2.9.3): keyName names a declared process
+// CorrelationKey — its retrieval expressions derive the envelope-side value —
+// and expr, evaluated at registration over the iteration's scope (where the
 // split item is bound), produces the subscription-side value.
 func WithIterationCorrelation(
 	keyName string, expr data.FormalExpression,
@@ -77,9 +76,9 @@ func WithIterationCorrelation(
 }
 
 // WithInstantiate marks the ReceiveTask as instantiating: a ReceiveTask with no
-// incoming sequence flow and instantiate=true starts a new process instance on
-// a matching message (BPMN §13.3.3), just like a message start event. It is the
-// task-shaped peer of the message start event in the SRD-015 instantiation path.
+// incoming sequence flow and instantiate=true starts a new process instance on a
+// matching message (ADR-015, §2.4), just like a message start event. It is the
+// task-shaped peer of the message start event in the instantiation path.
 func WithInstantiate() RcvTaskOption {
 	return func(c *rcvTaskConfig) {
 		c.instantiate = true

@@ -6,8 +6,8 @@ import (
 )
 
 // dataStoreSpec is a definitions-level <dataStore> as read. It is never
-// built: the store it declares is engine infrastructure, and the spec
-// exists only to carry what the report must say (§4.5).
+// built: the store it declares is engine infrastructure, and the spec exists
+// only to carry what the report must say (ADR-030, §2.5).
 type dataStoreSpec struct {
 	id string
 	// capacity and isUnlimited ride the report verbatim — ADR-030, §2.6
@@ -69,11 +69,11 @@ func (p *parser) parseDataStore(se xml.StartElement) error {
 	return nil
 }
 
-// reportDataStores names every <dataStore> the document declared as the
-// host obligation it is: gobpm's store is an engine-level infrastructure
-// port supplied through the runtime environment (ADR-030, §2.5), which no
-// import can create. The report is what tells a host which store ids the
-// file expects to exist (§4.5).
+// reportDataStores names every <dataStore> the document declared as the host
+// obligation it is: gobpm's store is an engine-level infrastructure port
+// supplied through the runtime environment (ADR-030, §2.5), which no import
+// can create. The report is what tells a host which store ids the file
+// expects to exist.
 func (p *parser) reportDataStores() {
 	for _, s := range p.stores {
 		p.report(s.id, tagDataStore, storeObligation(s))

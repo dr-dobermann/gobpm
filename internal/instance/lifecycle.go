@@ -30,9 +30,9 @@ const (
 	// Terminated is an instance that finished via cancellation.
 	Terminated
 	// Dehydrated is an instance that released ALL its goroutines while every
-	// track is parked on a held, dehydratable wait (ADR-007, SRD-071). NOT
-	// terminal — a trigger hydrates it back to Active; its checkpoint is the
-	// hydration source.
+	// track is parked on a held, dehydratable wait (ADR-007, §2.2). NOT terminal
+	// — a trigger hydrates it back to Active; its checkpoint is the hydration
+	// source.
 	Dehydrated
 	// Detached is an instance that this engine doesn't run any more, because its
 	// record belongs to another one or is gone (ADR-033, §2.8). It is over here
@@ -66,7 +66,7 @@ func (inst *Instance) setState(newState State) {
 }
 
 // setStateDetailed is setState for a transition that carries detail — the
-// residency transitions (SRD-071 FR-10) are lifecycle facts an operator groups
+// residency transitions (ADR-007, §2.7) are lifecycle facts an operator groups
 // and counts by, so their payload rides the state change itself rather than a
 // second fact for the same transition.
 func (inst *Instance) setStateDetailed(
@@ -90,10 +90,11 @@ func (inst *Instance) LastErr() error {
 	return nil
 }
 
-// Done returns a channel closed when the instance reaches a terminal state
-// (Completed or Terminated). It backs host WaitCompletion (SRD-018): a closed
-// channel is a non-blocking, broadcast completion signal — never dropped, unlike
-// the lossy observation stream. The loop closes it on exit.
+// Done returns a channel closed when the instance's loop exits: at a terminal
+// state (Completed or Terminated), or when the instance leaves memory before it
+// has finished. A closed channel is a non-blocking, broadcast end-of-loop signal
+// — never dropped, unlike the lossy observation stream — and State says which
+// of the two it was.
 func (inst *Instance) Done() <-chan struct{} {
 	return inst.loopDone
 }
@@ -130,8 +131,8 @@ func (inst *Instance) Bind(ctx context.Context) error {
 	}
 
 	// Derive the instance's own cancellable context so Cancel() can terminate it
-	// (SRD-019). The parent ctx (the engine's, via the Thresher) still cascades —
-	// canceling either drives the loop's ctx.Done() termination path.
+	// (ADR-001, §4.6). The parent ctx (the engine's, via the Thresher) still
+	// cascades — canceling either drives the loop's ctx.Done() termination path.
 	inst.ctx, inst.cancel = context.WithCancel(ctx)
 
 	// a rebuilt instance has the time at which the process began
@@ -164,12 +165,12 @@ func (inst *Instance) Cancel() {
 	}
 }
 
-// Terminate abnormally ends the instance on behalf of a Terminate End Event
-// (renv.RuntimeEnvironment, SRD-030 FR-2): it emits an evTerminate trackEvent
+// Terminate abnormally ends the instance for a Terminate End Event
+// (renv.RuntimeEnvironment, ADR-006, §2.2): it emits an evTerminate trackEvent
 // onto the loop's own channel — the single-writer lane every signal uses — and
-// the loop tears the instance down (stopAll). Reached only during an active run
-// (a Terminate End Event is executed by the loop); idempotent — repeat events
-// hit stopAll's stopping guard.
+// the loop tears the instance down (stopAll). Once the loop has exited the call
+// does nothing; idempotent — repeat events hit stopAll's stopping guard. A
+// caller ends its child instance through Cancel, not through this.
 func (inst *Instance) Terminate() {
 	inst.emit(trackEvent{kind: evTerminate})
 }

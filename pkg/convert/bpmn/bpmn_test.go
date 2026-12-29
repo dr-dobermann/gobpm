@@ -710,8 +710,8 @@ func (typedImplementor) Execute(
 }
 
 // TestServiceTaskImport covers serviceTask + interface/operation import
-// (SRD-051 §4.6). The bound Operation is a catalog stub (no Implementor) —
-// the host supplies a real implementor after import.
+// (SRD-051 §4.6). The bound Operation is a catalog stub: it has no Implementor,
+// and none can be bound later (ADR-024, §2.9).
 func TestServiceTaskImport(t *testing.T) {
 	p, err := importer{}.Import(context.Background(), strings.NewReader(serviceTaskSample))
 	if err != nil {
@@ -1076,9 +1076,9 @@ func TestImportInvalidFixtures(t *testing.T) {
 func TestSectionFor(t *testing.T) {
 	tests := map[string]string{
 		"sendTask":               "§13.3.3",
-		"adHocSubProcess":        "§13.3.4",
+		"adHocSubProcess":        "§13.3.5",
 		"intermediateCatchEvent": "§13.5",
-		"boundaryEvent":          "§13.5.5",
+		"boundaryEvent":          "§13.5.3",
 		"messageEventDefinition": "§13.5",
 		"itemDefinition":         "§8.4.10",
 		"dataObject":             "§10.4.1",
@@ -1090,16 +1090,15 @@ func TestSectionFor(t *testing.T) {
 		"multiInstanceLoopCharacteristics": "§13.3.7",
 		"unknown":                          "",
 
-		// Restored by #334 from the spec text (formal/2011-01-03),
+		// Restored by #334 from the text of the standard,
 		// after SRD-089.F FR-8 removed the invented numbers they
-		// carried: Lanes §10.7 (spec p.305-307), Collaboration §9.1
-		// (p.111), Participant §9.2.1 (p.114), Message Flow §9.3
-		// (p.120).
-		"laneSet":       "§10.7",
-		"lane":          "§10.7",
+		// carried: Lanes, Collaboration, Participant, Message Flow, by the
+		// numbering of BPMN 2.0.2.
+		"laneSet":       "§10.8",
+		"lane":          "§10.8",
 		"collaboration": "§9.1",
-		"participant":   "§9.2.1",
-		"messageFlow":   "§9.3",
+		"participant":   "§9.3.1",
+		"messageFlow":   "§9.4",
 	}
 
 	for tag, want := range tests {

@@ -11,9 +11,9 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 )
 
-// eventNodeTags are the flow-node kinds that are events — the owners
-// whose data associations take the one direction §10.4.2 gives them and
-// whose parameters are bare, not an ioSpecification's (SRD-094 FR-7).
+// eventNodeTags are the flow-node kinds that are events — the owners whose
+// data associations take the one direction the standard gives them (ADR-011,
+// §2.5) and whose parameters are bare, not an ioSpecification's.
 var eventNodeTags = map[string]bool{
 	tagStartEvent:        true,
 	tagEndEvent:          true,
@@ -22,11 +22,11 @@ var eventNodeTags = map[string]bool{
 	tagBoundaryEvent:     true,
 }
 
-// wireDataAssociations is the pass after the data elements exist (§4.1):
-// every node's data associations, resolved across the two element
-// families and wired through the data element's own Associate* methods —
-// so the store routing (SRD-068 FR-4) and the scope routing (SRD-063
-// FR-5) arrive from the model untouched.
+// wireDataAssociations is the pass after the data elements exist: every
+// node's data associations, resolved across the two element families and
+// wired through the data element's own Associate* methods — so the store
+// routing (ADR-030, §2.6) and the scope routing (ADR-030, §2.3) arrive from
+// the model untouched.
 func wireDataAssociations(p *parser, asm *assembly) error {
 	for i := range asm.specs {
 		s := &asm.specs[i]
@@ -52,15 +52,15 @@ func assocLabel(a *dataAssocSpec) string {
 }
 
 // wireDataAssoc resolves and wires one association, or refuses it by its
-// ADR-024, §2.16 class (SRD-089.G §4.6, §4.7).
+// ADR-024, §2.16 class.
 func wireDataAssoc(
 	p *parser, asm *assembly, s *nodeSpec, a *dataAssocSpec,
 ) error {
 	label := assocLabel(a)
 
-	// The owner first: an event takes the one direction the standard gives
-	// it (§10.4.2, SRD-094 FR-7); everything else outside the task kinds is
-	// the containment rule's territory, same as an ioSpecification.
+	// The owner first: an event takes the one direction the standard gives it
+	// (ADR-011, §2.5); everything else outside the task kinds is the containment
+	// rule's territory, same as an ioSpecification.
 	if eventNodeTags[s.se.Name.Local] {
 		if err := eventAssocDirection(s, a, label); err != nil {
 			return err
@@ -68,7 +68,7 @@ func wireDataAssoc(
 	} else if !paramOwners[s.se.Name.Local] {
 		return errs.New(
 			errs.M("bpmn: <%s> %q carries %s, and an association's activity "+
-				"end is a task's own parameter (§10.4.1); move it to the task "+
+				"end is a task's own parameter (BPMN §10.4.1); move it to the task "+
 				"that reads or writes the data", s.se.Name.Local, s.id, label),
 			errs.C(errorClass, errs.InvalidObject))
 	}
@@ -85,8 +85,8 @@ func wireDataAssoc(
 		return err
 	}
 
-	// The one data end that is not a data element: the enclosing process's
-	// own parameter, the standard's Start/End special case (SRD-094 FR-7).
+	// The one data end that is not a data element: the enclosing process's own
+	// parameter, the standard's Start/End special case (ADR-040, §2.7).
 	if ps := processParam(asm, a.elemRef); ps != nil {
 		return bindProcessEnd(asm, s, a, ps, paramItemID, label)
 	}
@@ -96,7 +96,7 @@ func wireDataAssoc(
 		return err
 	}
 
-	// §4.3 case 3 first: an untyped element never adopts, and the wiring
+	// An untyped element first: it never adopts (ADR-024, §2.16), and the wiring
 	// cannot invent its type — the refusal says what to declare.
 	if espec.itemRef == "" {
 		return errs.New(
@@ -123,17 +123,17 @@ func wireDataAssoc(
 	// The standard's own type constraint: with a PLAIN copy the two ends'
 	// itemDefinitions MUST match, compared as the file wrote them (a task's
 	// parameter carries its file item; an event's carries its definition's,
-	// SRD-094). An event parameter that named no item adopted its
-	// definition's and is not compared (§4.3).
+	// ADR-040, §2.7). An event parameter that named no item adopted its
+	// definition's and is not compared.
 	//
 	// An expression shape is the standard's own escape from that rule: a
-	// transformation's result replaces the target and an assignment writes
-	// what its own expression produced, so neither is a copy between two
-	// items and neither requires them to agree (§10.4.2 rules 1 and 2).
+	// transformation's result replaces the target and an assignment writes what
+	// its own expression produced, so neither is a copy between two items and
+	// neither requires them to agree (ADR-011, §2.4).
 	fileItem := paramItemRef(s, a.paramRef, paramItemID)
 	if !shaped(a) && fileItem != "" && espec.itemRef != fileItem {
 		return errs.New(
-			errs.M("bpmn: %s joins %q (item %q) to %s (item %q); §10.4.1 "+
+			errs.M("bpmn: %s joins %q (item %q) to %s (item %q); BPMN §10.4.1 "+
 				"makes the two ends' itemDefinitions match — give both the "+
 				"same itemSubjectRef", label, a.paramRef, fileItem,
 				espec.owner(), espec.itemRef),
@@ -192,7 +192,7 @@ func nodeParamItem(
 			return "", errs.New(
 				errs.M("bpmn: %s targets %s %q, which belongs to another "+
 					"activity; an association wires its own activity's "+
-					"parameter (§10.4.1)", assocLabel(a), kind, a.paramRef),
+					"parameter (BPMN §10.4.1)", assocLabel(a), kind, a.paramRef),
 				errs.C(errorClass, errs.ObjectNotFound))
 		}
 
@@ -280,17 +280,17 @@ func assocElement(
 	return elem, espec, nil
 }
 
-// extraSourceOpts turns the association's refs beyond the first into
-// source options (SRD-097 FR-7): several sources are legal under an
-// expression shape (§10.4.2 rule 3), and the model takes each one as a
-// data.WithSource — the option NewAssociation already understands, which
-// is why no new attach API is needed for them.
+// extraSourceOpts turns the association's refs beyond the first into source
+// options: several sources are legal under an expression shape (ADR-011,
+// §2.4), and the model takes each one as a data.WithSource — the option
+// NewAssociation already understands, which is why no new attach API is
+// needed for them.
 //
 // Which refs those are depends on direction. On an INPUT association the
-// element side is the source, so extraSources are data elements to
-// resolve. On an OUTPUT association the parameter side is the source
-// (associatedSources carries them) and a second ELEMENT-side ref would be
-// a second target, which §10.4.1 does not allow — refused here.
+// element side is the source, so extraSources are data elements to resolve.
+// On an OUTPUT association the parameter side is the source
+// (associatedSources carries them) and a second ELEMENT-side ref would be a
+// second target, which BPMN §10.4.1 does not allow — refused here.
 func extraSourceOpts(
 	p *parser, asm *assembly, a *dataAssocSpec, label string,
 ) ([]options.Option, error) {
@@ -298,7 +298,7 @@ func extraSourceOpts(
 		if len(a.extraSources) != 0 {
 			return nil, errs.New(
 				errs.M("bpmn: %s names %d <targetRef>s; a data association "+
-					"has ONE target (§10.4.1) — write one association per "+
+					"has ONE target (BPMN §10.4.1) — write one association per "+
 					"element it writes", label, len(a.extraSources)+1),
 				errs.C(errorClass, errs.InvalidObject))
 		}
@@ -358,16 +358,15 @@ func assocTargetName(s *nodeSpec, a *dataAssocSpec, espec *dataSpec) string {
 	return a.paramRef
 }
 
-// associatedSources lists the node outputs an OUTPUT association reads,
-// BY ITEM ID — which is how the model's Associate* matches a node's
-// parameters. A plain copy reads exactly one (§10.4.2 rule 3, enforced by
-// the model); under an expression shape the file may name several, and
-// every one of them gates the association even when the expression names
-// none of them.
+// associatedSources lists the node outputs an OUTPUT association reads, BY
+// ITEM ID — which is how the model's Associate* matches a node's parameters.
+// A plain copy reads exactly one (ADR-011, §2.4, enforced by the model);
+// under an expression shape the file may name several, and every one of them
+// gates the association even when the expression names none of them.
 //
 // On an output association the PARAMETER side is the source, so the extra
-// refs are extraParams — extraSources there would be extra targets, which
-// an association cannot have (§10.4.1) and extraSourceOpts refuses.
+// refs are extraParams — extraSources there would be extra targets, which an
+// association cannot have (BPMN §10.4.1) and extraSourceOpts refuses.
 func associatedSources(
 	asm *assembly, s *nodeSpec, a *dataAssocSpec, paramItemID string,
 ) ([]string, error) {
@@ -398,7 +397,7 @@ func associatedSources(
 		if item == "" {
 			return nil, errs.New(
 				errs.M("bpmn: %s names %s %q, which this activity does not "+
-					"declare (§10.4.1)", assocLabel(a), paramLocal(a), ref),
+					"declare (BPMN §10.4.1)", assocLabel(a), paramLocal(a), ref),
 				errs.C(errorClass, errs.ObjectNotFound))
 		}
 
@@ -424,10 +423,10 @@ func elemRefAttr(a *dataAssocSpec) string {
 }
 
 // assocShape builds the association's expression options from the parsed
-// document (§10.4.2 rules 1 and 2, SRD-097 FR-7): a <transformation>
-// becomes data.WithTransformation, each <assignment> a data.Assignment
-// under data.WithAssignments. The model owns what the shapes mean — the
-// converter only maps them (ADR-024, §2.16).
+// document (ADR-011, §2.4): a <transformation> becomes
+// data.WithTransformation, each <assignment> a data.Assignment under
+// data.WithAssignments. The model owns what the shapes mean — the converter
+// only maps them (ADR-024, §2.16).
 func assocShape(
 	a *dataAssocSpec, docLang, label, targetName string,
 ) (data.FormalExpression, []options.Option, error) {
@@ -512,10 +511,9 @@ func buildAssignment(
 	return built, nil
 }
 
-// bindAssoc wires the resolved pair through the element's own
-// Associate* — the model's attach path, which builds the Association,
-// seeds the store ref where the element is a store reference, and binds
-// it into the node (SRD-089.G §1).
+// bindAssoc wires the resolved pair through the element's own Associate* —
+// the model's attach path, which builds the Association, seeds the store ref
+// where the element is a store reference, and binds it into the node.
 func bindAssoc(
 	asm *assembly, s *nodeSpec, a *dataAssocSpec,
 	elem flow.Element, paramItemID, label string,
@@ -529,10 +527,10 @@ func bindAssoc(
 	node := asm.byID[s.id]
 
 	// Every paramOwner kind embeds task, which implements both binding
-	// interfaces; an event implements the one its direction needs (a catch
-	// is a source, a throw a target — SRD-094 FR-1), and the direction
-	// check above let only that one through. A miss means the owners table
-	// let a non-binding kind through.
+	// interfaces; an event implements the one its direction needs (a catch is a
+	// source, a throw a target — ADR-040, §2.7), and the direction check above
+	// let only that one through. A miss means the owners table let a non-binding
+	// kind through.
 	target, isTarget := node.(flow.AssociationTarget)
 	source, isSource := node.(flow.AssociationSource)
 
@@ -541,9 +539,9 @@ func bindAssoc(
 			s.id, node, a.dir)
 	}
 
-	// A task's input is addressed by item — its file item is its model
-	// item; an event's input carries its definition's placeholder, so the
-	// association names the input itself, as the file did (SRD-094 FR-7).
+	// A task's input is addressed by item — its file item is its model item; an
+	// event's input carries its definition's placeholder, so the association
+	// names the input itself, as the file did.
 	byInputID := eventNodeTags[s.se.Name.Local]
 
 	switch e := elem.(type) {

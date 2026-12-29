@@ -14,7 +14,7 @@ type subProcessConfig struct {
 	tx *TransactionCharacteristics
 
 	// laneSets are carried through to the SubProcess; lanes are model-only and
-	// never reach execution (SRD-076).
+	// never reach execution (SAD-001, §14).
 	laneSets []*lanes.LaneSet
 
 	triggered bool
@@ -45,12 +45,13 @@ func (o SubProcessOption) IsNil() bool {
 	return o == nil
 }
 
-// WithTriggeredByEvent marks the SubProcess as an Event Sub-Process (BPMN
-// §13.5.4, ADR-023, §2.10): a handler armed while its enclosing scope is
-// open, entered only when its single triggered Start Event fires — not by a
-// sequence flow. Its inner graph must then have exactly one interrupting
-// triggered start (Message/Timer/Signal/Error/Conditional) instead of the
-// embedded Sub-Process's None-start / flow-less entry (SRD-052).
+// WithTriggeredByEvent marks the SubProcess as an Event Sub-Process (ADR-023,
+// §2.10): a handler armed while its enclosing scope is open, entered only
+// when its single triggered Start Event fires — not by a sequence flow. Its
+// inner graph must then have exactly one triggered start
+// (Message/Timer/Signal/Error/Conditional/Escalation/Compensation; only an
+// Error start must be interrupting) instead of the embedded Sub-Process's
+// None-start / flow-less entry.
 func WithTriggeredByEvent() SubProcessOption {
 	return SubProcessOption(func(cfg *subProcessConfig) error {
 		cfg.triggered = true
@@ -59,14 +60,14 @@ func WithTriggeredByEvent() SubProcessOption {
 	})
 }
 
-// WithTransaction makes the SubProcess a Transaction Sub-Process (BPMN §10.7,
-// ADR-028, §2.1): a plain embedded Sub-Process in every respect except that
-// reaching a Cancel End Event inside it triggers an ACID-like abort —
-// compensate its completed inner activities, terminate the running ones, and
-// leave through its Cancel boundary. The characteristics permit Cancel (End +
-// boundary), name the scope a cancel aborts, and carry the abort method and
-// coordination protocol the document stated (ADR-028, §2.7); with no options
-// the method is compensate and no protocol is stated. Mutually exclusive with
+// WithTransaction makes the SubProcess a Transaction Sub-Process (ADR-028,
+// §2.1): a plain embedded Sub-Process in every respect except that reaching a
+// Cancel End Event inside it triggers an ACID-like abort — compensate its
+// completed inner activities, terminate the running ones, and leave through
+// its Cancel boundary. The characteristics permit Cancel (End + boundary),
+// name the scope a cancel aborts, and carry the abort method and coordination
+// protocol the document stated (ADR-028, §2.7); with no options the method is
+// compensate and no protocol is stated. Mutually exclusive with
 // WithTriggeredByEvent (a handler is not a transaction).
 func WithTransaction(opts ...TransactionOption) SubProcessOption {
 	return SubProcessOption(func(cfg *subProcessConfig) error {

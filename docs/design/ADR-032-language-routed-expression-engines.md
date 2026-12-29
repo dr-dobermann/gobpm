@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Version | v.1 |
-| Date | 2026-07-25 |
+| Version | v.2 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-002](ADR-002-extension-architecture.md), §4.1 and §4.2 (the extension pattern; `ExpressionEngine` is one of its named seams), [ADR-031](ADR-031-script-task-and-script-engine-seam.md) (the multi-engine registry conception this transplants: enumerable claims, core routing, loud conflicts — proven for `scriptFormat`, applied here to the spec's `language`), [ADR-011](ADR-011-process-data-flow.md) (the data-flow layer expressions evaluate within), [SAD-001](SAD-001-vision-and-architecture.md), §11 |
 
@@ -117,6 +117,13 @@ The text kind is constructed with a **required language and body**
 affordance, as with `scriptFormat`), and optionally the result type
 (`evaluatesToTypeRef`'s programmatic analog).
 
+**The declared result type binds.** If an expression declares its result type, a result
+of another type is an error. In `gobpm:lite` a whole number satisfies a declared `int`,
+because all its numbers are `float64` (§2.3). A condition of a flow, a gateway, a loop, a
+Multi-Instance or a conditional event must declare `bool`, and one that doesn't is refused
+before it is evaluated. The completion condition of an Ad-Hoc Sub-Process is checked by its
+result.
+
 ### 2.3 The battery — `gobpm:lite`, a stdlib-only in-core evaluator
 
 The text battery is a small expression language evaluated by an in-core
@@ -131,7 +138,9 @@ makes in-core placement legitimate where interpreters were not):
   booleans, `nil`, and **time** (`time.Time` data — the timer layer's
   value type — with a `time("RFC3339")` builtin for literals).
   Cross-family comparisons (string vs number, time vs number, …) stay
-  **loud errors** — never a silent false.
+  **loud errors** — never a silent false. `nil` is the exception for `==` and `!=`: it
+  may be compared with a value of any family, so `x == nil` asks whether a datum is
+  empty. An ordering with `nil` is an error.
 - **Data access**: bare names resolve through the scope walk-up; dotted
   and bracketed **structural paths** ride the landed SRD-042 resolver
   (`data.ResolvePath`) — record fields, array indices and map keys with
@@ -140,9 +149,10 @@ makes in-core placement legitimate where interpreters were not):
   identical).
 - **Operators**: comparisons (`== != < <= > >=`; ordering for numbers,
   strings and times), arithmetic (`+ - * / %`), boolean
-  (`and or not`), string concatenation (`+` on two strings),
+  (`and or not`; `and` and `or` don't evaluate the right side if the left one decides,
+  so a missing datum there is no error), string concatenation (`+` on two strings),
   parentheses. A deliberately **tiny builtin set** (`has`, `len`,
-  `time`) — anything richer belongs to FEEL and its adapter.
+  `time`; the `len` of a string counts characters, not bytes) — anything richer belongs to FEEL and its adapter.
 - **Kind and language**: the engine registers `gobpm:lite` alongside
   `goexpr` in the zero-config default registry — out of the box a model
   mixes functor and text expressions freely. There is **no single
@@ -254,3 +264,4 @@ interchange; richer lite builtins only if demand proves them.
 |---|---|---|---|
 | v.1 (Accepted) | 2026-07-25 | Ruslan Gabitov | Accepted with both landing SRDs: the widened engine contract, the language registry (itself an `Engine` — every consumer untouched), the repeatable/opt-out wiring and the text kind landed first (SRD-066); the `gobpm:lite` stdlib evaluator with the `goexpr`+`lite` batteries default and the three-site mixed-engine example completed the conception (SRD-067). `adapters/feel` remains the noted follow-up. |
 | v.1 | 2026-07-25 | Ruslan Gabitov | Draft conception, completing the Expression Layer epic's design. **Multiple expression engines register simultaneously** (repeatable `WithExpressionEngine`; enumerable `Languages()` claims folded into a core routing registry — duplicate claims loud, unclaimed/empty languages loud with the claims listed; zero-config = `goexpr` + `lite`, so functor expressions keep working untouched). **Two evaluation loci**: the functor kind self-evaluates (its engine stays the delegate), the new **text kind** (required language + body, a `Body()` capability) refuses self-evaluation — the routed engine interprets. **`gobpm:lite`** is the stdlib-only in-core text battery covering the full value model — numeric-family promotion to float64 (documented; cross-family stays loud), strings, booleans, **time** (ordering + the `time()` RFC3339 builtin), arrays/records/maps through the SRD-042 path resolver, `has`/`len`/`time` builtins only — with worked §2.3 examples per kind. There is no registry-level default engine — each expression routes by its own language; `lite.Expr(body)` makes lite the default *text* language by construction; `WithoutDefaultExpressionEngines()` empties the zero-config registry (the batteries are removable from routing — physically extracting the stdlib-only goexpr into an adapter is rejected, §4). FEEL/JUEL remain adapters. No per-evaluation facts (the hot-path flood guard); the registry is startup-visible. Implementation rides the accompanying SRDs (routing + the text kind, then the lite evaluator). |
+| v.2 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.2: the declared result type binds, and a condition declares `bool`.** **§2.3: comparison with `nil`, the short evaluation of `and` and `or`, and what `len` counts.** |

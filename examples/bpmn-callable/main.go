@@ -1,5 +1,5 @@
 // Command bpmn-callable demonstrates reuse BY REFERENCE across a BPMN
-// document boundary (SRD-096, #325):
+// document boundary (#325):
 //
 //	go run ./examples/bpmn-callable
 //
@@ -9,10 +9,10 @@
 // a callable in another document's namespace, and through a reference
 // qualified by the document's OWN namespace.
 //
-// Every one of those was refused before this landing. What makes them work is
-// one idea: a global task IS a callable process, so the registry that already
-// serves called processes serves it too — and a reference the engine owns no
-// convention for is mapped by the host rather than guessed.
+// What makes them work is one idea: a global task IS a callable process
+// (ADR-023, §2.7), so the registry that already serves called processes
+// serves it too — and a reference the engine owns no convention for is mapped
+// by the host rather than guessed.
 package main
 
 import (
@@ -43,7 +43,7 @@ func main() {
 
 func run() error {
 	fmt.Print(`
-  bpmn-callable (SRD-096 / #325):
+  bpmn-callable (#325):
     a <globalBusinessRuleTask> imports as a callable process,
     an unqualified call reaches it by key,
     a QUALIFIED call is mapped by the host's CallableResolver,

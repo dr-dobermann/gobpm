@@ -14,7 +14,7 @@ import (
 // routingDistributor wraps the embedder's TaskDistributor with engine routing: on
 // Distribute it records taskID → instanceID (so Take/Complete find the owning
 // instance) then forwards; on Withdraw it drops the mapping then forwards. One
-// shared instance backs every process instance (SRD-034 §4.5).
+// shared instance backs every process instance.
 type routingDistributor struct {
 	thr  *Thresher
 	next interactor.TaskDistributor
@@ -47,11 +47,11 @@ func (r *routingDistributor) Withdraw(
 // hydrating anything.
 //
 // eligible is written once at registration and read-only afterwards; owner is the
-// only mutable field, and every mutation happens under Thresher.m (SRD-073 NFR-1).
+// only mutable field, and every mutation happens under Thresher.m.
 type taskRecord struct {
 	instanceID string
-	// owner is the BPMN actualOwner (§10.3.4.1 Table 10.14) — a user-id literal,
-	// empty while the task is unowned.
+	// owner is the BPMN actualOwner (ADR-020, §2.5.1) — a user-id literal, empty
+	// while the task is unowned.
 	owner    string
 	eligible interactor.Eligibility
 }
@@ -66,12 +66,13 @@ type taskRecord struct {
 // survive that:
 //
 //   - owner, or a claim taken during the wait is wiped by the very Take that opens
-//     the form — measured: Claim → Take → Complete refused the holder's own
-//     completion as TASK_UNCLAIMED, so §2.4.1's exclusivity lapsed exactly on the
-//     long-lived tasks it exists for, and a second candidate could claim behind the
-//     first one's back;
-//   - eligible, because §2.7 freezes the eligible set at distribution — a set
-//     re-resolved on a later announcement is not the set the task was offered on.
+//     the form: after Claim → Take, Complete would refuse the holder's own
+//     completion as TASK_UNCLAIMED, so the exclusivity of ADR-020, §2.4.1 would
+//     lapse exactly on the long-lived tasks it exists for, and a second candidate
+//     could claim behind the first one's back;
+//   - eligible, because ADR-020, §2.7 freezes the eligible set at distribution — a
+//     set re-resolved on a later announcement is not the set the task was offered
+//     on.
 //
 // Ids come from foundation.GenerateID and a completed or withdrawn task is
 // unregistered, so a live id in the map is always the same task — and a rebuild
@@ -238,10 +239,10 @@ func (t *Thresher) gateComplete(taskID string, actor hi.Actor) error {
 // the answer cannot be stale by the time it is returned. Eligibility is
 // authorized BEFORE that, outside the lock: Authorize is host code — a
 // directory or database lookup is the normal implementation — and running it
-// under t.m stalled every registration, launch and discovery call in the engine
-// behind one embedder call (FIX-038 §1.2). The eligibility policy is written
-// once at registration and read-only afterwards, so reading it separately
-// cannot go stale.
+// under t.m would stall every registration, launch and discovery call in the
+// engine behind one embedder call. The eligibility policy is written once at
+// registration and read-only afterwards, so reading it separately cannot go
+// stale.
 func (t *Thresher) completeVerdict(
 	taskID string,
 	actor hi.Actor,
@@ -294,10 +295,10 @@ func (t *Thresher) completeVerdict(
 	return "", nil
 }
 
-// Claim makes actor the task's actual owner (the BPMN actualOwner, §10.3.4.1
-// Table 10.14), so that only actor may complete it (ADR-020, §2.5.2). It fails
-// if the task is already owned — a participant must not seize a colleague's work by
-// accident — or if actor is not eligible for it.
+// Claim makes actor the task's actual owner (the BPMN actualOwner), so that only
+// actor may complete it (ADR-020, §2.5.2). It fails if another actor already owns
+// the task — a participant must not seize a colleague's work by accident — or if
+// actor is not eligible for it.
 //
 // The task stays parked and the instance is never hydrated: claiming is a registry
 // mutation, not an execution step (ADR-020, §2.1.1).
@@ -357,7 +358,7 @@ func (t *Thresher) Unclaim(
 // not perform it. An administrator may choose among eligible actors, never enlarge
 // the eligible set. A nominee eligible only through a candidate GROUP cannot be
 // nominated, since group membership is authenticated by the embedder for a present
-// actor and cannot be asserted for an absent one (SRD-073 §4.4).
+// actor and cannot be asserted for an absent one.
 func (t *Thresher) Reassign(
 	_ context.Context,
 	taskID, nomineeUserID string,
@@ -391,7 +392,8 @@ func (t *Thresher) Reassign(
 
 // setOwner applies guard to the task's record and, if it passes, writes owner. The
 // registry lookup, the guard and the write happen in ONE critical section, so
-// concurrent claims on the same task cannot both succeed (SRD-073 NFR-3).
+// concurrent claims of different actors on one task cannot both succeed (ADR-020,
+// §2.1.1).
 func (t *Thresher) setOwner(
 	taskID, owner string,
 	actor hi.Actor,
@@ -415,10 +417,10 @@ func (t *Thresher) setOwner(
 
 	// PHASE 2 — HOST policy, outside the lock. Authorize is embedder code and a
 	// directory or database lookup is the normal implementation; running it
-	// under t.m stalled every registration, launch and discovery call in the
-	// engine behind it (FIX-038 §1.2). This function used to run it inside a
-	// `guard` CALLBACK invoked under the lock, which is the shape locked.go
-	// forbids by construction — and is why it went unnoticed.
+	// under t.m would stall every registration, launch and discovery call in the
+	// engine behind it. Running it inside a `guard` CALLBACK invoked under the
+	// lock is the shape locked.go forbids by construction, and hides the host
+	// call.
 	if err := eligible.Authorize(taskID, actor); err != nil {
 		return err
 	}
@@ -457,10 +459,10 @@ func (t *Thresher) setOwner(
 // exists to stop one participant seizing ANOTHER's work, and a same-owner claim
 // takes nothing from anybody. Refusing it would also make the operation unsafe to
 // retry, and would break every embedder that claims unconditionally before
-// completing — including a directly-assigned task, which is born owned (§2.5.3) and
-// would otherwise be uncompletable by the very actor the process assigned it to.
-// Camunda draws the line the same way: its claim fails only when the existing
-// assignee is a different user.
+// completing — including a directly-assigned task, which is born owned (ADR-020,
+// §2.5.3) and would otherwise be uncompletable by the very actor the process
+// assigned it to. Camunda draws the line the same way: its claim fails only when
+// the existing assignee is a different user.
 func claimGuard(actor hi.Actor) func(string, *taskRecord) error {
 	return func(_ string, rec *taskRecord) error {
 		// Eligibility is authorized by setOwner, outside the lock.
@@ -494,7 +496,7 @@ func ownerOnlyGuard(actor hi.Actor) func(string, *taskRecord) error {
 // userIDActor adapts a bare user id to an hi.Actor for an eligibility check on an
 // ABSENT actor — a reassignment nominee. It reports no groups, because group
 // membership is authenticated by the embedder for a present actor and cannot be
-// asserted on their behalf (SRD-073 §4.4).
+// asserted on their behalf (ADR-020, §2.5.2).
 type userIDActor string
 
 func (u userIDActor) UserID() string   { return string(u) }
@@ -546,7 +548,7 @@ func checkTaskArgs(op, taskID, userID string) error {
 	return nil
 }
 
-// HoldTask implements exec.WaitHolders (SRD-071 FR-8): accept a parked human
+// HoldTask implements exec.WaitHolders (ADR-007, §2.4): accept a parked human
 // task as held, so the idle detector may release its instance.
 //
 // Uniquely among the holders, this one registers NOTHING. A task already lives
@@ -556,10 +558,9 @@ func checkTaskArgs(op, taskID, userID string) error {
 // to own: the answer to "can this wait wake a released instance" is simply yes,
 // and the hold is that answer.
 //
-// It kept a taskID → track registry until SRD-071 M8. No path ever read it and
-// nothing deleted it, so it grew by one entry per human task the engine ever
-// parked; a registry nothing reads is not bookkeeping, it is a leak with a
-// comment (FR-3b).
+// A taskID → track registry here would be read by no path and deleted by
+// nothing, so it would grow by one entry per human task the engine ever parks;
+// a registry nothing reads is not bookkeeping, it is a leak with a comment.
 //
 // Declined on a volatile engine: with no checkpoint to wake from, the wait must
 // stay resident.
@@ -577,10 +578,10 @@ const taskActionAttempts = 3
 
 // onTaskInstance runs a task action against the instance owning taskID,
 // hydrating it when needed and REPLAYING the action if the instance released
-// its goroutines underneath the call (SRD-071 FR-8). A human acting on a task
-// must not see dehydration at all: the task lives in the distributor's inbox
-// regardless of residency, so an action on it always resolves to a definite
-// answer — the action's own verdict, never "the instance went away".
+// its goroutines underneath the call (ADR-020, §2.1). A human acting on a
+// task must not see dehydration at all: the task lives in the distributor's
+// inbox regardless of residency, so an action on it always resolves to a
+// definite answer — the action's own verdict, never "the instance went away".
 func (t *Thresher) onTaskInstance(
 	ctx context.Context,
 	taskID string,
@@ -630,7 +631,7 @@ func retryAfterHydration(err error) bool {
 }
 
 // residentForTask resolves the instance owning taskID, HYDRATING it first when
-// it has released its goroutines (SRD-071 FR-8), and returns it PINNED — the
+// it has released its goroutines (ADR-020, §2.1), and returns it PINNED — the
 // caller must UnpinResident when the action is done.
 //
 // The pin is what makes this work at all: a parked human task is idle by
@@ -683,10 +684,10 @@ func (t *Thresher) hydrateForTask(
 	ctx context.Context, instanceID string,
 ) error {
 	// Wait for any in-flight rebuild and take the latch, then rebuild pinned.
-	// Returning on a lost claim used to report success without having rebuilt
-	// OR pinned, while residentForTask's contract says the instance it hands
-	// back "was built already pinned" — so onTaskInstance unpinned a pin this
-	// call never took (FIX-037 §1.2).
+	// Returning on a lost claim would report success without having rebuilt OR
+	// pinned, although residentForTask's contract says the instance it hands
+	// back "was built already pinned" — so onTaskInstance would unpin a pin this
+	// call never took.
 	if err := t.awaitClaim(ctx, instanceID, "hydrateForTask"); err != nil {
 		return err
 	}

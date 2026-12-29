@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Version | v.2 |
-| Date | 2026-08-11 |
+| Version | v.3 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Supersedes | — |
 | Refines | [SAD-001, §9 Module Layout](SAD-001-vision-and-architecture.md) |
@@ -44,7 +44,7 @@ Summary table:
 | Runtime layer | `runtime/` submodule with its own `go.mod`. Scaffolded NOW (empty placeholder) per SAD-001, §9.2 to lock the boundary |
 | Adapter modules | `adapters/<name>/` per adapter, each its own `go.mod`. `adapters/` directory created with at least one placeholder per ADR-002, §4.6 |
 | Import direction | `core` → stdlib + `google/uuid` only; `runtime` → `core` + chosen adapters; `adapters/*` → `core` only; no cross-adapter imports |
-| `pkg/` vs `internal/` rule | `pkg/` public APIs MUST NOT expose `internal/` types. `pkg/` MAY import `internal/` for implementation. `internal/` MAY import `pkg/` (e.g., `internal/instance/Instance` implements `pkg/renv.RuntimeEnvironment`) |
+| `pkg/` vs `internal/` rule | `pkg/` public APIs MUST NOT expose `internal/` types. Of the packages under `pkg/` only `pkg/thresher` MAY import `internal/` (§4.4). `internal/` MAY import `pkg/` (e.g., `internal/instance/Instance` implements `pkg/renv.RuntimeEnvironment`) |
 | Module versioning | Per-module semver. Core: `vX.Y.Z`. Submodules: `<path>/vX.Y.Z` per Go convention (e.g., `runtime/v0.2.0`, `adapters/postgres/v0.1.0`) |
 | CI enforcement | golangci-lint depguard (or equivalent) enforces import-direction rules from day 1 — adding to existing `check.yml` per ADR-002, §8 recommendations |
 
@@ -270,7 +270,8 @@ The rules are enforced by `golangci-lint depguard` (or equivalent) in CI from da
 |---|---|---|
 | `cmd/*` → `pkg/*`, `internal/*` | YES | Top-level entry points compose everything. |
 | `pkg/*` → `pkg/*` | YES | Public packages may import each other freely within the module. |
-| `pkg/*` → `internal/*` | YES, with caveat | Permitted at the implementation level; the caveat: **`pkg/*` public APIs MUST NOT EXPOSE `internal/*` types in function signatures, struct fields, return types, or interface methods.** Implementation may use internal types; the contract surface MUST be public-types-only. |
+| `pkg/thresher` → `internal/*` | YES, with caveat | The facade of the engine wires its internals. Its public API MUST NOT EXPOSE an `internal/*` type in a function signature, a struct field, a return type or an interface method. |
+| other `pkg/*` → `internal/*` | NO | Ports, default implementations and model types use public packages only, so that an outside author can take any of them as the pattern for their own. Tests are excepted. |
 | `internal/*` → `pkg/*` | YES | Common — e.g., `internal/instance/Instance` implements `pkg/renv.RuntimeEnvironment` so it imports the interface from `pkg/renv/`. |
 | `internal/*` → `internal/*` | YES | Implementation packages cooperate freely. |
 | `examples/*` → `pkg/*` | YES | Each example module imports core. |
@@ -509,3 +510,4 @@ Once an interface is published in `pkg/*`, its import path is a stability contra
 |---|---|---|---|
 | v.1 | 2026-08-10 | Ruslan Gabitov | **Accepted.** Iterated as a Draft since 2026-05-30, with amendments folded in rather than versioned — an intermediate version nobody accepted is noise a later reader has to reconcile, and a stale pin in every document that referenced it. The final round ([#269](https://github.com/dr-dobermann/gobpm/issues/269)) reconciled §4.2 with the code the migration actually produced: no `pkg/extension/` (the ADR-002, §8.3 traits live in `pkg/renv` beside `Migrator` and `ClusterAware`), no `pkg/observability/slog/` (`slog.Default()` satisfies `Logger` directly), `pkg/interactor/` recorded as a promoted seam rather than deferred, and `rules`, `script` and `datastore` added — they existed and the catalogue had never named them. It also added §4.2.1's battery-vs-adapter criterion, amended §4.4 to permit `examples/* → adapters/*`, and closed §5's departure table row by row. From here the document is Accepted, so the next change to it is a v.2 — which starts as `Draft` until its own changes are implemented. |
 | v.2 | 2026-08-11 | Ruslan Gabitov | **The adapter catalogue no longer advertises a module a user cannot reach for.** §5's module-count row recorded `adapters/sqlite` as a `doc.go` placeholder tracked by [#316](https://github.com/dr-dobermann/gobpm/issues/316); the adapter is now implemented, so the row states what is true. Six modules, six implementations. Also drops the version pins from this document's outgoing SAD/ADR references: a pin exists so a historical reader can tell which redaction was meant, and that premise does not hold in a process where bumping a document updates everything related to it in the same change-set — the pin then only supplies something for a later bump to falsify. Direction is unaffected and still binding: up or sideways, never down. |
+| v.3 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§4.4: only `pkg/thresher` may import `internal/`.** Until now every package under `pkg/` was allowed to; none but the facade did, and the linter already refuses it. |

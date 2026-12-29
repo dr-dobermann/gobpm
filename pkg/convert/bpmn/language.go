@@ -150,9 +150,9 @@ func newBoolExpression(s exprSpec, docLang string) (data.FormalExpression, error
 	return lite.Cond(body, foundation.WithID(s.exprID()))
 }
 
-// newIntExpression mints an expression that must evaluate to an
-// integer — a Multi-Instance loopCardinality (SRD-089.H §1: the model's
-// guard demands the "int" result type, multiinstance.go:283-287).
+// newIntExpression mints an expression that must evaluate to an integer — a
+// Multi-Instance loopCardinality (the guard of NewMultiInstance demands the
+// "int" result type).
 func newIntExpression(s exprSpec, docLang string) (data.FormalExpression, error) {
 	body, err := runnableBody(s, docLang)
 	if err != nil {
@@ -165,9 +165,9 @@ func newIntExpression(s exprSpec, docLang string) (data.FormalExpression, error)
 
 // newValueExpression mints an expression whose result is a VALUE of no
 // declared type — a data association's transformation, or an assignment's
-// from (§10.4.2 rules 1 and 2, ADR-011, §2.4). Unlike a condition or a loop
-// cardinality it constrains nothing: what the expression must produce is
-// decided by the target it is copied into, not by the association.
+// from (ADR-011, §2.4). Unlike a condition or a loop cardinality it
+// constrains nothing: what the expression must produce is decided by the
+// target it is copied into, not by the association.
 func newValueExpression(
 	s exprSpec, docLang string,
 ) (data.FormalExpression, error) {
@@ -180,8 +180,7 @@ func newValueExpression(
 }
 
 // toPath resolves an <assignment>'s <to> body to the data path the model
-// writes at, and to the head naming what it writes INTO (ADR-011, §2.4,
-// SRD-097 FR-8).
+// writes at, and to the head naming what it writes INTO (ADR-011, §2.4).
 //
 // The standard defines to as an Expression yielding "any element in
 // context or sub-element of it"; this engine narrows that to a path. Two

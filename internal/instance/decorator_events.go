@@ -21,10 +21,9 @@ import (
 type iterSubscription struct {
 	def flow.EventDefinition
 
-	// waiting is the ordinals parked on this definition, ascending. Empty
-	// means the subscription is due to be unregistered: its lifetime is
-	// "while any iteration awaits", not "while the activity runs"
-	// (SRD-090.B FR-2).
+	// waiting is the ordinals parked on this definition, ascending. Empty means
+	// the subscription is due to be unregistered: its lifetime is "while any
+	// iteration awaits", not "while the activity runs".
 	waiting []int
 }
 
@@ -39,27 +38,23 @@ type iterationDelivery struct {
 // by every host that can hold waiting iterations.
 //
 // The identity is the load-bearing part. `sameProcessor` compares processors
-// by ID (`waiters/waiters.go:147`), so this value decides whether a second
+// by ID (`waiters/waiters.go`), so this value decides whether a second
 // registration joins the existing subscription or creates another. It must
 // therefore be STABLE across passes — a fresh id per pass would create one
 // subscription per pass, which is the N-subscriptions design ADR-006, §2.9.5
 // rejects — and UNIQUE per process instance, because a snapshot clone
 // preserves element ids and two instances of one process would otherwise
-// present the same identity and unregister each other's waits (the reasoning
-// SRD-090.A M2d records for rejecting identity-by-ID at the waiter).
+// present the same identity and unregister each other's waits.
 type eventSubs struct {
 	subs map[string]*iterSubscription
 
 	// capParked is the ordinals parked on a CAPABILITY rather than an event
 	// subscription — a human task, an external-worker Service Task.
 	//
-	// It exists because a delivery box must belong to PARKING, not to
-	// subscription bookkeeping. Opening one as a side effect of registering an
-	// event definition works only for iterations that have a definition; a User
-	// Task has none, so its box was never opened and its completion was routed
-	// into a nil channel and dropped. That is the defect that reverted the
-	// first attempt at the human fan-out (SRD-090.B §7), and keeping the two
-	// lifetimes separate is what prevents it recurring.
+	// It exists because an iteration must count as parked whether or not it has
+	// an event definition. Recording the wait only when a definition is
+	// registered misses a User Task, which has none: anyWaiting would report
+	// that nothing waits while the task is still open.
 	capParked map[int]bool
 
 	// taskIDs is each capability-parked iteration's own parked-work identity,
@@ -179,7 +174,7 @@ func (es *eventSubs) ID() string {
 
 // awaiting records that iteration ord is now parked on def, and reports
 // whether this is the FIRST iteration to wait on it — which is when the
-// decorator must register with the hub (SRD-090.B FR-2).
+// decorator must register with the hub (ADR-006, §2.9.5).
 func (es *eventSubs) awaiting(def flow.EventDefinition, ord int) bool {
 	es.mu.Lock()
 	defer es.mu.Unlock()
@@ -276,7 +271,7 @@ func (es *eventSubs) deliveries() <-chan struct{} { return es.ready }
 // Stability is the requirement: the id is a reference a human or a UI holds,
 // so re-minting it mid-wait would invalidate the very thing they are about to
 // act on. A restored iteration is given its recorded id through adoptTaskID
-// before anything asks, for the same reason (SRD-071 FR-8).
+// before anything asks, for the same reason (ADR-020, §2.1).
 func (es *eventSubs) taskIDFor(ord int) string {
 	es.mu.Lock()
 	defer es.mu.Unlock()
@@ -423,8 +418,7 @@ func (es *eventSubs) waitsAnywhereLocked(ord int) bool {
 
 // deliverTo hands eDef to iteration ord, reporting whether it landed. False
 // means the iteration is no longer waiting — a losing arm, or a sibling that
-// completed while the delivery was in flight — which is a drop, not an error
-// (SRD-027 FR-4's rule at iteration granularity).
+// completed while the delivery was in flight — which is a drop, not an error.
 func (es *eventSubs) deliverTo(ord int, eDef flow.EventDefinition) bool {
 	es.mu.Lock()
 	_, waiting := es.capParked[ord]
@@ -450,9 +444,9 @@ func (es *eventSubs) deliverTo(ord int, eDef flow.EventDefinition) bool {
 	return true
 }
 
-// anyWaiting reports whether ANY iteration of this activity is parked on any
-// of its definitions — which is what decides the engine hold's lifetime
-// (SRD-090.B FR-2).
+// anyWaiting reports whether ANY iteration of this activity is parked, on a
+// definition or on a capability — which is what decides the engine hold's
+// lifetime.
 //
 // A hold is keyed (instanceID, trackID) and `ReleaseWaits` withdraws every
 // hold taken for a track, so an activity whose iterations share a host track
@@ -466,7 +460,7 @@ func (es *eventSubs) anyWaiting() bool {
 }
 
 // waitingOn returns the ordinals parked on def, ascending — the dispatch
-// order FR-3 specifies. A copy, because the caller reads it off the hub's
+// order of ADR-006, §2.9.5. A copy, because the caller reads it on the loop's
 // goroutine while the decorator may still be arming.
 //
 // Ascending ORDINAL order rather than arrival order is the point: when
@@ -486,13 +480,13 @@ func (es *eventSubs) waitingOn(defID string) []int {
 }
 
 // activitySubscriber is what an executor answers with when it, rather than
-// the track, owns the activity's waits (SRD-090.B FR-1).
+// the track, owns the activity's waits (ADR-006, §2.9.5).
 //
 // An EventProcessor the hub can register, plus the two bookkeeping questions
 // only the owner can answer: is this the FIRST iteration to wait on the
 // definition — so the hub registration is due — and was that the LAST — so
-// the withdrawal is. That is FR-2's lifetime, expressed as the two moments it
-// turns on and off.
+// the withdrawal is. That is the subscription's lifetime, expressed as the
+// two moments it turns on and off.
 type activitySubscriber interface {
 	eventproc.EventProcessor
 
@@ -538,8 +532,7 @@ type activitySubscriber interface {
 // than introducing one.
 //
 // The fan-out to the iterations waiting on the definition is the LOOP's, from
-// waitingOn — dispatch belongs where the single writer is (SRD-090.B FR-3,
-// landing with M4).
+// waitingOn — dispatch belongs where the single writer is.
 func (d *iterDecorator) ProcessEvent(
 	_ context.Context, eDef flow.EventDefinition,
 ) error {

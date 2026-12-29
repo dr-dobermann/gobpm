@@ -10,7 +10,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// producer is the engine's single observable-event sink (SRD-041 FR-4): one
+// producer is the engine's single observable-event sink (ADR-013, §2.7): one
 // Report call feeds two channels — the operator-log echo and the engine-scope
 // observer stream. It is the implementation behind EngineRuntime.Reporter,
 // shared by the instance loop, the hub, and the dispatcher, so every emitter
@@ -23,7 +23,7 @@ type producer struct {
 	mu       sync.Mutex
 	nextID   uint64
 	// panics contained in the two host-supplied hooks, counted separately so
-	// each gets its own one-shot Warn (FIX-036 §1.5).
+	// each gets its own one-shot Warn (ADR-013, §2.11).
 	redactorPanicked atomic.Uint64
 	filterPanicked   atomic.Uint64
 }
@@ -41,7 +41,7 @@ type engineSub struct {
 
 // newProducer builds the engine sink bound to the configured logger, asserting
 // the optional visibility capabilities against the authorization provider once
-// at wiring (SRD-041 FR-8): an authorizer implementing neither leaves both
+// at wiring (ADR-013, §2.11): an authorizer implementing neither leaves both
 // channels pass-through, and no per-event assertion is paid.
 func newProducer(
 	log observability.Logger,
@@ -61,7 +61,8 @@ func newProducer(
 // Report writes the event's operator-log echo and fans it out to the engine-scope
 // observers (the Reporter contract). It is safe to call from any goroutine: the
 // echo is a logger call and the fan-out is lock-guarded with non-blocking sends,
-// so a slow observer drops events rather than stalling the caller (NFR-2).
+// so a slow observer drops events rather than stalling the caller (ADR-013,
+// §2.8).
 func (p *producer) Report(ev observability.Fact) {
 	p.echo(ev)
 	p.fanout(ev)
@@ -243,7 +244,7 @@ func (p *producer) subscribe(o Observer) *Subscription {
 	}
 }
 
-// Observe registers o on the engine-scope observation stream (SRD-041 FR-5): it
+// Observe registers o on the engine-scope observation stream (ADR-013, §2.8): it
 // receives every engine-kind event AND every running instance's events (each
 // carrying instance_id in Details). Same buffered/lossy/drop-counted contract as
 // the instance handle's Observe; cancel the returned Subscription to stop.

@@ -19,16 +19,17 @@ import (
 // SignalWaiterError classifies signalWaiter failures.
 const SignalWaiterError = "SIGNAL_WAITER_ERROR"
 
-// signalWaiter catches a BPMN signal (ADR-006, §2.1, SRD-020). A signal is a
-// broadcast publication with no correlation: a throw of signal name X fires
-// EVERY catcher of X. The waiter is **passive** — unlike the message (broker)
-// and timer (ticker) waiters it has no external source, so it spawns no service
-// goroutine; it is fired only by an in-process throw through EventHub.Process.
+// signalWaiter catches a BPMN signal (ADR-006, §2.1). A signal is a broadcast
+// publication with no correlation: a throw of signal name X fires EVERY catcher
+// of X. The waiter is **passive** — unlike the message (broker) and timer
+// (ticker) waiters it has no external source, so it spawns no service
+// goroutine; it is fired only by an in-process throw through
+// EventHub.PropagateEvent.
 // Broadcast across instances falls out of identity sharing: signal event
 // definitions have no CloneForInstance, so every instance catching the same
 // modeled node shares one eDef.ID() and so one waiter, with one processor per
-// catching track. It never removes itself — the hub is the sole owner
-// (ADR-006, §2.5).
+// catching track. It never removes itself — the hub is the sole owner (ADR-006,
+// §2.5).
 type signalWaiter struct {
 	hub        eventproc.EventHub
 	rt         renv.EngineRuntime
@@ -165,9 +166,9 @@ func (sw *signalWaiter) EventProcessors() []eventproc.EventProcessor {
 }
 
 // ProcessorCount reports the waiter's broadcast-set size. It backs the hub's
-// SignalCatchers readiness probe (FIX-021): a second instance catching the
-// same shared-id signal JOINS this waiter (AddEventProcessor) instead of
-// creating a new one, so counting waiters alone under-counts live catchers.
+// SignalCatchers readiness probe: a second instance catching the same
+// shared-id signal JOINS this waiter (AddEventProcessor) instead of creating
+// a new one, so counting waiters alone under-counts live catchers.
 func (sw *signalWaiter) ProcessorCount() int {
 	sw.m.Lock()
 	defer sw.m.Unlock()
@@ -198,10 +199,10 @@ func (sw *signalWaiter) Service(ctx context.Context) error {
 }
 
 // Process delivers a thrown signal to EVERY registered catcher — the broadcast
-// (ADR-006, §2.1, BPMN §10.5.1). It has no correlation filter. Delivery is
-// best-effort: one catcher's failure is logged and does not stop the signal
-// reaching the others. Each catching track self-unregisters as it resumes
-// (track.ProcessEvent), so the hub removes the emptied waiter afterwards.
+// (ADR-006, §2.1). It has no correlation filter. Delivery is best-effort: one
+// catcher's failure is logged and does not stop the signal reaching the
+// others. Each catching track self-unregisters as it resumes
+// (track.deliver), so the hub removes the emptied waiter afterwards.
 func (sw *signalWaiter) Process(eDef flow.EventDefinition) error {
 	sw.m.Lock()
 	ctx := sw.ctx
@@ -222,8 +223,8 @@ func (sw *signalWaiter) Process(eDef flow.EventDefinition) error {
 
 		if errors.Is(err, eventproc.ErrRejected) {
 			// the catcher is no longer waiting (an already-fired / deferred-choice
-			// loser, or a correlation mismatch): a benign drop, not a delivery
-			// failure — broadcast reaches every catcher in range (FIX-007).
+			// loser): a benign drop, not a delivery failure — broadcast reaches every
+			// catcher in range.
 			sw.rt.Logger().Debug("signal delivery skipped: catcher not waiting",
 				observability.AttrWaiterID, sw.id, observability.AttrSignal, sw.name,
 				observability.AttrEventProcessorID, ep.ID())

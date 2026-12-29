@@ -10,12 +10,12 @@ import (
 )
 
 // guardEval returns an exec.GuardEval that evaluates a Complex gateway's data guard
-// (ADR-005, §2.11 / SRD-023) against the instance's process-level data. The
-// activation decision happens at a point with no per-node execution frame (a track's
-// Activate before it executes, or the loop's death-recheck), so the guard reads a
-// fresh frame opened at the root scope — the same live, frame-free read the observe
-// reader uses (SRD-018). The count and gate identities never reach this expression;
-// only process data does, so there is no name collision.
+// (ADR-005, §2.11) against the instance's process-level data. The activation
+// decision happens at a point with no per-node execution frame (a track's Activate
+// before it executes, or the loop's death-recheck), so the guard reads a fresh frame
+// opened at the root scope — the same live, frame-free read the observe reader uses.
+// The count and gate identities never reach this expression; only process data does,
+// so there is no name collision.
 func (inst *Instance) guardEval(ctx context.Context) exec.GuardEval {
 	return func(cond data.FormalExpression) (bool, error) {
 		f, err := inst.sc.openFrame("complex-guard", "complex-guard")
@@ -48,7 +48,7 @@ func (inst *Instance) guardEval(ctx context.Context) exec.GuardEval {
 	}
 }
 
-// announceCreated emits the instance's Created transition (SRD-041 §3.4). New
+// announceCreated emits the instance's Created transition (ADR-013, §2.6). New
 // sets the state directly rather than through setState, so this is the one place
 // Created is observable. No local handle observer can exist yet (the handle
 // reaches the host only after StartProcess), so it reaches the engine sink +
@@ -69,9 +69,9 @@ func (inst *Instance) fail(err error) {
 	// boundary; every fault path routes here (ADR-022, §2.3). The operator-log
 	// record is now the producer's echo of this InstanceState/Failed event (it
 	// echoes at Error and carries the same instance_id + error), not a separate
-	// Logger().Error call — one producer, two channels (SRD-041 FR-4). Failed is
-	// phase-only: the State enum is untouched, so State()/WaitCompletion still
-	// report Terminated.
+	// Logger().Error call — one producer, two channels (ADR-013, §2.7). Failed
+	// is phase-only: the State enum is untouched, so State()/WaitCompletion
+	// still report Terminated.
 	inst.report(observability.Fact{
 		Kind:    observability.KindInstanceState,
 		Phase:   observability.PhaseFailed,

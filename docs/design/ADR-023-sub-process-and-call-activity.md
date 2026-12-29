@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Version | v.5 |
-| Date | 2026-08-28 |
+| Version | v.6 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001](ADR-001-execution-model.md), [ADR-010](ADR-010-process-data-model.md), §2.2, [ADR-018](ADR-018-boundary-events-and-activity-interruption.md), §2.2 and §2.6, [ADR-006](ADR-006-events-and-subscriptions.md), §2.6 and §2.7, [ADR-019](ADR-019-definition-versioning.md), [SAD-001](SAD-001-vision-and-architecture.md), §15.3 |
 
@@ -400,6 +400,12 @@ scope, and the parent does not drain-complete until every spawned handler has
 drained, which the §2.4 accounting already covers by counting every track under
 the path.
 
+**Concurrent handlers share the payload.** The data of the trigger are bound in the
+enclosing scope, where the handler reads them. If a second trigger comes while a handler
+is still running, its data replace those of the first, and both handlers then read the
+later ones. A handler that copies them in its first step makes this less likely but
+doesn't exclude it.
+
 ## 3. Standard grounding
 
 | Claim | Source |
@@ -571,3 +577,4 @@ None.
 | v.3 | 2026-07-22 | Accepted 2026-08-08. `startQuantity`/`completionQuantity` ≠ 1 recharacterized from a deferral into a **deliberate non-goal**, and §2.7 gains the **restart contract**: the child instance is durable in its own right, the caller's checkpoint records the in-flight call, recovery restores both ends and re-links them, and a missing counterpart record fails the restore loudly rather than duplicating or orphaning a child. |
 | v.4 | 2026-08-26 | The callee's side of the I/O mapping moves to [ADR-040](ADR-040-process-io-contract.md) and is pointed at rather than restated: the process's own declared inputs and outputs, launch binding, completion reading, and the launch-time by-name validation of the caller's parameters against the resolved callable. Pointers only; no execution semantics change. |
 | v.5 | 2026-08-28 | **The callable reference and its resolver seam** (§2.7): a `calledElement` may be qualified by the namespace of the document that declared the callable; a host-supplied resolver turns a reference into a registry key at call time, outside every engine lock; the default resolver keeps the unqualified case exact and refuses a qualified one by name. §2.7 also decides the **GlobalTask family** — a global task is a callable process whose body is that one task, registered under its id with the callable's `ioSpecification` as the process contract, so reuse stays by reference. Both are engine choices on ground the standard leaves to the tool. The document is also **rewritten for currency**: the version blockquote, the landed-slice rollout plan and the "when it lands" forward references are gone, §2.8 becomes the register of composites decided by their own ADRs, §2.4 stops prescribing who drives a composite's execution ([ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md), §2.12 owns that), and the cross-doc pins are re-verified. |
+| v.6 | 2026-12-29 | **Draft.** **§2.10: concurrent handlers share the payload of the trigger.** |

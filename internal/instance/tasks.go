@@ -27,17 +27,16 @@ const (
 	reqTake taskReqKind = iota
 	// reqComplete authorizes, validates the outputs, then resumes the task.
 	reqComplete
-	// reqActivateAdHoc starts one activity an ad-hoc container has offered
-	// (SRD-074 §3.5). It carries no actor authorization of its own — the engine
-	// front door authorizes before routing here, as it does for a task action.
+	// reqActivateAdHoc starts one activity an ad-hoc container has offered. It
+	// carries no actor, and nothing authorizes it (#441).
 	reqActivateAdHoc
 	// reqAdHocView reports an ad-hoc container's offered and running activities.
 	reqAdHocView
 )
 
 // taskRequest is a Take/Complete operation handed to the instance loop so it runs
-// on the single-writer goroutine (ADR-020, §2.4, SRD-034 §4.1). The caller blocks
-// on reply for the synchronous verdict.
+// on the single-writer goroutine (ADR-020, §2.4). The caller blocks on reply for
+// the synchronous verdict.
 type taskRequest struct {
 	actor  hi.Actor
 	reply  chan taskReply
@@ -53,7 +52,7 @@ type taskRequest struct {
 type taskReply struct {
 	err  error
 	view interactor.TaskView
-	// offered and running answer an ad-hoc view request (SRD-074 §3.5).
+	// offered and running answer an ad-hoc view request.
 	offered []string
 	running []string
 }
@@ -67,7 +66,7 @@ type taskEntry struct {
 
 	// eligible is the task's triad resolved when it was distributed (ADR-020,
 	// §2.7). Write-once and read-only afterwards, so the engine-level registry may
-	// hold the same value without a consistency hazard (SRD-073 FR-5a).
+	// hold the same value without a consistency hazard.
 	eligible interactor.Eligibility
 
 	// ord is the instance of an iterated activity this task belongs to
@@ -141,7 +140,7 @@ func checkTaskArgs(taskID string, actor hi.Actor) error {
 
 // TaskRetryClass marks a task action refused because the instance is RELEASING
 // (or has released) its goroutines rather than because the action was invalid
-// (SRD-071 FR-8). It is the engine's signal to hydrate the instance and replay
+// (ADR-020, §2.1). It is the engine's signal to hydrate the instance and replay
 // the action — never surfaced to the actor, whose Take/Complete simply succeeds
 // against the rebuilt instance.
 const TaskRetryClass = "TASK_RETRY_AFTER_HYDRATION"
@@ -177,16 +176,17 @@ func (inst *Instance) taskRoundtrip(
 	return r.view, r.err
 }
 
-// handleTaskRequest services one Take/Complete on the loop goroutine (SRD-034
-// §4.1). It resolves the parked task, authorizes the actor over the instance root
-// data source, and — for Complete — validates the outputs and delivers a synthetic
-// completion to the parked track. All scope access stays on this goroutine.
+// handleTaskRequest services one Take/Complete on the loop goroutine. It resolves
+// the parked task, authorizes the actor against the eligible set frozen at
+// distribution, and — for Complete — validates the outputs and delivers a
+// synthetic completion to the parked track. All scope access stays on this
+// goroutine.
 func (ls *loopState) handleTaskRequest(ctx context.Context, req taskRequest) {
-	// The loop has committed to releasing its goroutines (SRD-071 FR-8): the
-	// parked track is already gone or going, so completing here would post the
-	// outcome into an evtCh nobody reads and lose it. Refuse with the retry
-	// class instead — the engine hydrates the instance and replays the action
-	// against the rebuilt one, where the task is parked again under the same id.
+	// The loop has committed to releasing its goroutines: the parked track is
+	// already gone or going, so completing here would post the outcome into an
+	// evtCh nobody reads and lose it. Refuse with the retry class instead — the
+	// engine hydrates the instance and replays the action against the rebuilt
+	// one, where the task is parked again under the same id.
 	if ls.dehydrating {
 		req.reply <- taskReply{err: errs.New(
 			errs.M("instance %q is releasing its goroutines", ls.inst.ID()),
@@ -239,7 +239,7 @@ func (ls *loopState) handleTaskRequest(ctx context.Context, req taskRequest) {
 	}
 
 	if req.kind == reqTake {
-		// The actor took the task for work (SRD-041 §3.4).
+		// The actor took the task for work.
 		ls.inst.report(observability.Fact{
 			Kind:     observability.KindTaskState,
 			Phase:    observability.PhaseTaken,
@@ -256,8 +256,8 @@ func (ls *loopState) handleTaskRequest(ctx context.Context, req taskRequest) {
 	ls.completeTask(ctx, req, entry)
 }
 
-// completeTask validates the outputs and, on success, resumes the parked task by
-// delivering a synthetic completion event to its evtCh, then withdraws it.
+// completeTask validates the outputs and, on success, hands a synthetic completion
+// event to the execution that waits for the task, then withdraws the task.
 func (ls *loopState) completeTask(
 	ctx context.Context,
 	req taskRequest,
@@ -288,11 +288,10 @@ func (ls *loopState) completeTask(
 
 	ls.inst.recordCompletedBy(entry.node, req.actor)
 
-	// A task in the registry is always still parked: onTaskWaiting adds it to both
-	// the registry and the waiting set, and completeTask removes it from both — all
-	// on this loop goroutine. So flip it out and deliver on its own evtCh, where the
-	// loop is the sole sender and it is parked-and-undelivered (SRD-027). The track
-	// wakes, ProcessEvent binds the outputs, Exec advances.
+	// The task leaves the registry here. deliverCompletion hands the completion to
+	// the execution that owns it and takes the track out of the waiting set when
+	// nothing else of it waits. A restored fan-out's task is registered before its
+	// iteration has parked, so its completion is held for the decorator.
 	delete(ls.tasks, req.taskID)
 
 	if entry.adopted {
@@ -302,9 +301,9 @@ func (ls *loopState) completeTask(
 	ls.deliverCompletion(
 		entry, interactor.NewTaskCompletion(req.outputs), req.actor.UserID())
 
-	// The actor completed the task; the parked track resumes (SRD-041 §3.4).
-	// The following withdrawTask additionally emits Withdrawn — the distributor
-	// retraction is a distinct fact from the lifecycle completion.
+	// The actor completed the task; the parked track resumes. The following
+	// withdrawTask additionally emits Withdrawn — the distributor retraction is
+	// a distinct fact from the lifecycle completion.
 	ls.inst.report(observability.Fact{
 		Kind:     observability.KindTaskState,
 		Phase:    observability.PhaseCompleted,
@@ -338,7 +337,7 @@ func (ls *loopState) deliverCompletion(
 	sub := entry.track.ownerIfResolved()
 
 	// AN ITERATED ACTIVITY THAT IS NOT RUNNING ITS INSTANCES YET holds the
-	// completion on its track until its decorator starts (SRD-090.B FR-3).
+	// completion on its track until its decorator starts.
 	//
 	// Resolving an executor lazily here — which is what asking the track for
 	// its owner used to do — builds one nobody runs and hands the completion
@@ -497,7 +496,8 @@ func (ls *loopState) addTask(
 			observability.AttrInstanceID, inst.ID(), observability.AttrTaskID, taskID, observability.AttrError, err.Error())
 	}
 
-	// The task is parked and announced to the distributor (SRD-041 §3.4).
+	// Reported also if the distributor refused the announcement: the task is
+	// parked anyway.
 	inst.report(observability.Fact{
 		Kind:     observability.KindTaskState,
 		Phase:    observability.PhaseAnnounced,
@@ -508,18 +508,18 @@ func (ls *loopState) addTask(
 }
 
 // adoptRestoredTasks re-registers a restored FAN-OUT's parked-work identities,
-// one per instance that still holds work (ADR-020, §2.12). Runs at loop start,
+// one per iteration that still holds work (ADR-020, §2.12). Runs at loop start,
 // on the loop goroutine, before the loop serves its first request.
 //
 // The timing is the whole point. What hydrates a dehydrated instance is
 // usually an action ON one of these tasks, and that action is answered out of
-// ls.tasks. A fan-out's instances re-park on their own goroutines when the
+// ls.tasks. A fan-out's iterations re-park on their own goroutines when the
 // decorator runs, which is far too late: the registry is still empty when the
 // request arrives, and a Complete on a task somebody is holding in their inbox
 // comes back "not found or already completed".
 //
 // Only a fan-out is adopted here. A track carrying no iteration seed has no
-// per-instance identities to restore, and its own wait re-registers on the
+// per-iteration identities to restore, and its own wait re-registers on the
 // path it always did.
 func (ls *loopState) adoptRestoredTasks(ctx context.Context, initial []*track) {
 	for _, t := range initial {
@@ -559,17 +559,17 @@ func (ls *loopState) adoptRestoredTasks(ctx context.Context, initial []*track) {
 // recordBornWaiter registers a track that begins already parked (a wait node or
 // UserTask reached as the track's initial node), on the loop goroutine before the
 // track's run goroutine starts: it enters the parked set, indexes its Message
-// catch defs, and — for a UserTask — registers and announces the task (SRD-027
-// FR-5, SRD-034). A non-waiting track is a no-op.
+// catch defs, and — for a UserTask — registers and announces the task. A
+// non-waiting track is a no-op.
 func (ls *loopState) recordBornWaiter(ctx context.Context, t *track) {
 	if !t.inState(TrackWaitForEvent) {
 		return
 	}
 
-	// a continuation-fork wake (SRD-071 FR-4) re-enters the wait node with its
-	// trigger already in evtCh: it fires through, it does not wait — so it is
-	// never registered as a waiter (no hub re-registration, no ls.waiting, no
-	// conditional re-arm). run() reads the preloaded trigger and delivers.
+	// a continuation-fork wake re-enters the wait node with its trigger already
+	// in evtCh: it fires through, it does not wait — so it is never registered
+	// as a waiter (no hub re-registration, no ls.waiting, no conditional
+	// re-arm). run() reads the preloaded trigger and delivers.
 	if t.woken {
 		return
 	}
@@ -597,27 +597,24 @@ func (ls *loopState) recordBornWaiter(ctx context.Context, t *track) {
 	}
 
 	// arm any conditional subscriptions of a born-parked track — the spawn-path
-	// twin of onWaiting's arming (SRD-048 FR-7/FR-9); condDefs is
-	// construction-immutable, so this read is safe pre-run.
+	// twin of onWaiting's arming; condDefs is construction-immutable, so this
+	// read is safe pre-run.
 	ls.armConditionals(ctx, t)
 
-	// A composite is deliberately absent here (SRD-090.A M3c). A track born
-	// on one used to be born PARKED, so the spawn path had to open its scope
-	// on the loop goroutine — construction cannot emit, the SRD-048 deadlock
-	// rule. It is no longer a wait at all: the track starts Ready, reaches
-	// its step on its own goroutine, and its executor requests the open
-	// through the ordinary roundtrip. Nothing is owed here, and this guard
-	// never fires for it because recordBornWaiter returns early on a track
-	// that is not parked.
+	// A composite is deliberately absent here: it is no wait at all. The track
+	// starts Ready, reaches its step on its own goroutine, and its executor
+	// requests the open through the ordinary roundtrip. Nothing is owed here,
+	// and this guard never fires for it because recordBornWaiter returns early
+	// on a track that is not parked.
 
 	// a track born parked ON a Call Activity (a fork straight onto one, or an
 	// initial node that is one) launches its child from the spawn path — the
-	// twin of the mid-run evCallWaiting (SRD-050 FR-5; construction never emits,
-	// the SRD-048 deadlock rule).
+	// twin of the mid-run evCallWaiting (construction never emits: an emit from
+	// the loop goroutine deadlocks).
 	if _, isCall := node.(callActivity); isCall {
-		// a RESTORED caller re-parks WITHOUT re-invoking (SRD-082
-		// FR-7): the adoption re-linked it to the recorded child — a
-		// second InvokeProcess would duplicate the child instance.
+		// a RESTORED caller re-parks WITHOUT re-invoking (ADR-033, §2.10): the
+		// adoption re-linked it to the recorded child — a second InvokeProcess
+		// would duplicate the child instance.
 		if t.callRestored {
 			t.callRestored = false
 		} else {
@@ -626,15 +623,14 @@ func (ls *loopState) recordBornWaiter(ctx context.Context, t *track) {
 	}
 
 	// a track born parked ON a wait-for-completion Compensation throw (a fork
-	// straight onto one — e.g. an exception flow leading directly to it)
-	// starts its sweep from the spawn path — the twin of the mid-run
-	// evCompensate (SRD-059 FR-5; construction never emits).
+	// straight onto one — e.g. an exception flow leading directly to it) starts
+	// its sweep from the spawn path — the twin of the mid-run evCompensate
+	// (construction never emits).
 	if tw, ok := node.(interface{ CompensationWaitRef() (string, bool) }); ok {
 		if ref, wait := tw.CompensationWaitRef(); wait {
-			// a RESTORED thrower re-parks WITHOUT re-throwing (SRD-082
-			// FR-6): its adopted sweep is already running and delivers
-			// the sentinel — a re-throw would sweep the already-consumed
-			// ledger and resume the thrower early.
+			// a RESTORED thrower re-parks WITHOUT re-throwing (ADR-033, §2.10): its
+			// adopted sweep is already running and delivers the sentinel — a re-throw
+			// would sweep the already-consumed ledger and resume the thrower early.
 			if t.compWaitRestored {
 				t.compWaitRestored = false
 			} else {
@@ -670,7 +666,7 @@ func (ls *loopState) recordBornWaiter(ctx context.Context, t *track) {
 // onTaskWaiting records a parked UserTask and announces it to the distributor,
 // unless the instance is shutting down (a parked task is then torn down by
 // stopAll, not completed). It also marks the track parked-and-undelivered so a
-// Complete can deliver to it. Runs on the loop goroutine (SRD-034).
+// Complete can deliver to it. Runs on the loop goroutine.
 func (ls *loopState) onTaskWaiting(ctx context.Context, ev trackEvent) {
 	if ls.stopping {
 		return
@@ -689,8 +685,8 @@ func (ls *loopState) onTaskWaiting(ctx context.Context, ev trackEvent) {
 }
 
 // withdrawAllTasks withdraws every parked task and clears the registry, used on
-// instance teardown when tasks are no longer completable (SRD-034). A fresh
-// context is used since the instance context is already canceled at that point.
+// instance teardown when tasks are no longer completable. A fresh context is
+// used, since the instance context may be canceled at that point.
 func (ls *loopState) withdrawAllTasks() {
 	for id := range ls.tasks {
 		ls.inst.withdrawTask(context.Background(), id)
@@ -703,8 +699,7 @@ func (ls *loopState) withdrawAllTasks() {
 // normal completion (canceled by an interrupting boundary or instance terminate).
 func (ls *loopState) cleanupTask(ctx context.Context, tr *track) {
 	// the entry is read by one field only, so range over keys: copying the whole
-	// value per iteration grew past gocritic's threshold when Eligibility gained
-	// its role slot (SRD-075).
+	// value per iteration is over gocritic's threshold.
 	for id := range ls.tasks {
 		if ls.tasks[id].track != tr {
 			continue
@@ -741,8 +736,8 @@ func (inst *Instance) withdrawTask(ctx context.Context, taskID string) {
 			observability.AttrInstanceID, inst.ID(), observability.AttrTaskID, taskID, observability.AttrError, err.Error())
 	}
 
-	// The task was retracted from the distributor (SRD-041 §3.4) — on completion,
-	// cancellation, or instance teardown.
+	// Reported on completion, cancellation or instance teardown, also if the
+	// distributor failed: for the engine the task is gone.
 	inst.report(observability.Fact{
 		Kind:    observability.KindTaskState,
 		Phase:   observability.PhaseWithdrawn,
@@ -799,9 +794,9 @@ func (inst *Instance) resolveEligibility(
 	defer frame.Discard()
 
 	// AN ITERATION RESOLVES ITS OWN PERFORMER, in the data context it runs in
-	// (ADR-025, §2.15, SRD-090.D FR-10): the element it was seeded with is
-	// frame-local to it, so without this the expression reads the activity's
-	// scope, where that element is not visible.
+	// (ADR-025, §2.15): the element it was seeded with is frame-local to it, so
+	// without this the expression reads the activity's scope, where that element
+	// is not visible.
 	//
 	// Bound rather than resolved later because eligibility is assessed ONCE,
 	// at the announcement — the verdict is frozen on the registry entry and
@@ -824,7 +819,7 @@ func (inst *Instance) resolveEligibility(
 // the zero Eligibility would read as an OPEN task and silently authorize every
 // actor, so "resolution failed" must never be allowed to mean "anyone may act".
 // Naming it keeps that rule provable in isolation, independent of how a frame comes
-// to fail (FR-5e, §4.8).
+// to fail (ADR-020, §2.7).
 func (inst *Instance) denyByResolutionFailure(
 	taskID string,
 	node flow.Node,

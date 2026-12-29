@@ -104,9 +104,9 @@ func nsAttrValue(se xml.StartElement, ns, local string) string {
 // camundaOptions maps the dialect attributes of one element onto model
 // options, recording in p.claimed what it mapped.
 //
-// It does NOT report the rest — buildNode does, for every node, including
-// the ones that never call this. Reporting from here reached only the
-// three builders that had something to map (§4.13).
+// It does NOT report the rest — buildNode does, for every node, including the
+// ones that never call this. Reporting from here reached only the three
+// builders that had something to map.
 //
 // The mapped set is small on purpose (ADR-024, §2.14 rule 1): the
 // dialect never motivates a new model type, so what has no home is
@@ -200,13 +200,10 @@ func splitList(v string) []string {
 // retryPolicyOption turns Camunda's failedJobRetryTimeCycle into the
 // model's incident retry policy.
 //
-// The attribute IS a retry policy — "R3/PT5M" is three attempts five
-// minutes apart — and both halves it needs are exported: iso8601.ParseRepeat
-// reads the recurrence into (count, interval), and tasks.FixedDelay is
-// exactly that pair. An earlier reading of this table refused the
-// attribute on the ground that the parser existed only unexported, which
-// was wrong; the same wrong reason then justified refusing two timer
-// forms (SRD-089.D §4.6).
+// The attribute IS a retry policy — "R3/PT5M" is three attempts five minutes
+// apart — and both halves it needs are exported: iso8601.ParseRepeat reads
+// the recurrence into (count, interval), and tasks.FixedDelay is exactly that
+// pair.
 //
 // A value that does not parse is reported rather than guessed at: a retry
 // policy invented from an unreadable string would change how often a

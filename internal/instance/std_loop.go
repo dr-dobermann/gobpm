@@ -14,10 +14,10 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
-// standardLoop is the runtime capability a Standard-Loop marker exposes
-// (ADR-025, §2.3, BPMN §13.3.6). Recognizing the loop by this capability — not by
-// a concrete type — keeps the runtime model-agnostic and naturally excludes a
-// Multi-Instance marker, which does not offer these methods.
+// standardLoop is the runtime capability a Standard-Loop marker exposes (ADR-025,
+// §2.3). Recognizing the loop by this capability — not by a concrete type — keeps
+// the runtime model-agnostic and naturally excludes a Multi-Instance marker,
+// which does not offer these methods.
 type standardLoop interface {
 	LoopCondition() data.FormalExpression
 	TestBefore() bool
@@ -54,37 +54,34 @@ func standardLoopOf(node flow.Node) standardLoop {
 // executor otherwise. It returns the outgoing flows to follow exactly once,
 // on exit.
 //
-// ONE decision, with no exceptions left (SRD-090.A FR-2/FR-11). The leaf
-// Standard Loop was the last one driven from here — it re-ran its node in
-// place, with no per-iteration object — and it is a loopDecorator over node
-// executors now, which is the same shape every other iterated activity
-// already had.
+// ONE decision, with no exceptions: every iterated activity, a leaf Standard
+// Loop included, has a decorator over per-iteration executors.
 func (t *track) executeStep(
 	ctx context.Context, step *stepInfo,
 ) ([]*flow.SequenceFlow, error) {
-	// Arrival already resolved this node to its executor and stored it
-	// (SRD-090.B FR-1/FR-2), so REUSE it: building a second one here would
-	// give the activity two objects with one identity, and the subscription
-	// set would live on the object that is not dispatching. Resolve here
-	// only for a node arrival never classified — every non-waiting node.
+	// Arrival already resolved this node to its executor and stored it, so REUSE
+	// it: building a second one here would give the activity two objects with
+	// one identity, and the subscription set would live on the object that is
+	// not dispatching. Resolve here only for a node arrival never classified —
+	// every non-waiting node.
 	e := t.resolveExec(step)
 
-	// the loop asks the executor what this activity awaits while it runs
-	// (SRD-090.A FR-8) — a composite parked for its body's drain is NOT
-	// doing work, and only the executor can say so. Cleared on the way out,
-	// including the error path: a track between steps awaits nothing.
+	// the loop asks the executor what this activity awaits while it runs — a
+	// composite parked for its body's drain is NOT doing work, and only the
+	// executor can say so. Cleared on the way out, including the error path: a
+	// track between steps awaits nothing.
 	defer t.exec.Store(nil)
 
 	return e.run(ctx)
 }
 
-// awaits reports what this track's activity is waiting on right now, asked
-// of the executor that is running it (SRD-090.A FR-8, ADR-025, §2.13).
+// awaits reports what this track's activity is waiting on right now, asked of
+// the executor that is running it (ADR-025, §2.13).
 //
 // It is not a question about the NODE — the loop never learns whether the
 // activity iterates, how many iterations it holds, or what kind they are
-// (FR-11). It learns one thing: whether this token's goroutine is doing work
-// or holding something open on someone else's behalf.
+// (ADR-025, §2.13a). It learns one thing: whether this token's goroutine is
+// doing work or holding something open on someone else's behalf.
 func (t *track) awaits() awaitKind {
 	h := t.exec.Load()
 	if h == nil {
@@ -94,12 +91,12 @@ func (t *track) awaits() awaitKind {
 	return h.e.awaits()
 }
 
-// loopDecorator drives a COMPOSITE activity's Standard Loop, holding the
-// executor for the pass currently running (ADR-025, §2.13, BPMN §13.3.6).
-// It is the condition-driven sibling of iterDecorator: where a Multi-Instance
-// resolves its iteration count once and gives each iteration its own slice of
-// the input, a Standard Loop runs passes until its loopCondition says stop
-// and gives them nothing but the ordinal.
+// loopDecorator drives an activity's Standard Loop, holding the executor for
+// the pass currently running (ADR-025, §2.13). It is the condition-driven
+// sibling of iterDecorator: where a Multi-Instance resolves its iteration
+// count once and gives each iteration its own slice of the input, a Standard
+// Loop runs passes until its loopCondition says stop and gives them nothing
+// but the ordinal.
 //
 // That difference is the whole reason it is a second type rather than a flag
 // on the first. The two share no state — no cardinality, no collection, no
@@ -117,9 +114,9 @@ type loopDecorator struct {
 	// the loop has finished. A Standard Loop runs one pass at a time.
 	//
 	// Atomic because the decorator's own goroutine writes it while the LOOP
-	// reads it to ask what this activity awaits (SRD-090.A FR-8). The handle
-	// on the track is atomic too, but that only fences WHICH executor is
-	// current — this fences the field it points at.
+	// reads it to ask what this activity awaits. The handle on the track is
+	// atomic too, but that only fences WHICH executor is current — this fences
+	// the field it points at.
 	live atomic.Pointer[execHandle]
 
 	// results assembles the passes' results the way the model declared they
@@ -136,8 +133,8 @@ type loopDecorator struct {
 	lastFlows []*flow.SequenceFlow
 
 	// eventSubs makes the decorator the hub's subscriber for this activity's
-	// waits — see iterDecorator (ADR-006, §2.9.5, SRD-090.B FR-1). A Standard
-	// Loop holds one pass at a time, so its waiting set never exceeds one.
+	// waits — see iterDecorator (ADR-006, §2.9.5). A Standard Loop holds one
+	// pass at a time, so its waiting set never exceeds one.
 	//
 	// Embedded LAST: it ends in non-pointer fields, so the pointers declared
 	// after it would not be contiguous (govet fieldalignment).
@@ -181,22 +178,22 @@ func (d *loopDecorator) bindPassData(pass int) error {
 	return nil
 }
 
-// run drives the passes and follows the composite's outgoing flow once, on
+// run drives the passes and follows the activity's outgoing flow once, on
 // exit — the activity is one token's step however many times its body ran.
 //
 // Each pass publishes its 0-based ordinal (track field + host-scope datum) so
 // the condition and the body resolve it by name via walk-up, and so it
-// survives the child close for the next pass's test (§4.6). The bind is a
-// plane write, mutex-safe, made here rather than by the loop so it is set
-// before the continuation test reads it and before the scope opens.
+// survives the child close for the next pass's test. The bind is a plane
+// write, mutex-safe, made here rather than by the loop so it is set before
+// the continuation test reads it and before the scope opens.
 func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	t, step := d.t, d.step
 
-	// a Standard Loop resumes from the completed count alone (miSeed below)
-	// — its passes are strictly ordered, so there is no set of out-of-order
-	// ordinals to read. The executor set is still TAKEN, because leaving it
-	// on the track would hand this activity's restored position to the next
-	// iterated activity the token reaches (SRD-090.A FR-7).
+	// a Standard Loop resumes from the completed count alone (miSeed below) —
+	// its passes are strictly ordered, so there is no set of out-of-order
+	// ordinals to read. The executor set is still TAKEN, because leaving it on
+	// the track would hand this activity's restored position to the next
+	// iterated activity the token reaches.
 	_ = t.takeIterSeed()
 
 	first := d.firstPass()
@@ -239,8 +236,9 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 
 	d.live.Store(nil)
 
-	// ONCE, at completion (§2.6's visibility barrier, extended to a declared
-	// result by §2.6.1): no concurrent activity may read a half-assembled one.
+	// ONCE, at completion (the visibility barrier, which covers a declared
+	// result too, ADR-025, §2.6 and §2.6.1): no concurrent activity may read a
+	// half-assembled one.
 	if err := d.results.publish(t); err != nil {
 		return nil, err
 	}
@@ -259,8 +257,8 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 }
 
 // iterKind names the shape this decorator drives, for the loop's position
-// mirror (SRD-090.A FR-6). A Standard Loop has exactly one — the decorator
-// states it rather than the loop deriving it from the node (FR-11).
+// mirror. A Standard Loop has exactly one — the decorator states it rather
+// than the loop deriving it from the node.
 func (d *loopDecorator) iterKind() string {
 	return iterKindStdLoop
 }
@@ -284,17 +282,14 @@ func (d *loopDecorator) deliverTo(_ int, eDef flow.EventDefinition) bool {
 }
 
 // subscriber: see iterDecorator.subscriber — one subscription for the
-// activity, held across its passes (SRD-090.B FR-1/FR-2).
+// activity, held across its passes (ADR-006, §2.9.5).
 func (d *loopDecorator) subscriber() activitySubscriber { return d }
 
-// runPass runs one pass as its own iteration: the executor opens that pass's
-// child scope and parks for its drain.
+// runPass runs one pass as its own iteration: a composite's executor opens that
+// pass's child scope and parks for its drain, a leaf's executes the node.
 func (d *loopDecorator) runPass(ctx context.Context, pass int) error {
-	// the field says "nil between passes" and now is: the loop asks what
-	// this activity awaits at any moment, and a finished pass is not what
-	// it is awaiting. Harmless today — a finished executor already reports
-	// awaitNothing — but the doc and the code disagreeing is how the next
-	// reader gets it wrong.
+	// nil between passes: the loop asks what this activity awaits at any
+	// moment, and a finished pass is not what it is awaiting.
 	defer d.live.Store(nil)
 
 	if d.composite {
@@ -353,7 +348,7 @@ func (d *loopDecorator) runPass(ctx context.Context, pass int) error {
 //
 // A pre-tested loop whose condition is false at entry runs zero passes and
 // selected nothing, but the token still leaves by the activity's outgoing
-// flow (BPMN §13.3.6). A leaf loop carries no conditional flow selection, so
+// flow (ADR-025, §2.3). A leaf loop carries no conditional flow selection, so
 // its declared outgoing is the answer.
 func (d *loopDecorator) exitFlows(
 	ctx context.Context,

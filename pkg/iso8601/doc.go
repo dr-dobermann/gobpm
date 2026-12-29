@@ -1,6 +1,6 @@
 // Package iso8601 parses the ISO 8601 forms BPMN uses for timer event
 // definitions: a date-time for timeDate, a duration for timeDuration, and a
-// bounded repeating interval for timeCycle (BPMN 2.0.2 §10.5.5, Table 10.101).
+// bounded repeating interval for timeCycle (BPMN §10.5.5, Table 10.101).
 //
 // It exists because the standard library covers only one of the three:
 // time.Parse handles the RFC 3339 profile, but time.ParseDuration reads Go's
@@ -32,7 +32,7 @@
 //   - Fractional components are refused rather than truncated.
 //   - Designators are uppercase, as ISO specifies.
 //   - An unbounded recurrence (R/PT10H) is refused: nothing in the engine can
-//     consume one safely (SRD-077 §4.6).
+//     consume one safely (SAD-001, §14.2).
 //
 // Each rejection names what it refused, so the caller can repair the input
 // rather than guess at it.

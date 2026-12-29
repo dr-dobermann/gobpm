@@ -16,13 +16,13 @@ import (
 // SOME order has to be imposed, because the model holds its nodes in a map
 // and ranging over one is randomized — two exports of an unchanged process
 // would otherwise differ, which makes an exported file undiffable and any
-// golden test flaky (SRD-089.A §FR-3).
+// golden test flaky (ADR-024, §2.8).
 //
-// Sorting by id would be deterministic too, and was this SRD's first
-// answer. It produces a process document that opens with whatever id sorts
-// first — for the repository's own example, the end event. Determinism was
-// the requirement; alphabetical is merely the cheapest way to reach it, and
-// an exported file is something people open.
+// Sorting by id would be deterministic too, but it produces a process
+// document that opens with whatever id sorts first — for the repository's own
+// example, the end event. Determinism is the requirement; alphabetical is
+// merely the cheapest way to reach it, and an exported file is something
+// people open.
 //
 // A graph with no start event, or one whose flows do not reach every node,
 // degrades to id order for the unreached remainder rather than dropping it.

@@ -23,22 +23,22 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// importer converts BPMN 2.0 XML into a *process.Process over the
-// executable-core MVP subset (SRD-051 §FR-5). It is registered in the
-// convert seam under convert.BPMN by this package's init.
+// importer converts BPMN 2.0 XML into a *process.Process over the element set
+// of ADR-024, §2.9. It is registered in the convert seam under convert.BPMN
+// by this package's init.
 type importer struct{}
 
 // Import parses BPMN 2.0 XML from r (namespace
 // http://www.omg.org/spec/BPMN/20100524/MODEL) and returns the assembled
 // process.
 //
-// The algorithm is the two-pass one of SRD-051 §3.3: a namespace-aware
-// token-stream decoder collects nodes and flows, skipping foreign-namespace
-// subtrees (diagram interchange etc.) silently and failing on unmapped
-// in-BPMN-namespace elements with *convert.UnsupportedElementError
-// (SRD-051 §FR-7); nodes are built first (with foundation.WithID — ids are
-// never auto-generated, ADR-019), then flows are linked, exclusive-gateway
-// defaults re-resolved, and the graph validated before returning.
+// The algorithm is a two-pass one: a namespace-aware token-stream decoder
+// collects nodes and flows, skipping foreign-namespace subtrees (diagram
+// interchange etc.) silently and failing on unmapped in-BPMN-namespace
+// elements with *convert.UnsupportedElementError (ADR-024, §2.7); nodes are
+// built first (with foundation.WithID — ids are never auto-generated,
+// ADR-019), then flows are linked, exclusive-gateway defaults re-resolved,
+// and the graph validated before returning.
 func (imp importer) Import(ctx context.Context, r io.Reader) (*process.Process, error) {
 	if ctx == nil {
 		return nil, errs.New(
@@ -57,15 +57,15 @@ func (imp importer) Import(ctx context.Context, r io.Reader) (*process.Process, 
 		return nil, err
 	}
 
-	// THE process of the document (ADR-024, §2.15, SRD-089.I §4.2): a
-	// single-process document returns it whatever isExecutable says —
-	// nothing existing breaks on a flag nobody sets — and a multi-process
-	// one returns the single process marked executable. Anything else is
-	// the ambiguity the document-level call exists for.
+	// THE process of the document (ADR-024, §2.15): a single-process document
+	// returns it whatever isExecutable says — nothing existing breaks on a flag
+	// nobody sets — and a multi-process one returns the single process marked
+	// executable. Anything else is the ambiguity the document-level call exists
+	// for.
 	//
 	// A GlobalTask's process is not a candidate at all: it is a callable
-	// something else invokes, so a document of one unmarked <process> and
-	// one <globalTask> still has exactly one answer (SRD-096 FR-9).
+	// something else invokes, so a document of one unmarked <process> and one
+	// <globalTask> still has exactly one answer.
 	declared := make([]*process.Process, 0, len(procs))
 	executable := 0
 
@@ -157,33 +157,32 @@ type nodeBody struct {
 	// constructed without one.
 	script string
 	docs   []docSpec
-	// defs are the <*EventDefinition> children, which decide what KIND of
-	// event is built. They are specs rather than definitions because what
-	// they refer to may be declared later in the document (§4.7).
+	// defs are the <*EventDefinition> children, which decide what KIND of event
+	// is built. They are specs rather than definitions because what they refer
+	// to may be declared later in the document.
 	defs []defSpec
 	// laneSets are a container's <laneSet> children. They reach the model
 	// as a CONSTRUCTION option, which is why they are collected with the
 	// rest of the body and not added afterwards.
 	laneSets []laneSetSpec
-	// props are the node's <property> children, reaching their owner the
-	// same way a laneSet does — as a construction option (§4.6).
+	// props are the node's <property> children, reaching their owner the same
+	// way a laneSet does — as a construction option.
 	props []propSpec
-	// io is the node's <ioSpecification>, at most one (SRD-089.G FR-1).
+	// io is the node's <ioSpecification>, at most one (BPMN §10.4.1).
 	io *ioSpec
-	// loop is the node's loop marker, at most one of either kind
-	// (SRD-089.H FR-5).
+	// loop is the node's loop marker, at most one of either kind (ADR-025,
+	// §2.1).
 	loop *loopSpec
-	// dataAssocs are the node's data associations, wired in the pass
-	// after the data elements exist (SRD-089.G §4.1).
+	// dataAssocs are the node's data associations, wired in the pass after the
+	// data elements exist.
 	dataAssocs []dataAssocSpec
-	// params are the node's bare <dataInput>/<dataOutput> children — an
-	// event's data (§10.4.2, SRD-094 FR-7); refused at build on any other
-	// owner, where the kind is known.
+	// params are the node's bare <dataInput>/<dataOutput> children — an event's
+	// data (ADR-011, §2.5); refused at build on any other owner, where the kind
+	// is known.
 	params []paramSpec
-	// extra are options read from the element's own attributes by the one
-	// funnel every node passes through, rather than by each builder that
-	// remembers to. A builder that forgets is how a documented attribute
-	// goes missing (SRD-089.D §4.13).
+	// extra are options read from the element's own attributes by the one funnel
+	// every node passes through, rather than by each builder that remembers to.
+	// A builder that forgets is how a documented attribute goes missing.
 	extra []options.Option
 }
 
@@ -242,19 +241,19 @@ type flowSpec struct {
 type nodeSpec struct {
 	se       xml.StartElement
 	id, name string
-	// container is the id of the container that holds this node, "" for
-	// the process. Read from the parser at parse time, because by pass 2
-	// the element's position in the file is gone (SRD-089.E §4.1).
+	// container is the id of the container that holds this node, "" for the
+	// process. Read from the parser at parse time, because by pass 2 the
+	// element's position in the file is gone.
 	container string
 	body      nodeBody
 }
 
 // opSpec is a definitions-level <bpmn:operation> collected before process
-// wiring so serviceTask operationRef can resolve (SRD-051 §4.6).
+// wiring so serviceTask operationRef can resolve.
 type opSpec struct {
 	id, name    string
 	interfaceID string
-	inMsgRef    string // reserved for a later message-binding slice
+	inMsgRef    string // the message that the operation takes: recorded, not bound
 	outMsgRef   string
 }
 
@@ -265,11 +264,10 @@ type opSpec struct {
 type assembly struct {
 	proc *process.Process
 	byID map[string]flow.Node
-	// dataElems are the built data elements by id, recorded by
-	// buildDataElements for the association pass that wires them
-	// (SRD-089.G §4.1). A collapsed reference contributes no entry — the
-	// pass retargets through the SPEC (rule 2), then looks the object up
-	// here.
+	// dataElems are the built data elements by id, recorded by buildDataElements
+	// for the association pass that wires them. A collapsed reference
+	// contributes no entry — the pass retargets through the SPEC (SAD-001,
+	// §14.1), then looks the object up here.
 	dataElems map[string]flow.Element
 	// exprLanguage is the document's expressionLanguage, carried here so
 	// pass 2 can resolve a condition's language without the parser.
@@ -285,9 +283,9 @@ type assembly struct {
 	// (elements/foundation.md:23) — so entries keep arriving while the
 	// assembly exists.
 	cat *catalog
-	// items are the document's item definitions, built by id at the start
-	// of pass 2 — after every <import> has been read, since one may
-	// follow the <itemDefinition> naming its namespace (§4.8).
+	// items are the document's item definitions, built by id at the start of
+	// pass 2 — after every <import> has been read, since one may follow the
+	// <itemDefinition> naming its namespace.
 	items map[string]*data.ItemDefinition
 	// declared is the pass-1 id table: which element claimed each id.
 	// byID cannot serve, because the nodes it maps to do not exist until
@@ -295,24 +293,22 @@ type assembly struct {
 	declared map[string]string
 	specs    []nodeSpec // document order
 	flows    []flowSpec
-	// refs are the forward references pass 1 could not resolve because
-	// their target had not been parsed yet (SRD-089.A §FR-2).
+	// refs are the forward references pass 1 could not resolve because their
+	// target had not been parsed yet.
 	refs []pendingRef
-	// assocs are the <association> elements read in pass 1, consumed in
-	// pass 2 by the compensation boundaries that name their handlers
-	// through them (SRD-089.E §4.7).
+	// assocs are the <association> elements read in pass 1, consumed in pass 2
+	// by the compensation boundaries that name their handlers through them; the
+	// others become artifacts (ADR-039, §2.4).
 	assocs []assocSpec
-	// places are the lane placements waiting on the id table: a lane is
-	// built with its container, and the nodes it names are built after
-	// (SRD-089.E §4.3).
+	// places are the lane placements waiting on the id table: a lane is built
+	// with its container, and the nodes it names are built after.
 	places []placement
-	// datas are the item-aware flow elements read in pass 1 — a data
-	// object, or a reference to one — built after the nodes, since the
-	// container holding one IS a node (SRD-089.F §4.4).
+	// datas are the item-aware flow elements read in pass 1 — a data object, or
+	// a reference to one — built after the nodes, since the container holding
+	// one IS a node.
 	datas []dataSpec
-	// annots and groups are the carried artifacts read in pass 1, built
-	// by buildCarriedArtifacts once their containers exist (SRD-092
-	// FR-7/FR-8).
+	// annots and groups are the carried artifacts read in pass 1, built by
+	// buildCarriedArtifacts once their containers exist (ADR-039, §2.6).
 	annots []annotationSpec
 	groups []groupSpec
 	// artsByID are the built carrier artifacts by their DECLARED ids —
@@ -337,19 +333,17 @@ type parser struct {
 	// before/while the process is parsed.
 	interfaces map[string]string
 	ops        map[string]opSpec
-	// cat holds the message/signal/error/escalation objects an event
-	// definition refers to (SRD-089.D §FR-1).
+	// cat holds the message/signal/error/escalation objects an event definition
+	// refers to.
 	cat *catalog
-	// items holds the document's <itemDefinition> declarations, the
-	// <import>s they name and the xmlns prefixes that connect the two
-	// (SRD-089.F §4.1, §4.8).
+	// items holds the document's <itemDefinition> declarations, the <import>s
+	// they name and the xmlns prefixes that connect the two.
 	items *items
-	// stores holds the document's <dataStore> declarations, kept only to
-	// be reported as host obligations (SRD-089.F §4.5).
+	// stores holds the document's <dataStore> declarations, kept only to be
+	// reported as host obligations (ADR-030, §2.5).
 	stores []dataStoreSpec
-	// rootDefs are the definitions-level event definitions, by id — the
-	// position a Multi-Instance behavior ref resolves against
-	// (SRD-089.H §4.7).
+	// rootDefs are the definitions-level event definitions, by id — the position
+	// a Multi-Instance behavior ref resolves against.
 	rootDefs map[string]defSpec
 	// categoryValues is the document's categoryValue id → value lookup,
 	// read from the definitions-level <category> declarations. It is
@@ -358,11 +352,11 @@ type parser struct {
 	// Document-level, like the catalog: a <category> may follow the
 	// <process> whose group refers to it.
 	categoryValues map[string]string
-	// asms are the document's processes, one assembly each, in document
-	// order (SRD-089.I §4.1).
+	// asms are the document's processes, one assembly each, in document order
+	// (ADR-024, §2.15).
 	asms []*assembly
-	// collabs are the document's collaborations, consumed definitionally
-	// once the whole document is read (SRD-089.I FR-3, FR-4).
+	// collabs are the document's collaborations, consumed definitionally once
+	// the whole document is read (ADR-024, §2.15).
 	collabs []collabSpec
 	// ids is the document's one id ledger: every element that declares an
 	// id claims it here, whatever per-kind table it lands in afterwards —
@@ -375,14 +369,14 @@ type parser struct {
 	// about its <extensionElements> — which carries no id of its own —
 	// names the element a reader can find in the file.
 	owner string
-	// container is the id of the FlowElementsContainer whose children are
-	// being parsed — "" for the process itself. A flow node records it, so
-	// pass 2 knows which container to add the node to (SRD-089.E §4.1).
+	// container is the id of the FlowElementsContainer whose children are being
+	// parsed — "" for the process itself. A flow node records it, so pass 2
+	// knows which container to add the node to.
 	//
-	// Sequence flows need no equivalent: flow.Link puts a new flow in its
-	// SOURCE node's container (`sequenceflow.go:139`), so an inner flow
-	// follows the node it leaves, and a flow drawn across a container edge
-	// is the model's rule to refuse rather than the converter's.
+	// Sequence flows need no equivalent: flow.Link puts a new flow in its SOURCE
+	// node's container, so an inner flow follows the node it leaves, and a flow
+	// drawn across a container edge is the model's rule to refuse rather than
+	// the converter's.
 	container string
 	// claimed collects the dialect attributes that the builder of the node
 	// currently under construction mapped onto model options. buildNode
@@ -417,7 +411,7 @@ func newParser(ctx context.Context, r io.Reader) *parser {
 }
 
 // parse decodes <bpmn:definitions> and every <bpmn:process> it carries
-// (SRD-089.I FR-1), returning the processes in document order.
+// (ADR-024, §2.15), returning the processes in document order.
 func (p *parser) parse() ([]*process.Process, error) {
 	root, err := p.rootElement()
 	if err != nil {
@@ -435,17 +429,16 @@ func (p *parser) parse() ([]*process.Process, error) {
 			errs.C(errorClass, errs.ObjectNotFound))
 	}
 
-	// The document-level work, once — not once per process (§4.3): the
-	// default states, the items every process's elements copy from, and
-	// (after the builds) the store obligations.
+	// The document-level work, once — not once per process: the default states,
+	// the items every process's elements copy from, and (after the builds) the
+	// store obligations.
 	//
-	// CreateDefaultStates is unreachable-failing: it builds three
-	// SrcStates from three non-empty package constants, and is idempotent
-	// for a host that configured its own. Said in the form the coverage
-	// gate reads.
-	// The collaborations first: a participant's processRef and a
-	// message flow's messageRef resolve against the now-complete ledger,
-	// and the flows report (SRD-089.I §4.4).
+	// CreateDefaultStates is unreachable-failing: it builds three SrcStates from
+	// three non-empty package constants, and is idempotent for a host that
+	// configured its own. Said in the form the coverage gate reads. The
+	// collaborations first: a participant's processRef and a message flow's
+	// messageRef resolve against the now-complete ledger, and the flows report
+	// (ADR-024, §2.15).
 	err = resolveCollaborations(p)
 	if err != nil {
 		return nil, err
@@ -504,14 +497,14 @@ func (p *parser) rootElement() (xml.StartElement, error) {
 		p.exprLanguage = strings.TrimSpace(attrValue(se, "expressionLanguage"))
 
 		// The root is where a document declares its namespaces, and an
-		// <itemDefinition>'s structureRef prefix is resolved against them
-		// (§4.8). The decoder resolves element and attribute NAMES; a
-		// prefix inside an attribute VALUE is ours to resolve.
+		// <itemDefinition>'s structureRef prefix is resolved against them. The
+		// decoder resolves element and attribute NAMES; a prefix inside an
+		// attribute VALUE is ours to resolve.
 		p.items.declareNamespaces(se)
 
-		// The document's own namespace, so a calledElement qualified by a
-		// prefix bound to it reads as the self-reference it is rather than
-		// as a reference out of the document (SRD-096 §4a).
+		// The document's own namespace, so a calledElement qualified by a prefix
+		// bound to it reads as the self-reference it is rather than as a reference
+		// out of the document (ADR-024, §2.13).
 		p.items.targetNS = strings.TrimSpace(
 			attrValue(se, attrTargetNamespace))
 
@@ -523,11 +516,11 @@ func (p *parser) rootElement() (xml.StartElement, error) {
 	}
 }
 
-// parseDefinitions walks the children of <bpmn:definitions>, collecting
-// every <bpmn:process> into p.asms in document order (SRD-089.I §4.1);
-// any other unmapped in-namespace element is reported per SRD-051 §FR-7.
-// Foreign-namespace subtrees and non-executable annotations
-// (documentation, extensionElements) are skipped.
+// parseDefinitions walks the children of <bpmn:definitions>, collecting every
+// <bpmn:process> into p.asms in document order (ADR-024, §2.15); any other
+// unmapped in-namespace element is reported (ADR-024, §2.7).
+// Foreign-namespace subtrees and non-executable annotations (documentation,
+// extensionElements) are skipped.
 func (p *parser) parseDefinitions(root xml.StartElement) error {
 	for {
 		tok, err := p.token()
@@ -581,8 +574,8 @@ func (p *parser) parseProcess(se xml.StartElement) (*assembly, error) {
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
-	// The process's own id joins the one ledger too: a node reusing it
-	// was as silent as any other cross-table duplicate (§4.11).
+	// The process's own id joins the one ledger too: a node reusing it would be
+	// as silent as any other cross-table duplicate (ADR-024, §2.5).
 	if err := p.claimID(id, tagProcess); err != nil {
 		return nil, err
 	}
@@ -590,8 +583,8 @@ func (p *parser) parseProcess(se xml.StartElement) (*assembly, error) {
 	// process.New demands a non-empty name; fall back to the id.
 	name := fallbackName(id, attrValue(se, "name"))
 
-	// isExecutable disambiguates Import on a multi-process document
-	// (SRD-089.I §4.2); the engine itself runs whatever it is handed.
+	// isExecutable disambiguates Import on a multi-process document (ADR-024,
+	// §2.15); the engine itself runs whatever it is handed.
 	executable := attrBool(se, "isExecutable", false)
 
 	// The process is built LAZILY — see procBuild.
@@ -637,10 +630,10 @@ func (p *parser) parseProcess(se xml.StartElement) (*assembly, error) {
 type procBuild struct {
 	p   *parser
 	asm *assembly
-	// io is the process's <ioSpecification>, buffered for the same reason
-	// the lane sets and properties are (SRD-093 FR-11): the declared
-	// contract is a construction option, and BPMN serializes a callable's
-	// ioSpecification ahead of its flowElements too.
+	// io is the process's <ioSpecification>, buffered for the same reason the
+	// lane sets and properties are (ADR-040, §2.8): the declared contract is a
+	// construction option, and BPMN serializes a callable's ioSpecification
+	// ahead of its flowElements too.
 	io       *ioSpec
 	id, name string
 	docs     []docSpec
@@ -648,9 +641,9 @@ type procBuild struct {
 	// process as a construction option, and BPMN serializes a container's
 	// laneSets ahead of its flowElements.
 	laneSets []laneSetSpec
-	// props are buffered for the same reason again (§4.6): a property is
-	// a construction option, and BPMN serializes a process's properties
-	// ahead of its flowElements too.
+	// props are buffered for the same reason again: a property is a construction
+	// option, and BPMN serializes a process's properties ahead of its
+	// flowElements too.
 	props []propSpec
 	// executable rides through to procSpec — see there.
 	executable bool
@@ -731,8 +724,8 @@ func (pb *procBuild) laneSet(se xml.StartElement) error {
 }
 
 // property records a <property>, or refuses one that arrives after the
-// process's flow elements — the same two halves as laneSet(), for the
-// same reasons (§4.6).
+// process's flow elements — the same two halves as laneSet(), for the same
+// reasons.
 func (pb *procBuild) property(se xml.StartElement) error {
 	if pb.asm != nil {
 		return errs.New(
@@ -752,10 +745,9 @@ func (pb *procBuild) property(se xml.StartElement) error {
 	return nil
 }
 
-// build creates the pass-1 state; the process itself is built in pass 2.
-// ioSpec buffers the process's <ioSpecification> — its declared I/O
-// contract (ADR-040, SRD-093 FR-11) — under the same ordering guard as a
-// lane set, and with the activity's at-most-one rule.
+// ioSpec buffers the process's <ioSpecification> — its declared I/O contract
+// (ADR-040, §2.8) — under the same ordering guard as a lane set, and with the
+// activity's at-most-one rule.
 func (pb *procBuild) ioSpec(se xml.StartElement) error {
 	if pb.asm != nil {
 		return errs.New(
@@ -768,7 +760,7 @@ func (pb *procBuild) ioSpec(se xml.StartElement) error {
 	if pb.io != nil {
 		return errs.New(
 			errs.M("bpmn: <process> %q carries a second <ioSpecification>; "+
-				"a callable has at most one (§10.4.1)", pb.id),
+				"a callable has at most one (BPMN §10.4.1)", pb.id),
 			errs.C(errorClass, errs.InvalidObject))
 	}
 
@@ -805,28 +797,26 @@ func (pb *procBuild) finish() (*assembly, error) {
 	return pb.asm, nil
 }
 
-// procSpec is the <process> as pass 1 read it: everything its
-// construction options need. The process was built when its first flow
-// element arrived until properties landed; a property's itemSubjectRef
-// may name an <itemDefinition> declared AFTER the </process>, so the
-// construction moved to pass 2 with the nodes — the same document-order
-// freedom that defers them defers it (§4.6).
+// procSpec is the <process> as pass 1 read it: everything its construction
+// options need. A property's itemSubjectRef may name an <itemDefinition>
+// declared AFTER the </process>, so the construction happens in pass 2 with
+// the nodes — the same document-order freedom that defers them defers it.
 type procSpec struct {
 	// io is the declared I/O contract, nil when the process declares none
-	// (SRD-093 FR-11).
+	// (ADR-040, §2.1).
 	io       *ioSpec
 	id, name string
 	docs     []docSpec
 	laneSets []laneSetSpec
 	props    []propSpec
-	// executable is <process isExecutable>, read only by Import's
-	// selection rule (SRD-089.I §4.2).
+	// executable is <process isExecutable>, read only by Import's selection rule
+	// (ADR-024, §2.15).
 	executable bool
-	// synthesized marks a process no <process> element declared — the one
-	// a GlobalTask becomes (SRD-096 FR-6). It is a callable, never the
-	// document's own executable process, so Import's pick ignores it: a
-	// file of one unmarked <process> and one <globalTask> is the ordinary
-	// case, and counting the callable would make it ambiguous.
+	// synthesized marks a process no <process> element declared — the one a
+	// GlobalTask becomes (ADR-024, §2.13). It is a callable, never the
+	// document's own executable process, so Import's pick ignores it: a file of
+	// one unmarked <process> and one <globalTask> is the ordinary case, and
+	// counting the callable would make it ambiguous.
 	synthesized bool
 }
 
@@ -872,10 +862,9 @@ func constructProcess(p *parser, asm *assembly) error {
 		opts = append(opts, data.WithProperties(props...))
 	}
 
-	// The declared contract (ADR-040), through the owner-agnostic half of
-	// the activity's parameter build: a process has no association partner
-	// to adopt an item from, so a parameter names its item or takes the
-	// empty one (SRD-093 FR-11).
+	// The declared contract (ADR-040, §2.8), through the owner-agnostic half of
+	// the activity's parameter build: a process has no association partner to
+	// adopt an item from, so a parameter names its item or takes the empty one.
 	if spec.io != nil {
 		byDir, ioErr := buildParamSpecs(spec.io.params, false,
 			func(ps *paramSpec, from string) (*data.ItemDefinition, error) {
@@ -912,8 +901,8 @@ func constructProcess(p *parser, asm *assembly) error {
 	return nil
 }
 
-// parseFlowElement dispatches one child of <bpmn:process> through the
-// process parser table (SRD-089.A §FR-1).
+// parseFlowElement dispatches one child of <bpmn:process> through the process
+// parser table.
 func (p *parser) parseFlowElement(asm *assembly, se xml.StartElement) error {
 	if parse, ok := processParsers[se.Name.Local]; ok {
 		return parse(p, asm, se)
@@ -1209,19 +1198,19 @@ func buildNode(p *parser, asm *assembly, s *nodeSpec) (flow.Node, error) {
 	// element's position in the file to point at.
 	build := nodeBuilders[s.se.Name.Local]
 
-	// isForCompensation is an Activity attribute, so it belongs to no
-	// single builder — reading it in each one is the shape that lost the
-	// dialect report until §4.13. An element that cannot take the option
-	// is refused by the model, which is the correct answer for a document
-	// carrying it on a gateway.
+	// isForCompensation is an Activity attribute, so it belongs to no single
+	// builder — reading it in each one is how a builder forgets it, as happened
+	// to the dialect report. An element that cannot take the option is refused
+	// by the model, which is the correct answer for a document carrying it on a
+	// gateway.
 	if attrBool(s.se, attrForCompensation, false) {
 		s.body.extra = append(s.body.extra, activities.WithCompensation())
 	}
 
-	// Properties ride the same funnel and the same rule: BPMN gives them
-	// to a process, an activity and an event, which are exactly the model
-	// types that take the option — anything else refuses it itself, with
-	// this node's id wrapped around the refusal (SRD-089.F FR-6).
+	// Properties ride the same funnel and the same rule: BPMN gives them to a
+	// process, an activity and an event (BPMN §10.4.1), which are exactly the
+	// model types that take the option — anything else refuses it itself, with
+	// this node's id wrapped around the refusal.
 	if len(s.body.props) != 0 {
 		props, err := buildProperties(p, asm, s.body.props)
 		if err != nil {
@@ -1231,10 +1220,9 @@ func buildNode(p *parser, asm *assembly, s *nodeSpec) (flow.Node, error) {
 		s.body.extra = append(s.body.extra, data.WithProperties(props...))
 	}
 
-	// An ioSpecification is refused here, not at parse, for the node
-	// kinds that cannot hold one: the child table is deliberately
-	// uniform, and only the build knows the owner's kind (SRD-089.G
-	// §4.7/§4.7a).
+	// An ioSpecification is refused here, not at parse, for the node kinds that
+	// cannot hold one: the child table is deliberately uniform, and only the
+	// build knows the owner's kind.
 	if s.body.io != nil {
 		if !paramOwners[s.se.Name.Local] {
 			return nil, ioSpecMisplaced(s)
@@ -1248,16 +1236,16 @@ func buildNode(p *parser, asm *assembly, s *nodeSpec) (flow.Node, error) {
 		s.body.extra = append(s.body.extra, ioOpts...)
 	}
 
-	// A bare parameter is an event's form (§10.4.2); the event builders
+	// A bare parameter is an event's form (ADR-011, §2.5); the event builders
 	// consume it. On any other owner it is refused here, by the same
 	// build-knows-the-kind rule as the ioSpecification above.
 	if len(s.body.params) != 0 && !eventNodeTags[s.se.Name.Local] {
 		return nil, bareParamMisplaced(s)
 	}
 
-	// A loop marker rides the same funnel: every activity kind takes
-	// WithLoop, and anything else refuses the option itself with this
-	// node's id wrapped around the refusal (SRD-089.H §4.1).
+	// A loop marker rides the same funnel: every activity kind takes WithLoop,
+	// and anything else refuses the option itself with this node's id wrapped
+	// around the refusal.
 	if s.body.loop != nil {
 		loopOpt, err := buildLoopOption(p, asm, s)
 		if err != nil {
@@ -1296,8 +1284,8 @@ func buildNode(p *parser, asm *assembly, s *nodeSpec) (flow.Node, error) {
 }
 
 // parseInterface parses a definitions-level <bpmn:interface> and records its
-// operations in the parser catalogs (SRD-051 §4.6). Message refs are stored
-// for a later slice; this slice only needs id/name for NewOperation.
+// operations in the parser catalogs. Message refs are kept on the opSpec and
+// not bound to the operation.
 func (p *parser) parseInterface(se xml.StartElement) error {
 	id, err := requiredID(se)
 	if err != nil {
@@ -1393,8 +1381,9 @@ func (p *parser) parseOperation(interfaceID string, se xml.StartElement) error {
 // parseOperationChild handles one child of <bpmn:operation>. The
 // standard gives the element exactly three children — inMessageRef,
 // outMessageRef and errorRef — so every one of them is declared: the
-// first two are parsed, errorRef is a skip this slice does not bind, and
-// anything else is refused rather than swallowed by a lenient default.
+// first two are parsed, errorRef is skipped, because the import does not
+// bind it, and anything else is refused rather than swallowed by a lenient
+// default.
 func (p *parser) parseOperationChild(spec *opSpec, se xml.StartElement) error {
 	if se.Name.Space != nsBPMN {
 		return p.skipElement()
@@ -1408,10 +1397,10 @@ func (p *parser) parseOperationChild(spec *opSpec, se xml.StartElement) error {
 }
 
 // parseServiceTask builds a ServiceTask bound to a definitions-level
-// operation (or a synthetic operation when operationRef is absent).
-// The operation has no Implementor — the converter is not an execution
-// engine; the host supplies a real implementor (or gooper) after import
-// (SRD-051 §4.6).
+// operation (or a synthetic operation when operationRef is absent). The
+// operation has no Implementor (ADR-024, §2.9): the converter is not an
+// execution engine. Unless the dialect gives the task a worker topic, it
+// fails when it runs.
 func (p *parser) parseServiceTask(
 	se xml.StartElement,
 	id, name string,
@@ -1556,8 +1545,8 @@ func deferDefaultFlow(
 	return nil
 }
 
-// gatewayKinds maps a gateway element to its constructor. The complex
-// gateway is deliberately absent — see SRD-089.C §4.1.
+// gatewayKinds maps a gateway element to its constructor. The complex gateway
+// is deliberately absent — see ADR-024, §2.16.
 var gatewayKinds = map[string]func(...options.Option) (flow.Node, error){
 	tagExclusiveGateway: func(o ...options.Option) (flow.Node, error) {
 		return gateways.NewExclusiveGateway(o...)
@@ -1609,10 +1598,9 @@ func (p *parser) parseSequenceFlow(se xml.StartElement) (*flowSpec, error) {
 		return nil, err
 	}
 
-	// A flow's id was unguarded before the ledger (SRD-089.F §4.11): two
-	// flows sharing one silently overwrote each other in pass 2's
-	// id→flow table, and a flow reusing a node's id poisoned every
-	// reference to that node.
+	// A flow's id joins the ledger (ADR-024, §2.5): without it, two flows
+	// sharing one would silently overwrite each other in pass 2's id→flow table,
+	// and a flow reusing a node's id would poison every reference to that node.
 	err = p.claimID(id, se.Name.Local)
 	if err != nil {
 		return nil, err
@@ -1728,8 +1716,8 @@ func (p *parser) parseDoc(se xml.StartElement) (docSpec, error) {
 // fallbackName returns name, or the element's id when the model demands a
 // non-empty one and BPMN did not supply it — `name` is 0..1 on every flow
 // element, and modelers emit unlabelled boxes routinely, so refusing them
-// would reject ordinary files. The process and the serviceTask already did
-// this; FR-4 makes it the rule.
+// would reject ordinary files. This is the rule for every such element, the
+// process and the serviceTask included (ADR-024, §2.5).
 //
 // The cost is visible on the way out: such an element re-exports carrying
 // name="<its id>", because the model has nowhere to record that the name
@@ -1748,12 +1736,12 @@ func fallbackName(id, name string) string {
 // reference is resolved against the finished index, and the graph is
 // validated.
 func build(p *parser, asm *assembly) (*process.Process, error) {
-	// The default states and the item map are the DOCUMENT's, prepared
-	// once by parse() before the per-process builds (SRD-089.I §4.3);
-	// asm.items arrives set. A direct caller (a test) sets it itself.
+	// The default states and the item map are the DOCUMENT's, prepared once by
+	// parse() before the per-process builds; asm.items arrives set. A direct
+	// caller (a test) sets it itself.
 	//
-	// The process first: everything else is added TO it, and its own
-	// properties resolve against the document's items (§4.6).
+	// The process first: everything else is added TO it, and its own properties
+	// resolve against the document's items.
 	if err := constructProcess(p, asm); err != nil {
 		return nil, err
 	}
@@ -1762,29 +1750,28 @@ func build(p *parser, asm *assembly) (*process.Process, error) {
 		return nil, err
 	}
 
-	// After the nodes, because a container IS a node: the sub-process
-	// holding a data object does not exist until the node pass built it
-	// (SRD-089.F §4.4).
+	// After the nodes, because a container IS a node: the sub-process holding a
+	// data object does not exist until the node pass built it.
 	if err := buildDataElements(p, asm); err != nil {
 		return nil, err
 	}
 
-	// After both families exist: the data associations, wired through
-	// the elements' own Associate* (SRD-089.G §4.1). The store report is
-	// the document's, fired once by parse() (SRD-089.I §4.3).
+	// After both families exist: the data associations, wired through the
+	// elements' own Associate*. The store report is the document's, fired once
+	// by parse().
 	if err := wireDataAssociations(p, asm); err != nil {
 		return nil, err
 	}
 
-	// After the nodes exist and before Validate: a lane names nodes, and
-	// the container's own validation checks that what a lane holds is what
-	// the container holds (§4.3).
+	// After the nodes exist and before Validate: a lane names nodes, and the
+	// container's own validation checks that what a lane holds is what the
+	// container holds.
 	if err := placeLaneNodes(asm); err != nil {
 		return nil, err
 	}
 
-	// The carried artifacts, once their containers exist: annotations,
-	// then groups with their category values resolved (SRD-092 FR-7/FR-8).
+	// The carried artifacts, once their containers exist: annotations, then
+	// groups with their category values resolved (ADR-039, §2.3).
 	if err := buildCarriedArtifacts(p, asm); err != nil {
 		return nil, err
 	}
@@ -1802,9 +1789,9 @@ func build(p *parser, asm *assembly) (*process.Process, error) {
 		flowByID[fs.id] = sf
 	}
 
-	// The plain associations, last among the artifacts: an end may be
-	// anything pass 2 built — a node, a data element, a sequence flow,
-	// or a carried artifact (SRD-092 FR-9/FR-10).
+	// The plain associations, last among the artifacts: an end may be anything
+	// pass 2 built — a node, a data element, a sequence flow, or a carried
+	// artifact (ADR-039, §2.5).
 	if err := buildAssociations(p, asm, flowByID); err != nil {
 		return nil, err
 	}
@@ -2010,10 +1997,10 @@ func (p *parser) readText(se xml.StartElement) (string, error) {
 }
 
 // unsupported builds the *convert.UnsupportedElementError for an unmapped
-// in-namespace element (SRD-051 §FR-3/§FR-7). An element whose refusal
-// has a record beyond itself — a capability row, or the right position —
-// additionally names it, per ADR-024, §2.16's rule that the record IS the
-// refusal's content.
+// in-namespace element (ADR-024, §2.7). An element whose refusal has a record
+// beyond itself — a capability row, or the right position — additionally
+// names it, per ADR-024, §2.16's rule that the record IS the refusal's
+// content.
 func unsupported(se xml.StartElement) error {
 	return &convert.UnsupportedElementError{
 		Tag:     se.Name.Local,
@@ -2024,23 +2011,23 @@ func unsupported(se xml.StartElement) error {
 }
 
 // dataParamNote explains a parameter or set that reached the settle path —
-// outside any owner that takes it: on a task or a process the element
-// lives inside the <ioSpecification> (§10.4.1), and an event takes a bare
-// <dataInput>/<dataOutput> as its own form (§10.4.2, SRD-094).
+// outside any owner that takes it: on a task or a process the element lives
+// inside the <ioSpecification> (BPMN §10.4.1), and an event takes a bare
+// <dataInput>/<dataOutput> as its own form (ADR-011, §2.5).
 const dataParamNote = "on a task or a process this element lives inside " +
-	"its <ioSpecification> (§10.4.1), and an event carries a bare " +
-	"<dataInput>/<dataOutput> (§10.4.2) — write it there"
+	"its <ioSpecification> (BPMN §10.4.1), and an event carries a bare " +
+	"<dataInput>/<dataOutput> (BPMN §10.4.2) — write it there"
 
-// dataAssocNote explains an association outside an activity's body — its
-// only importable position since SRD-089.G.
+// dataAssocNote explains an association that stands outside the body of the
+// node it wires.
 const dataAssocNote = "a data association lives on the activity whose " +
-	"parameter it wires (§10.4.1); write it inside that task"
+	"parameter it wires (BPMN §10.4.1); write it inside that task"
 
-// plannedNotes names the record behind each refused data-family tag —
-// after SRD-089.G none of them is STAGED: a task's family imports, a
-// process's contract imports since SRD-093, and what remains is a
-// capability row (ADR-024, §2.16) or a position the standard reserves. A
-// table rather than per-site wording so one family reads as one answer.
+// plannedNotes names the record behind each refused data-family tag — none of
+// them is STAGED: a task's family imports, as does a process's contract, and
+// what remains is a capability row (ADR-024, §2.16) or a position the
+// standard reserves. A table rather than per-site wording so one family reads
+// as one answer.
 var plannedNotes = map[string]string{
 	tagDataInput:       dataParamNote,
 	tagDataOutput:      dataParamNote,
@@ -2050,8 +2037,8 @@ var plannedNotes = map[string]string{
 	tagDataOutputAssoc: dataAssocNote,
 }
 
-// requiredID extracts the mandatory id attribute of a flow element
-// (SRD-051 §FR-5: a missing/blank id on a flow element is an import error).
+// requiredID extracts the mandatory id attribute of a flow element (ADR-024,
+// §2.5: a missing or blank id on a flow element is an import error).
 func requiredID(se xml.StartElement) (string, error) {
 	id := strings.TrimSpace(attrValue(se, "id"))
 	if id == "" {

@@ -12,25 +12,24 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 )
 
-// The association's two expression shapes (BPMN §10.4.2 rules 1 and 2,
-// ADR-011, §2.4). A transformation's result REPLACES the target; each
-// assignment writes its own result at its own path inside the target. The
-// third shape — a plain single-source copy — needs none of this and takes
-// the untouched branch in dataflow.go.
+// The association's two expression shapes (ADR-011, §2.4). A transformation's
+// result REPLACES the target; each assignment writes its own result at its
+// own path inside the target. The third shape — a plain single-source copy —
+// needs none of this and takes the untouched branch in dataflow.go.
 
 // frameSource adapts the execution frame to data.Source, which is what an
 // expression evaluates against (ADR-011, §2.4): names resolve through the
 // frame, so an expression reads the association's sources, the node's own
-// data and structural paths into any of them, by the one resolver every
-// other consumer reads through (§2.9.2).
+// data and structural paths into any of them, by the one resolver every other
+// consumer reads through (ADR-011, §2.9.2).
 type frameSource struct {
 	f exec.Frame
-	// store is the engine Data Store the association is backed by, nil for
-	// a scope-backed one. A store's data lives in the engine registry, not
-	// in scope, so an expression over a store-backed association resolves
-	// its names THERE — otherwise the one association shape that reads a
-	// store could not read the value it is about (§10.4.2 gates on the
-	// sources it names, wherever they live).
+	// store is the engine Data Store the association is backed by, nil for a
+	// scope-backed one. A store's data lives in the engine registry, not in
+	// scope, so an expression over a store-backed association resolves its names
+	// THERE — otherwise the one association shape that reads a store could not
+	// read the value it is about (the association is gated on the sources it
+	// names, wherever they live).
 	store datastore.DataStore
 }
 
@@ -96,14 +95,9 @@ func shaped(a *data.Association) bool {
 	return a.Transformation() != nil || len(a.Assignments()) != 0
 }
 
-// evaluate runs one of the association's expressions against the frame.
-//
-// The engine rides the frame (SRD-097 FR-2) and is nil on a transient
-// evaluation frame; an association carrying an expression cannot execute
-// there, and says so naming itself rather than dereferencing nothing.
 // sourceFor builds the data context one association evaluates against: the
-// frame, plus the engine Data Store when the association is backed by one.
-// A store the registry cannot produce is left nil rather than failing here —
+// frame, plus the engine Data Store when the association is backed by one. A
+// store the registry cannot produce is left nil rather than failing here —
 // unreadySource reports it against the source that needs it, which names
 // something the reader can act on.
 func sourceFor(f exec.Frame, a *data.Association) frameSource {
@@ -120,6 +114,11 @@ func sourceFor(f exec.Frame, a *data.Association) frameSource {
 	return src
 }
 
+// evaluate runs one of the association's expressions against the frame.
+//
+// The engine rides the frame and is nil on a transient evaluation frame; an
+// association carrying an expression cannot execute there, and says so naming
+// itself rather than dereferencing nothing.
 func evaluate(
 	ctx context.Context,
 	f exec.Frame,
@@ -155,13 +154,13 @@ func evaluate(
 	return v, nil
 }
 
-// unreadySource names the first source of an expression-bearing
-// association that cannot be read, and why — "" when every one is
-// available. §10.4.2 gates the WHOLE association on ALL its sources ("if
-// any of the sources is in the state of unavailable, the data association
-// cannot be executed"), which the plain-copy path expresses by checking
-// the one source it reads; a transformation may name none of them and
-// still be gated by all.
+// unreadySource names the first source of an expression-bearing association
+// that cannot be read, and why — "" when every one is available. ADR-011,
+// §2.4 gates the WHOLE association on ALL its sources, as the standard does
+// ("if any of the sources is in the state of unavailable, the data
+// association cannot be executed"), which the plain-copy path expresses by
+// checking the one source it reads; a transformation may name none of them
+// and still be gated by all.
 //
 // It returns the reason rather than a bool because the two ways a source
 // can be unavailable need different fixes: one is a name the scope does

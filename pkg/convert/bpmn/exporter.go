@@ -19,25 +19,24 @@ import (
 )
 
 // exporter serializes a *process.Process into BPMN 2.0 XML over the same
-// executable-core MVP subset the importer accepts (SRD-051 §FR-6/§FR-8). It
-// is registered in the convert seam under convert.BPMN by this package's
-// init.
+// export subset (ADR-024, §2.6), which is narrower than what the importer
+// accepts. It is registered in the convert seam under convert.BPMN by this
+// package's init.
 type exporter struct{}
 
 // Export marshals p as a <bpmn:definitions>/<bpmn:process> document and
 // writes it to w with an XML header and two-space indentation. No Diagram
-// Interchange is emitted (SRD-051 §FR-6).
+// Interchange is emitted (ADR-024, §2.6).
 //
-// Every model node must map into the MVP subset; a node of any other type
+// Every model node must map into the export subset; a node of any other type
 // (sub-process, inclusive gateway, boundary event, ...) aborts the export
-// with *convert.UnsupportedElementError — the export-side half of the
-// "clear feedback on unsupported elements" requirement (SRD-051 §FR-3).
+// with *convert.UnsupportedElementError — the export-side half of the "clear
+// feedback on unsupported elements" requirement (SAD-001, §5).
 //
 // Sequence-flow conditions are written back only when the condition carries
-// its source text (the converter's own *formalExpression does, via Body);
-// a compiled condition without source text aborts the export with a
-// classified error rather than silently dropping the condition
-// (SRD-051 §FR-5, open question 2).
+// its source text (a *data.TextExpression, which the importer builds, does); a
+// compiled condition without source text aborts the export with a classified
+// error rather than silently dropping the condition (ADR-024, §2.6).
 func (exporter) Export(ctx context.Context, w io.Writer, p *process.Process) error {
 	if ctx == nil {
 		return errs.New(
@@ -110,7 +109,7 @@ type xmlDefinitions struct {
 }
 
 // xmlInterface is a definitions-level <bpmn:interface> wrapping operations
-// referenced by serviceTasks (SRD-051 §4.6).
+// referenced by serviceTasks.
 type xmlInterface struct {
 	XMLName    xml.Name
 	ID         string         `xml:"id,attr"`
@@ -119,7 +118,7 @@ type xmlInterface struct {
 }
 
 // xmlOperation is a <bpmn:operation> under an interface. Message refs are
-// not re-emitted in this slice (nil messages on import).
+// not exported, so the operation is imported again without messages.
 type xmlOperation struct {
 	XMLName xml.Name
 	ID      string `xml:"id,attr"`
@@ -234,15 +233,14 @@ type xmlCondition struct {
 }
 
 // bodyCarrier is implemented by conditions that keep their source text —
-// the converter's own formalExpression and any compatible expression.
+// data.TextExpression and any compatible expression.
 type bodyCarrier interface {
 	Body() string
 }
 
-// buildDefinitions maps the process model into the XML struct tree.
-// ctx is checked between elements so a canceled export aborts without
-// walking the whole graph (SRD-051 open question on per-element ctx checks —
-// entry-only was fine at MVP sizes; this closes it for large models).
+// buildDefinitions maps the process model into the XML struct tree. ctx is
+// checked between elements so a canceled export aborts without walking the
+// whole graph.
 func buildDefinitions(ctx context.Context, p *process.Process) (*xmlDefinitions, error) {
 	proc := xmlProcess{
 		ID:           p.ID(),
@@ -293,7 +291,7 @@ func buildDefinitions(ctx context.Context, p *process.Process) (*xmlDefinitions,
 
 // interfacesXML groups discovered operations under a single synthetic
 // interface so re-import can resolve operationRef. One interface per process
-// is enough for this slice (message bindings deferred).
+// is enough, because the export carries no message of an operation.
 func interfacesXML(processID string, ops map[string]service.Operation) []xmlInterface {
 	if len(ops) == 0 {
 		return nil
@@ -327,9 +325,9 @@ func interfacesXML(processID string, ops map[string]service.Operation) []xmlInte
 	}}
 }
 
-// nodeXML maps one model node to its BPMN element. Nodes outside the MVP
-// subset yield *convert.UnsupportedElementError (SRD-051 §FR-3).
-// opsByID is filled from every ServiceTask's Operation().
+// nodeXML maps one model node to its BPMN element. Nodes outside the export
+// subset yield *convert.UnsupportedElementError (ADR-024, §2.6). opsByID is
+// filled from every ServiceTask's Operation().
 func nodeXML(n flow.Node, opsByID map[string]service.Operation) (*xmlNode, error) {
 	xn := &xmlNode{ID: n.ID(), Name: n.Name(), Docs: docsXML(n.Docs())}
 
@@ -343,8 +341,8 @@ func nodeXML(n flow.Node, opsByID map[string]service.Operation) (*xmlNode, error
 		tag = tagEndEvent
 
 	case *activities.ManualTask:
-		// <bpmn:task> and <bpmn:manualTask> both import as ManualTask; the
-		// generic spelling is written back (SRD-051 §NFR-3).
+		// <bpmn:task> and <bpmn:manualTask> both import as ManualTask; the generic
+		// spelling is written back (ADR-024, §2.8).
 		tag = tagTask
 
 	case *activities.UserTask:
@@ -361,12 +359,12 @@ func nodeXML(n flow.Node, opsByID map[string]service.Operation) (*xmlNode, error
 
 	case *gateways.ParallelGateway:
 		tag = tagParallelGateway
-		// No setDefaultFlow: BPMN §13.4.1 gives the parallel gateway no
-		// default attribute — it takes one token from each incoming flow
-		// and puts one on each outgoing, so there is no condition to fall
-		// through. The model lets any gateway carry a default flow
-		// (UpdateDefaultFlow is on the shared base), so writing it for
-		// every kind emitted a document no BPMN schema accepts.
+		// No setDefaultFlow: BPMN §13.4.1 gives the parallel gateway no default
+		// attribute — it takes one token from each incoming flow and puts one on
+		// each outgoing, so there is no condition to fall through. The model lets
+		// any gateway carry a default flow (UpdateDefaultFlow is on the shared
+		// base), so writing it for every kind would emit a document no BPMN schema
+		// accepts.
 		setGatewayAttrs(xn, &v.Gateway)
 
 	default:
@@ -450,9 +448,8 @@ func flowXML(f *flow.SequenceFlow) (*xmlSequenceFlow, error) {
 	if c := f.Condition(); c != nil {
 		bc, ok := c.(bodyCarrier)
 		if !ok {
-			// Classified failure, not a silent drop (SRD-051 open Q2 /
-			// §FR-5): a compiled condition without source text cannot be
-			// serialized faithfully.
+			// Classified failure, not a silent drop (ADR-024, §2.6): a compiled
+			// condition without source text cannot be serialized faithfully.
 			return nil, errs.New(
 				errs.M("bpmn.Export: condition %q of sequenceFlow %q has no source text to export", c.ID(), f.ID()),
 				errs.C(errorClass, errs.InvalidObject))

@@ -1,4 +1,4 @@
-# gobpm documentation site (SRD-080).
+# gobpm documentation site.
 #
 # Publishes the docs/ tree to https://dr-dobermann.github.io/gobpm/ via
 # .github/workflows/docs.yml. Navigation is auto-derived from the directory
@@ -40,16 +40,15 @@ theme:
         name: Switch to light mode
 
 # camunda7/ is internal migration-analysis material, not developer
-# documentation (SRD-080 FR-2a); bpmn-spec/scripts/ is the elements/
-# generator, not a document. Dot-files (.obsidian/) are excluded by
-# MkDocs' implicit defaults.
+# documentation; bpmn-spec/scripts/ is the elements/ generator, not a
+# document. Dot-files (.obsidian/) are excluded by MkDocs' implicit defaults.
 exclude_docs: |
   /camunda7/
   /bpmn-spec/scripts/
 
-# The section-level nav curation (SRD-081): per-directory .nav.yml files
-# order and title the sections while page listings stay derived. Declaring
-# plugins: disables MkDocs' defaults, so search is listed explicitly.
+# The section-level nav curation: per-directory .nav.yml files order and title
+# the sections while page listings stay derived. Declaring plugins: disables
+# MkDocs' defaults, so search is listed explicitly.
 plugins:
   - search
   - awesome-nav
@@ -60,9 +59,9 @@ plugins:
 # from the repo root (Makefile docs-* targets and the docs.yml workflow),
 # which puts the repo root on sys.path.
 #
-# superfences' mermaid custom fence renders the ```mermaid blocks (84 pages
-# carry them) with Material's bundled Mermaid.js integration (SRD-081
-# FR-10) instead of emitting them as plain code.
+# superfences' mermaid custom fence renders the ```mermaid blocks with
+# Material's bundled Mermaid.js integration instead of emitting them as plain
+# code.
 markdown_extensions:
   - toc:
       permalink: true

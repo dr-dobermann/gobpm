@@ -16,17 +16,15 @@ import (
 type dataFinder func(data.Data) bool
 
 // Scope is the per-instance data plane: the container-scope tree and the
-// single authority for persistent process data (ADR-010, §2.2, SRD-007 FR-1).
-// Every operation runs atomically under the plane's own mutex — no compound
-// operation spans lock acquisitions, so concurrent tracks cannot interleave
-// inside one logical operation.
+// single authority for persistent process data (ADR-010, §2.2). Every
+// operation on the container tree runs atomically under the plane's own mutex —
+// no compound operation spans lock acquisitions, so concurrent tracks cannot
+// interleave inside one logical operation. Named sources and runtime variables are
+// read without it.
 //
 // The name resolution (GetData / GetDataByID) walks parent-ward from the
 // requested container scope up to the plane's root — the structural
-// visibility of BPMN §10.4.
-//
-// The name is transitional: when the legacy Scope interface retires
-// (SRD-007 M4), Scope is renamed to Scope.
+// visibility (ADR-010, §2.1).
 type Scope struct {
 	scopes  map[DataPath]map[string]data.Data
 	sources map[string]data.SourceProvider
@@ -37,8 +35,8 @@ type Scope struct {
 }
 
 // New creates a data plane rooted at root with the root container scope
-// already open. rt serves the reserved read-only RUNTIME subtree (SRD-007
-// FR-9); a nil rt is allowed and disables the subtree — the reserved path
+// already open. rt serves the reserved read-only RUNTIME subtree (ADR-010,
+// §2.7); a nil rt is allowed and disables the subtree — the reserved path
 // stays write-protected either way.
 func New(root DataPath, rt RuntimeVarsSupplier) (*Scope, error) {
 	if err := root.Validate(); err != nil {
@@ -94,11 +92,10 @@ func (p *Scope) GetData(from DataPath, name string) (data.Data, error) {
 	}
 
 	// A runtime variable is served by the SUPPLIER, not from the plane's maps,
-	// so it is answered before the lock is taken. Holding p.m across
-	// RuntimeVar put a call out of this package inside the plane's critical
-	// section — the shape FIX-038 removes everywhere else — and it is
-	// gratuitous here: the branch reads nothing the lock protects. p.rt and
-	// p.rtPath are set at construction and never reassigned.
+	// so it is answered before the lock is taken. Holding p.m across RuntimeVar
+	// would put a call out of this package inside the plane's critical section,
+	// and it is gratuitous here: the branch reads nothing the lock protects.
+	// p.rt and p.rtPath are set at construction and never reassigned.
 	if p.rt != nil && from == p.rtPath {
 		return p.rt.RuntimeVar(name)
 	}
@@ -113,22 +110,23 @@ func (p *Scope) GetData(from DataPath, name string) (data.Data, error) {
 		})
 }
 
-// SnapshotAt returns value-copies of every scope datum visible from `from`
-// (the walk-up surface), for the compensation completion ledger (ADR-026, §2.5,
-// SRD-059 FR-4): a handler later reads the world as the completed activity saw
-// it, immune to subsequent scope mutation. Runtime-source variables are not
-// snapshotted — they are engine-owned, not scope state.
+// SnapshotAt returns value-copies of every scope datum visible from `from` (the
+// walk-up surface), immune to subsequent scope mutation. The compensation
+// completion ledger keeps them, so that a handler later reads the world as the
+// completed activity saw it (ADR-026, §2.5); an incident keeps them, so that the
+// operator sees what the failed attempt saw (ADR-036, §2.1). Runtime-source
+// variables are not snapshotted — they are engine-owned, not scope state.
 func (p *Scope) SnapshotAt(from DataPath) ([]data.Data, error) {
 	if err := p.checkContained("SnapshotAt", from); err != nil {
 		return nil, err
 	}
 
-	// ONE acquisition for the whole walk. Reading the names, releasing, then
-	// reading each datum let another goroutine mutate the plane in between —
-	// and this runs on the TRACK goroutine, where commits bypass the loop
-	// (instance/track.go). The result was a snapshot of a world that never
-	// existed at any instant, which is exactly what it exists to prevent, or a
-	// spurious failure when a datum was removed mid-walk (FIX-038 §1.6).
+	// ONE acquisition for the whole walk. Reading the names, releasing, then reading
+	// each datum would let another goroutine mutate the plane in between — tracks
+	// commit on their own goroutines, past the loop (instance/track.go). The result
+	// would be a snapshot of a world that never existed at any instant, which is
+	// exactly what it exists to prevent, or a spurious failure when a datum is removed
+	// mid-walk.
 	p.m.Lock()
 	defer p.m.Unlock()
 
@@ -161,11 +159,9 @@ func (p *Scope) SnapshotAt(from DataPath) ([]data.Data, error) {
 // shared body of SnapshotAt and OwnData.
 func cloneDatum(op string, at DataPath, d data.Data) (data.Data, error) {
 	// Three clonable shapes live in a scope: a Property, a DataObject, and a
-	// plain ItemAwareElement-backed datum (a Parameter). Property and
-	// DataObject declare their own concrete Clone, which SHADOWS the promoted
-	// ItemAwareElement.Clone — a single-shape assertion misses them (the gap
-	// surfaced by the SRD-079 incident snapshot; the compensation ledger's
-	// SnapshotAt shared it silently).
+	// plain ItemAwareElement-backed datum (a Parameter). Property and DataObject
+	// declare their own concrete Clone, which SHADOWS the promoted
+	// ItemAwareElement.Clone — a single-shape assertion misses them.
 	switch c := d.(type) {
 	case interface {
 		Clone() (*data.Property, error)
@@ -221,9 +217,9 @@ func cloneErr(op string, at DataPath, d data.Data, err error) error {
 		errs.E(err))
 }
 
-// OpenPaths lists every open scope path in sorted order — the
-// checkpoint capture's enumeration surface (SRD-070 FR-4): each scope
-// records exactly once, with its OWN data (no walk-up duplication).
+// OpenPaths lists every open scope path in sorted order — the checkpoint
+// capture's enumeration surface (ADR-033, §2.1, item 3): each scope records
+// exactly once, with its OWN data (no walk-up duplication).
 func (p *Scope) OpenPaths() []DataPath {
 	p.m.Lock()
 	defer p.m.Unlock()
@@ -341,8 +337,8 @@ func (p *Scope) namesFromLocked(from DataPath) []string {
 		// `path` is visible from `from` when it is `from` itself, an ancestor of
 		// `from` (its separator-terminated form prefixes `from`'s), or the root
 		// container. The root is special-cased because its string already IS the
-		// separator ("/"), so `path + sep` would be "//" and never prefix a
-		// child path — without this, a root-keyed scope is dropped (FIX-014 1.4).
+		// separator ("/"), so `path + sep` would be "//" and never prefix a child
+		// path — without this, a root-keyed scope is dropped.
 		if path == from || path.String() == PathSeparator ||
 			strings.HasPrefix(prefix, path.String()+PathSeparator) {
 			for n := range vv {
@@ -384,21 +380,20 @@ func (p *Scope) GetDataByID(from DataPath, id string) (data.Data, error) {
 // dataByIDLocked resolves by ItemDefinition id DETERMINISTICALLY.
 //
 // An ItemDefinition is a TYPE, so several variables can share its id — a
-// send/receive flow does exactly that, binding a message's payload definition
-// to both the message variable and the variable that receives it. The old
-// resolution iterated a scope's map and returned the first match, and Go
-// randomizes that order: the same lookup answered differently on different runs
-// (FIX-038 §1.7).
+// send/receive flow does exactly that, binding a message's payload definition to
+// both the message variable and the variable that receives it. Iterating a
+// scope's map and returning the first match would answer differently on
+// different runs, since Go randomizes that order (ADR-010, §2.1).
 //
 // Two rules make it total. The walk is parent-ward, so the NEAREST scope wins —
 // that is meaningful, and it is what the by-name lookup already does. Within one
 // scope the lowest name wins — that is arbitrary, and it is chosen because the
-// alternative is worse: refusing an ambiguous id looked principled until it
-// rejected the send/receive pattern above, which is legitimate BPMN.
+// alternative is worse: refusing an ambiguous id looks principled, but it would
+// reject the send/receive pattern above, which is legitimate BPMN.
 //
 // An id that names several data in one scope is still a modeling smell; the
-// engine now answers it the same way every time instead of at random.
-// Caller holds p.m.
+// engine answers it the same way every time instead of at random. Caller holds
+// p.m.
 func (p *Scope) dataByIDLocked(from DataPath, id string) (data.Data, error) {
 	path := from
 
@@ -443,13 +438,12 @@ func (p *Scope) dataByIDLocked(from DataPath, id string) (data.Data, error) {
 // application happens under one critical section — other plane users observe
 // either none or all of the batch (ADR-010, §2.3). An empty batch is a no-op.
 //
-// Commit returns the committed changed-path set (ADR-011, §2.9.4, SRD-044):
-// per committed name, the prior committed value graph is diffed against the
-// incoming one into (path, ChangeType) entries — a first commit of a name is
-// one Value_Added at its root. An unchanged re-commit contributes nothing; the
-// scope produces the set, its consumers decide what it means. A value that can't
-// be compared — a part of it can't be read, or it contains itself — refuses the
-// whole batch.
+// Commit returns the committed changed-path set (ADR-011, §2.9.4): per committed
+// name, the prior committed value graph is diffed against the incoming one into
+// (path, ChangeType) entries — a first commit of a name is one Value_Added at
+// its root. An unchanged re-commit contributes nothing; the scope produces the
+// set, its consumers decide what it means. A value that can't be compared — a
+// part of it can't be read, or it contains itself — refuses the whole batch.
 func (p *Scope) Commit(at DataPath, dd ...data.Data) ([]data.Change, error) {
 	if err := p.checkContained("Commit", at); err != nil {
 		return nil, err

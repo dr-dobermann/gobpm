@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Version | v.2.3 |
-| Date | 2026-12-27 |
+| Version | v.2.4 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001](ADR-001-execution-model.md), §4.7 (the long-wait invariant this realizes) |
 | Related | [ADR-006 Events & Subscriptions](ADR-006-events-and-subscriptions.md) (trigger delivery), [ADR-033](ADR-033-persistence-and-state.md), §2.4 and §2.5 (the durable projection of this in-memory model), [ADR-013 Observability](ADR-013-instance-observability.md) (the residency facts), [ADR-020 Human Interaction](ADR-020-human-interaction-execution-model.md) / [ADR-021 Service Task](ADR-021-service-task-execution-model.md) (two of the wait-holders) |
@@ -88,12 +88,14 @@ fully-idle instance releasing its loop.
 When a trigger arrives for a dehydrated wait, the instance does **not** resume
 the vanished track. It **hydrates** (rebuilds the released goroutines from the
 record — the SRD-070 `Restore` path, now driven by a trigger instead of engine
-start) and continues the woken wait as a **fresh track, lineage-parented to the
-dehydrated track** (its `prev` chain = the dehydrated track's id and ancestry).
+start) and continues the woken wait as a **fresh track that takes over the lineage of the
+dehydrated track**: its `prev` chain is the chain that the dehydrated track had. The
+id of the dehydrated track itself is not added, because an instance that sleeps and
+wakes many times would otherwise lengthen its record with every cycle.
 This is a continuation *fork*: it rides the fork/lineage machinery the runtime
-already has, and the token/history projection stays coherent — the dehydrated
-track shows the wait node as its final visit, the child shows what the trigger
-led to, the two linked by lineage.
+already has. The rebuilt instance holds only the tracks of the record, so the history that
+a host reads after a wake starts with them: the dehydrated track and the paths that had
+ended before are not in it.
 
 **The fresh track re-enters the wait node with the trigger present.** It does
 not start one node *past* the wait: a wait node does **fire-time work** that
@@ -277,6 +279,12 @@ keeps the instance resident. Eligibility and holders both roll out
 element-by-element and kind-by-kind, and until both are present that wait simply
 stays resident — never a lost trigger.
 
+**A wake that fails is tried again.** If an instance cannot be brought back when its
+timer fires, the timer service keeps the timer and tries again after a pause. The
+pause is 15 seconds by default, half of the default lease window, and the host sets it
+with `WithWakeRetryBackoff`. So the instance goes on by itself once the cause is gone, for
+example when the version of the process that it needs has been registered.
+
 ### 2.5 Effects and idempotency on wake
 
 Waking re-enters the wait node and re-runs its fire path — an **at-least-once**
@@ -344,7 +352,7 @@ dehydrated instance's tokens still project their wait positions.
 | Alternative | Pros | Cons | Decision |
 |---|---|---|---|
 | A. **Block the goroutine for the wait** (status quo) | trivial; the track object stays live and resumes in place | violates ADR-001, §4.7; O(waiting) goroutines pinned indefinitely — the very cost this workstream exists to remove | ❌ rejected — the problem statement |
-| B. **Release the goroutine but resume the SAME track** (rehydrate the blocked object) | no lineage fork; the token stays one continuous track | requires reconstructing the exact goroutine/stack state, or a bespoke "suspended track" object with its own resume protocol outside the state machine; fights the immutable-continuation model | ❌ rejected — §2.1/§2.3: a fresh lineage-child rebuilds from the externalized state with no bespoke resume |
+| B. **Release the goroutine but resume the SAME track** (rehydrate the blocked object) | no lineage fork; the token stays one continuous track | requires reconstructing the exact goroutine/stack state, or a bespoke "suspended track" object with its own resume protocol outside the state machine; fights the immutable-continuation model | ❌ rejected — §2.1/§2.3: a fresh track that takes over the lineage rebuilds from the externalized state with no bespoke resume |
 | C. **Fresh track starting one node PAST the wait** | simplest continuation — no wait-node re-entry | skips the wait node's fire-time work — a Message catch would lose its payload binding and correlation-key derivation; correct only for triggers with no fire-work (timers) | ❌ rejected — §2.3: re-enter the node WITH the trigger so fire-work runs; identical to "next node" for timers, correct for messages |
 | D. **`TrackDehydrated` state + continuation-fork re-entering the wait node with the trigger** (chosen) | reuses the state machine, the fork/lineage machinery, and the SRD-070 checkpoint; one model with restart recovery; incremental per-kind rollout | needs an engine-level wait-holder per kind (§2.4) — real but independently landable | ✅ chosen |
 | E. **A durable subscription log / event-sourced wakeups** | perfect wake audit | a second persistence model beside the checkpoint; ADR-033, §4 already rejected event sourcing for state | ❌ rejected — §2.6: the checkpoint is the single record; holders are in-memory indices rebuilt from it |
@@ -376,6 +384,7 @@ checkpoint.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
+| v.2.4 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.4: a timer whose wake fails is kept and tried again.** **§2.3: the woken track takes over the lineage of the dehydrated one**, and the history after a wake starts with the record. |
 | v.2 | 2026-07-27 | Ruslan Gabitov | Authored in full as the long-wait workstream lands (the v.1 seed's promise). Decides the in-memory dehydration/wake mechanism: the terminal `TrackDehydrated` state (the track's goroutine exits), two residency levels (resident / fully-idle-dehydrated releasing the loop too), the wake as a **continuation fork** (a fresh track lineage-parented to the dehydrated one, **re-entering the wait node with the trigger present** so fire-time work — message payload binding, output mapping — runs once), and the sharpened invariant **trigger-present continues / trigger-absent re-arms** (which also refines SRD-070 restart recovery). §2.4 makes eligibility a **`Dehydratable` capability the element declares** (data-driven — a Timer stays resident below a deadline threshold, a worker ServiceTask never dehydrates; an **Event-Based Gateway is the wait node and returns true unconditionally, ignoring its arms**, holding a set of arm-holders and withdrawing the losers on wake), composing with the holder (release iff eligible AND every armed kind is held); and **the holder — not the track or instance — is the registered `EventProcessor`** (tagged with instance/track id): the permanent subscriber forks on residency (resident → resume the live track; dehydrated → hydrate + **direct-fire** the wait node from the trigger, no re-register), closing the delivery-at-a-released-loop gap at the root and moving Message correlation onto the holder. The **wait-holder** pattern per kind (engine timer service — #84; hub subscription targeting the holder, id-keyed; distributor completion), rolled out incrementally; worker jobs stay resident (active work, not a wait). One model, two residency levels with ADR-033: no new persistence model — the SRD-070 checkpoint is the hydration source. §2.7 makes residency observable (the `Dehydrated`/`Hydrated` facts at lifecycle volume). Alternatives rejected: block-the-goroutine, resume-the-same-track, start-past-the-wait, event-sourced wakeups. |
 | v.2.1 | 2026-07-29 | Ruslan Gabitov | **Boundary events are held waits** — the concept the implementation established, recorded at the layer it belongs to. §2.4: a guarded activity carries more waits than its token can see, so eligibility is per-WAIT, not per-token — an instance releases only when the wait its token is parked on *and* every boundary guarding that track are held. Releasing with only the token's wait held drops the escalation of "approve within 24h or escalate" silently, which is the worst failure this decision can produce. Boundary kinds resolved at the throw/failure site (Error, Escalation, Compensation, Cancel) arm nothing and cost no residency; a Conditional boundary is loop-owned and never holdable. A boundary's resolved **deadline is durable state**: re-evaluating a duration at restore restarts the clock, so an instance recovered often enough never escalates — the rule already applied to a track's own timer, which the boundary had escaped. §2.3: a boundary's trigger does not belong to the parked node, so its wake is **trigger-absent** and the fire is a fork AT the boundary with the guarded track as its parent — the continuation fork and the boundary fork are one machinery pointed at different nodes. Status stays Draft until the branch merges (v.2 was marked Accepted on an unmerged branch; corrected). |
 | v.2.2 | 2026-12-27 | Ruslan Gabitov | Accepted. What v.2.1 left open about boundaries. §2.3: the wake for a message or a signal boundary names the boundary, because the record has no trace of the occurrence; a timer boundary that has fired is recorded as fired. §2.4: a held boundary has one source, its holder, whether the instance is in memory or not; an armed Event Sub-Process and a repeating timer keep the instance resident; a wait keeps its id over a rebuild; each timer of an Event-Based Gateway has a recorded deadline. §5: which engine wakes an instance is decided by ADR-033, §2.8. |

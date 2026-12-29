@@ -38,7 +38,7 @@ func echoMessage(ev Fact) string {
 
 // echoArgs flattens an event's identity and details into slog key/value args,
 // reusing the Attr* keys so the operator log and the observer stream correlate
-// on the same names (the one-vocabulary-two-channels point of §2.9).
+// on the same names (the one-vocabulary-two-channels point of ADR-013, §2.9).
 func echoArgs(ev Fact) []any {
 	args := make([]any, 0, 4+2*len(ev.Details))
 	if ev.NodeID != "" {
@@ -57,10 +57,10 @@ func echoArgs(ev Fact) []any {
 }
 
 // echoReporter is the default Reporter (ADR-013, §2.7): echo-only. It writes each
-// loggable event to the operator log and fans out to no observer — the observer
-// registry is layered on by the engine-scope producer in a later milestone. It
-// is never a silent no-op, so the visible-by-default posture (ADR-022, §2.6)
-// holds before any observer registers.
+// loggable event to the operator log and fans out to no observer — the engine keeps
+// the observers itself (Thresher.Observe, InstanceHandle.Observe). It is never
+// a silent no-op, so the visible-by-default posture (ADR-022, §2.6) holds before any
+// observer registers.
 type echoReporter struct {
 	log Logger
 }

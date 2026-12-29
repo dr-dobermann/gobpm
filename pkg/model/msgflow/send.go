@@ -12,7 +12,7 @@ import (
 )
 
 // conversationKeyRecorder is the optional runtime capability that records a
-// derived correlation key on the sending instance (SRD-017 FR-1). The
+// derived correlation key on the sending instance (ADR-016, §2.4). The
 // in-instance RuntimeEnvironment implements it (via the Instance); mocks and
 // other runtimes do not, so Send silently skips recording for them.
 type conversationKeyRecorder interface {
@@ -25,8 +25,8 @@ type conversationKeyRecorder interface {
 // composite correlation key from the payload (ADR-016, §2.2) and stamps it
 // onto the Envelope so a keyed consumer can correlate; an underivable key is
 // left empty (name-match only). A message that carries no item is published
-// with a nil payload. Send is the producer choreography shared by SendTask and
-// the throw message event; it names the BPMN intent and hides the broker hop.
+// with a nil payload. Send is the producer choreography of the SendTask; a throw
+// event uses SendResolved.
 func Send(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
@@ -61,13 +61,12 @@ func Send(
 	return publish(ctx, re, msg, key, payload)
 }
 
-// SendResolved is Send for a throw event (SRD-094 FR-2): the payload is
-// what the execution resolves for the message item — the data input an
-// association filled (frame-first), else the scope datum of that id — and,
-// when there is nothing Ready to bind, the message's own item value: the
-// message is "sent without payload data" (§10.4.1 p216, the engine's
-// reading for a throw) rather than the throw failing. A message that
-// carries no item is published with a nil payload.
+// SendResolved is Send for a throw event (ADR-011, §2.5): the payload is what
+// the execution resolves for the message item — the data input an association
+// filled (frame-first), else the scope datum of that id — and, when there is
+// nothing Ready to bind, the message's own item value is sent rather than the
+// throw failing (ADR-014, §2.2). A message that carries no item is published
+// with a nil payload.
 func SendResolved(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
@@ -132,10 +131,10 @@ func publish(
 		} else if ok {
 			corrKey = k
 
-			// Record the derived key on the sending instance so this
-			// conversation is reachable by it (SRD-017 FR-1, first-keyed-send
-			// initialization). The capability is optional — only the in-instance
-			// runtime implements it; other runtimes skip recording.
+			// Record the derived key on the sending instance so this conversation is
+			// reachable by it (ADR-016, §2.4: the first keyed send initializes it).
+			// The capability is optional — only the in-instance runtime implements it;
+			// other runtimes skip recording.
 			if r, recOK := re.(conversationKeyRecorder); recOK {
 				r.AssociateConversationKey(key.Name, corrKey)
 			}

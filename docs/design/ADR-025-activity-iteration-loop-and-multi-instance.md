@@ -98,6 +98,10 @@ wraps a Task, a Sub-Process, or a Call Activity. A looped Sub-Process runs its
 whole body per iteration; a looped Task runs the task per iteration; a looped
 Call Activity launches a child instance per iteration.
 
+An **Event Sub-Process** carries no such marker and is refused with one. Its trigger
+decides how often it runs, so a count of its own would compete with the trigger. The
+standard is silent on the combination; this is an engine choice.
+
 ### 2.2 Each iteration is isolated; the mechanism fits the activity kind
 
 The central decision: **each iteration of a looped activity runs in its own

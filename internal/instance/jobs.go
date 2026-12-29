@@ -10,8 +10,8 @@ import (
 
 // jobRequest is a worker's terminal report (Complete/Fail, carried as a
 // WorkerOutcome) handed to the instance loop so the job→track resolution and the
-// resume run on the single-writer goroutine, mirroring taskRequest (SRD-036
-// §4.5). The caller blocks on reply for the synchronous verdict.
+// resume run on the single-writer goroutine, mirroring taskRequest (ADR-021,
+// §2.4). The caller blocks on reply for the synchronous verdict.
 type jobRequest struct {
 	outcome *tasks.WorkerOutcome
 	reply   chan error
@@ -22,7 +22,7 @@ type jobRequest struct {
 // its parked track and resumes it (binding the output, or faulting on a Fail
 // outcome). It implements tasks.JobCompletionSink for one instance; the engine
 // routes an outcome to the owning instance by the instance id embedded in the
-// job id, then calls this (SRD-036 §4.5). A nil outcome is rejected.
+// job id, then calls this (ADR-021, §2.4). A nil outcome is rejected.
 func (inst *Instance) ReportJobCompletion(
 	ctx context.Context,
 	outcome *tasks.WorkerOutcome,
@@ -60,7 +60,7 @@ func (inst *Instance) ReportJobCompletion(
 
 // handleJobCompletion resolves the outcome's job to its parked track and resumes
 // it by delivering the WorkerOutcome to the track's evtCh, mirroring completeTask
-// (SRD-036 §4.5). Runs on the loop goroutine.
+// (ADR-021, §2.4). Runs on the loop goroutine.
 func (ls *loopState) handleJobCompletion(req jobRequest) {
 	jobID := req.outcome.JobID()
 
@@ -76,9 +76,9 @@ func (ls *loopState) handleJobCompletion(req jobRequest) {
 	// A job in the registry is always still parked: onJobWaiting adds it to both
 	// jobs and waiting, handleJobCompletion removes it from both — all on this loop
 	// goroutine. So flip it out and deliver on its own evtCh, where the loop is the
-	// sole sender and it is parked-and-undelivered (SRD-027). The track wakes,
+	// sole sender and it is parked-and-undelivered (ADR-017, §2). The track wakes,
 	// ProcessEvent stashes the outcome, and Exec binds the output (or faults on a
-	// Fail outcome). SRD-036 §4.4.
+	// Fail outcome).
 	ls.flipNotParked(tr)
 	delete(ls.jobs, jobID)
 	tr.evtCh <- req.outcome
@@ -86,10 +86,10 @@ func (ls *loopState) handleJobCompletion(req jobRequest) {
 	req.reply <- nil
 }
 
-// onJobWaiting binds the worker-dispatched ServiceTask's input from process
-// scope, enqueues a job for it on the WorkerDispatcher, and records the parked
-// track so the worker's report can resume it — all on the loop goroutine, unless
-// the instance is shutting down (SRD-036 §4.3). Binding on the loop goroutine (not
+// onJobWaiting binds the worker-dispatched ServiceTask's input from process scope,
+// enqueues a job for it on the WorkerDispatcher, and records the parked track so
+// the worker's report can resume it — all on the loop goroutine, unless the
+// instance is shutting down (ADR-021, §2.4). Binding on the loop goroutine (not
 // the parked track's) keeps scope access single-writer, mirroring authorizeTask.
 func (ls *loopState) onJobWaiting(ctx context.Context, ev trackEvent) {
 	if ls.stopping {
@@ -106,7 +106,7 @@ func (ls *loopState) onJobWaiting(ctx context.Context, ev trackEvent) {
 		// binding or enqueue failed — resume the parked track with a fault so the
 		// instance surfaces it instead of parking forever with no job. The track was
 		// never registered (below), so deliver straight to its buffered evtCh where
-		// the loop is the sole sender; the track wakes and Exec faults. SRD-036 §4.3.
+		// the loop is the sole sender; the track wakes and Exec faults.
 		ev.track.evtCh <- tasks.NewWorkerFault(jobID, tasks.Fault{Cause: err})
 
 		return
@@ -115,16 +115,16 @@ func (ls *loopState) onJobWaiting(ctx context.Context, ev trackEvent) {
 	// Enqueued — record the track as parked-and-undelivered and in the job registry
 	// so the worker's report (via jobReq) resumes it. The report is serviced on this
 	// same loop goroutine (jobReq), strictly after this returns, so registering last
-	// cannot race a fast worker (SRD-036 §4.5).
+	// cannot race a fast worker.
 	ls.waiting[ev.track.ID()] = struct{}{}
 	ls.jobs[jobID] = ev.track
 }
 
 // enqueueJob opens a transient frame for the parked ServiceTask in the scope it runs
 // in, binds its operation input message there, as an in-process operation does
-// (ADR-021, §2.5), and enqueues the resulting job. The
-// frame is opened and discarded here (loop goroutine) so the bind stays
-// single-writer with the rest of scope access (SRD-036 §4.3).
+// (ADR-021, §2.5), and enqueues the resulting job. The frame is opened and discarded
+// here (loop goroutine) so the bind stays single-writer with the rest of scope
+// access.
 func (inst *Instance) enqueueJob(
 	ctx context.Context,
 	ev trackEvent,
@@ -161,11 +161,11 @@ func (inst *Instance) enqueueJob(
 }
 
 // resolveWorkerPolicy resolves the enqueued job's outcome policy two-level
-// (SRD-038 §3.6): the node's per-service config (tasks.WorkerConfig) over the
-// engine-wide defaults. The ErrorMapper may stay nil (a raw fault then falls
-// through to the default technical outcome); the RetryPolicy is always non-nil
-// (tasks.DefaultRetryPolicy when neither level sets one). The dispatcher uses
-// both to classify and retry a raw fault engine-side.
+// (ADR-021, §2.6 and §2.7): the node's per-service config (tasks.WorkerConfig)
+// over the engine-wide defaults. The ErrorMapper may stay nil (a raw fault
+// then falls through to the default technical outcome); the RetryPolicy is
+// always non-nil (tasks.DefaultRetryPolicy when neither level sets one). The
+// dispatcher uses both to classify and retry a raw fault engine-side.
 func (inst *Instance) resolveWorkerPolicy(ew tasks.ExternalWorker) *tasks.Policy {
 	var ps tasks.Policy
 
@@ -188,9 +188,9 @@ func (inst *Instance) resolveWorkerPolicy(ew tasks.ExternalWorker) *tasks.Policy
 	}
 
 	// Trust resolves two-level: per-service over engine-wide over WorkerTrusted
-	// (the ADR-021 default) — Resolve maps an unset mode to its fallback (SRD-039
-	// M9). OutputMapping is per-service only (node-specific shaping — no
-	// engine-wide default); ship it so the policy owner maps the completion.
+	// (the ADR-021 default) — Resolve maps an unset mode to its fallback.
+	// OutputMapping is per-service only (node-specific shaping — no engine-wide
+	// default); ship it so the policy owner maps the completion.
 	trust := ps.Trust.Resolve(
 		inst.WorkerTrustDefault().Resolve(tasks.WorkerTrusted))
 
@@ -204,8 +204,8 @@ func (inst *Instance) resolveWorkerPolicy(ew tasks.ExternalWorker) *tasks.Policy
 
 // cleanupJob drops any job owned by a track that ended without completing it
 // (canceled by an interrupting boundary or instance terminate). The enqueued job
-// is left for the dispatcher to expire — the engine has no withdraw yet — so a
-// late worker report finds no track and is dropped (SRD-036).
+// stays with the dispatcher — the engine has no withdraw — so a late worker
+// report finds no job entry and is refused (ADR-021, §2.4).
 func (ls *loopState) cleanupJob(tr *track) {
 	for id, t := range ls.jobs {
 		if t == tr {

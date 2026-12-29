@@ -5,7 +5,7 @@ on:
       - master
   pull_request:
   # Started by tool-pins.yml on its bump branch: a PR opened with GITHUB_TOKEN
-  # triggers no pull_request run (FIX-042).
+  # triggers no pull_request run.
   workflow_dispatch:
 
 permissions:
@@ -19,11 +19,11 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # The postgres-backed tests (adapters/postgres, SRD-078 FR-10) read
-    # GOBPM_PG_TEST_DSN and skip when it is unset; the service below
-    # provides the database on every PR so the conformance/fencing/e2e
-    # paths run — and the diff-coverage gate measures them. Locally the
-    # same database comes from `make pg-up` (same DSN shape).
+    # The postgres-backed tests (adapters/postgres) read GOBPM_PG_TEST_DSN and
+    # skip when it is unset; the service below provides the database on every
+    # PR so the conformance/fencing/e2e paths run — and the diff-coverage gate
+    # measures them. Locally the same database comes from `make pg-up` (same
+    # DSN shape).
     services:
       postgres:
         image: postgres:17-alpine
@@ -50,12 +50,11 @@ jobs:
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          # The exact patch the go.mod `toolchain` directive names, read
-          # from go.mod itself so a Go bump never touches this file (FIX-042)
-          # — CI and local runs scan the identical stdlib. A bare '1.26'
-          # resolved to whatever patch the runner happened to cache,
-          # drifting from local results (govulncheck reports stdlib vulns
-          # per toolchain patch).
+          # The exact patch the go.mod `toolchain` directive names, read from
+          # go.mod itself so a Go bump never touches this file — CI and local
+          # runs scan the identical stdlib. A bare '1.26' would resolve to
+          # whatever patch the runner happens to cache, and drift from local
+          # results (govulncheck reports stdlib vulns per toolchain patch).
           go-version-file: go.mod
           cache: true
 
@@ -71,8 +70,8 @@ jobs:
       # half; local `make ci` runs both). This is the project's
       # "no local/CI drift" rule (see Makefile ci umbrella target).
 
-      # The mocks are committed (FIX-023); this fails if they drift from the
-      # interfaces (a changed interface not regenerated + committed).
+      # The mocks are committed; this fails if they drift from the interfaces
+      # (a changed interface not regenerated + committed).
       - name: Verify committed mocks are current
         run: make mock-check
 
@@ -85,8 +84,8 @@ jobs:
       - name: Build core modules
         run: make build-core
 
-      # Documentation link gate (FIX-034): relative Markdown links must
-      # resolve. Offline and repo-local — no toolchain, no network.
+      # Documentation link gate: relative Markdown links must resolve. Offline
+      # and repo-local — no toolchain, no network.
       - name: Documentation link check
         run: make link-check
 
@@ -102,18 +101,18 @@ jobs:
       - name: Example-module check
         run: make examples-module-check
 
-      # Library-consumption guard (FIX-024): an external module must build
-      # against gobpm with no test-only (testify) / mock dep leak.
+      # Library-consumption guard: an external module must build against gobpm
+      # with no test-only (testify) / mock dep leak.
       - name: Consumer-consumption smoke
         run: make consumer-smoke
 
       - name: Test core modules with race detector
         run: make test-core
 
-      # Diff-coverage gate (SRD-002): reuses the per-module coverage.txt files
-      # test-all just wrote (no second test run) — every core module, not only
-      # the root, since FIX-034; same `make cover-check` / COVER_MIN the local
-      # `make ci` uses, so the verdict is identical local and on CI.
+      # Diff-coverage gate: reuses the per-module coverage.txt files test-all
+      # just wrote (no second test run) — every core module, not only the
+      # root; same `make cover-check` / COVER_MIN the local `make ci` uses, so
+      # the verdict is identical local and on CI.
       - name: Diff-coverage gate (changed lines >= COVER_MIN)
         run: |
           git fetch --no-tags origin master
@@ -130,7 +129,7 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  # The examples sweep (tidy + lint + build over the ~35 examples/* modules) —
+  # The examples sweep (tidy + lint + build + run over the examples/* modules) —
   # split out of the required job because it dominated PR wall time while the
   # examples carry no tests and share the library's dependency graph. Runs in
   # PARALLEL on every PR and on master pushes (the post-merge safety net). It

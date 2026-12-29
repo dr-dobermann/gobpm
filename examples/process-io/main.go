@@ -1,8 +1,8 @@
-// Command process-io demonstrates the Process I/O contract (ADR-040,
-// SRD-093): a process DECLARES its inputs and outputs, and the engine holds
-// both boundaries to that declaration. A host launches "quote" with a value
-// for the required "amount", the Call Activity inside it reaches the child
-// "rate" through the child's own contract, the stamp task publishes an
+// Command process-io demonstrates the Process I/O contract (ADR-040, §2.2,
+// §2.3 and §2.9): a process DECLARES its inputs and outputs, and the engine
+// holds both boundaries to that declaration. A host launches "quote" with a
+// value for the required "amount", the Call Activity inside it reaches the
+// child "rate" through the child's own contract, the stamp task publishes an
 // engine runtime variable under a declared output, and the host reads the
 // collected result from the handle. Two more launches are refused at the
 // boundary — before anything runs: one binds nothing to the required input,

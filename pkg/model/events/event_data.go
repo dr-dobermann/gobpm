@@ -17,10 +17,10 @@ var dirWords = map[data.Direction]string{
 }
 
 // itemOf returns the item an item-bearing definition carries — a Message,
-// Signal, Error or Escalation payload (semantics/data.md p217) — or nil for
+// Signal, Error or Escalation payload (BPMN §10.4.1) — or nil for
 // a definition that carries none: a Timer, a Conditional, a Link, and an
 // item with no structure, which has no value to carry — "if absent, payload
-// does not flow" (p217), so it declares no parameter.
+// does not flow" (BPMN §10.4.1), so it declares no parameter.
 func itemOf(def flow.EventDefinition) *data.ItemDefinition {
 	items := def.GetItemsList()
 	if len(items) == 0 || items[0].Structure() == nil {
@@ -32,15 +32,15 @@ func itemOf(def flow.EventDefinition) *data.ItemDefinition {
 
 // payloadParameter builds the data parameter def's payload lands in, in
 // direction dir, Ready over the definition's item. It errors instead of
-// panicking when the parameter cannot be built (FIX-026).
+// panicking when the parameter cannot be built.
 func payloadParameter(
 	def flow.EventDefinition, dir data.Direction,
 ) (*data.Parameter, error) {
 	item := itemOf(def)
 
-	// Neither constructor refuses a structured item under a Ready state and
-	// a non-empty name; the branches are said in the form the coverage gate
-	// reads (FIX-026's error-returning shape, kept).
+	// Neither constructor refuses a structured item under a Ready state and a
+	// non-empty name; the branches are said in the form the coverage gate reads,
+	// and still return an error instead of panicking.
 	iae, err := data.NewItemAwareElement(item, data.ReadyDataState)
 	if err != nil {
 		return nil, payloadParamErr(def, err)
@@ -68,7 +68,7 @@ func payloadParamName(
 }
 
 // payloadParamErr classifies a payload parameter build failure: a message
-// keeps the FIX-026 classifier carrying the message name.
+// keeps its own classifier carrying the message name.
 func payloadParamErr(def flow.EventDefinition, err error) error {
 	if med, ok := def.(*MessageEventDefinition); ok {
 		return msgOutputErr(med, err)
@@ -82,7 +82,7 @@ func payloadParamErr(def flow.EventDefinition, err error) error {
 }
 
 // autoParameters declares one parameter per item-bearing definition, in
-// definition order — the standard's binding rule (p217): the order of the
+// definition order — the standard's binding rule (BPMN §10.4.1): the order of the
 // definitions and the order of the parameters is the correspondence.
 func autoParameters(
 	defs []flow.EventDefinition, dir data.Direction,
@@ -106,19 +106,18 @@ func autoParameters(
 }
 
 // pairDeclared pairs the declared parameters with the auto-declared ones in
-// order (p217): a declared parameter replaces the auto parameter at its
-// position and must carry the same item; one past the last item-bearing
-// definition pairs with nothing and is refused — an event's data comes from
-// what triggered it (§10.4.2), a parameter nothing fills is a modeling
-// error said at construction (ADR-040, §2.7). A nil parameter is refused
-// naming its index.
+// order: a declared parameter replaces the auto parameter at its position and
+// must carry the same item; one past the last item-bearing definition pairs
+// with nothing and is refused — an event's data comes from what triggered it,
+// a parameter nothing fills is a modeling error said at construction
+// (ADR-040, §2.7). A nil parameter is refused naming its index.
 func pairDeclared(
 	option string, declared, auto []*data.Parameter,
 ) ([]*data.Parameter, error) {
 	if len(declared) > len(auto) {
 		return nil, errs.New(
 			errs.M("%s: %d parameters declared, the event has %d item-bearing "+
-				"definitions — a parameter nothing fills isn't allowed (§10.4.2)",
+				"definitions — a parameter nothing fills isn't allowed (ADR-040, §2.7)",
 				option, len(declared), len(auto)),
 			errs.C(errorClass, errs.InvalidParameter))
 	}
@@ -137,7 +136,7 @@ func pairDeclared(
 		if got := p.ItemDefinition().ID(); got != want {
 			return nil, errs.New(
 				errs.M("%s: parameter %q at position %d carries item %q, "+
-					"but the definition it pairs with carries %q (§10.4.2 p217)",
+					"but the definition it pairs with carries %q (BPMN §10.4.1)",
 					option, p.Name(), i, got, want),
 				errs.C(errorClass, errs.InvalidParameter))
 		}
@@ -151,7 +150,7 @@ func pairDeclared(
 // WithDataOutputs declares a catch event's data outputs — the parameters
 // the triggering element's payload lands in and its output associations
 // push from (ADR-011, §2.5). They pair with the event's item-bearing
-// definitions in order and must carry those definitions' items (p217); a
+// definitions in order and must carry those definitions' items (BPMN §10.4.1); a
 // definition left undeclared keeps its auto-declared parameter.
 func WithDataOutputs(params ...*data.Parameter) CatchOption {
 	return func(ce *catchEvent) error {
@@ -181,7 +180,7 @@ func (o ThrowOption) IsNil() bool {
 // WithDataInputs declares a throw event's data inputs — the parameters its
 // input associations fill when it fires and the thrown element is copied
 // from (ADR-011, §2.5). They pair with the event's item-bearing definitions
-// in order and must carry those definitions' items (p217); a definition
+// in order and must carry those definitions' items (BPMN §10.4.1); a definition
 // left undeclared keeps its auto-declared parameter.
 func WithDataInputs(params ...*data.Parameter) ThrowOption {
 	return func(te *throwEvent) error {

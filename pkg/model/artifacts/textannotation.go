@@ -8,8 +8,8 @@ import (
 
 // A TextAnnotation is a modeller's comment: "Text Annotations are a mechanism
 // for a modeler to provide additional information for the reader of a BPMN
-// Diagram" (§8.4.1). Carried for BPMN loading (ADR-039), never read by the
-// engine.
+// Diagram" (BPMN §8.4.1). Carried for BPMN loading (ADR-039), never read by
+// the engine.
 type TextAnnotation struct {
 	text       string
 	textFormat string
@@ -21,7 +21,7 @@ type TextAnnotation struct {
 // Both attributes are optional in the standard (0..1), so an empty text is
 // accepted — an annotation is a carrier, and refusing a diagram over an empty
 // comment would fail a conformant model. An empty textFormat takes the
-// standard's default "text/plain" (§8.4.1).
+// standard's default "text/plain" (BPMN §8.4.1).
 func NewTextAnnotation(
 	text, textFormat string,
 	baseOpts ...options.Option,

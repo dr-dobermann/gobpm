@@ -1,9 +1,8 @@
 // Package messaging defines the engine's message-delivery extensions. This file
 // holds the MessageBroker contract (incoming-message inbox + correlation
-// routing); the EventHub interface joins this package in M3. The in-memory
-// MessageBroker default lives in the membroker sibling subpackage. The
-// production correlation contract is owned by a dedicated messaging adapter ADR
-// (ADR-001, §9); this is the minimal skeleton contract.
+// routing). The in-memory MessageBroker default lives in the membroker sibling
+// subpackage. The production correlation contract is owned by a dedicated
+// messaging adapter ADR (ADR-001, §9); this is the minimal skeleton contract.
 package messaging
 
 import "context"
@@ -26,8 +25,8 @@ type Subscription interface {
 	C() <-chan Envelope
 	// AddKey extends the subscription's correlation key-set so that subsequent
 	// (and already-buffered) messages carrying key are delivered here. It backs
-	// lazy secondary-key association (SRD-017): a conversation that learns a new
-	// key becomes reachable by it. An empty key is rejected.
+	// lazy secondary-key association (ADR-016, §2.4): a conversation that learns
+	// a new key becomes reachable by it. An empty key is rejected.
 	AddKey(key string) error
 	// Unsubscribe removes the subscription from the broker; no further published
 	// message is routed to it. A stopped subscriber MUST Unsubscribe, otherwise
@@ -44,8 +43,7 @@ type Subscription interface {
 // subscription, also if several match it equally well: the engines of a group share a
 // broker, and each of them may be subscribed for the same instance. Delivery is
 // most-specific: a keyed subscription (one whose key-set contains the message's
-// correlation key) is preferred over a wildcard subscription (SRD-017,
-// ADR-016, §2.3).
+// correlation key) is preferred over a wildcard subscription (ADR-016, §2.3).
 type MessageBroker interface {
 	// Publish submits an incoming message for delivery or buffering. A message that
 	// no subscription matches is buffered, and that is no error.

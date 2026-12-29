@@ -1,6 +1,6 @@
-// Command conversation-routing demonstrates SRD-017 phase-2c: conversation-token
-// threading — a follow-up message routes back to the specific running instance
-// it belongs to, by correlation key.
+// Command conversation-routing demonstrates conversation-token threading
+// (ADR-016, §2.4) — a follow-up message routes back to the specific running
+// instance it belongs to, by correlation key.
 //
 //	external (this program)            order-handler (auto-instantiated per order)
 //	  publish "order placed" ORD-1 ─▶  born(ORD-1) ─▶ await "payment received"
@@ -8,11 +8,11 @@
 //	  publish "payment received" ORD-1 ───────────▶  routed to the ORD-1 handler
 //	  publish "payment received" ORD-2 ───────────▶  routed to the ORD-2 handler
 //
-// Each order spawns a keyed handler instance (phase-2b instantiation) that then
-// waits for its payment. Because the in-instance receiver subscribes keyed to
-// its conversation, each "payment received" routes back to the originating
-// handler — never the other one. The program verifies each handler reported its
-// own order paired with its own payment (no cross-talk) and exits 0.
+// Each order spawns a keyed handler instance that then waits for its payment.
+// Because the in-instance receiver subscribes keyed to its conversation, each
+// "payment received" routes back to the originating handler — never the other
+// one. The program verifies each handler reported its own order paired with its
+// own payment (no cross-talk) and exits 0.
 package main
 
 import (
@@ -39,7 +39,7 @@ func main() {
 
 func run() error {
 	fmt.Print(`
-  conversation-routing (SRD-017 phase-2c keyed routing):
+  conversation-routing (keyed routing, ADR-016, §2.4):
     publish "order placed"     ORD-1 ─▶ born(ORD-1) ─▶ await "payment received"
     publish "order placed"     ORD-2 ─▶ born(ORD-2) ─▶ await "payment received"
     publish "payment received" ORD-1 ─▶ routed to the ORD-1 handler

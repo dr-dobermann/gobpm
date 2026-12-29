@@ -21,8 +21,8 @@ const (
 )
 
 // Frame is the working set of one node execution by one track (ADR-010,
-// §2.3, SRD-007 FR-2): per-execution parameter and property instances,
-// frame-first lookup with container walk-up, and an all-or-nothing commit.
+// §2.3): per-execution parameter and property instances, frame-first lookup
+// with container walk-up, and an all-or-nothing commit.
 //
 // A frame is owned by exactly one execution — it is NOT safe for concurrent
 // use; cross-track serialization happens in the Scope, never in frames.
@@ -38,9 +38,9 @@ type Frame struct {
 	props      map[string]data.Data
 	puts       map[string]data.Data
 	// received is THIS delivery's payload item, staged by the receiving
-	// execution at delivery and bound by a catch node's UploadData
-	// (ADR-006, §2.9.1, SRD-085 FR-1) — per-frame, so concurrent
-	// deliveries can never observe each other's payloads.
+	// execution at delivery and bound by a catch node's UploadData (ADR-006,
+	// §2.9.1) — per-frame, so concurrent deliveries can never observe each
+	// other's payloads.
 	received *data.ItemDefinition
 	// delivery is what this execution has received, the item included.
 	delivery  flow.EventDefinition
@@ -52,7 +52,7 @@ type Frame struct {
 }
 
 // SetReceived stages the delivery's captured payload item on the frame
-// (SRD-085 FR-1); nil clears.
+// (ADR-006, §2.9.1); nil clears.
 func (f *Frame) SetReceived(item *data.ItemDefinition) { f.received = item }
 
 // Received returns the delivery payload staged on the frame, nil when
@@ -68,7 +68,7 @@ func (f *Frame) SetDelivery(eDef flow.EventDefinition) { f.delivery = eDef }
 func (f *Frame) Delivery() flow.EventDefinition { return f.delivery }
 
 // DataMovement records one value moving through a task's data associations for
-// observability (SRD-063 / SRD-068): the reroute notes each Data Object or Data
+// observability (ADR-013, §2.6): the reroute notes each Data Object or Data
 // Store read/write on the frame, and the track reports them as KindDataObject /
 // KindDataStore facts after the node's data phases. Names only — never the moved
 // value (the masking rule).
@@ -80,10 +80,9 @@ type DataMovement struct {
 }
 
 // RecordDataMovement notes a Data Object / Data Store read or write for
-// observability (SRD-063 / SRD-068). engineStore distinguishes the engine-global
-// Data Store from a per-instance Data Object; write distinguishes an outbound
-// (Node → data) from an inbound (data → Node) movement. storeRef is empty for a
-// Data Object.
+// observability. engineStore distinguishes the engine-global Data Store from a
+// per-instance Data Object; write distinguishes an outbound (Node → data) from
+// an inbound (data → Node) movement. storeRef is empty for a Data Object.
 func (f *Frame) RecordDataMovement(engineStore, write bool, name, storeRef string) {
 	f.movements = append(f.movements, DataMovement{
 		Name:        name,
@@ -94,14 +93,15 @@ func (f *Frame) RecordDataMovement(engineStore, write bool, name, storeRef strin
 }
 
 // DataMovements returns the Data Object / Data Store movements recorded on the
-// frame during its data phases (SRD-063 / SRD-068), in occurrence order.
+// frame during its data phases, in occurrence order.
 func (f *Frame) DataMovements() []DataMovement {
 	return f.movements
 }
 
 // SetDataStores wires the engine-global Data Store registry the frame's node
-// reaches through a DataStoreReference association (SRD-068 FR-4). The instance
-// sets it on every execution frame; a transient evaluation frame leaves it nil.
+// reaches through a DataStoreReference association (ADR-030, §2.5). The
+// instance sets it on every execution frame; a transient evaluation frame
+// leaves it nil.
 func (f *Frame) SetDataStores(stores datastore.Registry) {
 	f.stores = stores
 }
@@ -197,9 +197,9 @@ func (f *Frame) InstantiateOutputs(defs []*data.Parameter) error {
 }
 
 // LoadProperties builds the frame's property instances from the node's
-// property definitions. Properties are execution-local (BPMN §10.4
-// visibility): they are readable through the frame and die with it — they
-// are never committed to the container scope.
+// property definitions. Properties are execution-local (ADR-010, §2.1): they
+// are readable through the frame and die with it — they are never committed
+// to the container scope.
 func (f *Frame) LoadProperties(defs []*data.Property) error {
 	if err := f.checkOpen("LoadProperties"); err != nil {
 		return err
@@ -371,11 +371,11 @@ func (f *Frame) GetDataByID(id string) (data.Data, error) {
 	return f.plane.GetDataByID(f.at, id)
 }
 
-// Commit flushes the frame's outputs and puts into the container scope as
-// one atomic Scope batch and seals the frame. A frame commits at most once
-// and never after Discard (ADR-010, §2.3). It returns the scope's committed
-// changed-path set (ADR-011, §2.9.4, SRD-044) — the activity-boundary
-// change signal its track caller turns into DataChange facts.
+// Commit flushes the frame's outputs and puts into the container scope as one
+// atomic Scope batch and seals the frame. A frame commits at most once and
+// never after Discard (ADR-010, §2.3). It returns the scope's committed
+// changed-path set (ADR-011, §2.9.4) — the activity-boundary change signal
+// its track caller turns into DataChange facts.
 func (f *Frame) Commit() ([]data.Change, error) {
 	if err := f.checkOpen("Commit"); err != nil {
 		return nil, err

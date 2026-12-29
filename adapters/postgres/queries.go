@@ -22,8 +22,8 @@ type queries struct {
 	selectDefaultTenant string
 }
 
-// claimExcluded renders the statuses the recovery listing excludes —
-// the FR-1 exclusion rule: claimable is non-terminal and not
+// claimExcluded renders the statuses the recovery listing excludes — the
+// exclusion rule (ADR-033, §2.8): claimable is non-terminal and not
 // suspended, so a growing status vocabulary (e.g. an incidents-holding
 // non-terminal status) lists automatically.
 var claimExcluded = fmt.Sprintf("(%d, %d, %d)",

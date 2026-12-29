@@ -16,9 +16,8 @@ import (
 
 const errorClass = "CONVERT_ERRORS"
 
-// Format identifies a serialization format supported by the registry.
-//
-// Implements SRD-051 §FR-1.
+// Format identifies a serialization format supported by the registry
+// (ADR-024, §2.1).
 type Format string
 
 // BPMN is the format key of the BPMN 2.0 XML converter.
@@ -58,7 +57,7 @@ var (
 // RegisterImporter registers imp as the Importer for format f.
 //
 // Every argument is validated on entry: an empty f, a nil imp or a duplicate
-// (f, import) registration yield a self-identifying error (SRD-051 §FR-2).
+// (f, import) registration yield a self-identifying error (ADR-024, §2.2).
 func RegisterImporter(f Format, imp Importer) error {
 	return register(importers, "convert.RegisterImporter", "imp", "importer", f, imp)
 }
@@ -66,13 +65,13 @@ func RegisterImporter(f Format, imp Importer) error {
 // RegisterExporter registers exp as the Exporter for format f.
 //
 // Every argument is validated on entry: an empty f, a nil exp or a duplicate
-// (f, export) registration yield a self-identifying error (SRD-051 §FR-2).
+// (f, export) registration yield a self-identifying error (ADR-024, §2.2).
 func RegisterExporter(f Format, exp Exporter) error {
 	return register(exporters, "convert.RegisterExporter", "exp", "exporter", f, exp)
 }
 
 // register stores v in m under f after validating every argument on entry
-// (SRD-051 §FR-2). fn is the public function's name, arg its parameter name
+// (ADR-024, §2.2). fn is the public function's name, arg its parameter name
 // and kind the direction noun — they keep the errors self-identifying while
 // both Register... functions share one implementation.
 func register[T any](m map[Format]T, fn, arg, kind string, f Format, v T) error {
@@ -163,7 +162,7 @@ func initFailure(f Format) error {
 
 // Import deserializes a process of format f from r using the registered
 // Importer. Importing an unregistered format returns an error enumerating
-// Formats() (SRD-051 §FR-2).
+// Formats() (ADR-024, §2.2).
 func Import(ctx context.Context, f Format, r io.Reader) (*process.Process, error) {
 	// The same guards ImportDocument applies, in the same order and with
 	// the same messages — shared so the two entry points cannot drift into
@@ -185,7 +184,7 @@ func Import(ctx context.Context, f Format, r io.Reader) (*process.Process, error
 
 // Export serializes p into w as format f using the registered Exporter.
 // Exporting an unregistered format returns an error enumerating Formats()
-// (SRD-051 §FR-2).
+// (ADR-024, §2.2).
 func Export(ctx context.Context, f Format, w io.Writer, p *process.Process) error {
 	if ctx == nil {
 		return errs.New(
@@ -230,7 +229,7 @@ func Export(ctx context.Context, f Format, w io.Writer, p *process.Process) erro
 }
 
 // Formats returns the sorted list of formats with a registered Importer or
-// Exporter (SRD-051 §FR-2).
+// Exporter (ADR-024, §2.2).
 func Formats() []Format {
 	mu.RLock()
 	defer mu.RUnlock()
@@ -248,7 +247,7 @@ func Formats() []Format {
 }
 
 // unknownFormatError builds the "unknown format %q (registered: ...)" error
-// required by SRD-051 §FR-2.
+// required by ADR-024, §2.2.
 func unknownFormatError(fn string, f Format) error {
 	registered := "-"
 

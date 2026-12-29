@@ -12,9 +12,9 @@ import (
 const PathSeparator = "/"
 
 // reservedNameChars are the characters a data element's name must not
-// contain: the provider separator '/' (ADR-010, §2.7) and the structural
-// path characters '.', '[', ']' (ADR-011, §2.9.2, SRD-042 FR-6) — so a
-// structural path ("order.items[0].price") is never ambiguous with a name.
+// contain: the provider separator '/' (ADR-010, §2.7) and the structural path
+// characters '.', '[', ']' (ADR-011, §2.9.2) — so a structural path
+// ("order.items[0].price") is never ambiguous with a name.
 const reservedNameChars = PathSeparator + ".[]"
 
 // CheckName reports a classified error if name contains a reserved character

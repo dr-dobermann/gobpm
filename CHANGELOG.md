@@ -38,6 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Error texts name the document of a section** (#409). `UnsupportedElementError` prints
+  `BPMN §13.3.4` where it printed `spec §13.3.4`, and other errors of the BPMN converter
+  and of the model name BPMN or an ADR before the section. The sections of a lane, a
+  participant, a message flow, a boundary event, an Ad-Hoc Sub-Process and a Call Activity
+  are corrected by the numbering of BPMN 2.0.2.
 - **The adapter of a type is chosen at every use** (ADR-011 v.12, #407). A factory that is
   registered after the first `Wrap` now also serves the parts of objects that are wrapped
   already, and a wrapped map uses the factory of its type.

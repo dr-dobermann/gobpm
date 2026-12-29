@@ -275,7 +275,7 @@ func (d *differ) part(path []byte, depth int, old, fresh partReader) error {
 }
 
 // readPart reads a part; an absent one is nil. A failed read is never taken for
-// an absent part (FIX-028): it is an error that names the path.
+// an absent part (ADR-011, §2.9.4): it is an error that names the path.
 func (d *differ) readPart(path []byte, read partReader) (any, error) {
 	if read == nil {
 		return nil, nil

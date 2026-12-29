@@ -154,14 +154,14 @@ func namedDatum(name string, v int) data.Data {
 			data.ReadyDataState))
 }
 
-// callProc builds start → callAct → end, with optional declared I/O and an
-// optional Error boundary on the Call Activity routing to excEnd.
 type callOpts struct {
 	inputName    string
 	outputName   string
 	boundaryCode string
 }
 
+// callProc builds start → callAct → end, with optional declared I/O and an
+// optional Error boundary on the Call Activity routing to excEnd.
 func callProc(
 	t *testing.T, key string, version int, o callOpts,
 ) (*process.Process, *activities.CallActivity, string, string) {

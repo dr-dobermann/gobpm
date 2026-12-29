@@ -187,12 +187,13 @@ func WithActivation(triples ...Triple) ComplexOption {
 
 // ComplexGateway is a BPMN complex gateway (ADR-005, §2.11).
 //
-// Diverging, it is the inclusive split (§2.9) — it forks the conditionally-true
-// outgoing subset. Converging, it is an activation-driven synchronizing join: it owns
-// its per-instance arrival state under its own mutex (§2.4 / ADR-009) and decides
-// fire / park / abort against its activation rule — a disjunction of Triples — using a
-// data-guard evaluator and reachability supplied by the instance loop. Unlike the
-// OR-join, a token death makes it abort (the arrival count is monotonic), never fire.
+// Diverging, it is the inclusive split (ADR-005, §2.9) — it forks the
+// conditionally-true outgoing subset. Converging, it is an activation-driven
+// synchronizing join: it owns its per-instance arrival state under its own mutex
+// (ADR-005, §2.4, ADR-009) and decides fire / park / abort against its activation rule
+// — a disjunction of Triples — using a data-guard evaluator and reachability supplied
+// by the instance loop. Unlike the OR-join, a token death makes it abort (the arrival
+// count is monotonic), never fire.
 type ComplexGateway struct {
 	activation []Triple
 	order      []string
@@ -271,9 +272,9 @@ func (cg *ComplexGateway) Node() flow.Node {
 	return cg
 }
 
-// Exec routes a diverging token through the inclusive split (§2.9); a converging /
-// single-outgoing gateway is the survivor's post-merge continuation (pass-through).
-// The join decision is Activate/Recheck, not Exec.
+// Exec routes a diverging token through the inclusive split (ADR-005, §2.9); a
+// converging / single-outgoing gateway is the survivor's post-merge continuation
+// (pass-through). The join decision is Activate/Recheck, not Exec.
 func (cg *ComplexGateway) Exec(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,

@@ -45,8 +45,8 @@ type EndEvent struct {
 //   - events.WithEscalationTrigger
 //   - events.WithMessageTrigger
 //   - events.WithSignalTrigger
-//   - events.WithDataInputs (the parameters the input associations fill,
-//     one per item-bearing trigger, in trigger order — §10.4.2 p217)
+//   - events.WithDataInputs (the parameters the input associations fill, one
+//     per item-bearing trigger, in trigger order — ADR-040, §2.7)
 func NewEndEvent(
 	name string,
 	endEventOptions ...options.Option,
@@ -150,9 +150,8 @@ func (ee *EndEvent) Exec(
 	re renv.RuntimeEnvironment,
 ) ([]*flow.SequenceFlow, error) {
 	// A Terminate End Event abnormally terminates the whole instance and performs NO
-	// other end-event behavior (BPMN §13.5.6, ADR-006, §2.2): no definition is
-	// emitted, no error is raised. Checked first, so Terminate wins over a co-located
-	// Error trigger (SRD-030 FR-3/§4.4).
+	// other end-event behavior (ADR-006, §2.2): no definition is emitted, no error is
+	// raised. Checked first, so Terminate wins over a co-located Error trigger.
 	for _, ed := range ee.definitions {
 		if _, ok := ed.(*TerminateEventDefinition); ok {
 			re.Terminate()
@@ -161,11 +160,11 @@ func (ee *EndEvent) Exec(
 		}
 	}
 
-	// A Cancel End Event aborts the enclosing Transaction Sub-Process and performs
-	// NO other end-event behavior (BPMN §10.7, ADR-028, §2.3): like Terminate it is
-	// checked before the emit loop and emits no definition. Model validation
-	// guarantees a Cancel End Event lies only inside a Transaction, so re.Cancel
-	// always resolves to a Transaction to abort.
+	// A Cancel End Event aborts the enclosing Transaction Sub-Process
+	// and performs NO other end-event behavior (ADR-028, §2.3): like
+	// Terminate it is checked before the emit loop and emits no definition. Model
+	// validation guarantees a Cancel End Event lies only inside a Transaction, so
+	// re.Cancel always resolves to a Transaction to abort.
 	for _, ed := range ee.definitions {
 		if _, ok := ed.(*CancelEventDefinition); ok {
 			re.Cancel()
@@ -174,12 +173,10 @@ func (ee *EndEvent) Exec(
 		}
 	}
 
-	// An Error End Event ends the process in error (BPMN §10.5.6). In 0.1.0's single
-	// scope there is no enclosing Sub-Process to catch the thrown error, so it
-	// resolves to an instance fault carrying the errorCode (SRD-029 FR-10, ADR-006,
-	// §2.6 engine note). The error definition itself is not propagated through
-	// the event bus (no catcher); any co-located non-error definitions still emit
-	// before the fault.
+	// An Error End Event throws its error (ADR-006, §2.6): the track fails with the
+	// errorCode, an enclosing scope may catch it, and an uncaught one fails the
+	// instance. The error definition itself is not propagated through the event bus;
+	// any co-located non-error definitions still emit before the throw.
 	var errCode string
 
 	ers := []error{}
@@ -205,8 +202,8 @@ func (ee *EndEvent) Exec(
 				errs.E(errors.Join(ers...)))
 	}
 
-	// finding an error definition, end the process in error (FR-10): the track
-	// fails and — an end event carries no boundary — the instance faults.
+	// finding an error definition, throw the error: the track fails, and an
+	// enclosing scope may catch it.
 	if errCode != "" {
 		return nil, &BpmnError{Code: errCode}
 	}

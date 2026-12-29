@@ -8,13 +8,13 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 )
 
-// LinkEventDefinition is the intra-process GOTO connector (ADR-006, §2.8):
-// a source Intermediate Throw event hands control to the same-name target
+// LinkEventDefinition is the intra-process GOTO connector (ADR-006, §2.8): a
+// source Intermediate Throw event hands control to the same-name target
 // Intermediate Catch event within one Process level. It is not a wait node —
 // the throw redirects the token to the target's outgoing flow. Pairing is by
-// name, resolved statically at snapshot build (SRD-057), so the definition
-// carries only the name — the metamodel's source/target refs are not modeled
-// (gobpm pairs by name at the container).
+// name, resolved statically at snapshot build, so the definition carries only
+// the name — the metamodel's source/target refs are not modeled (gobpm pairs
+// by name at the container).
 type LinkEventDefinition struct {
 	name string
 	definition

@@ -1,7 +1,8 @@
 // Command service-task-worker demonstrates the external-worker execution model
-// (ADR-021, SRD-035…039): a ServiceTask dispatched to a local pool worker, run in
-// the default WorkerTrusted mode, showing in-process retries, output mapping, and
-// Business Status / Business Error verdicts (state instead of thrown errors).
+// (ADR-021, §2.1, §2.6 and §2.7): a ServiceTask dispatched to a local pool
+// worker, run in the default WorkerTrusted mode, showing in-process retries,
+// output mapping, and Business Status / Business Error verdicts (state instead of
+// thrown errors).
 //
 // See README.md for the full walk-through.
 package main

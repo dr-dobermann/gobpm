@@ -20,13 +20,13 @@ type InstantiatingStart struct {
 }
 
 // discoverInstantiatingStarts walks the snapshot's cloned node graph once and
-// builds an InstantiatingStart for every instantiating start trigger: a StartEvent
-// (or instantiate ReceiveTask) carrying a message or signal definition with no
-// incoming sequence flow (BPMN §13.2 / §13.5.1; signals SRD-026). It is computed
-// in New after wireClonedGraph (so each clone's Incoming() is populated) and stored
-// on the snapshot, replacing a second O(nodes) re-scan at registration. The arm and
-// correlation-key logic mirrors what the thresher's starter setup used to do — only
-// the engine binding (the *Thresher and a fresh id) is left for the caller.
+// builds an InstantiatingStart for every instantiating start trigger: a message or
+// signal definition of a StartEvent, an instantiate ReceiveTask or an instantiating
+// Event-Based gateway with no incoming sequence flow (ADR-015, §2.4; ADR-005,
+// §2.12.4; signal starts: BPMN §13.5.1). It is computed in New after
+// flow.WireClonedGraph (so each clone's Incoming() is populated) and stored on the
+// snapshot, so registration needs no second scan. Only the engine binding (the
+// *Thresher and a fresh id) is left for the caller.
 func discoverInstantiatingStarts(nodes map[string]flow.Node) []InstantiatingStart {
 	var starts []InstantiatingStart
 
@@ -40,13 +40,13 @@ func discoverInstantiatingStarts(nodes map[string]flow.Node) []InstantiatingStar
 			continue
 		}
 
-		// An instantiating Event-Based gateway exposes its arms' definitions as its
-		// union (SRD-024), detected structurally so the snapshot stays free of the
-		// gateways package. Exclusive-start: each fired arm's instance runs from that
-		// ARM's continuation, so the arm is the start node (SRD-025 §4.2). Parallel-start:
-		// the instance is born from the GATE (seedParallelStart pre-fires the firing arm,
-		// arms the others), so the gate stays the start node and the arms share the
-		// gate's CorrelationKey, so resolveAndLaunch dedups to one instance (§4.3).
+		// An instantiating Event-Based gateway exposes its arms' definitions as its union,
+		// detected structurally so the snapshot stays free of the gateways package.
+		// Exclusive-start: each fired arm's instance runs from that ARM's continuation, so
+		// the arm is the start node (ADR-005, §2.12.4). Parallel-start: the instance is
+		// born from the GATE (seedParallelStart pre-fires the firing arm, arms the
+		// others), so the gate stays the start node and the arms share the gate's
+		// CorrelationKey, so resolveAndLaunch dedups to one instance.
 		router, isGate := n.(interface {
 			ArmFor(flow.EventDefinition) (flow.Node, bool)
 		})
@@ -59,7 +59,7 @@ func discoverInstantiatingStarts(nodes map[string]flow.Node) []InstantiatingStar
 		for _, eDef := range en.Definitions() {
 			// A start trigger backs an instance-starter when it is a message
 			// (point-to-point, optionally correlated) or a signal (broadcast, never
-			// correlated — BPMN §10.5.7, SRD-026). Other kinds don't instantiate here.
+			// correlated — ADR-006, §2.1). Other kinds don't instantiate here.
 			var corrKey *bpmncommon.CorrelationKey
 			switch eDef.(type) {
 			case *events.MessageEventDefinition:
@@ -89,10 +89,11 @@ func discoverInstantiatingStarts(nodes map[string]flow.Node) []InstantiatingStar
 	return starts
 }
 
-// isInstantiatingStartNode reports whether n is an instantiating start trigger:
-// a StartEvent, or an instantiate ReceiveTask (BPMN §13.2 / §13.3.3 / §13.5.1).
-// The incoming-flow check is the caller's. The ReceiveTask is matched structurally
-// (Instantiate() bool) to avoid coupling the snapshot to the activities package.
+// isInstantiatingStartNode reports whether n is an instantiating start trigger: a
+// StartEvent, an instantiate ReceiveTask (ADR-015, §2.4) or an instantiating
+// Event-Based gateway (ADR-005, §2.12.4). The incoming-flow check is the caller's.
+// The last two are matched structurally (Instantiate() bool): one check serves
+// both, and the snapshot stays free of the gateways package.
 func isInstantiatingStartNode(n flow.Node) bool {
 	if en, ok := n.(flow.EventNode); ok &&
 		en.EventClass() == flow.StartEventClass {
@@ -108,8 +109,8 @@ func isInstantiatingStartNode(n flow.Node) bool {
 
 // correlationKeyOf returns the CorrelationKey a start node declares, read
 // structurally so the snapshot needn't depend on the concrete node package
-// (StartEvent / instantiate ReceiveTask both expose CorrelationKey()). nil =
-// name-match only.
+// (a StartEvent and an Event-Based gateway expose CorrelationKey(), a ReceiveTask
+// doesn't). nil = name-match only.
 func correlationKeyOf(n flow.Node) *bpmncommon.CorrelationKey {
 	if ck, ok := n.(interface {
 		CorrelationKey() *bpmncommon.CorrelationKey

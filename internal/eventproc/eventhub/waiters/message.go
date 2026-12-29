@@ -23,18 +23,20 @@ import (
 // MessageWaiterError classifies messageWaiter failures.
 const MessageWaiterError = "MESSAGE_WAITER_ERROR"
 
-// messageWaiter bridges the MessageBroker to the EventHub (ADR-014): it
-// subscribes the broker for its message name and, on a matching envelope, fires
-// the event (carrying the payload) to the registered processors and reports the
-// fire to the hub. It never removes itself — the EventHub is the sole remover
-// (ADR-006, §2.5). The waiter is a pure forwarder: it hands every
-// coarse-matched (broker keyed-routed) envelope to its processors and never
-// self-terminates on a fire. An in-instance receiver's waiter is removed when
-// its track consumes the event and unregisters (the hub drops the emptied
-// waiter); the instance-starter's processor (SRD-015) never unregisters, so its
-// waiter keeps firing for every matching message until Stop. Fine correlation is
-// the receiving instance loop's job, not the waiter's (ADR-017, §2): the loop
-// runs the correlation gate and drops a mismatch, keeping its track parked.
+// messageWaiter bridges the MessageBroker to the EventHub (ADR-014): it subscribes
+// the broker for its message name and, on a matching envelope, fires the event
+// (carrying the payload) to the registered processors and reports the fire to the
+// hub. It never removes itself — the EventHub is the sole remover (ADR-006, §2.5).
+// The waiter is a pure forwarder: it hands every coarse-matched (broker
+// keyed-routed) envelope to its processors, and a taken message does not end it. Its
+// service ends when it is stopped, when the context is canceled, when the broker
+// closes the subscription channel, when no processor takes a message
+// (eventproc.ErrNotTaken), or when a delivery fails. An in-instance receiver's
+// waiter is removed when its track consumes the event and unregisters (the hub drops
+// the emptied waiter); the instance-starter's processor (ADR-015, §2.2) never
+// unregisters, so a taken message leaves its waiter waiting for the next one. Fine
+// correlation is the receiving instance loop's job, not the waiter's (ADR-017, §2):
+// the loop runs the correlation gate and drops a mismatch, keeping its track parked.
 type messageWaiter struct {
 	hub    eventproc.EventHub
 	rt     renv.EngineRuntime
@@ -62,16 +64,17 @@ type messageWaiter struct {
 	m           sync.Mutex
 }
 
-// AddKey extends the waiter's broker subscription with key (SRD-017 §4.5 lazy
-// association).
+// AddKey extends the waiter's broker subscription with key (lazy association,
+// ADR-016, §2.4).
 //
-// Before Service has subscribed the key is BUFFERED, not discarded. v.1
-// returned nil there, reasoning that the receiver would pick the key up from
-// its instance's grown key-set when it did subscribe — true only when the key
-// reaches the instance before Service reads it. A Multi-Instance iteration
-// that derived its key while a sibling's registration was inside Subscribe
-// lost it silently, and its envelope then matched no subscription and waited
-// in the broker's inbox forever (#320).
+// Before Service has subscribed the key is BUFFERED, not discarded. Returning
+// nil there, on the reasoning that the receiver would pick the key up from
+// its instance's grown key-set when it subscribes, would be wrong: that holds
+// only when the key reaches the instance before Service reads it. A
+// Multi-Instance iteration that derives its key while a sibling's
+// registration is inside Subscribe would lose it silently, and its envelope
+// would then match no subscription and wait in the broker's inbox forever
+// (#320).
 func (mw *messageWaiter) AddKey(key string) error {
 	sub, fresh, err := mw.acceptKeys(key)
 	if err != nil || sub == nil || len(fresh) == 0 {
@@ -214,10 +217,9 @@ func (mw *messageWaiter) EventDefinition() flow.EventDefinition {
 //
 // Registry work ONLY — it reaches neither the processor nor the broker, so the
 // EventHub may (and does) call it under its own lock. The joining processor's
-// correlation keys are applied by ApplyProcessorKeys once that lock is
-// released: v.1 of the #320 fix applied them here, which put a host-broker call
-// inside the engine-wide hub lock and stalled every registration, lookup and
-// unregistration behind it — FIX-038 §1.1's defect, reintroduced (FIX-041 §1.1).
+// correlation keys are applied by ApplyProcessorKeys once that lock is released:
+// applying them here (#320) would put a host-broker call inside the engine-wide hub
+// lock and stall every registration, lookup and unregistration behind it.
 //
 // Guarded by TestJoinDoesNotHoldTheHubLock.
 func (mw *messageWaiter) AddEventProcessor(ep eventproc.EventProcessor) error {
@@ -273,9 +275,9 @@ func (mw *messageWaiter) ApplyProcessorKeys(ep eventproc.EventProcessor) error {
 			errs.C(MessageWaiterError, errs.EmptyNotAllowed))
 	}
 
-	// Outside the lock: CorrelationKeys is a call into a processor the host
-	// may have supplied, and the engine does not hold its own lock across
-	// another component's call (FIX-038 §1.1).
+	// Outside the lock: CorrelationKeys is a call into a processor the host may
+	// have supplied, and the engine does not hold its own lock across another
+	// component's call.
 	keys := processorKeys(ep)
 	if len(keys) == 0 {
 		return nil
@@ -334,7 +336,7 @@ func (mw *messageWaiter) ApplyProcessorKeys(ep eventproc.EventProcessor) error {
 // concurrent joins carrying the same key would otherwise both find it unsent
 // and both send it, which is the duplicate this set exists to prevent. A key
 // whose AddKey then fails costs the waiter its subscription (or, on the first
-// key, costs the join), so there is nothing left to un-record.
+// key, costs the join); unrecordKeys takes it out again.
 func (mw *messageWaiter) unsentKeys(keys []string) []string {
 	mw.m.Lock()
 	defer mw.m.Unlock()
@@ -386,11 +388,11 @@ func (mw *messageWaiter) freshLocked(keys []string) []string {
 //
 // Discarding is the only repair available: messaging.Subscription can grow a
 // key-set but not shrink one, so a partly-applied set cannot be undone in place
-// (FIX-041 §3.1 D2). It is also a safe one — the messages the discarded keys
+// (ADR-006, §2.5). It is also a safe one — the messages the discarded keys
 // would have matched go back to waiting in the broker's inbox for a
-// subscription that wants them (ADR-006, §2.4), whereas an orphan key left
-// on a live subscription eats them permanently, which is the #320 failure mode
-// made durable.
+// subscription that wants them (ADR-006, §2.4), whereas an orphan key left on a
+// live subscription eats them permanently, which is the #320 failure mode made
+// durable.
 //
 // This is not a waiter removing itself (ADR-006, §2.5): it drops its own
 // subscription and marks its own state, exactly as Stop does. Removal from the
@@ -495,7 +497,7 @@ func (mw *messageWaiter) Process(eDef flow.EventDefinition) error {
 // Every state / stopCh / done access below takes mw.m, like State, setState and
 // Stop do. None of the writes is a demonstrated race — they all complete before
 // the hub publishes the waiter — but a field guarded on three paths and bare on
-// a fourth makes the next reader's reasoning wrong (FIX-041 §1.6).
+// a fourth makes the next reader's reasoning wrong.
 func (mw *messageWaiter) Service(ctx context.Context) error {
 	// Snapshot the keys known now — the processors' own, plus anything
 	// buffered by AddKey or ApplyProcessorKeys before this point.
@@ -523,9 +525,9 @@ func (mw *messageWaiter) Service(ctx context.Context) error {
 
 	// A joining processor's keys have two homes — the processor itself and the
 	// buffer that carries them across the subscribe window — and a key that
-	// arrived before Service reaches both, so the raw set holds duplicates
-	// (FIX-041 §1.5). unsentKeys removes them AND records what the broker is
-	// about to be given, so nothing sends any of them a second time later.
+	// arrived before Service reaches both, so the raw set holds duplicates.
+	// unsentKeys removes them AND records what the broker is about to be given,
+	// so nothing sends any of them a second time later.
 	keys = mw.unsentKeys(keys)
 
 	sub, err := mw.rt.MessageBroker().Subscribe(ctx, mw.name, keys...)
@@ -549,11 +551,11 @@ func (mw *messageWaiter) Service(ctx context.Context) error {
 	mw.m.Unlock()
 
 	// Unlike ApplyProcessorKeys, this loop discards on ANY failure, including
-	// the first key. There the subscription survives a first-key failure
-	// because only the joining processor is turned away and the waiter keeps
-	// serving everyone else; here the waiter itself is being abandoned — the
-	// hub never publishes a waiter whose Service returned an error — so a
-	// subscription left behind is one nobody will ever unsubscribe (§1.4).
+	// the first key. There the subscription survives a first-key failure because
+	// only the joining processor is turned away and the waiter keeps serving
+	// everyone else; here the waiter itself is being abandoned — the hub never
+	// publishes a waiter whose Service returned an error — so a subscription
+	// left behind is one nobody will ever unsubscribe.
 	for _, k := range mw.unsentKeys(late) {
 		if aerr := sub.AddKey(k); aerr != nil {
 			return mw.discardSubscription(sub, aerr,
@@ -575,12 +577,12 @@ func (mw *messageWaiter) Service(ctx context.Context) error {
 	return nil
 }
 
-// runMessageService waits for matching envelopes (or a stop/cancel) and
-// forwards each one to the waiting node. The waiter never self-terminates on a
-// fire (ADR-017, §2): it loops, forwarding every coarse-matched message,
-// until the context is canceled, it is stopped, or the broker closes the
-// subscription channel. An in-instance receiver's waiter is torn down by the
-// hub when its track consumes the event and unregisters.
+// runMessageService waits for matching envelopes (or a stop/cancel) and forwards each
+// one to the waiting node. A taken message does not end the waiter (ADR-017, §2): it
+// loops, forwarding every coarse-matched message, until the context is canceled, it is
+// stopped, the broker closes the subscription channel, no processor takes a message, or
+// a delivery fails. An in-instance receiver's waiter is torn down by the hub when its
+// track consumes the event and unregisters.
 func (mw *messageWaiter) runMessageService(
 	ctx context.Context,
 	sub messaging.Subscription,
@@ -588,8 +590,8 @@ func (mw *messageWaiter) runMessageService(
 	// Every exit path tears the broker subscription down: a stopped waiter that
 	// stayed subscribed would keep claiming published messages into its abandoned
 	// (buffered) channel, swallowing them away from a live waiter on the same
-	// message name — e.g. a superseding process version (SRD-031.A FR-7).
-	// What it has claimed before goes back (ADR-006, §2.4).
+	// message name — e.g. a superseding process version. What it has claimed
+	// before goes back (ADR-006, §2.4).
 	var notTaken []messaging.Envelope
 
 	defer func() {
@@ -693,14 +695,14 @@ func (mw *messageWaiter) processMessageEvent(
 	err = mw.hub.WaiterFired(mw.eDef.ID(), mw.id)
 
 	// …unless the DELIVERY ITSELF stopped this waiter, in which case being
-	// absent is orderly, not divergent. A SRD-071 wait-holder wakes its
-	// instance synchronously inside ProcessEvent, and the wake releases the
-	// holder's registrations — which unregisters and Stops this very waiter
-	// while it is still inside the call it is about to report. The wait it
-	// served is over and its goroutine should exit; it just must not exit
-	// claiming a failure. Reporting nil returns to the serve loop, whose
-	// closed stopCh ends it on the ordinary stopping path — the same exit it
-	// would have taken had that branch won the select.
+	// absent is orderly, not divergent. A wait-holder wakes its instance
+	// synchronously inside ProcessEvent, and the wake releases the holder's
+	// registrations — which unregisters and Stops this very waiter while it is
+	// still inside the call it is about to report. The wait it served is over
+	// and its goroutine should exit; it just must not exit claiming a failure.
+	// Reporting nil returns to the serve loop, whose closed stopCh ends it on
+	// the ordinary stopping path — the same exit it would have taken had that
+	// branch won the select.
 	if err != nil && mw.State() == eventproc.WSStopped {
 		return nil
 	}
@@ -858,8 +860,8 @@ func (mw *messageWaiter) fireDefinition(
 	return mw.eDef.CloneEventDefinition([]data.Data{datum})
 }
 
-// payloadErr classifies a payload datum build failure (FIX-026 — a bad
-// message item fails the delivery, never panics the hub).
+// payloadErr classifies a payload datum build failure (a bad message item
+// fails the delivery, never panics the hub).
 func payloadErr(msgName string, err error) error {
 	return errs.New(
 		errs.M("couldn't build payload datum"),
@@ -891,18 +893,18 @@ func (mw *messageWaiter) Stop() error {
 	mw.m.Unlock()
 
 	// Unsubscribe synchronously so the broker has dropped this subscription by the
-	// time Stop returns: EventHub.UnregisterEvent may immediately register a
-	// replacement waiter on the same message name (a superseding process version),
+	// time Stop returns: the caller of EventHub.UnregisterEvent may immediately register
+	// a replacement waiter on the same message name (a superseding process version),
 	// and a subsequent publish must not be claimed into this now-dead, buffered
-	// channel (SRD-031.A FR-7). The service goroutine's deferred Unsubscribe (which
-	// covers the ctx-cancel / channel-closed exit paths that never call Stop) is
-	// idempotent, so the double call is harmless.
+	// channel. The service goroutine's deferred Unsubscribe (which covers the
+	// ctx-cancel / channel-closed exit paths that never call Stop) is idempotent,
+	// so the double call is harmless.
 	//
 	// Synchronous, but NOT under mw.m: it is the host's broker, and holding the
 	// waiter's lock across it blocks State, EventProcessors and every delivery
-	// snapshot behind a call this engine cannot hurry (FIX-038 §1.1). The state
-	// is already WSStopped and stopCh already closed, so nothing observes a
-	// half-stopped waiter through the gap.
+	// snapshot behind a call this engine cannot hurry. The state is already
+	// WSStopped and stopCh already closed, so nothing observes a half-stopped
+	// waiter through the gap.
 	if sub != nil {
 		if err := sub.Unsubscribe(); err != nil {
 			mw.rt.Logger().Warn("message waiter unsubscribe failed on stop",
@@ -950,9 +952,8 @@ func (mw *messageWaiter) setStateUnlessFailed(s eventproc.EventWaiterState) {
 // Service starts it (a registered waiter is always serviced first). EventHub.
 // Shutdown waits on it to drain goroutines (ADR-006, §2.5).
 //
-// Under mw.m for the same reason Service now writes it under mw.m: the field is
-// guarded everywhere else, and a lone bare read is what the next change trips
-// over (FIX-041 §1.6).
+// Under mw.m, because Service writes the field under it and the hub may call Done
+// from another goroutine.
 func (mw *messageWaiter) Done() <-chan struct{} {
 	mw.m.Lock()
 	defer mw.m.Unlock()

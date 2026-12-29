@@ -12,9 +12,9 @@ import (
 //                          Assignment
 // ============================================================================
 
-// Assignment is one from→to mapping of a data association (BPMN §10.4.2
-// rule 2, ADR-011, §2.4): from is evaluated for a value, to is the data path
-// that value is written to.
+// Assignment is one from→to mapping of a data association (ADR-011, §2.4):
+// from is evaluated for a value, to is the data path that value is written
+// to.
 //
 // The two halves are deliberately not the same kind of thing. from is an
 // ordinary expression, evaluated through the engine's ExpressionEngine
@@ -22,7 +22,7 @@ import (
 // standard defines it as an Expression yielding "any element in context or
 // sub-element of it", which in the general case needs an evaluator that
 // returns a location rather than a value; a path addresses everything this
-// engine holds, and the narrowing is ADR-011, §2.4's engine choice.
+// engine holds, and the narrowing is an engine choice.
 //
 // The path is absolute: its head names the association's TARGET — the scope
 // datum on an output association, the activity's parameter on an input one —

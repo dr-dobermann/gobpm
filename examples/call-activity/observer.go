@@ -8,7 +8,7 @@ import (
 
 // callPrinter surfaces the call-activity lifecycle: Started when the caller
 // launches the child, Completed/Failed when it ends — each carrying the
-// resolved version and the child instance id (SRD-050 FR-10).
+// resolved version and the child instance id (ADR-013, §2.6).
 type callPrinter struct{}
 
 // OnFact prints one line per Call fact.

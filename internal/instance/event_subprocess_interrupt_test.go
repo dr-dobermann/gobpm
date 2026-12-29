@@ -269,10 +269,6 @@ func openInstance(t *testing.T) (*Instance, *loopState) {
 	return inst, newLoopState(inst)
 }
 
-// TestRunScopeHandlerErrorPaths (SRD-052 FR-7): the cancel-and-run's defensive
-// guards fault the instance rather than proceed — an unopenable enclosing path,
-// a payload that cannot bind (its scope is not open), and a handler node that is
-// not a NodeExecutor.
 // TestScopeOpenAppendError (defensive): a host whose scope path cannot take a
 // child segment is refused rather than opening a corrupt scope.
 //
@@ -302,6 +298,10 @@ func TestScopeOpenAppendError(t *testing.T) {
 	require.Empty(t, ls.scopes, "nothing opened")
 }
 
+// TestRunScopeHandlerErrorPaths (SRD-052 FR-7): the cancel-and-run's defensive
+// guards fault the instance rather than proceed — an unopenable enclosing path,
+// a payload that cannot bind (its scope is not open), and a handler node that is
+// not a NodeExecutor.
 func TestRunScopeHandlerErrorPaths(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 

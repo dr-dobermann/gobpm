@@ -70,8 +70,8 @@ type Association struct {
 }
 
 // Transformation returns the association's transformation expression, or nil
-// when it carries none. Its result REPLACES the target's value (§10.4.2
-// rule 1).
+// when it carries none. Its result REPLACES the target's value (ADR-011,
+// §2.4).
 func (a *Association) Transformation() FormalExpression {
 	return a.transformation
 }
@@ -88,7 +88,7 @@ func (a *Association) Assignments() []*Assignment {
 }
 
 // DataStoreRef returns the engine Data Store id when the Association is backed
-// by a DataStoreReference (SRD-068 FR-4) — the task reroute resolves that store
+// by a DataStoreReference (ADR-030, §2.6) — the task reroute resolves that store
 // from the engine registry and reads/writes it by the association's item name.
 // Empty for a scope-backed (DataObject / activity-I/O) association, which routes
 // through per-instance scope.
@@ -99,14 +99,14 @@ func (a *Association) DataStoreRef() string {
 // TargetName returns the name of the association's target item-aware element —
 // for a DataObject output association (Node → DataObject) this is the
 // DataObject's scope name, by which the runtime resolves the per-instance
-// DataObject (SRD-063 FR-5).
+// DataObject (ADR-030, §2.3).
 func (a *Association) TargetName() string {
 	return a.target.Name()
 }
 
 // SourceNames returns the names of the association's source item-aware elements
 // — for a DataObject input association (DataObject → Node) the single source is
-// the DataObject, so its scope name is returned (SRD-063 FR-5).
+// the DataObject, so its scope name is returned (ADR-030, §2.3).
 func (a *Association) SourceNames() []string {
 	names := make([]string, 0, len(a.sources))
 	for _, s := range a.sources {

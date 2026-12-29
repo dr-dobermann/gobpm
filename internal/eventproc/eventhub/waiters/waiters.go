@@ -47,13 +47,13 @@ func CreateWaiter(
 		err error
 	)
 
-	// NOTE: per-instance identity is by trigger semantics, not a blanket rule.
-	// A POINT-TO-POINT trigger (message, timer) MUST give its EventDefinition a
+	// NOTE: per-instance identity is by trigger semantics, not a blanket rule. A
+	// POINT-TO-POINT trigger (message, timer) MUST give its EventDefinition a
 	// CloneForInstance method so concurrent instances get distinct per-id waiters
-	// — else one occurrence resumes them all (the FIX-004 / SRD-017 rule). A
-	// BROADCAST trigger (signal) MUST NOT: catchers across instances share one
-	// eDef.ID() (no CloneForInstance) so a single throw fans out to all of them
-	// (ADR-006, §2.1, SRD-020). Choose by reach when adding a trigger.
+	// — else one occurrence resumes them all. A BROADCAST trigger (signal) MUST
+	// NOT: catchers across instances share one eDef.ID() (no CloneForInstance) so
+	// a single throw fans out to all of them (ADR-006, §2.1). Choose by reach
+	// when adding a trigger.
 	switch eDef.Type() {
 	case flow.TriggerTimer:
 		w, err = NewTimeWaiter(eh, ep, eDef, "", rt)
@@ -62,13 +62,14 @@ func CreateWaiter(
 		// CreateWaiter builds in-instance receivers: the waiter forwards every
 		// matching message and is removed by the hub when the receiving track
 		// consumes the event and unregisters. The persistent instance-starter
-		// waiter (SRD-015) is built on a dedicated path: CreatePersistentWaiter.
+		// waiter (ADR-015, §2.2) is built on a dedicated path:
+		// CreatePersistentWaiter.
 		w, err = NewMessageWaiter(eh, ep, eDef, "", rt)
 
 	case flow.TriggerSignal:
 		// Signal: a passive broadcast waiter, fired by an in-process throw via
-		// EventHub.Process (no broker, no goroutine). Catchers share one waiter
-		// by shared eDef.ID() (SRD-020).
+		// EventHub.PropagateEvent (no broker, no goroutine). Catchers share one
+		// waiter by shared eDef.ID().
 		w, err = NewSignalWaiter(eh, ep, eDef, "", rt)
 
 	default:
@@ -84,12 +85,12 @@ func CreateWaiter(
 }
 
 // CreatePersistentWaiter builds a persistent waiter for an event-triggered
-// instance-starter (SRD-015). Like every message waiter it forwards each
-// matching message, but its processor (the instance-starter) never unregisters,
-// so the EventHub retains it across fires until it is explicitly unregistered
-// (ADR-006, §2.5) — instantiating a process on every matching message. Only
-// message triggers can instantiate a process, so a non-message trigger is
-// rejected.
+// instance-starter (ADR-015, §2.2). A message waiter forwards each matching
+// message and a signal waiter fires on each broadcast; its processor (the
+// instance-starter) never unregisters, so the EventHub retains it across fires
+// until it is explicitly unregistered (ADR-006, §2.5) — instantiating a process
+// on every firing. Only message and signal triggers are accepted; any other
+// trigger is rejected.
 func CreatePersistentWaiter(
 	eh eventproc.EventHub,
 	ep eventproc.EventProcessor,
@@ -122,7 +123,7 @@ func CreatePersistentWaiter(
 		// A persistent signal-starter needs no one-shot flag — persistence is
 		// processor-driven: a catch track self-unregisters as it resumes, whereas a
 		// starter never self-unregisters, so it stays subscribed and fires on every
-		// broadcast (SRD-026 §3.2).
+		// broadcast.
 		return NewSignalWaiter(eh, ep, eDef, "", rt)
 
 	default:

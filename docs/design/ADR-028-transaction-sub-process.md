@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Status | Accepted |
-| Version | v.2 |
-| Date | 2026-08-26 |
+| Version | v.3 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-023](ADR-023-sub-process-and-call-activity.md) (the Sub-Process execution-scope model this varies; §2.8 names the Transaction as a variant of that model, decided by this ADR, #91), [ADR-026](ADR-026-compensation-events.md), §2.2 and §2.4 (the completion ledger + reverse-order scope-wide sweep a cancel consumes), [ADR-018](ADR-018-boundary-events-and-activity-interruption.md), §2.7 (the boundary trigger scope that deferred **Cancel** — this ADR un-defers it for Transactions), [ADR-006](ADR-006-events-and-subscriptions.md) (the Cancel event definition + the direct-resolution class), [ADR-013](ADR-013-instance-observability.md) (the `KindScope`/`PhaseCanceled` fact the abort reports; the scope-phase set is open), [ADR-001](ADR-001-execution-model.md), §4 (the single-writer loop that owns all cancel/compensation state) |
 
@@ -123,7 +123,7 @@ without touching the hub). The loop recognizes the Cancel trigger, resolves the
 the Transaction host on its Cancel boundary. No subscription, no correlation, no
 cross-goroutine delivery — a local, deterministic resolution.
 
-*(A Cancel End Event that is not enclosed by a Transaction is a modeling error,
+*(A Cancel End Event that does not stand directly in a Transaction is a modeling error,
 rejected at validation — §2.6 — so the loop's resolution never fails to find a
 target.)*
 
@@ -155,6 +155,11 @@ The compensation sweep is **synchronous with respect to the abort**: the
 Transaction does not leave through its Cancel boundary until every compensation
 handler has run (the sweep's completion barrier, ADR-026, §2.4). This preserves
 "compensate all completed **before** control leaves" — the ACID-like guarantee.
+
+**A Cancel suppresses the other results of its End Event.** If the event has further
+definitions, none of them is thrown: the transaction is being undone, and a message or
+a signal about its end would be false. A Terminate definition on the same event wins over
+the Cancel, and nothing is undone.
 
 ### 2.4 The Cancel boundary — the modeled exit (un-defers ADR-018, §2.7)
 
@@ -197,7 +202,8 @@ past it), the same shape a boundary-less scoped Terminate takes today.
 Enforced at model construction / registration, fail-fast:
 
 - A **Cancel End Event** is legal **only** inside a Transaction Sub-Process's
-  graph (directly or transitively within its scope). Elsewhere → rejected.
+  graph itself. BPMN §10.5.5 forbids it in any other type of Sub-Process, so also in a
+  plain Sub-Process inside the transaction. Elsewhere → rejected.
 - A **Cancel boundary event** attaches **only** to a Transaction Sub-Process, and
   is **always interrupting**. On any other activity → rejected.
 - A Transaction Sub-Process **may** carry at most the conventional single Cancel
@@ -404,3 +410,4 @@ attribute on Transaction alone.
 | v.1 | 2026-07-24 | Ruslan Gabitov | **Accepted** — landed by the accompanying SRD across M1 (model), M2 (runtime abort), M3 (e2e + example): the `WithTransaction()` marker, the `evTransactionCancel` loop-local resolution, the compensate → terminate → Cancel-boundary sequence via the `scopeEntry.aborting` flag + wait-mode sweep, and the always-interrupting Cancel boundary as a model-declared exit. Status flip only, no conception change (no version bump). Corrections at acceptance: the Refines pins to ADR-023, §2.8 (the "designed-for" bullet, not §2.9) and ADR-013 observability to the **`KindScope`/`PhaseCanceled`** fact the abort reuses (no new phase — Option A, no ADR-013 flip). |
 | v.2 | 2026-08-26 | Ruslan Gabitov | **The marker becomes transaction characteristics (§2.1), and the Transaction's own attributes get a home in it (§2.7).** A value object composed into the one Sub-Process type — the ADR-025 shape iteration already has — replaces the bare `isTransaction` boolean; the executing unit reads it when the scope opens and **binds** the execution to a coordinator by `method`, handing it `protocol`, and every inner node runs under that binding, its executing unit reporting start/completion/failure to the coordinator — the ADR-026 ledger generalized; today always the built-in compensate sequence, later a host-registered one — and "is a transaction" is derived. `method` is an **open identifier** (the schema's `tTransactionMethod` admits any URI): compensate is the built-in and default coordinator, read in both standard forms — the schema token `##Compensate` and the metamodel spelling `compensate` — and any other method is refused at **registration** as *no coordinator registered*, not by the model; owning the parse in the model is ADR-024, §2.16's rule and retires the converter's private value table, which read only the lowercase form and refused a schema-valid file. `protocol` — in the metamodel, absent from the schema — is **carried** as an opaque string for loading, round-trip and a future coordinator, never read by execution, refused without characteristics. §2.8 records the **coordination seam** (registry, session, enlistment) as designed-for and deferred to its own conception; §2.9 notes composition-not-subclass; §4 adds the rejected boolean, closed enum and wrapper node. Abort semantics unchanged. Closes the transaction half of the coverage question filed as #324. |
 | v.2 | 2026-08-27 | Ruslan Gabitov | **Accepted** — landed by SRD-095 across M1 (the characteristics object and options), M2 (the registration check), M3 (the scope binding and `transaction_method` on the abort's facts), M4 (the importer mapping both attributes verbatim), M6 (the example). On the way, FR-8 fixed a pre-existing checkpoint defect the restore test exposed: a document taken at a wait right after a compensable activity dropped its ledger entry. Export of a Sub-Process, and so re-emission of the two attributes, still waits on ADR-024's export slice. |
+| v.3 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.3: a Cancel suppresses the other results of its End Event.** **§2.6: a Cancel End Event stands directly in the transaction**, as the standard demands. |

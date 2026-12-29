@@ -5,32 +5,32 @@ VERSION = $(shell cat .version)
 GO = go
 
 # Every `go` call runs on the toolchain the root go.mod names, whatever Go is
-# installed locally (FIX-042). A go.mod `toolchain` line only ever UPGRADES:
-# a local Go newer than the pin wins, so local runs used a different stdlib
-# from CI's, and a pinned tool built with the older Go crashed on it
-# (golangci-lint on go1.27: "file requires newer Go version"). Exported, so
-# the scripts and the Go-based tools that shell out to `go` inherit it. `:=`
-# rather than `?=`, so a GOTOOLCHAIN left in the shell cannot quietly break
-# parity; `make GOTOOLCHAIN=local …` still overrides it on purpose.
-# CI's setup-go reads the same line (`go-version-file: go.mod`), and
-# internal/lintcfg's TestToolchainPinIsUniform keeps every go.mod on it.
+# installed locally. A go.mod `toolchain` line only ever UPGRADES: a local Go
+# newer than the pin wins, so local runs used a different stdlib from CI's,
+# and a pinned tool built with the older Go crashed on it (golangci-lint on
+# go1.27: "file requires newer Go version"). Exported, so the scripts and the
+# Go-based tools that shell out to `go` inherit it. `:=` rather than `?=`, so
+# a GOTOOLCHAIN left in the shell cannot quietly break parity; `make
+# GOTOOLCHAIN=local …` still overrides it on purpose. CI's setup-go reads the
+# same line (`go-version-file: go.mod`), and internal/lintcfg's
+# TestToolchainPinIsUniform keeps every go.mod on it.
 GO_TOOLCHAIN_PIN := $(strip $(shell \
 	sed -n 's|^toolchain[[:space:]]*\([^[:space:]/]*\).*|\1|p' \
 	$(dir $(abspath $(lastword $(MAKEFILE_LIST))))go.mod))
 ifeq ($(GO_TOOLCHAIN_PIN),)
 $(error the root go.mod has no `toolchain` line; make pins \
-	GOTOOLCHAIN to it (FIX-042))
+	GOTOOLCHAIN to it)
 endif
 export GOTOOLCHAIN := $(GO_TOOLCHAIN_PIN)
 
 # DC = docker-compose.exe
 DC = docker compose
 
-# Diff-coverage gate (SRD-002): minimum patch coverage on the lines a change
-# adds/modifies. Raised 70 -> 80 -> 95 (the standing standard); next phase toward
-# 100 as the coverage backlog is paid down. The gate is diff-only, so a higher
-# floor binds new/changed lines without touching the untouched-code backlog.
-# COVER_BASE is the ref the diff is taken against.
+# Diff-coverage gate: minimum patch coverage on the lines a change adds/modifies.
+# 95 is the standing standard; the next phase is toward 100 as the coverage
+# backlog is paid down. The gate is diff-only, so a higher floor binds
+# new/changed lines without touching the untouched-code backlog. COVER_BASE is
+# the ref the diff is taken against.
 COVER_MIN ?= 95
 COVER_BASE ?= origin/master
 # Log/observability statements are excluded from the gate's denominator
@@ -39,61 +39,58 @@ COVER_BASE ?= origin/master
 # Matches the two logger-access forms in the codebase: `.logger.LEVEL(` and
 # `.Logger().LEVEL(`.
 #
-# Second/third/fifth regexes: sealed-interface marker methods —
-# `func (X) Option() {}` (FIX-020), `func (X) mappedOutcome() {}` (SRD-037
-# MappedOutcome), and `func (X) isLoopCharacteristics() {}` (SRD-054, the
-# LoopCharacteristics seal). The marker is never invoked — it only makes the type
-# satisfy the sealed interface at compile time. An empty, never-called marker body
-# is structurally uncoverable.
+# Sealed-interface marker methods — `func (X) Option() {}`, `func (X)
+# mappedOutcome() {}` (MappedOutcome), `func (X) isLoopCharacteristics() {}` (the
+# LoopCharacteristics seal) and `func (X) artifact() {}` (the Artifact seal). The
+# marker is never invoked — it only makes the type satisfy the sealed interface at
+# compile time. An empty, never-called marker body is structurally uncoverable.
 #
-# Fourth regex: empty-body no-op Lock/Unlock — `func (X) Lock() {}` (SRD-042
-# scalarLeaf, an immutable path-read leaf). Even when called, an empty function
-# body registers no coverage counter (a Go tooling limitation), so it is
-# structurally uncoverable — like the markers above. Non-empty Lock/Unlock (the
-# real mutex-backed ones) do NOT match the `\{\}` pattern and stay in the gate.
+# Empty-body no-op Lock/Unlock — `func (X) Lock() {}` (scalarLeaf, an immutable
+# path-read leaf). Even when called, an empty function body registers no coverage
+# counter (a Go tooling limitation), so it is structurally uncoverable — like the
+# markers above. Non-empty Lock/Unlock (the real mutex-backed ones) do NOT match
+# the `\{\}` pattern and stay in the gate.
 #
-# Sixth/seventh regexes: defensive constructor-error propagation (FIX-026).
-# Library paths call the error-returning New*/Ready* constructors instead of
-# the panicking Must* twins; where every input is valid by construction the
-# propagation return is unreachable, yet errcheck rightly demands it. Two
-# forms are excluded: a return whose LAST call is a named `*Err(...)` builder
-# (the builders themselves are unit-tested directly — datumErr, cloneErr,
-# payloadErr, jobOutputErr, ...), and a bare `return [nil,|"",|false,]* err`
-# relay of an already-classified error. Reachable error paths keep their
-# tests; only the single propagation line leaves the denominator.
+# Defensive constructor-error propagation. Library paths call the error-returning
+# New*/Ready* constructors instead of the panicking Must* twins; where every input
+# is valid by construction the propagation return is unreachable, yet errcheck
+# rightly demands it. Two forms are excluded: a return whose LAST call is a named
+# `*Err(...)` builder (the builders themselves are unit-tested directly —
+# datumErr, cloneErr, payloadErr, jobOutputErr, ...), and a bare `return
+# [nil,|"",|false,]* err` relay of an already-classified error. Reachable error
+# paths keep their tests; only the single propagation line leaves the denominator.
 #
-# Ninth regex: a call to errs.Invariant — the project's ONE named construct for
-# "this state is unreachable; the engine wired itself wrong" (FIX-034 §3.2.3).
-# Such a branch cannot be driven from any input, so demanding a test for it
-# would mean building broken engine states whose only purpose is to prove the
-# impossible. The exclusion is deliberately tied to the constructor rather than
-# to a file, a linter or a comment: `grep -rn "errs.Invariant("` lists every
-# excluded line, silencing the gate requires saying so in code, and the
-# constructor itself is unit-tested (pkg/errs). failInvariant is the
-# instance-loop wrapper around it (fault the instance, stop the tracks) and is
-# excluded on the same grounds.
+# A call to errs.Invariant — the project's ONE named construct for "this state is
+# unreachable; the engine wired itself wrong". Such a branch cannot be driven from
+# any input, so demanding a test for it would mean building broken engine states
+# whose only purpose is to prove the impossible. The exclusion is deliberately
+# tied to the constructor rather than to a file, a linter or a comment: `grep -rn
+# "errs.Invariant("` lists every excluded line, silencing the gate requires saying
+# so in code, and the constructor itself is unit-tested (pkg/errs). failInvariant
+# is the instance-loop wrapper around it (fault the instance, stop the tracks) and
+# is excluded on the same grounds.
 #
-# Tenth regex: a bare `return`. Like the closing brace below it carries no
-# logic — it only ends a void function's guard — so excluding it can never hide
-# untested behaviour; the statement that DID something sits on the line above.
+# A bare `return`. Like the closing brace below it carries no logic — it only ends
+# a void function's guard — so excluding it can never hide untested behaviour; the
+# statement that DID something sits on the line above.
 #
-# Eleventh regex: a `t.Fatal`/`t.Fatalf` call. It appears in non-test files
-# only inside a shipped test-helper package (pkg/repository/repositorytest,
-# SRD-078 FR-6): the suite's failure diagnostics fire only when an adapter
-# under test VIOLATES the contract, so on a green run they are structurally
-# unreachable — the same grounds as the log-call exclusions. The guarding
-# condition's own line stays in the gate.
+# A `t.Fatal`/`t.Fatalf` call. It appears in non-test files only inside the
+# shipped conformance packages (pkg/repository/repositorytest and its peers): a
+# suite's failure diagnostics fire only when an adapter under test VIOLATES the
+# contract, so on a green run they are structurally unreachable — the same grounds
+# as the log-call exclusions. The guarding condition's own line stays in the gate.
 #
-# Eighth regex: a bare closing brace. A `}` line carries no statement — it is
-# counted only because it sits inside a profile block's line span (e.g. the
-# excluded propagation return's block). Excluding it can never hide untested
-# logic: every statement line stays in the gate.
+# A bare closing brace. A `}` line carries no statement — it is counted only
+# because it sits inside a profile block's line span (e.g. the excluded
+# propagation return's block). Excluding it can never hide untested logic: every
+# statement line stays in the gate.
+#
 # ^\s*observability\.Attr excludes a line that carries only vocabulary
-# attributes — a map-literal entry or the continuation of a log/Fact/errs
-# call. The patterns are matched per LINE, so an excluded construct wider
-# than 120 columns (every multi-attribute log call) was excluded only on the
-# line holding the call and counted on the rest. That under-exclusion caused
-# three red gates before it was named. It cannot hide logic: the enclosing
+# attributes — a map-literal entry or the continuation of a log/Fact/errs call.
+# The patterns are matched per LINE, so an excluded
+# construct wider than 120 columns (every multi-attribute log call) was excluded
+# only on the line holding the call and counted on the rest. That under-exclusion
+# caused three red gates before it was named. It cannot hide logic: the enclosing
 # statement's own line is still measured, and a matching line is always an
 # argument or a map entry, never a condition or a unit of work.
 COVER_EXCLUDE ?= ^\s*observability\.Attr,\.(logger|Logger\(\))\.(Debug|Info|Warn|Error)\(,func \(.*\) Option\(\) \{\},func \(.*\) mappedOutcome\(\) \{\},func \(.*\) (Lock|Unlock)\(\) \{\},func \(.*\) isLoopCharacteristics\(\) \{\},func \(.*\) artifact\(\) \{\},^\s*return .*[a-z]Err\(.*err\)$$,^\s*return (nil. |\"\". |false. )*err$$,^\s*\}$$,errs\.Invariant\(,failInvariant\(,^\s*return$$,^\s*t\.Fatal
@@ -102,7 +99,7 @@ COVER_EXCLUDE ?= ^\s*observability\.Attr,\.(logger|Logger\(\))\.(Debug|Info|Warn
 # Discovered dynamically so adding a new module needs no Makefile edit.
 MODULES := $(shell /usr/bin/find . -name go.mod -not -path './.git/*' -exec dirname {} \;)
 
-# CORE vs EXAMPLES split: the examples/* modules (~35 of ~38) dominate a full
+# CORE vs EXAMPLES split: the examples/* modules (most of them) dominate a full
 # multi-module sweep, yet carry no tests and share the library's dependency
 # graph through `replace ../..`. CI runs the core gate as the REQUIRED job and
 # the examples sweep as a parallel, non-blocking job; `make ci` locally still
@@ -126,24 +123,23 @@ EXAMPLE_DIRS := $(shell /usr/bin/find ./examples -mindepth 1 -maxdepth 1 -type d
 COVER_PACKAGES = $$($(GO) list ./... | grep -Ev '/(generated|examples)(/|$$)')
 
 # Every module writes its OWN profile (test-all), and the gate reads all of
-# them. Until FIX-034 the profile was written only in the root's special case,
-# so runtime/ and the three adapters were never diff-gated at all — two of them
-# landed after COVER_MIN reached 95 and CI stayed green regardless of what they
-# added. Derived from CORE_MODULES, so a module added tomorrow is gated the day
-# it appears rather than when someone remembers this line. Missing profiles are
-# skipped: `make cover-check` may run after a scoped test-all, and covercheck
-# would reject a path that does not exist.
+# them. A profile written for the root alone would leave runtime/ and the
+# adapters without any diff gate, and CI green whatever they add. Derived from
+# CORE_MODULES, so a module added tomorrow is gated the day it appears rather
+# than when someone remembers this line. Missing profiles are skipped: `make
+# cover-check` may run after a scoped test-all, and covercheck would reject a
+# path that does not exist.
 COVER_PROFILES = $$(for d in $(CORE_MODULES); do \
 		[ -f "$$d/coverage.txt" ] && printf '%s/coverage.txt,' "$$d"; \
 	done | sed 's/,$$//')
 
 # ---------------------------------------------------------------------------
-# Tooling — these versions are the ONLY place a tool pin is written (FIX-042).
-# CI installs through `make tools` too (.github/workflows/check.yml), so a
+# Tooling — these versions are the ONLY place a tool pin is written. CI
+# installs through `make tools` too (.github/workflows/check.yml), so a
 # developer's environment matches CI exactly and the weekly pin bump
-# (scripts/check-tool-pins.sh) edits this file alone.
-# internal/lintcfg's TestWorkflowsInstallThroughMake fails any PR that puts an
-# install command or a version back into a workflow.
+# (scripts/check-tool-pins.sh) edits this file alone. internal/lintcfg's
+# TestWorkflowsInstallThroughMake fails any PR that puts an install command or
+# a version back into a workflow.
 #
 # require-go-tool guards every target that shells out to one of these binaries:
 # without it a missing tool makes the step a silent no-op (e.g. `vuln`
@@ -197,13 +193,13 @@ tools:
 .PHONY: tools
 
 # ---------------------------------------------------------------------------
-# Documentation site (SRD-080) — builds docs/ into site/ with MkDocs.
-# NOT part of `make ci`: Python is not a prerequisite of the core gate; CI
-# builds and deploys the site in its own workflow (.github/workflows/docs.yml),
-# which installs through `make docs-tools` and builds through `make docs-build`,
-# so these pins are the only ones (FIX-042). The
-# `python3 -m` form puts the repo root on sys.path, which mkdocs.yml needs to
-# import scripts.mkdocs_hooks.github_slugify during config load.
+# Documentation site — builds docs/ into site/ with MkDocs. NOT part of `make
+# ci`: Python is not a prerequisite of the core gate; CI builds and deploys the
+# site in its own workflow (.github/workflows/docs.yml), which installs through
+# `make docs-tools` and builds through `make docs-build`, so these pins are the
+# only ones. The `python3 -m` form puts the repo root on sys.path, which
+# mkdocs.yml needs to import scripts.mkdocs_hooks.github_slugify during config
+# load.
 # ---------------------------------------------------------------------------
 
 MKDOCS_MATERIAL_VERSION    := 9.8.3
@@ -246,7 +242,7 @@ docs-serve:
 # ---------------------------------------------------------------------------
 
 # VERSION (= `.version`, line 2) is stamped into the thresher build-info var so
-# the startup banner reports the release, not the empty dev sentinel (FIX-024).
+# the startup banner reports the release, not the empty dev sentinel.
 build:
 	${GO} build -ldflags "-X github.com/dr-dobermann/gobpm/pkg/thresher.version=$(VERSION)" -o ./bin/ "./..."
 
@@ -271,18 +267,18 @@ lint_all:
 .PHONY: lint_all
 
 # Report engine calls that reach the HOST while a lock is held — a broker, a
-# processor, a reporter the embedding application supplied (FIX-038 §1.1,
-# FIX-041 §1.1). Deliberately NOT part of `make ci`: the sweep is syntactic,
-# and a new blocking check earns its place only after its false-positive rate
-# has been measured across the whole tree over more than one landing. Run it
-# when touching locking code.
+# processor, a reporter the embedding application supplied. Such a call stalls
+# everything behind the lock for as long as the host takes. Deliberately NOT
+# part of `make ci`: the sweep is syntactic, and a new blocking check earns
+# its place only after its false-positive rate has been measured across the
+# whole tree over more than one landing. Run it when touching locking code.
 lock-sweep:
 	$(call require-command,python3,Install Python 3 to run the lock sweep.)
 	python3 scripts/lock-sweep.py
 .PHONY: lock-sweep
 
-# Mocks are committed under generated/ (FIX-023), so `go test` runs directly —
-# no mockery pre-step. Regenerate with `make gen_mock_files` when an interface
+# Mocks are committed under generated/, so `go test` runs directly — no
+# mockery pre-step. Regenerate with `make gen_mock_files` when an interface
 # changes. COVER_PACKAGES keeps generated packages and every examples/ package
 # out of the coverage numbers.
 test:
@@ -298,7 +294,7 @@ test_coverage:
 # BPMN_SPEC_SHA is the tree hash of the vendored spec extract the tag is cut
 # against. SAD-001, §14 requires each released version to be pinned to a
 # BPMN-spec snapshot "so conformance claims are reproducible" — the extract is
-# vendored and it changes (a §10.3.4.1 erratum was corrected in it), so
+# vendored and it changes (errata of the standard are corrected in it), so
 # "v0.11.0 implements the element set" is ambiguous without saying WHICH
 # snapshot it was checked against. Recording it in the tag object itself makes
 # the pin automatic rather than a step someone has to remember.
@@ -326,10 +322,10 @@ clear:
 .PHONY: clear
 
 # ---------------------------------------------------------------------------
-# Disposable postgres for the adapters/postgres tests (SRD-078 FR-10): a
-# plain docker container by decision — no testcontainers dependency. The
-# DSN below is what the tests read from GOBPM_PG_TEST_DSN; CI provides the
-# same database via a `services: postgres` container instead.
+# Disposable postgres for the adapters/postgres tests: a plain docker
+# container by decision — no testcontainers dependency. The DSN below is what
+# the tests read from GOBPM_PG_TEST_DSN; CI provides the same database via a
+# `services: postgres` container instead.
 PG_CONTAINER = gobpm-pg-test
 PG_PORT = 5499
 PG_PASSWORD = gobpm-test
@@ -351,26 +347,22 @@ pg-down:
 	docker stop $(PG_CONTAINER)
 .PHONY: pg-down
 
-# Regenerate the committed mocks (FIX-023) — run when a mocked interface
-# changes, then commit generated/. No `go mod tidy`: committed mocks add no
-# deps (testify is already required), and tidy-check-all guards go.mod/go.sum
-# separately, so tidy stays off the mock path (it was mutating the tree).
+# Regenerate the committed mocks — run when a mocked interface changes, then
+# commit generated/. No `go mod tidy`: committed mocks add no deps (testify is
+# already required), and tidy-check-all guards go.mod/go.sum separately, so
+# tidy stays off the mock path, where it would mutate the tree.
 gen_mock_files:
 	$(call require-go-tool,mockery,github.com/vektra/mockery/v3,$(MOCKERY_VERSION))
 	rm -rf generated/
 	mockery
 .PHONY: gen_mock_files
 
-# CI drift-guard: regenerate the mocks and fail if the committed tree differs
-# from what the current interfaces produce (a changed interface not regenerated
-# + committed). Deterministic output + a pinned mockery make git diff a reliable
-# signal.
-# Documentation link gate (FIX-034 §3.2.4): every RELATIVE Markdown link must
-# resolve to a file that exists. Blocking, because the 78 dead references
-# FIX-031 swept up accumulated precisely because nothing failed. Offline and
-# repository-local: the checker is built from this repo, so it adds no tool to
-# install and no network dependency that could redden the gate for reasons
-# unrelated to the change. External URLs are deliberately out of scope.
+# Documentation link gate: every RELATIVE Markdown link must resolve to a file
+# that exists. Blocking, because dead references accumulate precisely where
+# nothing fails. Offline and repository-local: the checker is a pinned Go tool
+# installed by `make tools`, and it has no network dependency that could redden
+# the gate for reasons unrelated to the change. External URLs are deliberately
+# out of scope.
 link-check:
 	$(call require-go-tool,linkcheck,github.com/dr-dobermann/linkcheck,$(LINKCHECK_VERSION))
 	linkcheck -root .
@@ -387,6 +379,10 @@ ref-check:
 	./scripts/refcheck.sh $(COVER_BASE)
 .PHONY: ref-check
 
+# CI drift-guard: regenerate the mocks and fail if the committed tree differs
+# from what the current interfaces produce (a changed interface not regenerated
+# + committed). Deterministic output + a pinned mockery make git diff a reliable
+# signal.
 mock-check:
 	$(call require-go-tool,mockery,github.com/vektra/mockery/v3,$(MOCKERY_VERSION))
 	rm -rf generated/
@@ -428,10 +424,10 @@ build-all:
 # use the host default, or set another number to experiment.
 TEST_CPUS ?= 4
 
-# CI_DIR holds the gate's own record of itself (FIX-039): the verdict of the
-# last run and a local, machine-specific timing baseline. Both are gitignored —
-# a verdict is not source, and timings that are true on 24 cores are false on a
-# 2-core runner, so a shared baseline would be wrong nearly everywhere.
+# CI_DIR holds the gate's own record of itself: the verdict of the last run and
+# a local, machine-specific timing baseline. Both are gitignored — a verdict is
+# not source, and timings that are true on 24 cores are false on a 2-core
+# runner, so a shared baseline would be wrong nearly everywhere.
 CI_DIR ?= .ci
 
 
@@ -476,12 +472,12 @@ vuln:
 		'PATH="$$($(GO) env GOROOT)/bin:$$PATH" govulncheck ./...' $(MODULES)
 .PHONY: vuln
 
-# consumer-smoke proves gobpm is cleanly consumable via `go get` (FIX-024): a
-# throwaway external module builds against it and must NOT pull test-only deps
-# (testify) or the committed mocks (generated/mock*) into its dependency
-# closure. Guards "flawless go get" against regressions — a root replace, a mock
-# import leaking onto a non-test path, an accidental testify import in library
-# code — any of which would surface here.
+# consumer-smoke proves gobpm is cleanly consumable via `go get`: a throwaway
+# external module builds against it and must NOT pull test-only deps (testify)
+# or the committed mocks (generated/mock*) into its dependency closure. Guards
+# "flawless go get" against regressions — a root replace, a mock import leaking
+# onto a non-test path, an accidental testify import in library code — any of
+# which would surface here.
 consumer-smoke:
 	@set -e; \
 	tmp=$$(mktemp -d); \
@@ -536,9 +532,9 @@ vuln-core:
 	@$(MAKE) vuln MODULES="$(CORE_MODULES)"
 .PHONY: vuln-core
 
-# A future example that genuinely blocks on stdin goes here (FIX-029 §5);
-# empty today — consinp degrades gracefully on EOF, and the run loop closes
-# stdin so a read gets EOF, never a terminal hang.
+# A future example that genuinely blocks on stdin goes here; empty today —
+# consinp degrades gracefully on EOF, and the run loop closes stdin so a read
+# gets EOF, never a terminal hang.
 EXAMPLE_RUN_SKIP :=
 # Generous per-example ceiling: the slowest (timer-driven) examples finish
 # well under it; a hang is cut at the ceiling with GNU timeout's exit 124.
@@ -547,16 +543,16 @@ EXAMPLE_RUN_TIMEOUT := 90s
 # macOS/Homebrew. Prefer the native name, then the Homebrew-prefixed fallback;
 # retain `timeout` as the final value so the guard below gives a useful error.
 EXAMPLE_TIMEOUT ?= $(shell command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || printf '%s' timeout)
-# How many examples run at once (SRD-095 M5). Unset = the CPU count, capped at
-# 8; the examples are independent processes, and a 2-core runner gets 2.
+# How many examples run at once. Unset = the CPU count, capped at 8; the
+# examples are independent processes, and a 2-core runner gets 2.
 EXAMPLE_JOBS ?=
 
-# run-examples executes every example module end-to-end (FIX-029): a runtime
-# regression — deadlock, panic, model drift — fails the gate that `go build`
-# alone kept green (the FIX-002 class). The modules run EXAMPLE_JOBS at a time;
-# each one's output is buffered and printed inside its own group fold, in
-# module order, once all have finished — a failed example shows its log, a
-# passing one only its markers (scripts/run-examples.sh).
+# run-examples executes every example module end-to-end: a runtime regression —
+# deadlock, panic, model drift — fails the gate that `go build` alone would
+# keep green. The modules run EXAMPLE_JOBS at a time; each one's output is
+# buffered and printed inside its own group fold, in module order, once all
+# have finished — a failed example shows its log, a passing one only its
+# markers (scripts/run-examples.sh).
 run-examples:
 	$(call require-command,$(EXAMPLE_TIMEOUT),On macOS install GNU coreutils with 'brew install coreutils' (provides gtimeout).)
 	@GO="$(GO)" EXAMPLE_TIMEOUT="$(EXAMPLE_TIMEOUT)" \
@@ -566,15 +562,15 @@ run-examples:
 
 # The examples sweep: tidy + lint + build + run over every examples/* module.
 # No per-example test loop (the examples carry no tests — the run step
-# executes each `main` end-to-end instead, FIX-029) and no per-example
-# govulncheck (each example consumes the library through `replace ../..`, so
-# the core `vuln` scan already covers the shared dependency graph; scanning it
-# 35 more times added minutes of CI for no new signal). Runs as CI's parallel
-# non-blocking job AND inside the local `make ci`.
+# executes each `main` end-to-end instead) and no per-example govulncheck
+# (each example consumes the library through `replace ../..`, so the core
+# `vuln` scan already covers the shared dependency graph; scanning it again
+# for each one would add minutes of CI for no new signal). Runs as CI's
+# parallel non-blocking job AND inside the local `make ci`.
 CI_EXAMPLE_STEPS = examples-tidy examples-lint examples-build run-examples
 
 # Four announced steps rather than two opaque $(MAKE) calls — the run phase
-# alone executes 49 modules and used to report nothing but ::group:: lines.
+# alone executes more than fifty modules.
 ci-examples:
 	@MAKE="$(MAKE)" CI_DIR="$(CI_DIR)" ./scripts/ci-run.sh examples \
 		$(CI_EXAMPLE_STEPS)
@@ -633,13 +629,12 @@ CI_CORE_STEPS = workflow-check mock-check link-check ref-check \
 # On GitHub each of these steps is its own workflow step (check.yml), so CI
 # already names and times them; this driver is what gives the same information
 # to a local run, where all twelve happen inside one process.
+
 # workflow-check keeps CI_CORE_STEPS and .github/workflows/check.yml in step.
 # The workflow invokes each core step separately (`run: make <step>`), so the
 # list is duplicated by necessity — and a duplicated list that nothing compares
-# is a list that drifts. An independent review pointed out that the comment
-# above used to claim drift was impossible; this makes the claim true. It is
-# itself the first core step (FIX-042): a comparison nothing runs is the same
-# unchecked claim one level up.
+# is a list that drifts. The check is itself the first core step: a comparison
+# nothing runs only claims that the two lists agree.
 workflow-check:
 	@tmp=$$(mktemp -d); \
 	grep -v '^[[:space:]]*#' .github/workflows/check.yml \

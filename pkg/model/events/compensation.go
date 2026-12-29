@@ -17,9 +17,9 @@ import (
 type CompensationEventDefinition struct {
 	activity flow.ActivityNode
 	definition
-	// waitForCompletion carries the spec's waitForCompletion attribute
-	// (§10.4.5, default true): true — the throwing token parks until the
-	// triggered compensation completes; false — fire-and-forget (SRD-059 FR-5).
+	// waitForCompletion carries the spec's waitForCompletion attribute (ADR-026,
+	// §2.2, default true): true — the throwing token parks until the triggered
+	// compensation completes; false — fire-and-forget.
 	waitForCompletion bool
 }
 
@@ -30,8 +30,8 @@ func (*CompensationEventDefinition) Type() flow.EventTrigger {
 
 // NewCompensationEventDefinition creates a new CompensationEventDefinition
 // and returns its pointer. A nil activity is legal on a THROW definition — it
-// means the spec's default target context (§13.5.5: compensate the throw's
-// enclosing scope, scope-wide).
+// means the spec's default target context (ADR-026, §2.2: compensate the
+// throw's enclosing scope, scope-wide).
 func NewCompensationEventDefinition(
 	activity flow.ActivityNode,
 	waitForCompletion bool,
@@ -57,8 +57,8 @@ func (ced *CompensationEventDefinition) Activity() flow.ActivityNode {
 }
 
 // WaitForCompletion reports whether a throw carrying this definition waits
-// for the triggered compensation to complete before continuing (§10.4.5,
-// default true).
+// for the triggered compensation to complete before continuing (ADR-026,
+// §2.2, default true).
 func (ced *CompensationEventDefinition) WaitForCompletion() bool {
 	return ced.waitForCompletion
 }

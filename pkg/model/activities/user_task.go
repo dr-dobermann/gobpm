@@ -35,10 +35,11 @@ const (
 // “http://docs.oasis-open.org/ns/bpel4people/ws-humantask/protocol/ 200803.”
 //
 // The User Task inherits the attributes and model associations of Activity
-// (see Table 10.3). Table 10.13 presents the additional attributes and model
-// associations of the User Task. If implementations extend these attributes
-// (e.g., to introduce subjects or descriptions with presentation parameters),
-// they SHOULD use attributes defined by the OASIS WSHumanTask specification.
+// (see BPMN Table 10.3). BPMN Table 10.13 presents the additional attributes
+// and model associations of the User Task. If implementations extend these
+// attributes (e.g., to introduce subjects or descriptions with presentation
+// parameters), they SHOULD use attributes defined by the OASIS WSHumanTask
+// specification.
 type UserTask struct {
 	outputs   *bpmncommon.Resource
 	renderers []hi.Renderer
@@ -54,38 +55,35 @@ type UserTask struct {
 
 	task
 
-	// taskPriority is BPMN's Table 10.14 instance attribute. The standard gives
-	// it no scale, direction or default and nothing in §13 reads it, so the
-	// engine carries and reports it and acts on it nowhere (ADR-020, §2.11).
-	// Immutable after construction, so copied by value on Clone. It trails every
-	// pointer-bearing field, including the embedded task, so it falls outside
-	// the prefix the GC must scan (fieldalignment).
+	// taskPriority is a BPMN instance attribute. The standard gives it no scale,
+	// direction or default and never reads it, so the engine carries and reports
+	// it and acts on it nowhere (ADR-020, §2.11). Immutable after construction,
+	// so copied by value on Clone. It trails every pointer-bearing field,
+	// including the embedded task, so it falls outside the prefix the GC must
+	// scan (fieldalignment).
 	taskPriority int
 }
 
 // NewUserTask tries to create a new UserTask with name and options.
 //
-// It accepts the option FAMILIES below — that is what the constructor
-// dispatches on, so an option added to one of these families is accepted here
-// whether or not it is named. The members listed are today's; the family is the
-// contract (FIX-034 §3.2.5). This block previously named only the first and
-// last families, which is how the Camunda triad options went undocumented when
-// SRD-034 added them.
+// It accepts the option FAMILIES below — that is what the constructor dispatches
+// on, so an option added to one of these families is accepted here whether or
+// not it is named. The members listed are today's; the family is the contract.
 //
 //   - UsrTaskOption — WithRenderer, WithOutput, WithAssignee / WithAssigneeExpr,
 //     WithCandidateUsers / WithCandidateUsersExpr,
-//     WithCandidateGroups / WithCandidateGroupsExpr
+//     WithCandidateGroups / WithCandidateGroupsExpr, WithTaskPriority
 //
 //   - taskOption — WithMultyInstance
 //
 //   - ActivityOption — WithLoop, WithCompensation, WithStartQuantity,
-//     WithCompletionQuantity, WithParameters, WithoutParams
+//     WithCompletionQuantity, WithParameters, WithoutParams,
+//     WithIncidentRetryPolicy
 //
 //   - data.PropertyOption — the process-data property options
 //
-//   - RoleOption — WithRoles. A UserTask rejected this family until SRD-075,
-//     which is why a declared HumanPerformer / PotentialOwner could not reach
-//     the one task type whose eligibility they decide (ADR-020, §2.5.4).
+//   - RoleOption — WithRoles. It is how a declared HumanPerformer / PotentialOwner
+//     reaches the one task type whose eligibility they decide (ADR-020, §2.5.4).
 //
 //   - foundation.BaseOption — WithID, WithDoc
 //
@@ -168,9 +166,8 @@ func (ut *UserTask) Renderers() []hi.Renderer {
 	return append([]hi.Renderer{}, ut.renderers...)
 }
 
-// TaskPriority returns the task's priority — BPMN's Table 10.14 instance
-// attribute (§10.3.4.1), whose entire normative text is "Returns the priority of
-// the User Task".
+// TaskPriority returns the task's priority — a BPMN instance attribute, whose
+// entire normative text is "Returns the priority of the User Task".
 //
 // The standard supplies no scale, no direction, no default and no behavior that
 // reads it, so the engine supplies none either: the value is reported to the
@@ -227,10 +224,11 @@ func (ut *UserTask) TaskType() flow.TaskType {
 // ----------------------exec.NodeExecutor interface --------------------------
 
 // Exec binds the outputs of the completion that was delivered to this execution
-// (ADR-006, §2.9.1) into the execution frame, then advances onto the outgoing flow(s). A UserTask is a wait node: it parked
-// (checkNodeType marks it a human task), was announced to the TaskDistributor,
-// and resumed only on an authorized, validated Complete (ADR-020, §2.1, §2.4). So
-// Exec is reached exactly once, after acceptance; it never blocks.
+// (ADR-006, §2.9.1) into the execution frame, then advances onto the outgoing flow(s).
+// A UserTask is a wait node: it parked (checkNodeType marks it a human task), was
+// announced to the TaskDistributor, and resumed only on an authorized, validated
+// Complete (ADR-020, §2.1, §2.4). So Exec is reached exactly once, after acceptance; it
+// never blocks.
 func (ut *UserTask) Exec(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,

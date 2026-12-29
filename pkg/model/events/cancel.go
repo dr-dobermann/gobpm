@@ -42,12 +42,11 @@ func NewCancelEventDefinition(
 }
 
 // ValidateCancelEndPlacement rejects a Cancel End Event that is not directly
-// inside a Transaction Sub-Process (BPMN §10.7 — "MAY NOT be used in any other
-// type of Sub-Process or Process"; ADR-028, §2.6). `isTransaction` is true only
-// for a Transaction container's own nodes; every other container — a plain
+// inside a Transaction Sub-Process (ADR-028, §2.6). `isTransaction` is true
+// only for a Transaction container's own nodes; every other container — a plain
 // Sub-Process, the top-level Process — passes false. The rule is local: each
-// container checks its DIRECT children, so no whole-graph walk is needed
-// (a nested container validates its own nodes through its own hook).
+// container checks its DIRECT children, so no whole-graph walk is needed (a
+// nested container validates its own nodes through its own hook).
 func ValidateCancelEndPlacement(nodes []flow.Node, isTransaction bool) error {
 	if isTransaction {
 		return nil
@@ -62,7 +61,7 @@ func ValidateCancelEndPlacement(nodes []flow.Node, isTransaction bool) error {
 
 		ee = append(ee, errs.New(
 			errs.M("a Cancel End Event is only allowed directly inside a "+
-				"Transaction Sub-Process (BPMN §10.7, ADR-028, §2.6)"),
+				"Transaction Sub-Process (ADR-028, §2.6)"),
 			errs.C(errorClass, errs.InvalidObject),
 			errs.D(observability.AttrNodeID, n.ID())))
 	}

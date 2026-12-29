@@ -38,9 +38,8 @@ import (
 type ReceiveTask struct {
 	message *bpmncommon.Message
 	eDef    *events.MessageEventDefinition
-	// iterExpr/iterKeyName are the declared iteration-correlation pair
-	// (SRD-086 FR-4, ADR-006, §2.9.3) — immutable configuration,
-	// carried across per-instance clones.
+	// iterExpr/iterKeyName are the declared iteration-correlation pair (ADR-006,
+	// §2.9.3) — immutable configuration, carried across per-instance clones.
 	iterExpr       data.FormalExpression
 	implementation string
 	iterKeyName    string
@@ -48,9 +47,9 @@ type ReceiveTask struct {
 	instantiate bool
 }
 
-// IterationCorrelation returns the declared iteration-correlation
-// pair, or ("", nil) — the capability the registering execution probes
-// (SRD-085 FR-3).
+// IterationCorrelation returns the declared iteration-correlation pair, or
+// ("", nil) — the capability the registering execution probes (ADR-006,
+// §2.9.3).
 func (rt *ReceiveTask) IterationCorrelation() (string, data.FormalExpression) {
 	return rt.iterKeyName, rt.iterExpr
 }
@@ -215,11 +214,11 @@ func (rt *ReceiveTask) EventClass() flow.EventClass {
 }
 
 // ProcessEvent is the node's delivery notification (implements
-// eventproc.EventProcessor). Since SRD-085 the payload does NOT land
-// here: a node is a runtime-immutable definition shared by every
-// execution of its instance, so the delivery's item is captured by the
-// RECEIVING execution and read back through the runtime environment
-// (ADR-006, §2.9.1). Nothing is left to do at this seam.
+// eventproc.EventProcessor). The payload does NOT land here: a node is a
+// runtime-immutable definition shared by every execution of its instance, so
+// the delivery's item is captured by the RECEIVING execution and read back
+// through the runtime environment (ADR-006, §2.9.1). Nothing is left to do at
+// this seam.
 func (rt *ReceiveTask) ProcessEvent(
 	_ context.Context,
 	_ flow.EventDefinition,
@@ -241,11 +240,11 @@ func (rt *ReceiveTask) Exec(
 				errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
-	// THIS delivery's payload comes from the execution environment —
-	// the receiving execution captured it (SRD-085 FR-1). An
-	// environment that cannot carry one is a WIRING error, not an
-	// empty payload: binding nil here would drop a received message
-	// silently, which is the failure this whole path exists to prevent.
+	// THIS delivery's payload comes from the execution environment — the
+	// receiving execution captured it (ADR-006, §2.9.1). An environment that
+	// cannot carry one is a WIRING error, not an empty payload: binding nil here
+	// would drop a received message silently, which is the failure this whole
+	// path exists to prevent.
 	rp, ok := re.(interface {
 		ReceivedItem() *data.ItemDefinition
 	})

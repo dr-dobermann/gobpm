@@ -13,52 +13,50 @@ import (
 // scopeOp is the operation a scopeRequest asks the single-writer loop to
 // perform for an off-loop iteration decorator (ADR-025, §2.13). scopeOpen
 // serves EVERY iteration that is a child scope — a serial pass and one of N
-// fanned out alike, which is what let the group barrier's four ops (fan out,
-// re-arm, complete, re-attach) retire: a decorator that holds its iterations
-// as executors counts its own completions, and each iteration waits on its own
-// drain instead of queueing onto the host's single park (SRD-090.A M3b).
+// fanned out alike: a decorator that holds its iterations as executors counts
+// its own completions, and each iteration waits on its own drain instead of
+// queueing onto the host's single park.
 type scopeOp int
 
 const (
-	// scopeOpen opens one child scope for a serial pass and parks the host for
-	// its drain (Standard Loop, sequential MI).
+	// scopeOpen opens one child scope — for a plain composite, a serial pass or
+	// a fanned-out iteration — and records the host as parked for its drain.
 	scopeOpen scopeOp = iota
 	// scopeNote informs the loop's iteration mirror that the runner's
-	// completionCondition fired (SRD-082 FR-2) — the one decorator
-	// decision the loop cannot observe from the open/drain protocol.
+	// completionCondition fired — the one decorator decision the loop cannot
+	// observe from the open/drain protocol.
 	scopeNote
-	// scopeIterPost advances the loop's iteration mirror with the
-	// decorator's own executor set (SRD-086 FR-5, SRD-090.A FR-6): n
-	// carries the completed count, insts the per-ordinal states. The
-	// roundtrip is the fence that makes the miState reads safe.
+	// scopeIterPost advances the loop's iteration mirror with the decorator's
+	// own executor set (ADR-025, §2.13): n carries the completed count, insts
+	// the per-ordinal states. The roundtrip is the fence that makes the miState
+	// reads safe.
 	//
-	// It serves every shape the decorator drives, not just the leaf it
-	// was introduced for. A leaf has no choice — it opens no scope, so
-	// the mirror cannot ride the open/drain protocol at all. A parallel
-	// COMPOSITE could in principle be derived from its open scopes, but
-	// only between its first open and its last drain: the window before
-	// the fan-out has opened anything is indistinguishable from a
-	// finished activity, and it is exactly where a restore would lose
-	// the set. One authority for both is the simpler contract.
+	// It serves a parallel Multi-Instance, leaf and composite, and a sequential
+	// leaf one. A sequential composite's position rides the drain
+	// (markIterDrain), and a Standard Loop doesn't post. A leaf has no choice —
+	// it opens no scope, so its mirror cannot ride the open/drain protocol at
+	// all. A parallel COMPOSITE could in principle be derived from
+	// its open scopes, but only between its first open and its last drain: the
+	// window before the fan-out has opened anything is indistinguishable from a
+	// finished activity, and it is exactly where a restore would lose the set.
+	// One authority for both parallel realizations is the simpler contract.
 	scopeIterPost
 	// scopeCancelInstances tears down the still-open iteration scopes of one
-	// host and reports how many (SRD-090.A M3b). It replaces the group-wide
-	// teardown for executor-driven iterations, and it is asked by whoever
-	// CANCELED rather than by the iterations themselves: an iteration wakes
-	// from awaitDrain on a canceled context, and scopeRoundtrip honors ctx,
-	// so a request sent on the way out would fail and leak the scope it
-	// meant to close.
+	// host and reports how many. It is asked by whoever CANCELED rather than by
+	// the iterations themselves: an iteration wakes from awaitDrain on a
+	// canceled context, and scopeRoundtrip honors ctx, so a request sent on the
+	// way out would fail and leak the scope it meant to close.
 	scopeCancelInstances
 )
 
 // scopeRequest is a looped composite's off-loop iteration decorator asking the
 // single-writer loop to perform a scope operation (op) for one iteration step
-// (SRD-054 §2.12 / FR-8a): host is the composite host track, node is the
-// composite node, and reply carries the loop's verdict back to the
-// decorator's runner goroutine. For a serial open the pass ordinal is bound
-// as loopCounter by the decorator itself, off the loop (§4.6) — a plane
-// write, mutex-safe like the leaf loop's bind — so it is set before the
-// continuation test reads it and before the scope opens.
+// (ADR-025, §2.12): host is the composite host track, node is the composite
+// node, and reply carries the loop's verdict back to the decorator's runner
+// goroutine. For a serial open the pass ordinal is bound as loopCounter by the
+// decorator itself, off the loop — a plane write, mutex-safe like the leaf
+// loop's bind — so it is set before the continuation test reads it and before
+// the scope opens.
 type scopeRequest struct {
 	host  *track
 	node  flow.Node
@@ -67,28 +65,26 @@ type scopeRequest struct {
 	// of the context it asks under. scopeExchange sets it.
 	canceled <-chan struct{}
 	// drain is the channel the requesting INSTANCE waits on for its scope's
-	// completion (SRD-090.A M3b). Recorded on the entry, closed when the
-	// scope drains.
+	// completion. Recorded on the entry, closed when the scope drains.
 	drain chan struct{}
 	// capture is the cell this iteration's output is read into, before its
 	// scope closes. nil when the activity assembles no output.
 	capture *iterationCapture
-	// segment overrides the child scope's path segment. Empty means the
-	// node's own `sp-<id>`, which is what a sequential pass and a plain
-	// composite use; a FANNED-OUT iteration passes `sp-<id>-<ordinal>` so
-	// its N siblings get distinct scopes (SRD-090.A M3b). The executor
-	// decides, because deriving it here would move the sequential path's
-	// data paths and observability facts.
+	// segment overrides the child scope's path segment. Empty means the node's
+	// own `sp-<id>`, which is what a sequential pass and a plain composite use;
+	// a FANNED-OUT iteration passes `sp-<id>-<ordinal>` so its N siblings get
+	// distinct scopes (ADR-025, §2.9.3a). The executor decides, because deriving
+	// it here would move the sequential path's data paths and observability
+	// facts.
 	segment string
 	// iterKind names the iteration shape, for the mirror the loop keeps
-	// (SRD-090.A FR-6). Declared by the REQUESTER for the same reason
-	// iterating is: the loop derived it from the node on the way in, which
-	// is a driver asking what kind of iteration a node drives. Empty when
-	// iterating is false.
+	// (ADR-025, §2.13a). Declared by the REQUESTER for the same reason iterating
+	// is: a loop that derived it from the node would be a driver asking what
+	// kind of iteration a node drives. Empty when iterating is false.
 	iterKind string
-	// insts carries the decorator's executor set to the loop's iteration
-	// mirror on a scopeIterPost (SRD-090.A FR-6) — the per-ordinal states
-	// the record persists, from the one component that knows them all.
+	// insts carries the decorator's executor set to the loop's iteration mirror
+	// on a scopeIterPost (ADR-025, §2.13) — the per-ordinal states the record
+	// persists, from the one component that knows them all.
 	insts []checkpoint.IterationEntry
 	// binds are the per-iteration data items published at the CHILD scope
 	// before its body is seeded — the 0-based loopCounter, and the split
@@ -104,35 +100,31 @@ type scopeRequest struct {
 	// serial pass reports the host's pass counter; a plain composite has
 	// none. Supplied rather than derived, for the same reason as iterating.
 	factOrdinal int
-	// ordinal is the iteration's own 0-based index, reported as its Opened
-	// fact (FR-14) rather than the host's shared loopCounter. Read only
+	// ordinal is the iteration's own 0-based index, reported as its Opened fact
+	// (ADR-025, §2.13b.1f) rather than the host's shared loopCounter. Read only
 	// when segment is set, since that is what marks a per-iteration open.
 	ordinal int
-	// iterating says this open belongs to an activity that runs its node
-	// more than once, so the loop keeps a position mirror for the capture
-	// (SRD-082 FR-2) and reports the pass ordinal on the scope's facts.
+	// iterating says this open belongs to an activity that runs its node more
+	// than once, so the loop keeps a position mirror for the capture (ADR-033,
+	// §2.10) and reports the pass ordinal on the scope's facts.
 	//
-	// The REQUESTER declares it. The loop used to ask the node — a
-	// drivesOwnIteration probe on the way in — which is the shape FR-11
-	// removes: a driver that tests whether a node iterates knows something
-	// the decorator was supposed to own. Answering from the executor costs
-	// one bool and puts the knowledge where it already lives.
+	// The REQUESTER declares it: a loop that asked the node whether it iterates
+	// would be a driver knowing something the decorator owns (ADR-025, §2.13a).
+	// Answering from the executor costs one bool and puts the knowledge where it
+	// already lives.
 	iterating bool
 	// persist marks this open as an observable lifecycle transition, so the
 	// loop takes a checkpoint once the scope is up (ADR-033, §2.2).
 	//
-	// Only the WHOLE activity's open is one: a plain composite entering its
-	// body is a token's step, while a decorator's per-pass open is interior
-	// to one step and persists through the position post instead. The
-	// requester decides, because the loop must not ask whether the node
-	// iterates (SRD-090.A FR-11).
+	// Only the WHOLE activity's open is one: a plain composite entering its body
+	// is a token's step, while a decorator's per-pass open is interior to one
+	// step and persists through the position post instead. The requester
+	// decides, because the loop must not ask whether the node iterates (ADR-025,
+	// §2.13a).
 	//
-	// It replaces a persist point the mechanism used to supply by accident:
-	// the loop-driven open was requested by a track EVENT, and that event
-	// was on the checkpoint list — which silently gave every plain-composite
-	// open a checkpoint and every decorator pass none. Checkpointing all of
-	// them instead re-ran a restored sequential pass, because a document
-	// captured mid-pass records the position that pass has not reached yet.
+	// Checkpointing every open would re-run a restored sequential pass, because
+	// a document captured mid-pass records the position that pass has not
+	// reached yet.
 	persist bool
 }
 
@@ -142,13 +134,13 @@ type scopeRequest struct {
 // unlike a leaf's frame capture it cannot be read off the loop. It does not
 // need a lock either: the loop fills this cell before closing the entry's
 // drain, and the iteration reads it only after that drain returns, so the
-// close is the happens-before edge (SRD-090.A M3b).
+// close is the happens-before edge.
 type iterationCapture struct {
 	value any
 	// item is the output data item's name in the child scope.
 	item string
-	// filled stays false when the iteration produced no output — that slot
-	// keeps its nil, exactly as a canceled one does (SRD-056.A §2.7).
+	// filled stays false when the iteration produced no output — that slot keeps
+	// its nil, exactly as a canceled one does (ADR-025, §2.7).
 	filled bool
 }
 
@@ -165,7 +157,7 @@ type scopeReply struct {
 // iteration shutdown — the runner-goroutine side of the scope protocol, cloned from
 // taskRoundtrip. The decorator never touches loop-owned state directly; it waits
 // only on channels the loop writes (scopeReq accept, then reply), so the wait graph
-// is a DAG (decorator → loop), never a cycle (SRD-054 NFR-3/NFR-4).
+// is a DAG (decorator → loop), never a cycle.
 func (inst *Instance) scopeRoundtrip(
 	ctx context.Context,
 	req scopeRequest,
@@ -211,9 +203,10 @@ func (inst *Instance) scopeExchange(
 
 // handleScopeRequest is the loop-side half of the scope protocol (mirroring
 // handleTaskRequest): it runs on the loop goroutine and dispatches the decorator's
-// request to the single-writer mutation it names. scopeOpen serves the serial
-// drivers (Standard Loop, sequential MI); scopeFanOut / scopeReArm / scopeComplete
-// serve a parallel Multi-Instance's off-loop barrier (SRD-056.A).
+// request to the single-writer mutation it names: scopeNote and scopeIterPost
+// advance the iteration mirror, scopeCancelInstances tears down the open iteration
+// scopes, and scopeOpen opens the scope of a serial pass and of a fanned-out
+// iteration alike.
 func (ls *loopState) handleScopeRequest(ctx context.Context, req scopeRequest) {
 	switch req.op {
 	case scopeNote:
@@ -229,12 +222,11 @@ func (ls *loopState) handleScopeRequest(ctx context.Context, req scopeRequest) {
 
 		req.reply <- scopeReply{}
 
-		// the post IS the observable transition (ADR-033, §2.2): a whole
-		// iteration is ONE step execution emitting no track events, so
-		// without this the position never persists (SRD-086 FR-5). That
-		// covers the activation post too — a fan-out that has decided
-		// which iterations to run has changed the iteration's durable
-		// position, whether or not any of them has finished.
+		// the post IS the observable transition (ADR-033, §2.2): a whole iteration
+		// is ONE step execution emitting no track events, so without this the
+		// position never persists. That covers the activation post too — a fan-out
+		// that has decided which iterations to run has changed the iteration's
+		// durable position, whether or not any of them has finished.
 		ls.checkpointNow(ctx)
 	case scopeCancelInstances:
 		ls.handleCancelIterations(ctx, req)
@@ -243,21 +235,10 @@ func (ls *loopState) handleScopeRequest(ctx context.Context, req scopeRequest) {
 	}
 }
 
-// handleScopeOpen opens one pass's child scope on the loop goroutine and replies
-// to the decorator (SRD-054 FR-8a). It performs the single-writer mutations the
-// off-loop decorator must not do — open the data-plane child scope, register the
-// entry, mark the host parked-for-drain, seed the inner tracks, and arm the scope
-// handlers. The pass ordinal is already bound as loopCounter by the decorator (off
-// the loop, §4.6) before this request, so the seeded body reads it by walk-up. Scope
-// close stays on the existing drain path (completeScope), so no close request is
-// needed here (§4.3).
-// reattachScope re-binds a RESTORED scope to the fresh executor now asking
-// for it (SRD-082 FR-3/FR-5): the scope was rebuilt at loop start and its
-// inner tracks respawned, so there is nothing to open or seed — only to hand
-// the iteration the channel and the cell it will read its result from.
-//
-// Split out of handleScopeOpen when that function absorbed the retired
-// loop-driven path and outgrew the complexity budget (SRD-090.A M3c).
+// reattachScope re-binds a RESTORED scope to the fresh executor now asking for it
+// (ADR-033, §2.10): the scope was rebuilt at loop start and its inner tracks
+// respawned, so there is nothing to open or seed — only to hand the iteration the
+// channel and the cell it will read its result from.
 func (ls *loopState) reattachScope(
 	ctx context.Context,
 	req scopeRequest,
@@ -271,31 +252,28 @@ func (ls *loopState) reattachScope(
 	}
 
 	// A RESTORED entry does not know it belongs to an iteration: restore
-	// rebuilds it from the scope table, which records the path and its host
-	// but not who drives it. The re-attaching executor declares that here,
-	// the same way a fresh open does — and it has to, because markIterDrain
-	// ignores a non-iterating entry: without this the mirror's completed
-	// count never advances after a restore, the position record stays at
-	// zero, and a sequential composite re-runs its first pass on every
-	// wake, forever (SRD-090.A M3d).
+	// rebuilds it from the scope table, which records the path and its host but
+	// not who drives it. The re-attaching executor declares that here, the same
+	// way a fresh open does — and it has to, because markIterDrain ignores a
+	// non-iterating entry: without this the mirror's completed count never
+	// advances after a restore, the position record stays at zero, and a
+	// sequential composite re-runs its first pass on every wake, forever.
 	entry.iterating = req.iterating
 
 	entry.awaitAttach = false
 
 	// the re-attaching iteration is a NEW executor over an old scope, so the
 	// entry adopts its channel AND its output cell: the restored scope was
-	// rebuilt by the loop and has neither of its own (SRD-090.A M3b).
-	// Without the cell a resumed iteration's output would be read from
-	// nowhere and its slot would stay nil, which reads downstream as an
-	// iteration that produced nothing.
+	// rebuilt by the loop and has neither of its own. Without the cell a resumed
+	// iteration's output would be read from nowhere and its slot would stay nil,
+	// which reads downstream as an iteration that produced nothing.
 	entry.drain = req.drain
 	entry.capture = req.capture
 
 	req.reply <- scopeReply{scopePath: child}
 
-	// a drain that arrived before the re-attach completes now — the
-	// roundtrip above is the fence that makes the host state loop-readable
-	// (SRD-082 FR-3).
+	// a drain that arrived before the re-attach completes now — the roundtrip
+	// above is the fence that makes the host state loop-readable.
 	if entry.drainPending {
 		entry.drainPending = false
 		ls.completeScope(ctx, child, entry)
@@ -303,16 +281,14 @@ func (ls *loopState) reattachScope(
 }
 
 // seedOpenedScope publishes into a freshly-opened child scope everything the
-// body must resolve by name before it is seeded — the three seeds the merged
-// open path owes, gathered here because handleScopeOpen outgrew its budget
-// once it absorbed the retired loop-driven path (SRD-090.A M3c):
+// body must resolve by name before it is seeded:
 //
-//   - a compensation event-sub handler's ledger snapshot (SRD-059 FR-4).
-//     Reads inside the handler resolve child-first, so the snapshot shadows
-//     the live parent data and the handler's own writes die with the scope
-//     (an ADR-026, §2.5 engine note). It rides the HOST, which is why the
-//     executor-driven open reaches it without the request naming it.
-//   - the composite's SubProcess-level Data Objects (SRD-063 FR-4).
+//   - a compensation event-sub handler's ledger snapshot. Reads inside the
+//     handler resolve child-first, so the snapshot shadows the live parent
+//     data and the handler's own writes die with the scope (#435). It rides
+//     the HOST, which is why the executor-driven open reaches it without the
+//     request naming it.
+//   - the composite's SubProcess-level Data Objects (ADR-030, §2.2).
 //   - this iteration's per-pass data, published at its OWN scope so a
 //     fanned-out sibling cannot overwrite it.
 func (ls *loopState) seedOpenedScope(
@@ -342,12 +318,21 @@ func (ls *loopState) seedOpenedScope(
 	return nil
 }
 
+// handleScopeOpen opens one child scope — of a plain composite, a serial pass or a
+// fanned-out iteration — on the loop goroutine and replies to its executor (ADR-025,
+// §2.12). It performs the single-writer mutations the off-loop executor must not do —
+// open the data-plane child scope, register the entry, mark the host
+// parked-for-drain, seed the inner tracks, and arm the scope handlers. Scope close
+// stays on the drain path (completeScope), so no close request is needed here.
+//
+// The ordinal of a serial pass is already bound as loopCounter by the decorator (off
+// the loop) before this request, and the seeded body reads it by walk-up; that of a
+// fanned-out iteration comes in req.binds and is bound at the child scope here.
 func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
-	// a terminating iteration opens nothing (the loop-driven path returned
-	// early here too). The requester is REFUSED rather than dropped: it is
-	// parked in its roundtrip, and while loopDone would eventually free it,
-	// an answer names the reason instead of leaving it to a race between
-	// two shutdown signals.
+	// a terminating instance opens nothing. The requester is REFUSED rather
+	// than dropped: it is parked in its roundtrip, and while loopDone would
+	// eventually free it, an answer names the reason instead of leaving it to a
+	// race between two shutdown signals.
 	if ls.stopping {
 		req.reply <- scopeReply{err: errs.New(
 			errs.M("instance %q is terminating — scope open refused for %q",
@@ -359,8 +344,8 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 
 	// A canceled requester opens nothing either: its activity is over. A body
 	// that aborts its Transaction before the restored host has re-attached takes
-	// the scope away, and the late request would open it anew and run the body
-	// a second time (FIX-043).
+	// the scope away, and the late request would open it anew and run the body a
+	// second time.
 	select {
 	case <-req.canceled:
 		req.reply <- scopeReply{err: errs.New(
@@ -374,7 +359,7 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 
 	sh, ok := req.node.(scopeHost)
 	if !ok {
-		// checkNodeType only routes scopeHost nodes to the decorator; a mismatch
+		// execFor builds a scope executor only for a scopeHost node; a mismatch
 		// is a corrupt graph.
 		req.reply <- scopeReply{err: errs.New(
 			errs.M("scope open requested for a non-composite node %q",
@@ -393,22 +378,21 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 		return
 	}
 
-	// a RESTORED pass (SRD-082 FR-3/FR-5): the scope is already open —
-	// its entry was derived at loop start, its inner tracks respawned as
-	// initial tracks — so the runner RE-ATTACHES: no reopen, no reseed,
-	// just park for the drain.
+	// a RESTORED pass (ADR-033, §2.10): the scope is already open — its entry
+	// was derived at loop start, its inner tracks respawned as initial tracks —
+	// so the runner RE-ATTACHES: no reopen, no reseed, just park for the drain.
 	if entry, open := ls.scopes[child]; open && entry.host == req.host {
 		ls.reattachScope(ctx, req, child, entry)
 
 		return
 	}
 
-	// a DIFFERENT host already holds this path (SRD-049 §4.4): two tokens
-	// reached one composite — a gateway forked into it — and one DataPath
-	// holds one scope, so the second waits. The request is queued and its
-	// reply DEFERRED; completeScope serves it when the scope frees. The
-	// requester is parked in its roundtrip, which already honors ctx and
-	// loopDone, so a deferred reply cannot strand it.
+	// a DIFFERENT host already holds this path: two tokens reached one composite
+	// — a gateway forked into it — and one DataPath holds one scope, so the
+	// second waits. The request is queued and its reply DEFERRED; completeScope
+	// serves it when the scope frees. The requester is parked in its roundtrip,
+	// which already honors ctx and loopDone, so a deferred reply cannot strand
+	// it.
 	//
 	// Recording the scope's owner (Schema 7) does not remove this: the
 	// collision is between two LIVE scopes, not two readings of one name
@@ -452,8 +436,8 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 		iterating: req.iterating,
 	}
 
-	// mirror the decorator's position for the capture (SRD-082 FR-2);
-	// the runner is parked in its roundtrip, so the reads are fenced.
+	// mirror the decorator's position for the capture; the runner is parked in
+	// its roundtrip, so the reads are fenced.
 	if req.iterating {
 		ls.ensureIterMirror(req.host, req.iterKind)
 	}

@@ -191,9 +191,9 @@ func (g *Gateway) UpdateDefaultFlow(f *flow.SequenceFlow) error {
 			}
 
 			// Store the verified member sf, not the caller's pointer f: routing
-			// selects the default by pointer identity (`of == g.defaultFlow`), so
-			// it must hold the gateway's own outgoing-flow object even when the
-			// caller passed a different same-ID pointer (FIX-014 1.5).
+			// selects the default by pointer identity (`of == g.defaultFlow`), so it
+			// must hold the gateway's own outgoing-flow object even when the caller
+			// passed a different same-ID pointer.
 			g.defaultFlow = sf
 
 			return nil
@@ -265,12 +265,12 @@ func (g *Gateway) checkCondition(
 }
 
 // forkTrueSubset routes a diverging token through the Inclusive split rule (ADR-005,
-// §2.9, BPMN §13.4.3): a converging merge or a single outgoing flow is a
-// non-synchronizing pass-through (returned as-is); otherwise it returns every
-// non-default outgoing flow whose condition is true (the true subset, >=1), the
-// default flow when none match, or an error when none match and there is no default
-// (an unroutable token is a modeling error). A conditionless non-default flow is
-// never selected. Shared by the Inclusive (§2.9) and Complex (§2.11) splits.
+// §2.9): a converging merge or a single outgoing flow is a non-synchronizing
+// pass-through (returned as-is); otherwise it returns every non-default outgoing
+// flow whose condition is true (the true subset, >=1), the default flow when none
+// match, or an error when none match and there is no default (an unroutable token is
+// a modeling error). A conditionless non-default flow is never selected. Shared by
+// the Inclusive and Complex (ADR-005, §2.11) splits.
 func (g *Gateway) forkTrueSubset(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,

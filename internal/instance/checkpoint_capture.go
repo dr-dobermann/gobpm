@@ -12,15 +12,14 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/repository"
 )
 
-// WithCheckpointing arms the instance's consistent-cut checkpoints
-// (SRD-070 FR-4): owner is the engine id the ownership lease names,
-// group the engine's group every record is stamped with (SRD-078 FR-2,
-// ADR-033, §2.8 — never empty for a grouped write), ttl the lease's
-// validity window. Without this option the instance runs volatile,
-// exactly as before — the engine wires it when a Repository is meant
-// to hold the state of record. An empty owner/group or non-positive
-// ttl leaves checkpointing off (the option constructors' nil-safety
-// posture: never break a working default).
+// WithCheckpointing arms the instance's consistent-cut checkpoints (ADR-033,
+// §2.2): owner is the engine id the ownership lease names, group the engine's
+// group every record is stamped with (ADR-033, §2.8 — never empty for a
+// grouped write), ttl the lease's validity window. Without this option the
+// instance runs volatile; the engine wires it when a Repository is meant to
+// hold the state of record. An empty owner/group or non-positive ttl leaves
+// checkpointing off (the option constructors' nil-safety posture: never break
+// a working default).
 func WithCheckpointing(owner, group string, ttl time.Duration) Option {
 	return func(cfg *newConfig) {
 		if owner == "" || group == "" || ttl <= 0 {
@@ -41,21 +40,20 @@ var checkpointTransitions = map[trackEventKind]bool{
 	evWaiting:     true,
 	evTaskWaiting: true,
 	evJobWaiting:  true,
-	// a Call Activity park is a persist point since the call is
-	// recorded (SRD-082 FR-7, M4): the parent's document must carry the
-	// in-flight call the moment the child exists — a crash between the
-	// launch and the next transition would otherwise restore a parent
-	// that re-invokes.
+	// a Call Activity park is a persist point since the call is recorded
+	// (ADR-033, §2.1, item 7): the parent's document must carry the in-flight
+	// call the moment the child exists — a crash between the launch and the next
+	// transition would otherwise restore a parent that re-invokes.
 	evCallWaiting: true,
-	// an incident raise is a persist point (SRD-079 FR-5): an incident that
+	// an incident raise is a persist point (ADR-036, §2.5): an incident that
 	// vanished with the process would be no incident at all.
 	evIncident: true,
 }
 
-// liveTrackStates lists the states a track restores from — everything
-// not yet finished or absorbed. Ended/merged/canceled/failed tracks are
-// never persisted: their effect lives in the committed data (SRD-070
-// §4.1).
+// liveTrackStates lists the states a track restores from — everything not yet
+// finished or absorbed. Ended/merged/canceled/failed tracks are never
+// persisted: their effect lives in the committed data (ADR-033, §2.1, item
+// 4).
 var liveTrackStates = map[trackState]bool{
 	TrackCreated:            true,
 	TrackReady:              true,
@@ -73,16 +71,18 @@ var liveTrackStates = map[trackState]bool{
 	TrackAwaitingMerge: true,
 	TrackAwaitSync:     true,
 	// A dehydrated track is a live record whose wait is held externally
-	// (SRD-071) — persisted so the checkpoint IS the hydration source.
+	// (ADR-033, §2.4) — persisted so the checkpoint IS the hydration source.
 	TrackDehydrated: true,
 }
 
-// maybeCheckpoint captures and saves the instance's document after an
-// applied transition (SRD-070 FR-4), or after one that gave birth to a waiting
-// track, whose task or job is known outside from then on. Persistence never faults
-// execution: an unsupported in-flight construct, an uncodable payload
-// or a failed save degrade to the CheckpointDeferred fact at Warn and
-// the instance runs on volatile until the next transition retries.
+// maybeCheckpoint captures and saves the instance's document after an applied
+// transition (ADR-033, §2.2), or after one that gave birth to a waiting track,
+// whose task or job is known outside from then on. Persistence never faults
+// execution: an uncodable payload or a failed save degrade to the
+// CheckpointDeferred fact at Warn and the instance runs on volatile until the next
+// transition retries; the renewal of the lease retries a failed save too. A save
+// that finds the instance claimed by another engine detaches it instead
+// (saveLost), and its tracks stop.
 func (ls *loopState) maybeCheckpoint(ctx context.Context, kind trackEventKind) {
 	if checkpointTransitions[kind] {
 		ls.saveDue = true
@@ -165,9 +165,9 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 		ID:      inst.ID(),
 		Status:  persistedStatusOf(inst, st),
 		Payload: payload,
-		// The partition keys (SRD-078 FR-1/FR-2): the engine's group;
-		// the tenant stays the default ("") until the Multi-tenancy ADR
-		// wires real assignment.
+		// The partition keys (ADR-033, §2.7 and §2.8): the engine's group; the
+		// tenant stays the default ("") until the Multi-tenancy ADR wires real
+		// assignment.
 		Group: inst.cpGroup,
 		Lease: ls.lease(),
 	})
@@ -191,19 +191,17 @@ func (ls *loopState) lease() repository.Lease {
 	}
 }
 
-// captureDocument builds the Schema-1 document from the loop-confined
-// state — a consistent cut by construction (the loop is the single
-// writer). A non-empty defer reason means the document cannot be
-// captured faithfully yet (SRD-070 FR-4's defer-don't-die list).
+// captureDocument builds the checkpoint document from the loop-confined state
+// — a consistent cut by construction (the loop is the single writer). A
+// non-empty defer reason means the document cannot be captured faithfully: a
+// read or an encoding failed (ADR-033, §2.10).
 func (ls *loopState) captureDocument(
 	ctx context.Context,
 ) (*checkpoint.Document, string) {
 	inst := ls.inst
 
-	// No capture-deferral guards remain (SRD-082 FR-8): every composite
-	// construct records its position — groups since M2, sweeps since
-	// M3, in-flight calls since M4. Deferral now means only a real
-	// encode/save failure, still loud.
+	// Every composite construct records its position, so none defers the
+	// capture: only a real read or encoding failure does, loudly.
 
 	doc := &checkpoint.Document{
 		InstanceID:      inst.ID(),
@@ -232,11 +230,11 @@ func (ls *loopState) captureDocument(
 
 		rec := checkpoint.ScopeRecord{Path: string(path), Data: raw}
 
-		// who opened it (Schema 7, SRD-090.A M3c). The loop's own entry
-		// already knows, so recording it costs one field and spares
-		// restore the search that needed a precedence rule. The root
-		// scope and any path with no entry are left unnamed — the same
-		// "nothing to rebuild" reading a Schema-6 document gets.
+		// who opened it (Schema 7, ADR-025, §2.9.3a). The loop's own entry already
+		// knows, so recording it costs one field and spares restore a search that
+		// needs a precedence rule. The root scope and any path with no entry are
+		// left unnamed — the same "nothing to rebuild" reading a Schema-6 document
+		// gets.
 		if entry, ok := ls.scopes[path]; ok && entry.host != nil {
 			rec.HostTrack = entry.host.ID()
 
@@ -262,9 +260,8 @@ func (ls *loopState) captureDocument(
 	}
 
 	for _, t := range inst.tracks {
-		// a sweep handler's track is fully represented by its
-		// SweepRecord.Running — restoring it as a plain track TOO would
-		// run the handler twice (SRD-082 FR-6).
+		// a sweep handler's track is fully represented by its SweepRecord.Running —
+		// restoring it as a plain track TOO would run the handler twice.
 		if _, isHandler := ls.sweeps[t.ID()]; isHandler {
 			continue
 		}
@@ -299,12 +296,12 @@ func (ls *loopState) captureDocument(
 	return doc, ""
 }
 
-// adHocRecords captures every open Ad-Hoc container's routing state
-// (SRD-083 FR-2). All of it — the progress maps, the offer, the flags
-// — is loop-owned, so the capture is a consistent cut by construction.
-// The running counts are deliberately absent: each routed track's
-// record carries its AdHocActivity, and restore rebuilds the counts
-// from the track table rather than trusting two tables to agree.
+// adHocRecords captures every open Ad-Hoc container's routing state (ADR-033,
+// §2.10). All of it — the progress maps, the offer, the flags — is
+// loop-owned, so the capture is a consistent cut by construction. The running
+// counts are deliberately absent: each routed track's record carries its
+// AdHocActivity, and restore rebuilds the counts from the track table rather
+// than trusting two tables to agree.
 func (ls *loopState) adHocRecords() []checkpoint.AdHocRecord {
 	out := make([]checkpoint.AdHocRecord, 0, len(ls.scopes))
 
@@ -338,7 +335,7 @@ func (ls *loopState) adHocRecords() []checkpoint.AdHocRecord {
 }
 
 // boundaryRecords captures the boundary events armed over the live tracks
-// (SRD-071 FR-9a). ls.watchers is loop-owned and the capture runs on the loop,
+// (ADR-007, §2.4). ls.watchers is loop-owned and the capture runs on the loop,
 // so no lock is involved — unlike the track records, whose fields the tracks'
 // own goroutines write.
 //
@@ -408,8 +405,8 @@ func ledgerRecords(
 	return out, nil
 }
 
-// ledgerRecordOf encodes ONE ledger entry (folded children not
-// included — the sweep queue is 1:1 entry→handler run, SRD-082 FR-6).
+// ledgerRecordOf encodes ONE ledger entry (folded children not included — the
+// sweep queue is 1:1 entry→handler run).
 func ledgerRecordOf(
 	ctx context.Context, path string, e *ledgerEntry,
 ) (checkpoint.LedgerRecord, error) {
@@ -430,10 +427,10 @@ func ledgerRecordOf(
 	}, nil
 }
 
-// callRecords captures the in-flight Call Activities (SRD-082 FR-7):
-// the parent's half of the symmetric link — the awaited child, the
-// call node and the parked caller track. The child instance is its own
-// record; ls.calls is loop-owned, so the read is a consistent cut.
+// callRecords captures the in-flight Call Activities (ADR-033, §2.1, item 7):
+// the parent's half of the symmetric link — the awaited child, the call node
+// and the parked caller track. The child instance is its own record; ls.calls
+// is loop-owned, so the read is a consistent cut.
 func (ls *loopState) callRecords() []checkpoint.CallRecord {
 	if len(ls.calls) == 0 {
 		return nil
@@ -456,11 +453,11 @@ func (ls *loopState) callRecords() []checkpoint.CallRecord {
 	return out
 }
 
-// sweepRecords captures the resolving compensation sweeps (SRD-082
-// FR-6): one record per live handler run — the parked thrower (or the
-// Transaction host), the remaining queue in run order, and the entry
-// being undone, which RE-RUNS on restore (a handler is an effect;
-// at-least-once per ADR-033, §2.3). Everything read is loop-owned.
+// sweepRecords captures the resolving compensation sweeps (ADR-033, §2.1,
+// item 6): one record per live handler run — the parked thrower (or the
+// Transaction host), the remaining queue in run order, and the entry being
+// undone, which RE-RUNS on restore (a handler is an effect; at-least-once per
+// ADR-033, §2.3). Everything read is loop-owned.
 func (ls *loopState) sweepRecords(
 	ctx context.Context,
 ) ([]checkpoint.SweepRecord, string) {
@@ -510,11 +507,11 @@ func (ls *loopState) sweepRecords(
 	return out, ""
 }
 
-// trackRecord captures one live track; live=false skips it. Every read
-// rides the track mutex: the capture runs on the loop goroutine while
-// the track's own goroutine may be mid-arming (writes guarded on its
-// side too). mirror is the loop-owned iteration position of an
-// own-iteration host (SRD-082 FR-2), nil for every other track.
+// trackRecord captures one live track; live=false skips it. Every read rides
+// the track mutex: the capture runs on the loop goroutine while the track's
+// own goroutine may be mid-arming (writes guarded on its side too). mirror is
+// the loop-owned iteration position of an own-iteration host, nil for every
+// other track.
 func trackRecord(
 	ctx context.Context, ls *loopState, t *track, mirror *iterMirror,
 ) (checkpoint.TrackRecord, bool, error) {
@@ -532,10 +529,9 @@ func trackRecord(
 		ScopePath: string(t.scopePath),
 		ScopeSeg:  t.scopeSeg,
 		TaskID:    t.taskID,
-		// the routed-activity assignment is set pre-spawn on the loop
-		// (spawnAdHoc) and never rewritten, so the read is safe here;
-		// restore rebuilds the container's running counts from it
-		// (SRD-083 FR-2).
+		// the routed-activity assignment is set pre-spawn on the loop (spawnAdHoc)
+		// and never rewritten, so the read is safe here; restore rebuilds the
+		// container's running counts from it.
 		AdHocActivity: t.adHocActivity,
 		Prev:          append([]string{}, t.prev...),
 		MsgDefIDs:     append([]string{}, t.msgDefIDs...),
@@ -566,11 +562,12 @@ func trackRecord(
 
 	rec.Results = results
 
-	// the own-iteration position (SRD-082 FR-2): the mirror exists
-	// exactly while the host's iteration is in flight (dropped on the
-	// host's end), whatever step-state the host shows between passes.
-	// The mirror is loop-owned and staging is loop-written, so both
-	// reads are loop-serialized.
+	// the own-iteration position. Until the host has a mirror, it is the position
+	// a restore brought (iterRecord). The mirror stays, whatever step-state the
+	// host shows between passes, until the host moves on or ends. It is
+	// loop-owned, so its read is loop-serialized. The staging it points to is
+	// written by the loop for a composite pass, and by the decorator's goroutine
+	// for a leaf and for a fan-out: there the array's own lock guards the read.
 	rec.Iteration = t.iterRecord
 
 	if mirror != nil && mirror.node == t.steps[len(t.steps)-1].node {
@@ -582,16 +579,11 @@ func trackRecord(
 	return rec, true, nil
 }
 
-// recordIteration writes the host's iteration position onto its track
-// record, as the executor set that replaced the per-instance tracks and
-// scopes (SRD-090.A FR-6).
+// recordIteration writes the host's iteration position onto its track record,
+// as an executor set (ADR-025, §2.13).
 //
-// Every mirrored host writes one. `TrackRecord.MI` — the mirror a
-// sequential iteration used to ride — is no longer written by anything: it
-// survives on the READ side alone, so a schema-5 document captured before
-// this slice still restores (FR-7). The one iterated kind that reaches no
-// mirror at all is a parallel COMPOSITE Multi-Instance, whose position is
-// still the loop-owned group's until M3b retires it.
+// Every mirrored host writes one. `TrackRecord.MI` is written by nothing: it
+// is only read, so that a schema-5 document still restores.
 func recordIteration(
 	ctx context.Context, ls *loopState, rec *checkpoint.TrackRecord, t *track,
 	mirror *iterMirror,
@@ -674,8 +666,8 @@ var persistedStatusMap = map[State]repository.Status{
 	Terminating: repository.StatusTerminated,
 	Terminated:  repository.StatusTerminated,
 	// a dehydrated instance is in-flight, not terminal and not
-	// operator-suspended — recovery claims it as an active record and wakes
-	// it from its checkpoint (SRD-071 FR-2).
+	// operator-suspended — recovery claims it as an active record and wakes it
+	// from its checkpoint (ADR-033, §2.1, item 2).
 	Dehydrated: repository.StatusActive,
 }
 
@@ -687,11 +679,11 @@ func persistedStatus(s State) repository.Status {
 	return repository.StatusActive
 }
 
-// persistedStatusOf is the incident-aware persisted status (SRD-079 FR-5,
-// ADR-036, §2.5): an in-flight instance with open incidents persists as
+// persistedStatusOf is the incident-aware persisted status (ADR-036, §2.5):
+// an in-flight instance with open incidents persists as
 // StatusActiveIncidents, so "what needs an operator" is answerable from the
 // store without loading payloads. The runtime State vocabulary is untouched —
-// the condition is a predicate, not a state (SRD-079 §4.2). Loop goroutine
+// the condition is a predicate, not a state (ADR-036, §2.2). Loop goroutine
 // only (it reads the loop-owned incident set).
 func persistedStatusOf(inst *Instance, state State) repository.Status {
 	st := persistedStatus(state)
@@ -702,7 +694,7 @@ func persistedStatusOf(inst *Instance, state State) repository.Status {
 	return st
 }
 
-// reportCheckpointDeferred emits the FR-8 degradation fact: the
+// reportCheckpointDeferred emits the degradation fact (ADR-013, §2.6): the
 // instance keeps running, the operator sees durability is off.
 func (inst *Instance) reportCheckpointDeferred(reason string) {
 	inst.report(observability.Fact{

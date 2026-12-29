@@ -1,8 +1,8 @@
 // Command structural-output-mapping demonstrates output-mapping assembly-by-head
-// (ADR-011, §2.9.3, SRD-043): a worker returns a FLAT body, and a task's
-// structural output-mapping rules assemble it into one nested «order» record —
-// a field plus an auto-vivified items list — which a downstream task reads back
-// by path. See README.md for the walk-through.
+// (ADR-011, §2.9.3): a worker returns a FLAT body, and a task's structural
+// output-mapping rules assemble it into one nested «order» record — a field plus
+// an auto-vivified items list — which a downstream task reads back by path. See
+// README.md for the walk-through.
 package main
 
 import (

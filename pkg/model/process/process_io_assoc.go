@@ -11,15 +11,15 @@ import (
 )
 
 // AssociateInput wires a Start Event's data output into the process's
-// declared input named inputName — the standard's process-level special
-// case: the process DataInputs are targets of its Start Event's output
-// associations (§10.4.2 p224), so a Message-Flow-triggered launch fills the
-// same contract a Call Activity binds directly (ADR-040, §2.7). from must
-// be a Start Event of this process and sourceID the id of one of its data
-// outputs — the element, not its item, since two definitions may share an
-// item; the mirror of AssociateOutput's targetID.
-// The association's target is named after the input — its root-scope name
-// — so the run-time copy lands where the contract reads (SRD-094 FR-4).
+// declared input named inputName — the standard's process-level special case:
+// the process DataInputs are targets of its Start Event's output
+// associations, so a Message-Flow-triggered launch fills the same contract a
+// Call Activity binds directly (ADR-040, §2.7). from must be a Start Event of
+// this process and sourceID the id of one of its data outputs — the element,
+// not its item, since two definitions may share an item; the mirror of
+// AssociateOutput's targetID. The association's target is named after the
+// input — its root-scope name — so the run-time copy lands where the contract
+// reads.
 func (p *Process) AssociateInput(
 	inputName string, from flow.AssociationSource, sourceID string,
 ) error {
@@ -68,12 +68,11 @@ func (p *Process) AssociateInput(
 }
 
 // AssociateOutput wires the process's declared output named outputName into
-// an End Event's data input — the process DataOutputs are sources of its
-// End Event's input associations (§10.4.2 p224). to must be an End Event of
-// this process and targetID one of its data inputs (the mirror of
-// AssociateInput's sourceID). The association's source is named after the
-// output — its root-scope name — so the run-time copy reads what the flow
-// left there (SRD-094 FR-4, FR-6).
+// an End Event's data input — the process DataOutputs are sources of its End
+// Event's input associations (ADR-040, §2.7). to must be an End Event of this
+// process and targetID one of its data inputs (the mirror of AssociateInput's
+// sourceID). The association's source is named after the output — its
+// root-scope name — so the run-time copy reads what the flow left there.
 func (p *Process) AssociateOutput(
 	outputName string, to flow.AssociationTarget, targetID string,
 ) error {
@@ -173,7 +172,7 @@ func (p *Process) ownEvent(
 
 	if !is(n) {
 		return errs.New(
-			errs.M("%s: %q isn't %s of process %q (§10.4.2 names only the "+
+			errs.M("%s: %q isn't %s of process %q (ADR-040, §2.7 names only the "+
 				"process's Start and End Events)", op, n.Name(), kind, p.Name()),
 			errs.C(errorClass, errs.InvalidObject))
 	}
@@ -182,10 +181,10 @@ func (p *Process) ownEvent(
 }
 
 // namedElement builds the association end that stands for the declared
-// parameter: an element over the parameter's item, named after the
-// parameter — the name the association's routing reports and the runtime
-// resolves in the root scope (SRD-063 FR-5). The declaration itself is left
-// untouched (NewAssociation resets its target's state).
+// parameter: an element over the parameter's item, named after the parameter
+// — the name the association's routing reports and the runtime resolves in
+// the root scope (ADR-040, §2.7). The declaration itself is left untouched
+// (NewAssociation resets its target's state).
 func namedElement(param *data.Parameter, name string) (*data.ItemAwareElement, error) {
 	iae, err := data.NewItemAwareElement(param.ItemDefinition(),
 		data.UnavailableDataState)

@@ -1,4 +1,4 @@
-"""MkDocs build hook (SRD-080 FR-3).
+"""MkDocs build hook.
 
 Rewrites relative Markdown links whose target lies outside docs/ — or inside
 a path excluded from the site (camunda7/) — to absolute GitHub URLs, so the

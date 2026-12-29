@@ -24,20 +24,20 @@ type associationSource interface {
 // noFlush is the flush of a seed that wrote nothing outside the instance.
 func noFlush() error { return nil }
 
-// runBornStartAssociations runs the born start's output associations over
-// the root scope (SRD-094 FR-5): the fired definition's payload — already
-// committed by item id — is staged as the frame's received item, the
-// start's UploadData pushes it into whatever the associations target, and
-// the frame commits. A data object target is already in the scope and is
-// updated in place. A declared process input is not there yet — the
-// contract binds it after this — so the seed stages a placeholder under the
-// input's name for the copy to land in, then hands it to the contract as
-// delivered data: the value the message filled binds through the
-// declaration exactly as a host-supplied one, type check included (ADR-040,
-// §2.7). A Data Store target is not written here: the store is
-// engine-global and the contract may still refuse the launch, so its writes
-// are deferred to the returned flush, which the caller runs once the
-// contract accepted. A start with no association changes nothing.
+// runBornStartAssociations runs the born start's output associations over the
+// root scope: the fired definition's payload — already committed by item id —
+// is staged as the frame's received item, the start's UploadData pushes it
+// into whatever the associations target, and the frame commits. A data object
+// target is already in the scope and is updated in place. A declared process
+// input is not there yet — the contract binds it after this — so the seed
+// stages a placeholder under the input's name for the copy to land in, then
+// hands it to the contract as delivered data: the value the message filled
+// binds through the declaration exactly as a host-supplied one, type check
+// included (ADR-040, §2.7). A Data Store target is not written here: the
+// store is engine-global and the contract may still refuse the launch, so its
+// writes are deferred to the returned flush, which the caller runs once the
+// contract accepted (ADR-040, §2.7). A start with no association changes
+// nothing.
 func (inst *Instance) runBornStartAssociations(
 	bornStart flow.Node, cfg *newConfig,
 ) (flush func() error, err error) {

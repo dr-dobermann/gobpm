@@ -44,18 +44,18 @@ type ServiceTask struct {
 	errorMapper tasks.ErrorMapper
 	retryPolicy tasks.RetryPolicy
 	// outputMapping shapes a worker's raw Complete body into the output
-	// (WithOutputMapping, SRD-037 FR-7); empty = direct reconciliation.
+	// (WithOutputMapping, ADR-021, §2.5); empty = direct reconciliation.
 	outputMapping  []tasks.OutputRule
 	implementation string
 	workerTopic    tasks.Topic
-	// statusVar / statusOverwrite are the WithStatus config: the task-scoped
-	// variable a Business Status writes, and whether it may overwrite (SRD-037 FR-5).
+	// statusVar / statusOverwrite are the WithStatus config: the task-scoped variable
+	// a Business Status writes, and whether it may overwrite (ADR-021, §2.6).
 	statusVar string
 	task
 	timeout time.Duration
 	// trustMode selects the worker-outcome policy locus (WorkerTrusted /
 	// EngineAuthoritative); trustUnset resolves to the engine default at enqueue
-	// (SRD-039 M9).
+	// (ADR-021, §2.6).
 	trustMode       tasks.TrustMode
 	statusOverwrite bool
 }
@@ -63,16 +63,16 @@ type ServiceTask struct {
 // NewServiceTask creates a new service task named name and operation as
 // service engine with some options.
 //
-// It accepts the option FAMILIES below — that is what the constructor
-// dispatches on, so an option added to one of these families is accepted here
-// whether or not it is named. The members listed are today's; the family is the
-// contract (FIX-034 §3.2.5).
+// It accepts the option FAMILIES below — that is what the constructor dispatches
+// on, so an option added to one of these families is accepted here whether or
+// not it is named. The members listed are today's; the family is the contract.
 //
 //   - SrvTaskOption — WithTimeout, WithWorker, WithWorkerTrust, WithErrorMapper,
-//     WithStatus, WithOutputMapping
+//     WithStatus, WithOutputMapping, WithRetryPolicy, WithImplementation
 //   - taskOption — WithMultyInstance
 //   - ActivityOption — WithLoop, WithCompensation, WithStartQuantity,
-//     WithCompletionQuantity, WithParameters, WithoutParams
+//     WithCompletionQuantity, WithParameters, WithoutParams,
+//     WithIncidentRetryPolicy
 //   - RoleOption — WithRoles
 //   - data.PropertyOption — the process-data property options
 //   - foundation.BaseOption — WithID, WithDoc
@@ -154,7 +154,7 @@ func NewServiceTask(
 // as build-then-return rather than as a wall of guards.
 func (sc *srvTaskConfig) validate(name string, operation service.Operation) error {
 	// WithWorker is valid only on a message operation: a Go operation is an
-	// in-process closure with no shippable message boundary (SRD-036 §2.3).
+	// in-process closure with no shippable message boundary (ADR-021, §2.3).
 	if sc.workerTopic != "" && operation.Type() == gooper.GoOperType {
 		return errs.New(
 			errs.M("WithWorker requires a message-operation ServiceTask; "+
@@ -163,8 +163,9 @@ func (sc *srvTaskConfig) validate(name string, operation service.Operation) erro
 			errs.D("worker_topic", string(sc.workerTopic)))
 	}
 
-	// WithErrorMapper / WithStatus / WithOutputMapping govern the worker outcome —
-	// meaningless on an in-process ServiceTask, so require WithWorker (SRD-037 §3.4).
+	// WithErrorMapper / WithRetryPolicy / WithWorkerTrust / WithStatus /
+	// WithOutputMapping govern the worker outcome — meaningless on an in-process
+	// ServiceTask, so require WithWorker (ADR-021, §2.2).
 	if sc.workerTopic == "" &&
 		(sc.errorMapper != nil || sc.retryPolicy != nil || sc.trustSet ||
 			sc.statusVar != "" || len(sc.outputMapping) > 0) {
@@ -189,7 +190,7 @@ func (st *ServiceTask) Implementation() string {
 //
 // Read-only accessor for consumers that must reconstruct the task's service
 // binding without executing it — notably BPMN export, which writes the
-// operation id back as operationRef (SRD-051 §FR-6).
+// operation id back as operationRef.
 func (st *ServiceTask) Operation() service.Operation {
 	return st.operation
 }
@@ -262,7 +263,7 @@ func (st *ServiceTask) Exec(
 
 	// A worker-dispatched ServiceTask runs Exec only on RESUME — checkNodeType
 	// parks it (binding input + enqueuing a job) before the in-process path is
-	// ever reached, so here we classify + apply the worker's outcome (SRD-037).
+	// ever reached, so here the worker's outcome is applied.
 	if st.workerTopic != "" {
 		return st.execWorkerOutcome(ctx, re)
 	}
@@ -296,7 +297,7 @@ func (st *ServiceTask) Exec(
 }
 
 // commitErr classifies a result/status commit failure with the task's
-// identity (FIX-026 — commit paths fail the task, never panic the track).
+// identity (commit paths fail the task, never panic the track).
 func (st *ServiceTask) commitErr(what string, err error) error {
 	return errs.New(
 		errs.M("couldn't %s", what),
@@ -309,8 +310,8 @@ func (st *ServiceTask) commitErr(what string, err error) error {
 // execOperation runs op honoring st.timeout. With no timeout (the default) the
 // operation runs synchronously on the track goroutine. With a positive timeout
 // it runs in a sub-goroutine and execOperation returns as soon as the operation
-// finishes, ctx is canceled, or the timeout elapses (SRD-035, ADR-021, §2.9).
-// An operation failure is wrapped; a cancellation returns ctx.Err(); a timeout
+// finishes, ctx is canceled, or the timeout elapses (ADR-021, §2.9). An
+// operation failure is wrapped; a cancellation returns ctx.Err(); a timeout
 // returns a self-identifying error that faults the task.
 //
 // The timeout bounds the TRACK's wait, not the operation: Go cannot terminate a
@@ -383,13 +384,12 @@ func (st *ServiceTask) wrapOpErr(err error) error {
 }
 
 // execWorkerOutcome applies the worker's terminal outcome that was delivered to this
-// execution: a completion binds the output; a
-// Business Error raises a BPMN error caught by a boundary; a Business Status
-// writes the WithStatus variable and completes; a terminal fault (the
-// retries-exhausted case) fails the task. Classification now runs in the
-// dispatcher before the loop, so the track only applies — it never sees a raw,
-// unclassified fault. Runs on the track resume goroutine, so re's scope is
-// available for the output/status write (no goroutine, §4.1).
+// execution: a completion binds the output; a Business Error raises a BPMN error
+// caught by a boundary; a Business Status writes the WithStatus variable and
+// completes; a terminal fault (the retries-exhausted case) fails the task.
+// Classification runs in the dispatcher before the loop, so the track only applies —
+// it never sees a raw, unclassified fault. Runs on the track resume goroutine, so
+// re's scope is available for the output/status write.
 func (st *ServiceTask) execWorkerOutcome(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
@@ -425,10 +425,10 @@ func (st *ServiceTask) execWorkerOutcome(
 	}
 }
 
-// bindOutput commits a completion's already-shaped output and advances. The
-// output was mapped by the policy owner (the dispatcher under EngineAuthoritative,
-// the worker under WorkerTrusted) before it reached the track (SRD-039 M8), so the
-// track only commits it — no WithOutputMapping runs here anymore.
+// bindOutput commits a completion's already-shaped output and advances. The output
+// was mapped by the policy owner (the dispatcher under EngineAuthoritative, the
+// worker under WorkerTrusted) before it reached the track (ADR-021, §2.6), so the
+// track only commits it — no WithOutputMapping runs here.
 func (st *ServiceTask) bindOutput(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
@@ -452,7 +452,7 @@ func (st *ServiceTask) bindOutput(
 
 // raiseBpmnError returns a *events.BpmnError as the resume error, so the track
 // fails with it and the loop's matchErrorBoundary routes it to a matching Error
-// boundary by code (SRD-037 FR-4). NewBpmnError errors only on an empty code —
+// boundary by code (ADR-021, §2.6). NewBpmnError errors only on an empty code —
 // which a Business Error precludes — propagated defensively as a technical fault.
 func (st *ServiceTask) raiseBpmnError(
 	code, message string,
@@ -476,9 +476,9 @@ func (st *ServiceTask) raiseBpmnError(
 }
 
 // writeStatus writes value to the WithStatus variable and completes normally. A
-// Status outcome with no WithStatus configured is a runtime fault; overwrite=false
-// with a pre-existing variable is a collision fault — never a silent clobber
-// (SRD-037 FR-5).
+// Status outcome with no WithStatus configured is a runtime fault (#433);
+// overwrite=false with a pre-existing variable is a collision fault — never a
+// silent clobber (ADR-021, §2.6).
 func (st *ServiceTask) writeStatus(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
@@ -523,8 +523,8 @@ func (st *ServiceTask) writeStatus(
 
 // technicalFault wraps a raw fault as the terminal ServiceTask failure — the
 // retries-exhausted outcome the dispatcher escalates once its RetryPolicy is
-// spent (SRD-038). A fault reaches the track only as this terminal; the
-// technical-vs-business classification now runs in the dispatcher, before the
+// spent (ADR-021, §2.8). A fault reaches the track only as this terminal; the
+// technical-vs-business classification runs in the dispatcher, before the
 // loop, so the track never re-classifies here.
 func (st *ServiceTask) technicalFault(fault tasks.Fault) error {
 	return errs.New(
@@ -545,7 +545,8 @@ func (st *ServiceTask) WorkerTopic() (tasks.Topic, bool) {
 }
 
 // BindJobInput binds the operation's input message from r (without executing),
-// for the engine to build the enqueued job's payload at park time (SRD-036).
+// for the engine to build the enqueued job's payload at park time (ADR-021,
+// §2.5).
 func (st *ServiceTask) BindJobInput(
 	ctx context.Context,
 	r service.DataReader,
@@ -557,7 +558,7 @@ func (st *ServiceTask) BindJobInput(
 // WithErrorMapper, WithRetryPolicy, and WithOutputMapping — for the engine to
 // resolve (two-level, over the engine-wide defaults) and ship in the enqueued
 // Job.Policy so the policy owner can classify / retry / map the outcome. ok ==
-// false for an in-process task (tasks.WorkerConfig, SRD-038 §3.3, SRD-039 M8).
+// false for an in-process task (tasks.WorkerConfig, ADR-021, §2.6 and §2.7).
 func (st *ServiceTask) WorkerConfig() (tasks.Policy, bool) {
 	return tasks.Policy{
 		ErrorMapper:   st.errorMapper,

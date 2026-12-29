@@ -45,12 +45,12 @@ func (s payloadSource) Find(_ context.Context, name string) (data.Data, error) {
 }
 
 // DeriveKey composes the composite correlation key for msg's payload from key's
-// CorrelationProperties (SRD-015 §4.5, BPMN §8.4.2): each property's retrieval
-// expression for msg is evaluated over a payload-backed source and the results
-// are joined. ok is false when the key cannot be fully populated — a property
-// has no retrieval expression for msg, or one yields no value — because an
-// unpopulated composite key must never match (all partial keys are required).
-// No payload values are logged (NFR-1).
+// CorrelationProperties (ADR-016, §2.2): each property's retrieval expression
+// for msg is evaluated over a payload-backed source and the results are joined.
+// ok is false when the key cannot be fully populated — a property has no
+// retrieval expression for msg, or one yields no value — because an unpopulated
+// composite key must never match (all partial keys are required). No payload
+// values are logged (ADR-013, §2).
 func DeriveKey(
 	ctx context.Context,
 	eng expression.Engine,
@@ -138,11 +138,11 @@ func KeyPart(ctx context.Context, v data.Value) (string, bool) {
 
 // MissingKeyProperties reports which of key's properties declare no retrieval
 // expression for msg — the properties DeriveKey could never populate from that
-// message. An empty result means msg covers the key (BPMN §10.6.6: gateway-arm
-// messages MUST share the same correlation information); it is the static
-// registration-time counterpart of DeriveKey's runtime ok=false (SRD-033). A
-// nil key has nothing to cover (nil result); a nil msg can populate nothing, so
-// every property is missing.
+// message. An empty result means msg covers the key (ADR-005, §2.12.5, item 7:
+// Parallel-start arms must carry correlation); it is the static
+// registration-time counterpart of DeriveKey's runtime ok=false. A nil key has
+// nothing to cover (nil result); a nil msg can populate nothing, so every
+// property is missing.
 func MissingKeyProperties(
 	key *bpmncommon.CorrelationKey,
 	msg *bpmncommon.Message,
@@ -162,7 +162,7 @@ func MissingKeyProperties(
 	return missing
 }
 
-// deriveErr classifies a DeriveKey payload datum build failure (FIX-026).
+// deriveErr classifies a DeriveKey payload datum build failure.
 func deriveErr(itemID string, err error) error {
 	return errs.New(
 		errs.M("DeriveKey: couldn't build payload datum"),

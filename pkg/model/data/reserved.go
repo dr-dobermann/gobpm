@@ -12,15 +12,16 @@ import (
 // of the same name would shadow it — silently, and with the wrong answer
 // surfacing somewhere far from the declaration that caused it.
 //
-// Five are BPMN's own iteration attributes (Tables 10.27 and 10.30), spelled
-// the standard's way. Four are the engine's, spelled the engine's way,
-// because the standard has no word for them.
+// Five are BPMN's own iteration attributes (BPMN Tables 10.27 and 10.30),
+// spelled the standard's way. Five are the engine's, spelled the engine's
+// way, because the standard has no word for them.
 const (
-	// LoopCounterName is BPMN's per-instance iteration ordinal (Table 10.27).
+	// LoopCounterName is BPMN's per-instance iteration ordinal (BPMN Table
+	// 10.27).
 	LoopCounterName = "loopCounter"
 
-	// NumberOfInstancesName and its three siblings are Table 10.30's
-	// outer-instance counts.
+	// NumberOfInstancesName and its three siblings are the outer-instance counts
+	// of BPMN Table 10.30.
 	NumberOfInstancesName           = "numberOfInstances"
 	NumberOfActiveInstancesName     = "numberOfActiveInstances"
 	NumberOfCompletedInstancesName  = "numberOfCompletedInstances"

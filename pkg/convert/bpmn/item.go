@@ -36,25 +36,25 @@ func zeroKind[T any](zero T) xsdKind {
 
 // xsdTypes maps an XML Schema built-in to the Go value an item definition
 // carries for it. SAD-001, §14.1 fixes the FORM — "the 'declare empty, fill
-// at runtime' intent is expressed with a typed-zero value" — and this is
-// the type half of it.
+// at runtime' intent is expressed with a typed-zero value" — and this is the
+// type half of it (ADR-024, §2.9).
 //
-// A table rather than a switch because it is a fixed classification whose
-// one useful property, which types are in and which are out, should be
-// readable at a glance (SRD-089.F §4.1).
+// A table rather than a switch because it is a fixed classification whose one
+// useful property, which types are in and which are out, should be readable
+// at a glance.
 //
-// Every numeric type is a float64, INCLUDING the integers, and that is not
-// an oversight. The evaluator unifies every Go numeric kind to float64
-// (expression/lite/eval.go:68-96, ADR-032, §2.3) while values.checkValue is
-// a strict type assertion with no coercion (values/array.go:402-414) — so
-// an xsd:int item stored as Variable[int] would accept NO expression
-// result at all. It would import cleanly and fail on the first assignment.
+// Every numeric type is a float64, INCLUDING the integers, and that is not an
+// oversight. The evaluator unifies every Go numeric kind to float64 (lite's
+// normalize; ADR-032, §2.3) while values.checkValue is a strict type
+// assertion with no coercion — so an xsd:int item stored as Variable[int]
+// would accept NO expression result at all. It would import cleanly and fail
+// on the first assignment.
 //
-// time.Time is here because the evaluator carries it as a first-class
-// operand kind beside the other three (eval.go:72). A type the expression
-// tier cannot hold would not belong in this table however well XSD names
-// it — which is why xsd:duration, xsd:base64Binary and the rest are absent
-// rather than approximated.
+// time.Time is here because the evaluator carries it as a first-class operand
+// kind beside the other three. A type the expression tier cannot hold would
+// not belong in this table however well XSD names it — which is why
+// xsd:duration, xsd:base64Binary and the rest are absent rather than
+// approximated.
 var xsdTypes = map[string]xsdKind{
 	"string":           zeroKind(""),
 	"normalizedString": zeroKind(""),
@@ -102,7 +102,7 @@ type itemSpec struct {
 }
 
 // importSpec is a definitions-level <import>: the three attributes, in the
-// shape foundation.Import already has (foundation/import.go:4-8).
+// shape foundation.Import already has.
 type importSpec struct {
 	importType, location, namespace string
 }
@@ -111,8 +111,8 @@ type importSpec struct {
 // imports they may name, and the namespace prefixes that connect the two.
 type items struct {
 	// targetNS is <definitions targetNamespace>, the namespace the document's
-	// OWN definitions live in. A calledElement qualified by a prefix bound to
-	// it is self-reference, and collapses to a bare key (SRD-096 FR-5).
+	// OWN definitions live in. A calledElement qualified by a prefix bound to it
+	// is self-reference, and collapses to a bare key (ADR-024, §2.13).
 	targetNS string
 	// prefixes maps an xmlns prefix to its namespace URI, collected from
 	// the elements that declare one. A structureRef's prefix is XML text
@@ -242,7 +242,7 @@ func (p *parser) parseItemDefinition(se xml.StartElement) error {
 	if _, known := itemKinds[spec.kind]; !known {
 		return errs.New(
 			errs.M("bpmn: itemDefinition %q: itemKind %q is neither Information "+
-				"nor Physical (§8.4.10)", id, spec.kind),
+				"nor Physical (BPMN §8.4.10)", id, spec.kind),
 			errs.C(errorClass, errs.InvalidParameter))
 	}
 
@@ -308,13 +308,13 @@ func (it *items) builtin(ref string) (xsdKind, bool) {
 // structureFor returns the value an item definition carries, and reports
 // what could not be typed.
 //
-// The unresolvable case yields an EMPTY RECORD rather than a nil
-// structure. Nil constructs fine — NewItemDefinition stores its value
-// unchecked (item_options.go:28-40) — and then fails far away, because
-// ItemAwareElement.Clone refuses a nil value (item.go:326-331) and cloning
-// is what a snapshot does per instance. An empty record is truthful in the
-// same way .D's placeholder is, and it can be filled: the record is
-// permissive, so SetField adds a field it did not know (SRD-089.F §4.2).
+// The unresolvable case yields an EMPTY RECORD rather than a nil structure
+// (ADR-024, §2.9). Nil constructs fine — NewItemDefinition stores its value
+// unchecked — and then fails far away, because ItemAwareElement.Clone refuses
+// a nil value and cloning is what a snapshot does per instance. An empty
+// record is truthful in the same way a catalog object's placeholder is, and
+// it can be filled: the record is permissive, so SetField adds a field it did
+// not know.
 func (p *parser) structureFor(s itemSpec) data.Value {
 	kind, ok := p.items.builtin(s.structureRef)
 	if !ok {
@@ -336,9 +336,9 @@ func (p *parser) structureFor(s itemSpec) data.Value {
 	return kind.scalar()
 }
 
-// collectionLoss is why isCollection cannot survive a structure the
-// converter could not type: an Array needs an element type, and the
-// element type is exactly what could not be read (SRD-089.F §4.3).
+// collectionLoss is why isCollection cannot survive a structure the converter
+// could not type: an Array needs an element type, and the element type is
+// exactly what could not be read.
 const collectionLoss = "marks a collection whose element type comes from the " +
 	"structure this converter could not resolve, and a collection of an " +
 	"unknown type is a shape rather than a value; the item imports as a " +
@@ -385,9 +385,9 @@ func buildItems(p *parser) (map[string]*data.ItemDefinition, error) {
 
 // importFor returns the <import> whose namespace ref's prefix resolves to.
 //
-// Attaching it does NOT make the structure resolvable — no schema is
-// fetched, so §4.2 still applies. What it preserves is WHERE the type came
-// from, which is what ItemDefinition.Import() exposes and what an export
+// Attaching it does NOT make the structure resolvable — no schema is fetched,
+// so it still imports as an empty record. What it preserves is WHERE the type
+// came from, which is what ItemDefinition.Import() exposes and what an export
 // needs to write the declaration back.
 func (it *items) importFor(ref string) (*foundation.Import, bool) {
 	prefix, _, found := strings.Cut(ref, ":")

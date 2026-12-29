@@ -8,9 +8,9 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 )
 
-// completedAtLeast is the Complex behavior's quorum condition: it reads the §2.9
-// numberOfCompletedInstances runtime attribute (published at the host scope on each
-// completion) and holds once at least n reviewers have voted.
+// completedAtLeast is the Complex behavior's quorum condition: it reads the
+// numberOfCompletedInstances runtime attribute of ADR-025, §2.9 (published at the
+// host scope on each completion) and holds once at least n reviewers have voted.
 func completedAtLeast(n int) data.FormalExpression {
 	return goexpr.Must(nil,
 		data.MustItemDefinition(values.NewVariable(false)),

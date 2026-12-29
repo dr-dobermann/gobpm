@@ -1,7 +1,7 @@
 // Command parallel-gateway demonstrates the BPMN Parallel (AND) gateway
-// (SRD-005): a diverging gateway forks every outgoing branch, the branches run
-// concurrently, and a converging gateway synchronizes them — the process
-// continues only after every branch has arrived.
+// (ADR-005, §2.2 and §2.3): a diverging gateway forks every outgoing branch,
+// the branches run concurrently, and a converging gateway synchronizes them —
+// the process continues only after every branch has arrived.
 //
 //	start ─> split ─┬─> worker-a ─┬─> join ─> end
 //	                └─> worker-b ─┘

@@ -101,7 +101,7 @@ func (e *Engine) Execute(
 }
 
 // openSandbox loads the safe library set and removes the base library's
-// escape hatches (FR-3).
+// escape hatches (ADR-031, §2.4).
 func openSandbox(l *glua.LState) error {
 	for _, lib := range []struct {
 		fn   glua.LGFunction
@@ -131,8 +131,8 @@ func openSandbox(l *glua.LState) error {
 	return nil
 }
 
-// installDataAPI installs the read-only lazy `data` table and the
-// `has(name)` probe (FR-4).
+// installDataAPI installs the read-only lazy `data` table and the `has(name)`
+// probe (ADR-031, §2.4).
 func installDataAPI(
 	ctx context.Context, l *glua.LState, r service.DataReader,
 ) {
@@ -181,8 +181,8 @@ func installDataAPI(
 }
 
 // chunkOutputs converts the chunk's returned table into script.Outputs
-// (FR-5): nothing/nil = no outputs; a non-table return or a non-string
-// key is a classified error.
+// (ADR-031, §2.4): nothing/nil = no outputs; a non-table return or a
+// non-string key is a classified error.
 func chunkOutputs(l *glua.LState, format string) (script.Outputs, error) {
 	ret := l.Get(-1)
 

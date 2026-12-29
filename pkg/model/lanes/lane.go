@@ -10,7 +10,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 )
 
-// Lane is one partition within a LaneSet (BPMN 2.0.2 Table 10.135).
+// Lane is one partition within a LaneSet (SAD-001, §14).
 //
 // It is carried and never executed. The engine reads a Lane in exactly one
 // place — registration-time validation — and nowhere else.

@@ -10,8 +10,8 @@ import (
 )
 
 // laneSetSpec is a <laneSet> as read: its lanes, and for each of them the
-// node ids it places. The nodes do not exist yet — pass 1 reads a
-// document, and a flow node is constructed in pass 2 (SRD-089.E §4.3).
+// node ids it places. The nodes do not exist yet — pass 1 reads a document,
+// and a flow node is constructed in pass 2.
 type laneSetSpec struct {
 	id, name string
 	lanes    []laneSpec
@@ -25,18 +25,18 @@ type laneSpec struct {
 	nodeRefs []string
 }
 
-// placement pairs a built lane with the ids it still has to place. It
-// exists because a lane names nodes, a lane set is a CONSTRUCTION option
-// of its container, and the nodes are not built when the container is —
-// so placement is the one thing that has to wait (§4.3).
+// placement pairs a built lane with the ids it still has to place. It exists
+// because a lane names nodes, a lane set is a CONSTRUCTION option of its
+// container, and the nodes are not built when the container is — so placement
+// is the one thing that has to wait.
 type placement struct {
 	lane     *lanes.Lane
 	nodeRefs []string
 }
 
 // parseLaneSet reads one <laneSet> and everything under it. A declared id
-// joins the document's one ledger (SRD-089.F §4.11) — before this claim, a
-// lane set could silently reuse a task's id.
+// joins the document's one ledger (ADR-024, §2.5): without the claim a lane
+// set could silently reuse a task's id.
 func (p *parser) parseLaneSet(se xml.StartElement) (laneSetSpec, error) {
 	ls := laneSetSpec{
 		id:   strings.TrimSpace(attrValue(se, "id")),
@@ -150,10 +150,10 @@ func (p *parser) parseLaneChild(l *laneSpec, se xml.StartElement) error {
 // buildLaneSets turns the specs into model lane sets, recording each
 // lane's pending placements on the assembly.
 //
-// The lanes are built EMPTY of nodes. A lane set is a construction option
-// of its container and the container is built before its children exist,
-// so the ids are placed afterwards by placeLaneNodes — the same
-// read-now-resolve-later shape the deferred node build uses (§4.3).
+// The lanes are built EMPTY of nodes. A lane set is a construction option of
+// its container and the container is built before its children exist, so the
+// ids are placed afterwards by placeLaneNodes — the same
+// read-now-resolve-later shape the deferred node build uses.
 func buildLaneSets(
 	asm *assembly, specs []laneSetSpec,
 ) ([]*lanes.LaneSet, error) {
@@ -175,12 +175,12 @@ func buildLaneSets(
 	return out, nil
 }
 
-// buildLaneSet builds one lane set and the lanes under it. Each built
-// lane and set with a declared id joins the assembly's lane lookup, so
-// an association can end on it (SRD-092 M5) — a lane is model-held, and
-// ADR-039, §2.6 reserves the report degradation for what the model does
-// NOT hold. An id is 0..1 on both elements, so one without an id is
-// carried under a generated id (and, unreferencable, joins no lookup).
+// buildLaneSet builds one lane set and the lanes under it. Each built lane
+// and set with a declared id joins the assembly's lane lookup, so an
+// association can end on it — a lane is model-held, and ADR-039, §2.6
+// reserves the report degradation for what the model does NOT hold. An id is
+// 0..1 on both elements, so one without an id is carried under a generated id
+// (and, unreferencable, joins no lookup).
 func buildLaneSet(
 	asm *assembly, s laneSetSpec,
 ) (*lanes.LaneSet, error) {
@@ -242,11 +242,11 @@ func buildLaneSet(
 // table and places the node on its lane.
 //
 // A ref naming nothing in the document is refused HERE, because the model
-// cannot: Place takes nodes, so an id that resolves to nothing would
-// simply not be placed, and the lane would come out quietly smaller than
-// the file drew. A ref naming a node in a DIFFERENT container is placed
-// and refused by ValidateLaneSets, whose message says which container —
-// the rule is the model's and stays there (NFR-4).
+// cannot: Place takes nodes, so an id that resolves to nothing would simply
+// not be placed, and the lane would come out quietly smaller than the file
+// drew. A ref naming a node in a DIFFERENT container is placed and refused by
+// ValidateLaneSets, whose message says which container — the rule is the
+// model's and stays there (ADR-024, §2.16).
 func placeLaneNodes(asm *assembly) error {
 	for _, pl := range asm.places {
 		nodes := make([]flow.Node, 0, len(pl.nodeRefs))
@@ -264,10 +264,10 @@ func placeLaneNodes(asm *assembly) error {
 			nodes = append(nodes, n)
 		}
 
-		// Unreachable from any document: Place refuses exactly one thing,
-		// a nil node (lane.go:109-114), and every node above came out of
-		// the id table with ok — which buildNodes fills with constructed
-		// nodes only. Said in the form the coverage gate reads.
+		// Unreachable from any document: Place refuses exactly one thing, a nil
+		// node, and every node above came out of the id table with ok — which
+		// buildNodes fills with constructed nodes only. Said in the form the
+		// coverage gate reads.
 		if err := pl.lane.Place(nodes...); err != nil {
 			return errs.Invariant(
 				"lane %q rejected a node from the id table: %w",

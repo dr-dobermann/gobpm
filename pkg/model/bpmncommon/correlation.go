@@ -120,8 +120,8 @@ type (
 )
 
 // NewCorrelationKey builds a CorrelationKey out of one or more partial-key
-// CorrelationProperties (SRD-015 §4.5). A blank name or an empty property set
-// is rejected.
+// CorrelationProperties. A blank name or an empty property
+// set is rejected (ADR-016, §2.1).
 func NewCorrelationKey(
 	name string,
 	props []CorrelationProperty,

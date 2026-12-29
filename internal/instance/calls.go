@@ -11,10 +11,10 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// callActivity is the capability a Call Activity node exposes to the loop
-// (SRD-050 FR-5): the call binding plus the declared I/O parameter names. The
-// loop stays model-agnostic — it never imports the concrete activities package,
-// only asserts this interface (the scopeHost / ExternalWorker precedent).
+// callActivity is the capability a Call Activity node exposes to the loop: the
+// call binding plus the declared I/O parameter names. The loop stays
+// model-agnostic — it never imports the concrete activities package, only
+// asserts this interface (the scopeHost / ExternalWorker precedent).
 type callActivity interface {
 	CalledKey() string
 	CalledNamespace() string
@@ -31,8 +31,8 @@ type callRequest struct {
 	childID string
 }
 
-// callEntry is one loop-owned in-flight call (SRD-050 FR-6): the parked caller
-// track, its Call Activity node, and the running child handle.
+// callEntry is one loop-owned in-flight call: the parked caller track, its
+// Call Activity node, and the running child handle.
 type callEntry struct {
 	track *track
 	node  flow.Node
@@ -41,7 +41,7 @@ type callEntry struct {
 
 // onCallWaiting launches the child instance for a parked Call Activity and
 // records it so the watcher's completion report can resume the caller track — on
-// the loop goroutine, unless the instance is shutting down (SRD-050 FR-6). It
+// the loop goroutine, unless the instance is shutting down (ADR-023, §2.7). It
 // resolves the declared inputs at the caller's scope and clones them across the
 // boundary (the isolation contract), then starts one watcher on the child's
 // Done. A launch/resolution failure resumes the parked track with a fault so the
@@ -111,8 +111,9 @@ func (ls *loopState) onCallWaiting(ctx context.Context, ev trackEvent) {
 
 // watchCall blocks until the child instance ends, then reports it to the loop so
 // the parked caller track resumes on the single-writer goroutine. Started once
-// per call by onCallWaiting; it only waits and reports (NFR-2). A stopped
-// instance (loopDone) drops the report.
+// per call by onCallWaiting, or by adoptRestoredCalls after a restore; it only
+// waits and reports. A stopped instance (loopDone) drops the report, and so does a
+// ctx canceled before the child ends.
 func (inst *Instance) watchCall(ctx context.Context, child exec.ChildProcess) {
 	select {
 	case <-child.Done():
@@ -131,13 +132,14 @@ func (inst *Instance) watchCall(ctx context.Context, child exec.ChildProcess) {
 // handleCallCompletion resolves the child to its parked caller track, binds the
 // child's declared outputs into the caller's scope (loop-side, single-writer),
 // and resumes the track with the synthetic call-completion — or, on a child
-// fault, delivers the fault so the track faults and the §2.6 chain catches it at
-// the Call Activity node (SRD-050 FR-7/FR-8). Runs on the loop goroutine.
+// fault, delivers the fault so the track faults and the ADR-023, §2.6 chain
+// catches it at the Call Activity node (ADR-023, §2.7). Runs on the loop
+// goroutine.
 func (ls *loopState) handleCallCompletion(req callRequest) {
 	entry, ok := ls.calls[req.childID]
 	if !ok {
-		// a late report for a call already cleaned up (its caller track ended /
-		// the scope was canceled) — benign, drop it (SRD-050 FR-9).
+		// a late report for a call already cleaned up (its caller track ended / the
+		// scope was canceled) — benign, drop it.
 		return
 	}
 
@@ -147,7 +149,7 @@ func (ls *loopState) handleCallCompletion(req callRequest) {
 	// A child fault (a typed BpmnError, or an untyped termination) resumes the
 	// caller track WITH the error: Exec returns it, the track faults, and
 	// applyFailed → matchErrorBoundary catches a typed error at this node
-	// (FR-8). No outputs are read on a fault.
+	// (ADR-023, §2.7). No outputs are read on a fault.
 	if err := entry.child.Failed(); err != nil {
 		ls.reportCall(observability.PhaseFailed, entry.node, entry.child)
 		entry.track.evtCh <- exec.NewCallOutcome(err)
@@ -157,7 +159,7 @@ func (ls *loopState) handleCallCompletion(req callRequest) {
 
 	if err := ls.bindCallOutputs(entry); err != nil {
 		// a missing declared output breaks the call contract — fault the caller
-		// track through the same path (FR-7).
+		// track through the same path.
 		ls.reportCall(observability.PhaseFailed, entry.node, entry.child)
 		entry.track.evtCh <- exec.NewCallOutcome(err)
 
@@ -168,19 +170,14 @@ func (ls *loopState) handleCallCompletion(req callRequest) {
 	entry.track.evtCh <- exec.NewCallOutcome(nil)
 }
 
-// resolveCallInputs reads the Call Activity's declared input parameters by name
-// at the caller track's scope and clones each across the call boundary (SRD-050
-// FR-6, NFR-1 — no live sharing). Returns the cloned data to seed the child's
-// root scope. A transient frame is opened and discarded here (loop goroutine) so
-// the read stays single-writer with the rest of scope access.
-// adoptRestoredCalls re-links the checkpoint-recorded in-flight Call
-// Activities (SRD-082 FR-7): the caller track re-registers as parked,
-// the entry rebuilds, and the completion watch re-establishes over the
-// engine's re-attach seam — the child is its own record, recovered
-// independently; the seam's handle resolves it whether it is already
-// resident, still awaiting recovery, or finished while the engine was
-// down. Missing pieces are loud: no seam, no track, no child record.
-// Runs on the loop goroutine, before the initial spawns.
+// adoptRestoredCalls re-links the checkpoint-recorded in-flight Call Activities
+// (ADR-033, §2.10): the caller track re-registers as parked, the entry rebuilds,
+// and the completion watch re-establishes over the engine's re-attach seam — the
+// child is its own record, claimed by recovery together with its caller; the
+// seam's handle resolves it whether it is already resident, still awaiting
+// recovery, or finished while the engine was down. Missing pieces are loud: no
+// seam, no track, no child record. Runs on the loop goroutine, before the
+// initial spawns.
 func (ls *loopState) adoptRestoredCalls(ctx context.Context) error {
 	for i := range ls.inst.restoredCalls {
 		rec := &ls.inst.restoredCalls[i]
@@ -235,6 +232,11 @@ func (ls *loopState) adoptRestoredCalls(ctx context.Context) error {
 	return nil
 }
 
+// resolveCallInputs reads the Call Activity's declared input parameters by name
+// at the caller track's scope and clones each across the call boundary (ADR-023,
+// §2.7 — no live sharing). Returns the cloned data to seed the child's root
+// scope. A transient frame is opened and discarded here (loop goroutine) so the
+// read stays single-writer with the rest of scope access.
 func (ls *loopState) resolveCallInputs(
 	tr *track,
 	node flow.Node,
@@ -273,8 +275,8 @@ func (ls *loopState) resolveCallInputs(
 }
 
 // bindCallOutputs reads the child's declared outputs by name and commits them
-// into the caller track's scope (SRD-050 FR-7). Runs on the loop goroutine so
-// the commit stays single-writer with the rest of scope access.
+// into the caller track's scope (ADR-023, §2.7). Runs on the loop goroutine
+// so the commit stays single-writer with the rest of scope access.
 func (ls *loopState) bindCallOutputs(entry *callEntry) error {
 	ca, _ := entry.node.(callActivity)
 
@@ -289,8 +291,8 @@ func (ls *loopState) bindCallOutputs(entry *callEntry) error {
 	}
 
 	// clone each output across the boundary before committing into the caller's
-	// scope (NFR-1 — the child's data plane closes with it, but its values must
-	// not remain shared with the caller).
+	// scope (ADR-023, §2.7 — the child's data plane closes with it, but its
+	// values must not remain shared with the caller).
 	committed := make([]data.Data, 0, len(outs))
 	for i, d := range outs {
 		// a nil slot is a declared optional output the contracted child never
@@ -315,7 +317,7 @@ func (ls *loopState) bindCallOutputs(entry *callEntry) error {
 
 // cleanupCall ends and drops any in-flight call owned by a track that ended
 // without the call completing — canceled by an interrupting boundary, a scope
-// cancel, or instance terminate (SRD-050 FR-9). The child terminates with the
+// cancel, or instance terminate (ADR-023, §2.7). The child terminates with the
 // caller (the engine choice); its watcher's late report then finds no entry and
 // is dropped.
 func (ls *loopState) cleanupCall(tr *track) {
@@ -328,9 +330,10 @@ func (ls *loopState) cleanupCall(tr *track) {
 	}
 }
 
-// reportCall emits a KindCall lifecycle fact (SRD-050 FR-10) carrying the called
+// reportCall emits a KindCall lifecycle fact (ADR-013, §2.6) carrying the called
 // key, the RESOLVED version bound (the latest-at-launch audit point), and the
-// child instance id.
+// child instance id. For a re-attached child that isn't resident yet the key is
+// left out and the version is 0.
 func (ls *loopState) reportCall(
 	phase observability.Phase,
 	node flow.Node,
@@ -377,7 +380,7 @@ func (ls *loopState) reportCall(
 }
 
 // cloneNamed builds a fresh, deeply-cloned datum named name from d — the
-// boundary-crossing copy (SRD-050 NFR-1). The value is copied via the
+// boundary-crossing copy (ADR-023, §2.7). The value is copied via the
 // ItemAwareElement clone (structure.Clone), so the child and caller never share
 // a value.
 func cloneNamed(name string, d data.Data) (data.Data, error) {

@@ -85,8 +85,8 @@ type Node interface {
 	// shared by reference, per-instance runtime state is fresh, the flow
 	// collections are empty (rewired between clones afterwards) and the clone
 	// carries no container back-reference. Clone returns an error because
-	// copying a node's properties can fail — a value-less property is
-	// unclonable (FIX-017); a node without properties never errors.
+	// copying a node's properties can fail — a value-less property is unclonable
+	// (SAD-001, §14.1); a node without properties never errors.
 	Clone() (Node, error)
 }
 
@@ -98,8 +98,8 @@ type Node interface {
 //
 // flows are held per direction in a declaration-ordered slice, so
 // Incoming()/Outgoing() return them in the order they were added — the gateway
-// routing rules (Exclusive first-true §2.8, Inclusive subset §2.9) depend on that
-// stable order (BPMN §13.4.2).
+// routing depends on that stable order: the Exclusive gateway takes the first
+// true flow (ADR-005, §2.8), and the Inclusive split returns its subset in it.
 type BaseNode struct {
 	flows map[data.Direction][]*SequenceFlow
 	BaseElement
@@ -149,8 +149,8 @@ func (fn *BaseNode) Outgoing() []*SequenceFlow {
 }
 
 // ordered returns a copy of the direction's flows, already in the order they
-// were added — the gateway first-true/subset rules rely on this being stable
-// (BPMN §13.4.2). The copy keeps the internal slice unexposed.
+// were added — the Exclusive gateway's first-true rule relies on this being
+// stable (ADR-005, §2.8). The copy keeps the internal slice unexposed.
 func (fn *BaseNode) ordered(dir data.Direction) []*SequenceFlow {
 	return slices.Clone(fn.flows[dir])
 }

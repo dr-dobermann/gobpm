@@ -16,10 +16,10 @@ const callOutcomeTrigger flow.EventTrigger = "gobpm:call-outcome"
 // Call Activity track when its child instance ends (the job/scope completion
 // idiom). It carries the terminal fault (nil on a normal completion — the
 // declared outputs are already committed into the caller scope by the loop
-// before delivery); a non-nil err is returned by CallActivity.Exec so the
-// caller track faults and the §2.6 error chain catches it at the node
-// (SRD-050 FR-7/FR-8). Implements flow.EventDefinition so it rides the parked
-// track's event channel exactly like a WorkerOutcome.
+// before delivery); a non-nil err is returned by CallActivity.Exec so the caller
+// track faults and the error chain of ADR-023, §2.6 catches it at the node.
+// Implements flow.EventDefinition so it rides the parked track's event channel
+// exactly like a WorkerOutcome.
 type CallOutcome struct {
 	err error
 	foundation.BaseElement
@@ -42,11 +42,11 @@ func (o *CallOutcome) Type() flow.EventTrigger { return callOutcomeTrigger }
 func (o *CallOutcome) GetItemsList() []*data.ItemDefinition { return nil }
 
 // ProcessInvoker launches a registered process as a CHILD instance on behalf of
-// a Call Activity (ADR-023, §2.7): the reuse boundary. It is implemented by
-// the engine (the thresher) and consumed by the instance loop — never by node
-// code, so a node cannot launch a process outside the loop's call protocol
-// (§4.1). An Instance carries a nil invoker for a library embedder without a
-// thresher; a call then fails fast with a classified no-invoker error.
+// a Call Activity (ADR-023, §2.7): the reuse boundary. It is implemented by the
+// engine (the thresher) and consumed by the instance loop — never by node code,
+// so a node cannot launch a process outside the loop's call protocol. An
+// Instance carries a nil invoker for a library embedder without a thresher; a
+// call then fails fast with a classified no-invoker error.
 type ProcessInvoker interface {
 	// InvokeProcess resolves the callable (Version 0 = latest-at-launch, else
 	// the pinned 1-based version), binds the call's Inputs into the child's
@@ -71,10 +71,10 @@ type ProcessCall struct {
 	ParentInstanceID string
 	CallNodeID       string
 	Inputs           []data.Data
-	// Outputs are the caller's declared output names — what it will read
-	// back from the child. A callee declaring a contract validates them at
-	// launch (ADR-040, §2.4, SRD-093 FR-10); a contract-less callee ignores
-	// them here and serves whatever its root scope holds at completion.
+	// Outputs are the caller's declared output names — what it will read back
+	// from the child. A callee declaring a contract validates them at launch
+	// (ADR-040, §2.4); a contract-less callee ignores them here and serves
+	// whatever its root scope holds at completion.
 	Outputs []string
 	Version int
 }

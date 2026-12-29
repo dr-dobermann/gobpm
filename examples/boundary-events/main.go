@@ -1,7 +1,7 @@
 // Command boundary-events demonstrates an interrupting boundary event as a timeout
-// on a long-running activity (SRD-029 / ADR-018): a 2s timer boundary attached to a
-// ~4s payment ServiceTask fires first, interrupts the activity mid-execution, and
-// routes the token onto the boundary's exception flow.
+// on a long-running activity (ADR-018, §2.2): a 2s timer boundary attached to a ~4s
+// payment ServiceTask fires first, interrupts the activity mid-execution, and routes
+// the token onto the boundary's exception flow.
 //
 //	start → [process-payment] ───────────────> end-paid
 //	             ╳ (timer boundary, 2s, interrupting)

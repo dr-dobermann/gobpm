@@ -22,9 +22,9 @@ const (
 	TokenWaitForEvent
 	// TokenConsumed represents a token that has been consumed
 	TokenConsumed
-	// TokenIncident represents a token preserved at a node whose failure
-	// opened an incident (SRD-079 FR-4): visible, not consumed, until the
-	// incident closes.
+	// TokenIncident represents a token preserved at a node whose failure opened
+	// an incident (ADR-036, §2.2): visible, not consumed, until the incident
+	// closes.
 	TokenIncident
 )
 
@@ -82,8 +82,8 @@ type TokenPath struct {
 	TrackID  string
 	ParentID string // immediate parent track (fork origin); "" if root
 	// MergedInto is the survivor track this one was absorbed into at a
-	// synchronizing join ("" if not merged) — a forward, acyclic merge edge
-	// (the survivor's ParentID is untouched). See ADR-005, §2.4 / SRD-022 FR-8.
+	// synchronizing join ("" if not merged) — a forward, acyclic merge edge (the
+	// survivor's ParentID is untouched). See ADR-005, §2.4.
 	MergedInto string
 	Steps      []StepVisit
 	Terminal   TokenState
@@ -117,15 +117,15 @@ func tokenStateFor(ts trackState) TokenState {
 		return TokenWaitForEvent
 
 	case TrackEnded, TrackMerged, TrackCanceled, TrackFailed:
-		// Canceled maps to Consumed here; the Withdrawn case
-		// (Event-Based Gateway race loss) is wired with that gateway
-		// (gateway SRD).
+		// Canceled maps to Consumed here. There is no Withdrawn case: the
+		// Event-Based Gateway never puts a token on a losing arm (ADR-005,
+		// §2.12.1).
 		return TokenConsumed
 
 	case TrackIncident:
-		// The preserved token (SRD-079 FR-4): the node was entered and did
-		// not complete, so while the incident is open the token stays
-		// visible at it rather than consumed.
+		// The preserved token (ADR-036, §2.2): the node was entered and did not
+		// complete, so while the incident is open the token stays visible at it
+		// rather than consumed.
 		return TokenIncident
 
 	default:

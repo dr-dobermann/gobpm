@@ -5,7 +5,7 @@ import (
 )
 
 // RuntimeVarsSegment is the reserved path segment under the plane's root
-// holding the engine's synthetic runtime variables (SRD-007 FR-9). The
+// holding the engine's synthetic runtime variables (ADR-010, §2.7). The
 // subtree it names is read-only: Commit and OpenScope reject it whether or
 // not a RuntimeVarsSupplier is configured.
 const RuntimeVarsSegment = "RUNTIME"

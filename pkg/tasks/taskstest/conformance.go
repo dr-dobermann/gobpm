@@ -86,7 +86,7 @@ type tb interface {
 // The defaults suit an in-process queue. An adapter over a remote one does
 // not: a dispatcher with a 20-second long-poll is CORRECT and would fail here
 // for reasons unrelated to the contract. The suite is published for exactly
-// those adapters (NFR-3), so the bounds are theirs to set.
+// those adapters, so the bounds are theirs to set.
 func Waits() WaitConfig { return currentWaits() }
 
 // SetWaits widens or narrows the suite's time bounds for the current test

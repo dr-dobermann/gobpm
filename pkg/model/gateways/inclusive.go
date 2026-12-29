@@ -16,12 +16,13 @@ import (
 //
 // Diverging, it implements the inclusive **split** (ADR-005, §2.9): it forks
 // every outgoing flow whose condition is true. Converging, it is the inclusive
-// **OR-join** (§2.10) — a reachability-based exec.ReachabilityJoin: it owns its
-// per-instance arrival state under its own mutex (ADR-005, §2.4 / ADR-009), and
-// the instance loop supplies reachability via an exec.FlowChecker, re-checking
-// the join when a token parks at it and on every token death. Completion is
-// count-only on Arrive (every incoming flow marked) or reachability-based on
-// Recheck (no live token can still reach an un-marked incoming flow).
+// **OR-join** (ADR-005, §2.10) — a reachability-based exec.ReachabilityJoin: it
+// owns its per-instance arrival state under its own mutex (ADR-005, §2.4 /
+// ADR-009), and the instance loop supplies reachability via an
+// exec.FlowChecker, re-checking the join when a token parks at it and on every
+// token death. Completion is count-only on Arrive (every incoming flow marked)
+// or reachability-based on Recheck (no live token can still reach an un-marked
+// incoming flow).
 type InclusiveGateway struct {
 	order   []string
 	arrived map[string]string
@@ -73,13 +74,10 @@ func (ig *InclusiveGateway) Node() flow.Node {
 	return ig
 }
 
-// Exec routes the arriving token through the inclusive split (ADR-005, §2.9,
-// BPMN §13.4.3):
+// Exec routes the arriving token through the inclusive split (ADR-005, §2.9):
 //
-//   - A converging merge / single outgoing flow is a non-synchronizing
-//     pass-through — the outgoing flow is returned unconditionally. (The
-//     synchronizing OR-join is SRD-022; until then a converging Inclusive
-//     gateway does not synchronize.)
+//   - A single outgoing flow is returned unconditionally: a converging gateway
+//     has synchronized in Arrive or Recheck before Exec (ADR-005, §2.10).
 //   - A diverging gateway returns EVERY outgoing flow whose condition is true
 //     (the true subset, ≥1) — the default flow is excluded as the fallback, a
 //     conditionless non-default flow is never selected.
@@ -90,8 +88,8 @@ func (ig *InclusiveGateway) Exec(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
 ) ([]*flow.SequenceFlow, error) {
-	// The inclusive split is the shared true-subset fork (§2.9); the OR-join
-	// synchronizing merge is handled by Arrive/Recheck (SRD-022), not Exec.
+	// The inclusive split is the shared true-subset fork; the OR-join
+	// synchronizing merge is handled by Arrive/Recheck, not Exec.
 	return ig.forkTrueSubset(ctx, re)
 }
 
@@ -168,8 +166,8 @@ func (ig *InclusiveGateway) unmarkedFlows() []*flow.SequenceFlow {
 }
 
 // IsTrailing reports whether arrivingTrackID reached the join after it had already
-// fired without being recorded — a late arrival to be consumed, not parked (FIX-006).
-// A reachability fire can precede a branch that was deemed unreachable; that branch's
+// fired without being recorded — a late arrival to be consumed, not parked. A
+// reachability fire can precede a branch that was deemed unreachable; that branch's
 // token then arrives but is not in the fired order. Atomic under the gateway's mutex.
 func (ig *InclusiveGateway) IsTrailing(arrivingTrackID string) bool {
 	ig.mu.Lock()

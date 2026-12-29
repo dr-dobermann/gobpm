@@ -17,11 +17,10 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 )
 
-// parseCtx names the position in the document where an element was met.
-// The same local name means different things in two contexts —
-// <operation> under <interface> is a service operation, while the same
-// name elsewhere is not — so dispatch is keyed by context and name
-// together (SRD-089.A §3).
+// parseCtx names the position in the document where an element was met. The
+// same local name means different things in two contexts — <operation> under
+// <interface> is a service operation, while the same name elsewhere is not —
+// so dispatch is keyed by context and name together.
 type parseCtx uint8
 
 const (
@@ -38,8 +37,8 @@ const (
 	// <dataState>, so an element met there is not the one the process
 	// context would have expected.
 	ctxData
-	// ctxCollab is inside a <collaboration> — the definitional-only
-	// container SRD-089.I consumes.
+	// ctxCollab is inside a <collaboration> — the definitional-only container
+	// (ADR-024, §2.15).
 	ctxCollab
 )
 
@@ -67,8 +66,8 @@ const (
 
 	// notExpressible refuses an element whose XML form and model form do
 	// not correspond — the engine executes it, and no mechanical reading
-	// of the document can produce it. Neither waiting nor a later slice
-	// helps; the reason names what to do instead.
+	// of the document can produce it. A later version of the converter can't
+	// change that; the reason names what to do instead.
 	notExpressible
 )
 
@@ -152,38 +151,37 @@ const (
 	secConversation = "§9.5.1"
 )
 
-// sections pins the BPMN 2.0 § for elements the converter refuses, so the
-// UnsupportedElementError carries actionable modeler feedback (ADR-024,
-// §2.7 / SAD-001, §5). A tag absent from the table yields an error
-// with no §.
+// sections pins the BPMN section for elements the converter refuses, so the
+// UnsupportedElementError carries actionable modeler feedback (ADR-024, §2.7
+// and SAD-001, §5). A tag absent from the table yields an error with no
+// section.
 //
-// An element being importable does NOT retire its row. The tables claim
-// an element in a CONTEXT — <subProcess> is claimed under <process> and
-// under another container, and refused anywhere else — so the § stays
-// reachable for every context that does not claim it. Removing a row
-// because the element now imports somewhere costs the § exactly where a
-// modeler put the element somewhere it does not belong, which is when
-// they need it most.
+// An element being importable does NOT retire its row. The tables claim an
+// element in a CONTEXT — <subProcess> is claimed under <process> and under
+// another container, and refused anywhere else — so the section stays
+// reachable for every context that does not claim it. Removing a row because
+// the element now imports somewhere costs the section exactly where a modeler
+// put the element somewhere it does not belong, which is when they need it
+// most.
 //
-// Every § here is one docs/bpmn-spec/ supports. Chapter 10 divides as
-// Activities §10.3, Data §10.4, Events §10.5, Gateways §10.6 — the
-// numbering the extract's detail files use throughout, and which
-// conformance.md line 174 confirms by citing §10.5.4 for a boundary
-// event. The one-line section index in that file used to say otherwise
-// and was the source of nine wrong data pins (SRD-089.F FR-8).
+// Every section here is one that docs/bpmn-spec/ or the specification text
+// supports. Chapter 10 divides into BPMN §10.3, §10.4, §10.5 and §10.6
+// (Activities, Data, Events, Gateways) — the numbering the extract's detail
+// files use throughout, and which conformance.md line 174 confirms by citing
+// BPMN §10.5.4 for a boundary event.
 var sections = map[string]string{
 	"sendTask":                   secTask,
 	"receiveTask":                secTask,
 	"scriptTask":                 secTask,
 	"businessRuleTask":           secTask,
-	"callActivity":               secTask,
+	"callActivity":               secSubProcess,
 	"subProcess":                 secSubProcess,
-	"adHocSubProcess":            secSubProcess,
+	"adHocSubProcess":            "§13.3.5",
 	"transaction":                secSubProcess,
 	"complexGateway":             "§13.4",
 	"intermediateCatchEvent":     secEvents,
 	"intermediateThrowEvent":     secEvents,
-	"boundaryEvent":              "§13.5.5",
+	"boundaryEvent":              "§13.5.3",
 	"messageEventDefinition":     secEvents,
 	"timerEventDefinition":       secEvents,
 	"signalEventDefinition":      secEvents,
@@ -207,32 +205,25 @@ var sections = map[string]string{
 	"outputSet":                  secData,
 	"dataInputAssociation":       secData,
 	"dataOutputAssociation":      secData,
-	// §13.3.6 and §13.3.7 on the extract's own heading
-	// (semantics/multi-instance.md:3); the §13.3.5 both rows carried
-	// before SRD-089.H was supported by no extract line (its FR-6).
+	// BPMN §13.3.6 and §13.3.7, from the extract's own heading
+	// (semantics/multi-instance.md:3).
 	"standardLoopCharacteristics":      "§13.3.6",
 	"multiInstanceLoopCharacteristics": "§13.3.7",
 
-	// The Conversation family is a separate conformance concern; the
-	// vendored extract pins its metamodel at §9.5.1
-	// (semantics/correlation.md:210). The Choreography family is refused
-	// too, but carries no § here — the extract does not pin one, and a
-	// section asserted from memory is worse feedback than none.
+	// The Conversation family is a separate conformance concern; the vendored
+	// extract pins its metamodel at BPMN §9.5.1 (semantics/correlation.md:210).
+	// The Choreography family is refused too, but carries no section here — the
+	// extract does not pin one, and a section asserted from memory is worse
+	// feedback than none.
 	//
-	// The Lane and Collaboration families are pinned from the SPEC TEXT
-	// (formal/2011-01-03), the grounding order's second authority — the
-	// extract keeps them in scope and pins no § (conformance.md:32,
-	// 165-176), and both once carried invented numbers until SRD-089.F
-	// FR-8 removed them (#334 restores them verified): Lanes are §10.7
-	// (spec p.305-307 — "a Lane is contained within a LaneSet, which is
-	// contained within a Process"); the Collaboration concept is §9.1
-	// (p.111), a Participant §9.2.1 (p.114), a Message Flow §9.3
-	// (p.120).
-	"laneSet":       "§10.7",
-	"lane":          "§10.7",
+	// The Lane and Collaboration families are pinned from the text of the
+	// standard (BPMN 2.0.2), because the extract keeps them in scope and pins no
+	// section (#334).
+	"laneSet":       "§10.8",
+	"lane":          "§10.8",
 	"collaboration": "§9.1",
-	"participant":   "§9.2.1",
-	"messageFlow":   "§9.3",
+	"participant":   "§9.3.1",
+	"messageFlow":   "§9.4",
 
 	"conversation":            secConversation,
 	"subConversation":         secConversation,
@@ -280,10 +271,10 @@ func (p *parser) settle(ctx parseCtx, se xml.StartElement) error {
 // document's set in order.
 type defsParser func(p *parser, se xml.StartElement) (*assembly, error)
 
-// definitionsParsers claims the children of <bpmn:definitions>. Every
-// event definition is a root element too — the position a Multi-Instance
-// behavior ref resolves against (SRD-089.H §4.7) — derived from
-// defBuilders rather than listed again, the nodeChildParsers pattern.
+// definitionsParsers claims the children of <bpmn:definitions>. Every event
+// definition is a root element too — the position a Multi-Instance behavior
+// ref resolves against — derived from defBuilders rather than listed again,
+// the nodeChildParsers pattern.
 var definitionsParsers = func() map[string]defsParser {
 	dp := map[string]defsParser{
 		tagInterface:      parseInterfaceElem,
@@ -352,9 +343,9 @@ func parseInterfaceElem(p *parser, se xml.StartElement) (*assembly, error) {
 	return nil, p.parseInterface(se)
 }
 
-// parseProcessElem parses one of the document's processes — each gets
-// its own assembly over the shared document state, in document order
-// (SRD-089.I §4.1).
+// parseProcessElem parses one of the document's processes — each gets its own
+// assembly over the shared document state, in document order (ADR-024,
+// §2.15).
 func parseProcessElem(p *parser, se xml.StartElement) (*assembly, error) {
 	return p.parseProcess(se)
 }
@@ -419,12 +410,12 @@ func parseContainerElem(p *parser, asm *assembly, se xml.StartElement) error {
 // the specs that named it as their container — the shape rules are the
 // model's, checked at Validate.
 //
-// The variants differ by one option each, and both are passed exactly as
-// the file wrote them. A <transaction triggeredByEvent="true"> therefore
-// reaches NewSubProcess carrying both, and is refused by the model, whose
-// message names the ADR clause (ADR-028, §2.6). Deciding here which of the
-// two the author "meant" would be the converter holding a second copy of
-// a model rule (SRD-089.E §4.4).
+// The variants differ by one option each, and both are passed exactly as the
+// file wrote them. A <transaction triggeredByEvent="true"> therefore reaches
+// NewSubProcess carrying both, and is refused by the model, whose message
+// names the ADR clause (ADR-028, §2.6). Deciding here which of the two the
+// author "meant" would be the converter holding a second copy of a model
+// rule.
 func buildSubProcess(
 	_ *parser, asm *assembly, se xml.StartElement, id, name string, body nodeBody,
 ) (flow.Node, error) {
@@ -451,7 +442,7 @@ func buildSubProcess(
 }
 
 // buildCallActivity builds a Call Activity from calledElement, read as a
-// QName (SRD-096 FR-5, ADR-024, §2.13).
+// QName (ADR-024, §2.13).
 //
 // The registry is NOT consulted, here or anywhere in the import: the
 // model resolves a callable at CALL time (ADR-023, §2.7), so the callable
@@ -533,13 +524,12 @@ func resolveCalledElement(
 }
 
 // transactionOptions reads a <transaction>'s own attributes onto the model
-// verbatim (ADR-028, §2.7, SRD-095 FR-6). `method` is read by the model's
-// own parser — the schema token ##Compensate, the metamodel spelling
-// compensate and the absent attribute all denote the built-in coordinator,
-// and any other identifier is carried for registration to judge — so the
-// converter keeps no value table of its own (ADR-024, §2.16). `protocol` is
-// carried as stated: nothing in the engine reads it, and a document that
-// states it round-trips whole.
+// verbatim (ADR-028, §2.7). `method` is read by the model's own parser — the
+// schema token ##Compensate, the metamodel spelling compensate and the absent
+// attribute all denote the built-in coordinator, and any other identifier is
+// carried for registration to judge — so the converter keeps no value table
+// of its own (ADR-024, §2.16). `protocol` is carried as stated: nothing in
+// the engine reads it, and a document that states it round-trips whole.
 func transactionOptions(se xml.StartElement) options.Option {
 	opts := []activities.TransactionOption{
 		activities.WithTransactionMethod(activities.ParseTransactionMethod(
@@ -667,15 +657,13 @@ var nodeBuilders = map[string]nodeBuilder{
 	) (flow.Node, error) {
 		opts := body.opts(id)
 
-		// A file that declares no <ioSpecification> gets the synthesized
-		// pair this builder always carried: WithoutParams (an explicitly
-		// empty IOSpec) plus one optional placeholder renderer output,
-		// because bpmncommon.NewResource rejects an empty parameter list.
-		// A file that DOES declare one gets its real parameters instead —
-		// WithoutParams would silently discard them
-		// (activity_options.go:220-231, SRD-089.G §4.5). The renderer
-		// placeholder stays in both branches: it is renderer plumbing,
-		// not IOSpec content, and is not written back on export.
+		// A file that declares no <ioSpecification> gets the synthesized pair this
+		// builder always carried: WithoutParams (an explicitly empty IOSpec) plus
+		// one optional placeholder renderer output, because bpmncommon.NewResource
+		// rejects an empty parameter list. A file that DOES declare one gets its
+		// real parameters instead — WithoutParams would silently discard them. The
+		// renderer placeholder stays in both branches: it is renderer plumbing, not
+		// IOSpec content, and is not written back on export.
 		if body.io == nil {
 			opts = append(opts, activities.WithoutParams())
 		}
@@ -729,9 +717,9 @@ func buildEndEvent(
 	return events.NewEndEvent(name, opts...)
 }
 
-// eventOptions renders a node body as the options an event constructor
-// takes: its id, its documentation, its definitions as triggers, and its
-// bare parameters as its data (§10.4.2, SRD-094 FR-7).
+// eventOptions renders a node body as the options an event constructor takes:
+// its id, its documentation, its definitions as triggers, and its bare
+// parameters as its data (ADR-040, §2.7).
 func eventOptions(
 	p *parser, asm *assembly, se xml.StartElement, id string, body nodeBody,
 ) ([]options.Option, error) {
@@ -760,8 +748,8 @@ func eventOptions(
 	return append(append(body.opts(id), triggers...), dataOpts...), nil
 }
 
-// soleEventOptions renders the body of an event built around one
-// positional definition: its id, documentation and data (SRD-094 FR-7).
+// soleEventOptions renders the body of an event built around one positional
+// definition: its id, documentation and data.
 func soleEventOptions(
 	p *parser, asm *assembly, se xml.StartElement, id string,
 	def flow.EventDefinition, body nodeBody,
@@ -865,8 +853,8 @@ var messagingTaskLosses = map[string]string{
 // reports the attributes around it that the model cannot hold.
 //
 // messageRef is required here even though BPMN makes it optional: both
-// constructors reject a nil message (send_task.go:42, receive_task.go:71),
-// and a messaging task with no message has nothing to send or wait for.
+// constructors reject a nil message (NewSendTask, NewReceiveTask), and a
+// messaging task with no message has nothing to send or wait for.
 func taskMessage(
 	p *parser, asm *assembly, se xml.StartElement, id string,
 ) (*bpmncommon.Message, error) {
@@ -894,10 +882,10 @@ func taskMessage(
 // attachedToRef names.
 //
 // Which triggers may sit on a boundary, whether an Error boundary may be
-// non-interrupting, and whether a Cancel boundary's host is a transaction
-// are all the model's rules (boundary.go:87-124) and stay there: the
-// converter passes the definition and reports the refusal with the file's
-// element id attached, which is the one thing the model cannot do (§4.3).
+// non-interrupting, and whether a Cancel boundary's host is a transaction are
+// all the model's rules (NewBoundaryEvent) and stay there: the converter
+// passes the definition and reports the refusal with the file's element id
+// attached, which is the one thing the model cannot do.
 func buildBoundaryEvent(
 	p *parser, asm *assembly, se xml.StartElement, id, name string, body nodeBody,
 ) (flow.Node, error) {
@@ -992,15 +980,14 @@ func attachedActivity(
 // carries.
 //
 // Both constructors take it POSITIONALLY and reject nil
-// (intermediate_catch.go:43, intermediate_throw.go:49), so an
-// intermediate event with no definition cannot be built — and the
-// standard has no untyped intermediate event either, so nothing legal is
-// lost by saying so.
+// (NewIntermediateCatchEvent, NewIntermediateThrowEvent), so an intermediate
+// event with no definition cannot be built. BPMN's None intermediate throw
+// event carries no definition, so this model cannot hold it.
 //
-// More than one is refused rather than silently reduced. BPMN lets a
-// catch event list several triggers, while this model takes exactly one
-// (§4.10); importing the first would produce an event that waits for
-// less than the file asked for, and nothing downstream would ever say so.
+// More than one is refused rather than silently reduced. BPMN lets a catch
+// event list several triggers, while this model takes exactly one (ADR-024,
+// §2.16); importing the first would produce an event that waits for less than
+// the file asked for, and nothing downstream would ever say so.
 func soleDefinition(
 	asm *assembly, se xml.StartElement, id string, body nodeBody,
 ) (flow.EventDefinition, error) {
@@ -1018,8 +1005,8 @@ func soleDefinition(
 	case 0:
 		return nil, errs.New(
 			errs.M("bpmn: %s carries no event definition; an intermediate "+
-				"event is defined by what it waits for or throws, and BPMN "+
-				"has no untyped one", owner),
+				"event is defined by what it waits for or throws, and "+
+				"this engine has no untyped one (ADR-024, §2.16)", owner),
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
@@ -1101,11 +1088,10 @@ func decisionReference(se xml.StartElement) string {
 	return impl
 }
 
-// buildScriptTask builds a script task, or reports why its script cannot
-// be run here. The format decides that (SRD-089.B §FR-5) and is checked
-// BEFORE the body, so a file carrying a language this engine has no
-// engine for is told about the language rather than about a missing
-// script.
+// buildScriptTask builds a script task, or reports why its script cannot be
+// run here. The format decides that (#437) and is checked BEFORE the body, so
+// a file carrying a format other than Lua's is told about the language rather
+// than about a missing script.
 func buildScriptTask(
 	_ *parser, _ *assembly, se xml.StartElement, id, name string, body nodeBody,
 ) (flow.Node, error) {
@@ -1126,9 +1112,8 @@ func buildScriptTask(
 		fallbackName(id, name), format, body.script, body.opts(id)...)
 }
 
-// buildManualTask backs both <bpmn:task> and <bpmn:manualTask>: the
-// abstract task is non-operational (§13.1), which is what ManualTask
-// models.
+// buildManualTask backs both <bpmn:task> and <bpmn:manualTask>: the abstract
+// task is non-operational (ADR-024, §2.6), which is what ManualTask models.
 func buildManualTask(
 	_ *parser, _ *assembly, _ xml.StartElement, id, name string, body nodeBody,
 ) (flow.Node, error) {

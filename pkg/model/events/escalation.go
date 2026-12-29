@@ -91,8 +91,8 @@ type EscalationEventDefinition struct {
 	definition
 }
 
-// Compile-time conformance (FIX-011): CloneEventDefinition must match
-// flow.EventDefCloner, else the throw-path clone-with-data step silently no-ops.
+// Compile-time conformance: CloneEventDefinition must match flow.EventDefCloner,
+// else the throw-path clone-with-data step silently no-ops.
 var (
 	_ flow.EventDefinition = (*EscalationEventDefinition)(nil)
 	_ flow.EventDefCloner  = (*EscalationEventDefinition)(nil)
@@ -174,8 +174,8 @@ func (eed *EscalationEventDefinition) GetItemsList() []*data.ItemDefinition {
 }
 
 // CloneEventDefinition clones EventDefinition with dedicated data.ItemDefinition
-// list. It satisfies flow.EventDefCloner (was previously named CloneEvent and so
-// never satisfied the interface — FIX-011).
+// list. It satisfies flow.EventDefCloner (a method of another name would not
+// satisfy the interface).
 func (eed *EscalationEventDefinition) CloneEventDefinition(
 	evtData []data.Data,
 ) (flow.EventDefinition, error) {

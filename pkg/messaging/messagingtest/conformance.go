@@ -63,8 +63,8 @@ type tb interface {
 // queue does not: a broker with a 20-second long-poll, or one behind a network
 // hop slower than the absence windows, is CORRECT and would fail here for
 // reasons that have nothing to do with the contract. The suite is published
-// for exactly those adapters (NFR-3), so it must not hardcode the assumption
-// that delivery is instant.
+// for exactly those adapters (ADR-003, §4.2), so it must not hardcode the
+// assumption that delivery is instant.
 func Waits() WaitConfig { return currentWaits() }
 
 // SetWaits widens or narrows the suite's time bounds for the current test

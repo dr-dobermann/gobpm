@@ -1,11 +1,10 @@
-// Package postgres provides the durable Repository adapter (SRD-078,
-// ADR-033): Process Instance checkpoints in a user-owned PostgreSQL
-// database, under a namespaced schema the adapter migrates itself
-// (renv.Migrator). The adapter implements the full grown contract —
-// CAS saves, ownership leases, the group registry and group-scoped
-// recovery listing — and declares itself cluster-compatible
-// (renv.ClusterAware): fencing is the database's CAS, shared by every
-// engine over the same store.
+// Package postgres provides the durable Repository adapter (ADR-033, §2.7 and
+// §2.8): Process Instance checkpoints in a user-owned PostgreSQL database,
+// under a namespaced schema the adapter migrates itself (renv.Migrator). The
+// adapter implements the full grown contract — CAS saves, ownership leases,
+// the group registry and group-scoped recovery listing — and declares itself
+// cluster-compatible (renv.ClusterAware): fencing is the database's CAS,
+// shared by every engine over the same store.
 //
 // The module imports database/sql only; the driver is the embedder's
 // choice (tests use jackc/pgx/v5/stdlib).
@@ -111,8 +110,8 @@ func New(db *sql.DB, opts ...Option) (*Repo, error) {
 	return r, nil
 }
 
-// ClusterCompatibility declares the adapter safe to share between
-// engines (renv.ClusterAware, SRD-078 FR-3).
+// ClusterCompatibility declares the adapter safe to share between engines
+// (renv.ClusterAware, ADR-037, §2.5).
 func (r *Repo) ClusterCompatibility() (bool, string) {
 	return true, "shared PostgreSQL store; CAS+lease fencing per ADR-033, §2.8"
 }

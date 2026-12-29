@@ -1,14 +1,14 @@
-// Command bpmn-convert is the SRD-051 §FR-9 front door: blank-import the BPMN
-// converter, Import a bundled .bpmn, RegisterProcess + run it to completion on
-// a thresher, then Export it back to stdout.
+// Command bpmn-convert is the BPMN converter's front door: blank-import the
+// BPMN converter, Import a bundled .bpmn, RegisterProcess + run it to
+// completion on a thresher, then Export it back to stdout.
 //
 //	go run ./examples/bpmn-convert
 //
 // The bundled linear.bpmn is start → task → end. ManualTask is a no-op
 // pass-through in gobpm, so the instance completes without human input or
-// evaluable conditions. The §6 approval fixture (userTask + exclusive
-// conditions) is covered by convert/bpmn tests but is not a runnable demo
-// until conditions are replaced with a compiled expression engine.
+// evaluable conditions. The approval fixture (userTask + exclusive conditions)
+// is covered by convert/bpmn tests but is not this demo: it waits for a person
+// at its user task.
 package main
 
 import (
@@ -37,7 +37,7 @@ func main() {
 
 func run() error {
 	fmt.Print(`
-  bpmn-convert (SRD-051 §FR-9):
+  bpmn-convert:
     import linear.bpmn → register → run to completion → export
 
 `)

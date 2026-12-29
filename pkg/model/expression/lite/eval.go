@@ -48,9 +48,9 @@ func (e *evaluator) eval(ctx context.Context, n node) (any, error) {
 	}
 }
 
-// readRef reads a datum (or a structural path) through the Source — a
-// missing datum or a dead path fails loud with the resolver's own error
-// attached (SRD-067 FR-2).
+// readRef reads a datum (or a structural path) through the Source — a missing
+// datum or a dead path fails loud with the resolver's own error attached
+// (ADR-032, §2.3).
 func (e *evaluator) readRef(ctx context.Context, r refNode) (any, error) {
 	d, err := e.src.Find(ctx, r.path)
 	if err != nil {
@@ -152,8 +152,8 @@ func (e *evaluator) evalBinary(ctx context.Context, n binNode) (any, error) {
 	return arithmetic(n.op, l, r, n.pos())
 }
 
-// evalLogical evaluates 'and'/'or' with short-circuiting — the right side
-// is never touched when the left decides (SRD-067 FR-2).
+// evalLogical evaluates 'and'/'or' with short-circuiting — the right side is
+// never touched when the left decides (ADR-032, §2.3).
 func (e *evaluator) evalLogical(ctx context.Context, n binNode) (any, error) {
 	l, err := e.eval(ctx, n.left)
 	if err != nil {
@@ -183,8 +183,9 @@ func (e *evaluator) evalLogical(ctx context.Context, n binNode) (any, error) {
 }
 
 // compare evaluates one comparison: numbers, strings and times order and
-// equate within their own kind; bools and nil equate only; every
-// cross-kind comparison is loud — never a silent false (SRD-067 FR-2).
+// equate within their own kind; bools and nil equate only; == and != with nil
+// answer for a value of any kind; every other cross-kind
+// comparison is loud — never a silent false (ADR-032, §2.3).
 func compare(op string, l, r any, off int) (any, error) {
 	if l == nil || r == nil {
 		switch op {
@@ -319,7 +320,7 @@ func arithmetic(op string, l, r any, off int) (any, error) {
 	}
 }
 
-// evalCall evaluates the builtins: has, len, time (SRD-067 FR-3).
+// evalCall evaluates the builtins: has, len, time (ADR-032, §2.3).
 func (e *evaluator) evalCall(ctx context.Context, c callNode) (any, error) {
 	switch c.name {
 	case "has":
@@ -333,9 +334,9 @@ func (e *evaluator) evalCall(ctx context.Context, c callNode) (any, error) {
 	}
 }
 
-// evalHas probes a name-or-path: resolution success is true, ANY
-// resolution failure is false — the explicit existence opt-out of the
-// fail-loud default (SRD-067 §4.4).
+// evalHas probes a name-or-path: resolution success is true, ANY resolution
+// failure is false — the explicit existence opt-out of the fail-loud default
+// (ADR-032, §2.3).
 func (e *evaluator) evalHas(ctx context.Context, c callNode) (any, error) {
 	v, err := e.eval(ctx, c.arg)
 	if err != nil {
@@ -356,7 +357,7 @@ func (e *evaluator) evalHas(ctx context.Context, c callNode) (any, error) {
 }
 
 // evalLen counts: an Array's elements, a Map's keys, a string's RUNES
-// (SRD-067 §4.5); anything else is loud. The result is a number.
+// (ADR-032, §2.3); anything else is loud. The result is a number.
 func (e *evaluator) evalLen(ctx context.Context, c callNode) (any, error) {
 	if ref, ok := c.arg.(refNode); ok {
 		return e.lenOfRef(ctx, ref, c.pos())

@@ -27,9 +27,9 @@ type Snapshot struct {
 	Flows       map[string]*flow.SequenceFlow
 	Properties  []*data.Property
 	// DataObjects are the Process-level Data Objects, cloned per instance so no
-	// two instances share DataObject state (SRD-063 FR-2). Seeded into the root
-	// scope at instance start; their task associations are re-pointed at these
-	// clones by wireClonedDataObjects.
+	// two instances share DataObject state (ADR-030, §2.3). Seeded into the root
+	// scope at instance start; a task's association resolves the Data Object
+	// there by name.
 	DataObjects []*dataobjects.DataObject
 	// IOSpec is the process's declared I/O contract (ADR-040), nil for a
 	// contract-less process. Shared by reference across clones: a
@@ -39,35 +39,36 @@ type Snapshot struct {
 	// CorrelationKeys are the process's declared correlation keys (the Key of
 	// each CorrelationSubscription). An in-instance receiver derives them from
 	// an incoming message's payload to grow the instance's conversation key-set
-	// (lazy association — SRD-017 §4.5). Immutable config, shared by Clone.
+	// (lazy association — ADR-016, §2.4). Immutable config, shared by Clone.
 	CorrelationKeys []*bpmncommon.CorrelationKey
 	// IterationKeys names the correlation keys by which the catches of the process,
 	// at any depth, tell their iterations apart (ADR-006, §2.9.3). They say nothing
 	// about the conversation of an instance. Immutable, shared by Clone.
 	IterationKeys []string
 	// InstantiatingStarts are the process's instantiating start triggers
-	// (message / signal StartEvents and instantiate ReceiveTasks), discovered
-	// once by New after the graph is wired. The thresher wraps each into a
-	// persistent instance-starter at registration instead of re-scanning the
-	// node graph. Engine-agnostic descriptors only; immutable, shared by Clone.
+	// (message / signal StartEvents, instantiate ReceiveTasks and the arms of
+	// instantiating Event-Based gateways), discovered once by New after the
+	// graph is wired. The thresher wraps each into a persistent
+	// instance-starter at registration instead of re-scanning the node graph.
+	// Engine-agnostic descriptors only; immutable, shared by Clone.
 	InstantiatingStarts []InstantiatingStart
 	// Version is the registered process version this snapshot belongs to
-	// (SRD-070 FR-1): the thresher stamps it at registration, clones carry
-	// it, and a checkpoint pins (ProcessID, Version) so recovery re-clones
-	// exactly the version the instance started from. Zero means
-	// "unregistered" (a snapshot built outside the registry).
+	// (ADR-033, §2.1): the thresher stamps it at registration, clones carry it,
+	// and a checkpoint pins (ProcessID, Version) so recovery re-clones exactly
+	// the version the instance started from. Zero means "unregistered" (a
+	// snapshot built outside the registry).
 	Version int
 
 	// HasConditionals reports whether any node carries a Conditional event
-	// definition (catch, boundary, or event-based-gateway arm), precomputed
-	// once by New (SRD-048): a track emits the commit-diff signal to the
-	// instance loop only when true, so a conditional-free process never pays
-	// for it. Immutable, shared by Clone.
+	// definition (catch, boundary, or event-based-gateway arm), precomputed once
+	// by New: a track emits the commit-diff signal to the instance loop only
+	// when true, so a conditional-free process never pays for it. Immutable,
+	// shared by Clone.
 	HasConditionals bool
 }
 
 // cloneProcessData deep-copies a process's properties and data objects for the
-// snapshot template (FIX-016; SRD-063 FR-2), so the frozen snapshot owns private
+// snapshot template (ADR-019, §2.3), so the frozen snapshot owns private
 // instances a later process edit can't reach.
 func cloneProcessData(
 	p *process.Process,
@@ -111,7 +112,7 @@ func New(
 	// Clone the process properties and data objects into the snapshot so the
 	// frozen template owns private instances — like the node graph cloned below
 	// — and a process edit after registration can't reach the registered version
-	// (FIX-016, ADR-019, §2.3; SRD-063 FR-2 for data objects).
+	// (ADR-019, §2.3).
 	props, dobjs, err := cloneProcessData(p)
 	if err != nil {
 		return nil, err
@@ -148,9 +149,9 @@ func New(
 
 		s.Nodes[n.ID()] = cn
 
-		// An instantiate ReceiveTask with no incoming flow is a valid process
-		// instantiation point on its own (BPMN §13.3.3) — the task-shaped peer
-		// of a message start event.
+		// An instantiate ReceiveTask or an instantiating Event-Based gateway with
+		// no incoming flow is a valid process instantiation point on its own
+		// (ADR-015, §2.4; ADR-005, §2.12.4) — a peer of a message start event.
 		if isInstantiatingTask(n) {
 			instStartExists = true
 		}
@@ -180,9 +181,10 @@ func New(
 		}
 	}
 
-	// BPMN requires that, if there is an EndEvent, the process has an
-	// instantiation point: a StartEvent or a no-incoming instantiate
-	// ReceiveTask (§13.3.3).
+	// BPMN requires a StartEvent if there is an EndEvent (BPMN §10.5.2). A
+	// no-incoming instantiate ReceiveTask or instantiating Event-Based gateway
+	// counts as one here, because it instantiates the process too (ADR-015, §2.4;
+	// ADR-005, §2.12.4).
 	if !hasInstantiationPoint(seExists, eeExists, instStartExists) {
 		return nil,
 			errs.New(
@@ -197,7 +199,7 @@ func New(
 
 	// Wire the cloned graph the same way Clone does — relink flows between the
 	// clones, remap default flows, rebind boundary events — so the snapshot is
-	// born isolated in a single pass over the definition (SRD-031.A §3.3).
+	// born isolated in a single pass over the definition.
 	flows, err := flow.WireClonedGraph(s.Nodes, srcNodes, srcFlows)
 	if err != nil {
 		return nil, err
@@ -217,9 +219,8 @@ func New(
 
 // hasConditionals reports whether any event node — an intermediate catch, a
 // boundary event, or an event-based-gateway arm — carries a Conditional
-// definition at ANY nesting depth (SRD-048; deep per SRD-049 FR-5: an inner
-// conditional must arm too). One walk at snapshot build; the flag gates the
-// per-commit evDataCommit emit.
+// definition at ANY nesting depth (an inner conditional must arm too). One
+// walk at snapshot build; the flag gates the per-commit evDataCommit emit.
 func hasConditionals(nodes map[string]flow.Node) bool {
 	found := false
 
@@ -265,10 +266,9 @@ type nodeLister interface {
 	Nodes() []flow.Node
 }
 
-// NodeByID resolves a node anywhere in the snapshot's graph — the
-// top-level index first, then a deep walk into nested containers: a
-// mid-composite checkpoint records INNER nodes, which the top-level
-// index does not carry (SRD-082 FR-5).
+// NodeByID resolves a node anywhere in the snapshot's graph — the top-level
+// index first, then a deep walk into nested containers: a mid-composite
+// checkpoint records INNER nodes, which the top-level index does not carry.
 func (s *Snapshot) NodeByID(id string) (flow.Node, bool) {
 	if n, ok := s.Nodes[id]; ok {
 		return n, true
@@ -301,7 +301,7 @@ func (s *Snapshot) Walk(visit func(flow.Node) bool) bool {
 }
 
 // walkNodesDeep visits every node of the graph and, recursively, of every
-// nested container (SRD-049 FR-5). visit returning false stops the walk.
+// nested container. visit returning false stops the walk.
 func walkNodesDeep(nodes map[string]flow.Node, visit func(flow.Node) bool) bool {
 	for _, n := range nodes {
 		if !visit(n) {
@@ -326,7 +326,7 @@ func walkNodesDeep(nodes map[string]flow.Node, visit func(flow.Node) bool) bool 
 }
 
 // correlationKeys extracts the process's declared correlation keys — the Key of
-// each non-nil CorrelationSubscription — for the snapshot (SRD-017 §4.5). An
+// each non-nil CorrelationSubscription — for the snapshot (ADR-016, §2.4). An
 // in-instance receiver derives these from an incoming message to grow its
 // conversation key-set.
 func correlationKeys(p *process.Process) []*bpmncommon.CorrelationKey {
@@ -342,14 +342,13 @@ func correlationKeys(p *process.Process) []*bpmncommon.CorrelationKey {
 }
 
 // cloneAfterCheck validates the node for the snapshot and returns its
-// clone. The only check here is the iterated-waiting-leaf refusal
-// (#313); everything else the snapshot rejects is structural and
-// belongs to the whole-process passes below.
+// clone. The only check here is checkUncorrelatedParallelMessage;
+// everything else the snapshot rejects is structural and belongs to the
+// whole-process passes.
 func cloneAfterCheck(n flow.Node) (flow.Node, error) {
-	// A WAITING leaf under Multi-Instance or a Standard Loop is refused
-	// until the iteration decorator owns the node's event registration
-	// (#313): the engine would otherwise run the iteration without ever
-	// waiting past its first pass.
+	// A parallel Multi-Instance over an uncorrelated Message catch or an
+	// external-worker task is refused: nothing would say which of its waiting
+	// iterations a message or a report belongs to.
 	if err := checkUncorrelatedParallelMessage(n); err != nil {
 		return nil, err
 	}
@@ -360,51 +359,35 @@ func cloneAfterCheck(n flow.Node) (flow.Node, error) {
 // checkUncorrelatedParallelMessage refuses the ONE iterated waiting shape
 // that is ambiguous in the model rather than merely unimplemented: a PARALLEL
 // Multi-Instance over a Message catch that declares no iteration correlation
-// (SRD-090.B FR-4, ADR-006, §2.9.5).
+// (ADR-006, §2.9.5).
 //
 // A Message is point-to-point — one envelope reaches one receiver (ADR-006,
-// §2.9.2) — so N instances waiting at once need something that says which
-// envelope belongs to which. With a declared key the decorator routes by it;
-// without one, any choice is arbitrary. "The first still waiting in ordinal
-// order" is a defensible rule for a SEQUENTIAL iteration, where exactly one
-// instance waits at a time and each pass consumes one envelope, and it is a
+// §2.9.2) — so N iterations waiting at once need something that says which
+// envelope belongs to which. A declared key is what says it (the decorator doesn't
+// route by it yet, #430); without one, any choice is arbitrary. "The first still
+// waiting in ordinal order" is a defensible rule for a SEQUENTIAL activity, where exactly one
+// iteration waits at a time and each pass consumes one envelope, and it is a
 // coin toss where N wait together.
 //
-// Every other iterated waiting shape now builds: a sequential Multi-Instance,
+// Every other iterated waiting shape builds, except a parallel fan-out over
+// an external-worker task, refused below (#355): a sequential Multi-Instance,
 // a Standard Loop, and a parallel Multi-Instance over a Signal, Timer or
-// Conditional — those fan out to every waiting instance, which is their own
+// Conditional — those fan out to every waiting iteration, which is their own
 // semantics rather than a fallback.
 //
-// This replaces the blanket refusal of any activity that both iterates and
-// waits. That guard existed because a wait was armed on ARRIVAL and an
-// in-place iteration never re-arrives, so passes after the first ran without
-// waiting; the decorator owning the subscription removes the arrival
-// dependency entirely (SRD-090.B FR-1/FR-2), so the construct is correct and
-// there is nothing left to refuse but the ambiguity.
+// The decorator owns the subscription, so a wait does not depend on ARRIVAL:
+// an in-place iteration never re-arrives, and a wait armed only on arrival
+// lets the passes after the first run without waiting.
 func checkUncorrelatedParallelMessage(n flow.Node) error {
 	if _, ok := parallelMultiInstance(n); !ok {
 		return nil
 	}
 
-	// A CAPABILITY-PARKED FAN-OUT is one step from working, and the reason it
-	// is still refused is now narrow.
-	//
-	// Its instances DO classify and park their own nodes, mint their own
-	// identities and announce one task each; a completion reaches the
-	// instance that owns it. What is missing is RESTORE: the identities are
-	// recorded per instance but a rehydrated fan-out does not take them back,
-	// so a dehydration part-way through the approvals leaves every
-	// outstanding task handle naming nothing.
-	//
-	// That matters more here than for most waits, because a human task is the
-	// wait most likely to dehydrate — a fan-out of approvals is exactly the
-	// case that sits idle for days. Refused until the identities survive the
-	// round trip.
-	// A PARALLEL fan-out over EXTERNAL-WORKER work still has one identity for
-	// N instances (see parksOnWorker), so N of them would dispatch a single
+	// A PARALLEL fan-out over EXTERNAL-WORKER work has one identity for N
+	// iterations (see parksOnWorker), so N of them would dispatch a single
 	// job and the rest would complete without anyone doing the work — the
-	// silent wrong answer this guard exists to prevent. It names the
-	// sequential shape, which is correct: one instance dispatches at a time
+	// silent wrong answer this guard exists to prevent. The error names the
+	// sequential shape, which is correct: one iteration dispatches at a time
 	// and each pass is reported on its own.
 	if parksOnWorker(n) {
 		return errs.New(
@@ -475,15 +458,14 @@ func hasMessageTrigger(en flow.EventNode) bool {
 // to an EXTERNAL WORKER — a wait addressed by a job identity rather than an
 // event definition.
 //
-// A human task used to be here too, and no longer is: its identity is held per
-// instance now, so a fan-out over one announces a task per instance and each is
-// completed on its own. A worker job is still keyed to the TRACK — `ls.jobs`
-// maps a job id to a track, with no ordinal — so N instances of one activity
-// would share a single job and the rest would finish without anyone doing the
-// work.
+// A human task is not one of them: its identity is held per iteration, so a
+// fan-out over one announces a task per iteration and each is completed on its
+// own. A worker job is keyed to the TRACK — `ls.jobs` maps a job id to a track,
+// with no ordinal — so N iterations of one activity would share a single job and
+// the rest would finish without anyone doing the work.
 //
-// A deferral, not a limit: the mechanism the human fan-out landed is what this
-// path needs, one register down. Tracked by #355.
+// A deferral, not a limit: an identity per iteration, as a human task has, is
+// what this path needs. Tracked by #355.
 func parksOnWorker(n flow.Node) bool {
 	ew, ok := n.(tasks.ExternalWorker)
 	if !ok {
@@ -497,7 +479,7 @@ func parksOnWorker(n flow.Node) bool {
 
 // declaresIterationCorrelation reports whether the node says how a
 // concurrently-waiting iteration of it is addressed by an arriving message
-// (SRD-085 FR-3) — the declaration that makes a parallel fan-out over a
+// (ADR-006, §2.9.3) — the declaration that makes a parallel fan-out over a
 // Message unambiguous.
 func declaresIterationCorrelation(n flow.Node) bool {
 	_, ok := iterationKeyOf(n)
@@ -520,25 +502,27 @@ func iterationKeyOf(n flow.Node) (string, bool) {
 	return name, name != "" && expr != nil
 }
 
-// isInstantiatingTask reports whether n is a no-incoming instantiate
-// ReceiveTask — a valid process instantiation point on its own (BPMN §13.3.3).
-// Matched structurally to avoid coupling the snapshot to the activities package.
+// isInstantiatingTask reports whether n is a no-incoming instantiate ReceiveTask
+// or instantiating Event-Based gateway — a valid process instantiation point on
+// its own (ADR-015, §2.4; ADR-005, §2.12.4). Matched structurally: one check
+// serves both, and the snapshot stays free of the gateways package.
 func isInstantiatingTask(n flow.Node) bool {
 	rt, ok := n.(interface{ Instantiate() bool })
 
 	return ok && rt.Instantiate() && len(n.Incoming()) == 0
 }
 
-// hasInstantiationPoint reports whether the process can be instantiated for
-// BPMN's rule that a process containing an EndEvent must have an instantiation
-// point — a StartEvent or a no-incoming instantiate ReceiveTask (§13.3.3).
+// hasInstantiationPoint reports whether a process with an EndEvent has an
+// instantiation point: a StartEvent (BPMN §10.5.2), or a no-incoming instantiate
+// ReceiveTask (ADR-015, §2.4) or instantiating Event-Based gateway (ADR-005,
+// §2.12.4). A process without an EndEvent needs none.
 func hasInstantiationPoint(seExists, eeExists, instStartExists bool) bool {
 	return !eeExists || seExists || instStartExists
 }
 
 // cloneNode returns a clone of process node n, wrapping a clone failure with the
 // node's identity. A node clone fails when a property is value-less and thus
-// unclonable (FIX-017); a node without properties never errors.
+// unclonable; a node without properties never errors.
 func cloneNode(n flow.Node) (flow.Node, error) {
 	cn, err := n.Clone()
 	if err != nil {
@@ -555,9 +539,9 @@ func cloneNode(n flow.Node) (flow.Node, error) {
 // immutable configuration shared by reference, its runtime state fresh) and the
 // flow graph is relinked between the clones, so an instance built from the clone
 // mutates only its own nodes. Properties are cloned too — they carry per-instance
-// mutable runtime state, so each instance owns its own (FIX-016). The genuinely
-// immutable header — process id/name, correlation-key definitions and
-// instantiating-start descriptors — is shared by reference. See ADR-009.
+// mutable runtime state, so each instance owns its own. The genuinely immutable
+// header — process id/name, correlation-key definitions and instantiating-start
+// descriptors — is shared by reference. See ADR-009.
 func (s *Snapshot) Clone() (*Snapshot, error) {
 	props, err := data.CloneProperties(s.Properties)
 	if err != nil {

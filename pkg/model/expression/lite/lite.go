@@ -1,10 +1,10 @@
 // Package lite implements the gobpm:lite battery expression language
-// (ADR-032, §2.3, SRD-067): a small, stdlib-only text language over
-// process data — float64 numbers, strings, booleans, times and nil;
-// structural paths through the engine's own resolver; short-circuit
-// booleans; the has/len/time builtins. The engine claims "gobpm:lite" in
-// the zero-config expression registry beside the goexpr functor engine —
-// out of the box a model mixes functor and text expressions freely.
+// (ADR-032, §2.3): a small, stdlib-only text language over process data —
+// float64 numbers, strings, booleans, times and nil; structural paths through
+// the engine's own resolver; short-circuit booleans; the has/len/time
+// builtins. The engine claims "gobpm:lite" in the zero-config expression
+// registry beside the goexpr functor engine — out of the box a model mixes
+// functor and text expressions freely.
 package lite
 
 import (
@@ -31,9 +31,9 @@ const (
 	EngineType = "##Lite"
 )
 
-// Engine is the gobpm:lite expression engine. Stateless: every
-// evaluation parses the expression body afresh (SRD-067 §4.3 — lite
-// expressions are tiny; no cache until profiling demands one).
+// Engine is the gobpm:lite expression engine. Stateless: every evaluation
+// parses the expression body afresh (lite expressions are tiny; no cache
+// until profiling demands one).
 type Engine struct{}
 
 // interface check
@@ -54,11 +54,11 @@ func (e *Engine) Languages() []string {
 	return []string{Language}
 }
 
-// Evaluate interprets the expression's text body against src. The
-// expression must carry a body (data.BodyHolder); when it declares a
-// result type, the produced value must match it — the loud guard that
-// keeps a declared-bool condition from handing a non-bool to the
-// condition paths' unchecked assertion (SRD-067 §4.2).
+// Evaluate interprets the expression's text body against src. The expression
+// must carry a body (data.BodyHolder); when it declares a result type, the
+// produced value must match it — the loud guard that keeps a declared-bool
+// condition from handing a non-bool to the condition paths' unchecked
+// assertion (ADR-032, §2.2).
 func (e *Engine) Evaluate(
 	ctx context.Context,
 	expr data.FormalExpression,
@@ -111,22 +111,18 @@ func packResult(
 		return checkedResult(values.NewVariable(x), "bool", expr)
 
 	case float64:
-		// A declared "int" is satisfiable, not a guaranteed mismatch: the
-		// evaluator unifies every numeric to float64 (ADR-032, §2.3), so
-		// the declaration asks for an integer VALUE — which an integral
-		// float64 is. Before this arm, any declared-int lite expression
-		// faulted at evaluation while the model's Multi-Instance guard
-		// REQUIRED the declaration (multiinstance.go:283-287): two landed
-		// contracts no expression could satisfy together, exposed the
-		// first time a BPMN loopCardinality reached a runtime
-		// (SRD-089.H M3a). A fractional value keeps the mismatch the
-		// check exists for. The bounds guard matters: ±Inf and any
-		// float64 beyond the int range PASS the Trunc identity, and Go
-		// defines an out-of-range float→int conversion as
-		// implementation-dependent — a silently wrong number where the
-		// caller declared a precise type. Strict `<` on the upper bound:
-		// MaxInt is not float64-representable and the constant rounds UP
-		// to 2^63, which is itself out of range; MinInt (-2^63) is exact.
+		// A declared "int" is satisfiable, not a guaranteed mismatch: the evaluator
+		// unifies every numeric to float64 (ADR-032, §2.3), so the declaration asks
+		// for an integer VALUE — which an integral float64 is. The model's
+		// Multi-Instance guard (NewMultiInstance) REQUIRES the declaration, so
+		// without this arm no lite expression could be a loopCardinality. A
+		// fractional value keeps the mismatch the check exists for. The bounds
+		// guard matters: ±Inf and any float64 beyond the int range PASS the Trunc
+		// identity, and Go defines an out-of-range float→int conversion as
+		// implementation-dependent — a silently wrong number where the caller
+		// declared a precise type. Strict `<` on the upper bound: where int
+		// has 64 bits, MaxInt is not float64-representable and the constant rounds
+		// UP to 2^63, which is itself out of range; MinInt (-2^63) is exact.
 		if expr.ResultType() == "int" && x == math.Trunc(x) &&
 			x >= math.MinInt && x < math.MaxInt {
 			return checkedResult(values.NewVariable(int(x)), "int", expr)
@@ -180,7 +176,7 @@ func Expr(
 }
 
 // Cond mints a gobpm:lite condition: Expr + the declared bool result the
-// condition paths require before evaluating (SRD-066 §10). A later
+// condition paths require before evaluating (ADR-032, §2.2). A later
 // WithResultType among opts overrides deliberately.
 func Cond(
 	body string,

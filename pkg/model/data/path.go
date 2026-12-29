@@ -12,7 +12,7 @@ import (
 
 // structuralChars are the path characters that separate a name from its
 // structural navigation ('.field', '[index]'). A name never contains them
-// (CheckName, SRD-042 FR-6), so a path splits unambiguously.
+// (CheckName, ADR-011, §2.9.2), so a path splits unambiguously.
 const structuralChars = ".["
 
 // Step is one navigation step of a structural path (ADR-011, §2.9.2): a
@@ -90,7 +90,7 @@ func nextStep(rest, path string) (Step, string, error) {
 
 	case '[':
 		// A leading quote is a map-key step `["key"]`; a bare number is a
-		// list-index step `[i]` (SRD-047 §4.3 — the forms do not collide).
+		// list-index step `[i]` (ADR-011, §2.9.2 — the forms do not collide).
 		if len(rest) > 1 && rest[1] == '"' {
 			return keyStep(rest, path)
 		}
@@ -117,7 +117,7 @@ func nextStep(rest, path string) (Step, string, error) {
 // starts with `["`). The key is scanned byte-wise inside the quotes — safe
 // for UTF-8, since both escapable bytes are ASCII — with exactly two escapes,
 // `\"` and `\\`; any other backslash sequence, an unclosed quote, an empty
-// key, or a missing closing `]` is a classified error (SRD-047 §4.3).
+// key, or a missing closing `]` is a classified error (ADR-011, §2.9.2).
 func keyStep(rest, path string) (Step, string, error) {
 	var b strings.Builder
 
@@ -161,7 +161,7 @@ func keyStep(rest, path string) (Step, string, error) {
 }
 
 // keyEscaper escapes the two characters that collide with the `["key"]` path
-// syntax; every other character rides verbatim (SRD-047 §4.3).
+// syntax; every other character rides verbatim (ADR-011, §2.9.2).
 var keyEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
 // KeyLabel renders a map key as its canonical escaped path-step form —
@@ -389,7 +389,8 @@ func notNavigable(walked, want, step string, got Value) error {
 
 // scalarLeaf wraps a raw Go value read from a Collection as a read-only
 // data.Value leaf, so a path read always yields a Value. It is not writable —
-// structural writes go through the owning Record/Collection (SRD-042 S2).
+// structural writes go through the owning Record/Collection (ADR-011,
+// §2.9.3).
 type scalarLeaf struct{ v any }
 
 // Get returns the wrapped raw value.
@@ -422,7 +423,7 @@ func (s scalarLeaf) Clone() Value { return s }
 
 // pathData is a transient, read-only data.Data wrapping a path-resolution leaf.
 // Its Name() is the full path — deliberately NOT CheckName-validated, since a
-// path is a derived address, not a data-element name (SRD-042 §3.5).
+// path is a derived address, not a data-element name.
 type pathData struct {
 	v    Value
 	idef *ItemDefinition
@@ -430,9 +431,9 @@ type pathData struct {
 }
 
 // NewPathData wraps a path-resolution leaf as a read-only Data named by the
-// full path (state Ready), for a Source.Find result over a structural path.
-// A nil value is rejected with an error (FIX-026 — public APIs validate,
-// never defer a panic).
+// full path (state Ready), for a Source.Find result over a structural path. A
+// nil value is rejected with an error (public APIs validate, never defer a
+// panic).
 func NewPathData(path string, v Value) (Data, error) {
 	if v == nil {
 		return nil, errs.New(

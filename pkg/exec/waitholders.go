@@ -27,8 +27,8 @@ const (
 	// WaitNode is a wait the token is parked on. The zero value: an
 	// unannotated hold behaves as it always did.
 	WaitNode WaitKind = iota
-	// WaitBoundary is a boundary event guarding the activity the token sits
-	// on (SRD-071 FR-9a).
+	// WaitBoundary is a boundary event guarding the activity the token sits on
+	// (ADR-007, §2.4).
 	WaitBoundary
 )
 
@@ -48,17 +48,15 @@ type WaitIteration struct {
 }
 
 // WaitHolders is the engine-level DURABLE holder registry a dehydratable wait
-// registers with at ARM time (ADR-007, §2.4, SRD-071 FR-3): the trigger
-// source that outlives the instance's goroutines and wakes it on fire. It is
-// implemented by the engine (the thresher) and consumed by the instance loop —
-// a released instance never receives a trigger at its own (vanished) loop; the
-// holder does, and it drives the wake.
+// registers with at ARM time (ADR-007, §2.4): the trigger source that outlives
+// the instance's goroutines and wakes it on fire. It is implemented by the
+// engine (the thresher) and consumed by the instance loop — a released
+// instance never receives a trigger at its own (vanished) loop; the holder
+// does, and it drives the wake.
 //
 // An Instance carries a nil WaitHolders for a library embedder without a
 // thresher, or when checkpointing is off: every wait then stays resident (no
-// wait releases without a holder that can wake it — the ADR-007, §2.4 safety).
-// M3 covers the timer kind; the message/signal and human-task holders (M4/M6)
-// extend this seam.
+// wait releases without a holder that can wake it).
 type WaitHolders interface {
 	// HoldTimer registers a timer wait's ABSOLUTE deadline with the engine
 	// timer service, keyed to (instanceID, trackID). At the deadline the

@@ -82,7 +82,7 @@ func (r *structRecord[P]) SetField(
 }
 
 // Get returns the native Go object — a copy of the dereferenced struct value
-// (the SRD-042 §3.2 per-tier contract).
+// (the per-tier contract, ADR-011, §2.9.5).
 func (r *structRecord[P]) Get(_ context.Context) any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -90,10 +90,10 @@ func (r *structRecord[P]) Get(_ context.Context) any {
 	return r.at.load()
 }
 
-// Update replaces or merges the wrapped struct: the same struct type replaces
-// it whole (through the pointer); a map[string]any merges matching fields via
-// the typed setters (the values.Record contract — so cross-tier whole-value
-// assignment lands, SRD-045 §4.3). Anything else is a classified error.
+// Update replaces or merges the wrapped struct: the same struct type replaces it whole
+// (through the pointer); a map[string]any merges matching fields via the typed setters
+// (the values.Record contract — so cross-tier whole-value assignment lands, ADR-011,
+// §2.9.7). Anything else is a classified error.
 //
 // The target of a handle isn't replaced: clones share it (ADR-011, §2.9.1). The
 // field that holds the pointer can be set.

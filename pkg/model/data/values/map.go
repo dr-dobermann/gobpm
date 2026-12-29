@@ -11,11 +11,11 @@ import (
 )
 
 // Map is the generic dynamic map value — the concrete of the fourth
-// structural kind (ADR-011, §2.9.7, SRD-047 FR-2): homogeneous T values
-// under non-empty string data keys. It mirrors Array[T] — homogeneity is
-// enforced by the type parameter, Map[any] is the zero-setup dictionary for
-// engine-assembled data — and, unlike Collection, carries no iteration
-// cursor: sorted Keys plus Entry is the complete, stateless enumeration.
+// structural kind (ADR-011, §2.9.7): homogeneous T values under non-empty
+// string data keys. It mirrors Array[T] — homogeneity is enforced by the type
+// parameter, Map[any] is the zero-setup dictionary for engine-assembled data
+// — and carries no iteration cursor: sorted Keys plus Entry is the complete,
+// stateless enumeration.
 type Map[T any] struct {
 	entries map[string]T
 	lock    sync.Mutex
@@ -23,7 +23,7 @@ type Map[T any] struct {
 
 // NewMap creates a Map of T from entries, copying the input (nil is allowed —
 // an empty map). An empty-string key in the input is a classified error — map
-// keys are non-empty arbitrary strings (SRD-047 §4.2).
+// keys are non-empty arbitrary strings (ADR-011, §2.9.7).
 func NewMap[T any](entries map[string]T) (*Map[T], error) {
 	m := Map[T]{entries: make(map[string]T, len(entries))}
 
@@ -135,7 +135,7 @@ func (m *Map[T]) Clone() data.Value {
 // ************************ data.Map capability ********************************
 
 // Keys returns all entry keys in ascending (sorted) order — the deterministic
-// enumeration over Go's randomized map iteration (SRD-047 NFR-1).
+// enumeration over Go's randomized map iteration (ADR-011, §2.9.7).
 func (m *Map[T]) Keys() []string {
 	m.lock.Lock()
 	defer m.lock.Unlock()
@@ -200,7 +200,7 @@ func (m *Map[T]) DeleteEntry(_ context.Context, key string) error {
 }
 
 // emptyKeyErr builds the classified error for an empty map key: map keys are
-// non-empty arbitrary strings (SRD-047 §4.2), and no seam silently
+// non-empty arbitrary strings (ADR-011, §2.9.7), and no seam silently
 // normalizes or skips a violating one.
 func emptyKeyErr(op string) error {
 	return errs.New(

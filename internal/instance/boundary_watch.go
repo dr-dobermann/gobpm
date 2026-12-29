@@ -16,22 +16,22 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// boundaryWatch is the hub-facing processor for one interrupting boundary event
-// guarding a running activity. It is a loop-owned catch subscription over the
-// host activity's execution window — not a node a token flows into. On a fire it
-// does NOT touch instance state: it emits evBoundary to the per-instance loop
-// (the boundary peer of track.ProcessEvent), which arbitrates the
-// completion-vs-fire race and applies the interruption on its single-writer
-// goroutine (SRD-029 FR-5/FR-8).
+// boundaryWatch is the hub-facing processor for one definition of a boundary
+// event, interrupting or not, that guards a running activity. It is a loop-owned
+// catch subscription over the host activity's execution window — not a node a
+// token flows into. On a fire it does NOT touch instance state: it emits
+// evBoundary to the per-instance loop (the boundary peer of track.ProcessEvent),
+// which arbitrates the completion-vs-fire race and applies the fire on its
+// single-writer goroutine (ADR-018, §2.1).
 type boundaryWatch struct {
 	host     *track
 	boundary flow.BoundaryEvent
 	def      flow.EventDefinition
-	// deadline/cycles pin a TIMER boundary's firing plan (SRD-071 FR-9a).
-	// Written once at arm — either resolved from the definition, or taken
-	// from the checkpoint when the arm follows a restore — and read by the
-	// capture (on the loop) and by the waiter through TimerDeadlineHint.
-	// Zero for every non-timer boundary.
+	// deadline/cycles pin a TIMER boundary's firing plan (ADR-007, §2.4).
+	// Set at arm — either resolved from the definition, or taken from the
+	// checkpoint when the arm follows a restore — and advanced by each firing of a
+	// repeating timer (spendDeadline). Read by the capture (on the loop) and by the
+	// waiter through TimerDeadlineHint. Zero for every non-timer boundary.
 	deadline time.Time
 	// formerHosts are the failed tracks whose place the host has taken as a retry.
 	// A trigger that was on its way when the retry began still names one of them.
@@ -41,27 +41,26 @@ type boundaryWatch struct {
 	// half of the watch's durable identity that a model rebuild reproduces
 	// (see boundaryKey).
 	defIndex int
-	// loopOwned marks a watch with no hub registration — a Conditional
-	// boundary (SRD-048 FR-15): its trigger source is the instance's own
-	// commits, so it is armed as a condWatch in the loop's conditional
-	// registry instead. It still lives in ls.watchers so armedFor and the
-	// disarm lifecycle govern it, but disarm skips the hub unregister.
+	// loopOwned marks a watch with no hub registration — a Conditional boundary
+	// (ADR-006, §2.7): its trigger source is the instance's own commits, so it
+	// is armed as a condWatch in the loop's conditional registry instead. It
+	// still lives in ls.watchers so armedFor and the disarm lifecycle govern it,
+	// but disarm skips the hub unregister.
 	loopOwned bool
 	// due marks a RESTORED arm whose recorded deadline has already passed:
 	// the boundary fired while the instance was away. Nothing is armed for it
 	// and nothing is held — the fire is simply run, below.
 	due bool
-	// held marks an arm the engine can wake a RELEASED instance for (SRD-071
-	// FR-9a). Its host track may only dehydrate when every boundary guarding
-	// it is held — a boundary is not a track, so nothing else in the release
+	// held marks an arm the engine can wake a RELEASED instance for (ADR-007,
+	// §2.4). Its host track may only dehydrate when every boundary guarding it
+	// is held — a boundary is not a track, so nothing else in the release
 	// decision would ever see it, and an unheld one would simply never fire
 	// again.
 	held bool
 	// hinted marks the plan as RESTORED rather than freshly resolved, so the
 	// waiter pins it instead of re-evaluating. Without this a duration-based
-	// boundary — "escalate 24h from now" — would silently restart its clock
-	// on every rebuild, which is the trap SRD-070 §4.2 closed for a track's
-	// own timer and FR-9a closes here.
+	// boundary — "escalate 24h from now" — would silently restart its clock on
+	// every rebuild (ADR-007, §2.4).
 	hinted bool
 	// registered says that the watch has a subscription of its own on the hub. A
 	// held one has none: two sources would fire it twice.
@@ -207,8 +206,8 @@ func (w *boundaryWatch) ProcessEvent(
 	return nil
 }
 
-// planBoundary fixes a timer boundary's firing plan at arm time (SRD-071
-// FR-9a), preferring the RECORDED plan when this arm follows a restore.
+// planBoundary fixes a timer boundary's firing plan at arm time (ADR-007,
+// §2.4), preferring the RECORDED plan when this arm follows a restore.
 //
 // A recorded plan is consumed on use: the boundary it belongs to is being
 // re-armed exactly once, at the position the checkpoint captured. If the same
@@ -218,7 +217,7 @@ func (w *boundaryWatch) ProcessEvent(
 //
 // A definition that resolves to nothing (a non-timer boundary, or a timer whose
 // expression cannot be evaluated yet) leaves the plan zero and hints nothing;
-// the waiter then behaves exactly as it did before this existed.
+// the waiter then works without a hint.
 func (ls *loopState) planBoundary(w *boundaryWatch) {
 	if rec, ok := ls.inst.takeBoundaryPlan(w.key()); ok {
 		w.deadline, w.cycles = rec.Timer.Deadline, rec.Timer.CyclesLeft
@@ -304,8 +303,8 @@ func (ls *loopState) spendDeadline(w *boundaryWatch) bool {
 	return true
 }
 
-// holdBoundary offers one armed boundary to the engine's durable holders
-// (SRD-071 FR-9a), reporting whether one took it.
+// holdBoundary offers one armed boundary to the engine's durable holders (ADR-007,
+// §2.4), reporting whether one took it.
 //
 // The hold is keyed to the HOST TRACK, like every other wait the track owns, and it
 // says that it is a boundary's: its trigger fires the boundary, of a live instance
@@ -375,7 +374,7 @@ func (ls *loopState) retakeBoundaryHolds(trackID string) {
 }
 
 // boundariesHeld reports whether every boundary armed over trackID can wake a
-// RELEASED instance (SRD-071 FR-9a). A track with no boundaries trivially
+// RELEASED instance (ADR-007, §2.4). A track with no boundaries trivially
 // qualifies; one guarded by an arm no holder took keeps its instance resident. A
 // timer that has fired its last time has nothing left to wake for.
 func (ls *loopState) boundariesHeld(trackID string) bool {
@@ -395,13 +394,14 @@ type boundaryHoster interface {
 	BoundaryEvents() []flow.BoundaryEvent
 }
 
-// armBoundaries registers a boundaryWatch for every boundary event guarding node
-// — interrupting and non-interrupting alike — once the track t has arrived on it
-// (SRD-029 FR-5). Non-activity nodes carry no boundaries and are skipped. A
-// registration failure can't honor the activity's declared boundary, so it faults
-// the instance (fail+stopAll), mirroring spawnForks' build-failure handling.
-// fireBoundary discriminates interrupting vs non-interrupting on fire. Called only
-// from the loop goroutine.
+// armBoundaries arms a boundaryWatch for every boundary event guarding node that
+// waits for a trigger — interrupting and non-interrupting alike — once the track t
+// has arrived on it (ADR-018, §2.1); armOne names the kinds that wait for none.
+// Non-activity nodes carry no boundaries and are skipped. A registration failure
+// can't honor the activity's declared boundary, so it faults the instance
+// (fail+stopAll), mirroring spawnForks' build-failure handling. fireBoundary
+// discriminates interrupting vs non-interrupting on fire. Called only from the
+// loop goroutine.
 func (ls *loopState) armBoundaries(
 	ctx context.Context,
 	t *track,
@@ -413,7 +413,7 @@ func (ls *loopState) armBoundaries(
 	}
 
 	// an incident-retry respawn arrives with its watches transferred from the
-	// failed attempt (SRD-079 FR-6) — rebuilding them here would reset a
+	// failed attempt (ADR-036, §2.4) — rebuilding them here would reset a
 	// running SLA timer. One-shot: the track's later moves arm normally.
 	if t.skipInitialArm {
 		t.skipInitialArm = false
@@ -442,22 +442,24 @@ func (ls *loopState) armBoundaries(
 		ls.watchers[t.ID()] = ws
 	}
 
-	// Arm the conditional boundary subscriptions AFTER the watch list landed
-	// in ls.watchers: an arm-time-true fire goes through fireBoundary, whose
-	// armedFor guard reads that list (SRD-048 FR-9/FR-15).
+	// Arm the conditional boundary subscriptions AFTER the watch list landed in
+	// ls.watchers: an arm-time-true fire goes through fireBoundary, whose
+	// armedFor guard reads that list (ADR-006, §2.7).
 	for _, w := range ws {
 		if w.loopOwned && !ls.armCondBoundary(ctx, w) {
 			return // evaluation failure — the instance is stopping
 		}
 	}
 
-	// A boundary whose recorded deadline already passed fires NOW, for the
-	// same reason and by the same route as an arm-time-true conditional: the
-	// event has happened, so the token forks at the boundary with the guarded
-	// track as its parent — interrupting cancels that parent, non-interrupting
-	// leaves it running. Waiting for a re-armed waiter to notice a deadline
-	// that is already behind us would only add a window in which the instance
-	// could release again with the fire still pending (SRD-071 FR-9a).
+	// A boundary whose event happened before the arm — its recorded deadline has
+	// passed, or the wake of the instance came for it (occurred) — fires NOW, for
+	// the same reason and by the same route as an arm-time-true conditional: the
+	// token forks at the boundary with the guarded track as its parent —
+	// interrupting cancels that parent, non-interrupting leaves it running.
+	// Waiting for a re-armed waiter to notice a deadline that is already behind us
+	// would only add a window in which the instance could release again with the
+	// fire still pending (ADR-007, §2.3), and a trigger that the wake has consumed
+	// doesn't come a second time.
 	for _, w := range ws {
 		if w.due && !ls.fireDue(ctx, t, w) {
 			return
@@ -511,18 +513,18 @@ func (ls *loopState) armOne(
 	for di, d := range defs {
 		// An Error boundary is not a waiting catch — an error is not a published
 		// trigger that arrives on the hub. It is matched against the failing
-		// activity in the loop's evFailed handling (matchErrorBoundary, FR-9), so
-		// it is never armed as a hub waiter (SRD-029 §4.4). An Escalation
-		// boundary is the same: an escalation is not a hub-published trigger but
-		// climbs the throwing execution's scope chain, resolved at the throw site
-		// by matchEscalationScopeChain (SRD-058 FR-2/FR-5). A Compensation
-		// boundary is not even a live subscription (ADR-006, §2.3) — it becomes
-		// ELIGIBLE at the activity's completion, recorded into the completion
-		// ledger and resolved at throw time (SRD-059 FR-3).
-		// A Cancel boundary is the same class: Cancel is a direct-resolution
-		// event, not a hub-published trigger — it is a model-declared
-		// Transaction exit the abort routes to via finalizeTransaction /
-		// cancelBoundaryOn (ADR-028, §2.4, SRD-061 FR-6), never a hub waiter.
+		// activity in the loop's evFailed handling (matchErrorBoundary), so it is
+		// never armed as a hub waiter (ADR-007, §2.4). An Escalation boundary is
+		// the same: an escalation is not a hub-published trigger but climbs the
+		// throwing execution's scope chain, resolved at the throw site by
+		// matchEscalationScopeChain (ADR-018, §2.7). A Compensation boundary is not
+		// even a live subscription (ADR-006, §2.3) — it becomes ELIGIBLE at the
+		// activity's completion, recorded into the completion ledger and resolved
+		// at throw time. A Cancel boundary is the same class: Cancel is a
+		// direct-resolution event, not a hub-published trigger — it is a
+		// model-declared Transaction exit the abort routes to via
+		// finalizeTransaction / cancelBoundaryOn (ADR-028, §2.4), never a hub
+		// waiter.
 		if d.Type() == flow.TriggerError ||
 			d.Type() == flow.TriggerEscalation ||
 			d.Type() == flow.TriggerCompensation ||
@@ -534,8 +536,8 @@ func (ls *loopState) armOne(
 			host: t, boundary: bev, def: d, defIndex: di,
 		}
 
-		// Pin the firing plan BEFORE registering: the waiter reads the
-		// hint while it builds (SRD-071 FR-9a).
+		// Pin the firing plan BEFORE registering: the waiter reads the hint while
+		// it builds.
 		ls.planBoundary(w)
 
 		ws = append(ws, w)
@@ -550,10 +552,9 @@ func (ls *loopState) armOne(
 			continue
 		}
 
-		// A Conditional boundary is loop-owned (SRD-048 FR-15): no hub
-		// registration — its condWatch is armed below, once the watch list
-		// is in ls.watchers (armedFor must see it if the arm-time
-		// evaluation fires immediately).
+		// A Conditional boundary is loop-owned (ADR-006, §2.7): no hub registration
+		// — its condWatch is armed below, once the watch list is in ls.watchers
+		// (armedFor must see it if the arm-time evaluation fires immediately).
 		if d.Type() == flow.TriggerConditional {
 			w.loopOwned = true
 
@@ -568,16 +569,15 @@ func (ls *loopState) armOne(
 			return ws[:len(ws)-1], false
 		}
 
-		// The boundary now guards the activity's execution window (SRD-041
-		// §3.4).
+		// The boundary now guards the activity's execution window.
 		ls.reportBoundaryPhase(w, observability.PhaseArmed)
 	}
 
 	return ws, true
 }
 
-// reportBoundaryPhase emits one KindBoundary fact for a watch — the shared
-// shape of the arm/disarm/fire reports (SRD-041 §3.4).
+// reportBoundaryPhase emits one KindBoundary fact for a watch — the shared shape
+// of the arm and disarm reports (ADR-013, §2.6). fireBoundary builds its own.
 func (ls *loopState) reportBoundaryPhase(
 	w *boundaryWatch,
 	phase observability.Phase,
@@ -593,14 +593,15 @@ func (ls *loopState) reportBoundaryPhase(
 
 // disarmBoundaries unregisters every watch armed for track trackID and drops its
 // entry — the activity's execution window has closed (the track moved off it,
-// ended, or failed), so its boundaries no longer guard anything (SRD-029 FR-6).
+// ended, was interrupted, or failed without an incident; or its incident was
+// closed), so its boundaries no longer guard anything (ADR-018, §2.1).
 // UnregisterEvent is idempotent, so a watch the hub already removed is a no-op.
 // Called only from the loop goroutine.
 func (ls *loopState) disarmBoundaries(trackID string) {
-	// The arms' engine-level holds go with them (SRD-071 FR-3b applied to
-	// boundaries): the guarded window has closed, so a deadline or
-	// subscription standing for one of these boundaries must not outlive it —
-	// a stale hold would wake a later cycle for a guard that no longer exists.
+	// The arms' engine-level holds go with them: the guarded window has closed,
+	// so a deadline or subscription standing for one of these boundaries must
+	// not outlive it — a stale hold would wake a later cycle for a guard that no
+	// longer exists.
 	//
 	// ReleaseWaits is all-or-nothing per track, and that is correct here
 	// rather than merely convenient: every path that disarms — the track left
@@ -611,8 +612,8 @@ func (ls *loopState) disarmBoundaries(trackID string) {
 	ls.releaseBoundaryHolds(trackID)
 
 	for _, w := range ls.watchers[trackID] {
-		// A loop-owned (Conditional) watch has no hub entry — its condWatch
-		// is cleared below (SRD-048 FR-15).
+		// A loop-owned (Conditional) watch has no hub entry — its condWatch is
+		// cleared below (ADR-006, §2.7).
 		if w.loopOwned {
 			ls.reportBoundaryPhase(w, observability.PhaseDisarmed)
 
@@ -635,8 +636,7 @@ func (ls *loopState) disarmBoundaries(trackID string) {
 				observability.AttrEventDefinitionID, w.def.ID(), observability.AttrError, err.Error())
 		}
 
-		// The activity's window closed — the boundary no longer guards it
-		// (SRD-041 §3.4).
+		// The activity's window closed — the boundary no longer guards it.
 		ls.reportBoundaryPhase(w, observability.PhaseDisarmed)
 	}
 
@@ -647,12 +647,12 @@ func (ls *loopState) disarmBoundaries(trackID string) {
 // fireBoundary applies a boundary fire on the loop goroutine. The loop is the
 // single writer, so it arbitrates the completion-vs-fire race: if the host's window
 // already closed (its watchers were torn down between the watch emitting evBoundary
-// and this point), the fire lost and is dropped (FR-8). Otherwise it continues the
-// instance on the boundary's outgoing flow as a fresh track lineaged from the host,
-// then discriminates on cancelActivity:
+// and this point), the fire lost and is dropped (ADR-018, §2.1). Otherwise it
+// continues the instance on the boundary's outgoing flow as a fresh track lineaged
+// from the host, then discriminates on cancelActivity:
 //
-//   - interrupting: also cancel the guarded track (M2's per-track cancel) — its
-//     execution is abandoned by the §3.7 checkpoint — and tear the watchers down
+//   - interrupting: also cancel the guarded track (ADR-018, §2.2) — its execution is
+//     abandoned at its cancellation checkpoint — and tear the watchers down
 //     (one-shot).
 //   - non-interrupting: the host runs on and the watch stays armed, so it can fire
 //     again (multi-shot via the hub's retained signal waiter); it is disarmed when
@@ -681,11 +681,11 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 		return
 	}
 
-	// shared interrupting budget (SRD-052 FR-6): an interrupting boundary on a
+	// shared interrupting budget (ADR-023, §2.10): an interrupting boundary on a
 	// composite competes with the composite's Event Sub-Processes for the ONE
 	// interruption its scope allows. If an event-sub already interrupted that
 	// scope, this boundary fire is suppressed — the two cooperate rather than
-	// double-fire (NFR-1).
+	// double-fire.
 	child, composite := ls.hostChildScope(ev.track)
 	if be.CancelActivity() && composite && ls.scopeInterrupted[child] {
 		return
@@ -695,8 +695,7 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	ls.spawnForks(ctx,
 		trackEvent{track: ev.track, succs: succsOf(ev.node.Outgoing())})
 
-	// The boundary fired and continued the instance on its outgoing flow
-	// (SRD-041 §3.4).
+	// The boundary fired and continued the instance on its outgoing flow.
 	ls.inst.report(observability.Fact{
 		Kind:     observability.KindBoundary,
 		Phase:    observability.PhaseFired,
@@ -705,8 +704,8 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	})
 
 	if be.CancelActivity() {
-		// spend the scope's interrupting budget, so a later event-sub fire in
-		// the same scope is suppressed (SRD-052 FR-6).
+		// spend the scope's interrupting budget, so a later event-sub fire in the
+		// same scope is suppressed (ADR-023, §2.10).
 		if composite {
 			ls.scopeInterrupted[child] = true
 		}
@@ -726,7 +725,7 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 
 // hostChildScope returns the open child-scope path of a composite host and
 // whether the host is a composite at all — the scope path both the interrupting
-// boundary (the shared budget, SRD-052 FR-6) and cancelHostScope reference.
+// boundary (the shared budget, ADR-023, §2.10) and cancelHostScope reference.
 func (ls *loopState) hostChildScope(host *track) (scope.DataPath, bool) {
 	node, ok := ls.position[host.ID()].(scopeHost)
 	if !ok {
@@ -741,16 +740,14 @@ func (ls *loopState) hostChildScope(host *track) (scope.DataPath, bool) {
 	return child, true
 }
 
-// cancelHostScope cancels the open child scope of a composite host, if
-// any — the interrupting-fire and error-catch companion (SRD-049 FR-10).
-// Runs on the loop goroutine.
+// cancelHostScope cancels the open child scope of a composite host, if any —
+// the interrupting-fire and error-catch companion (ADR-023, §2.5). Runs on
+// the loop goroutine.
 func (ls *loopState) cancelHostScope(ctx context.Context, host *track) {
-	// a FANNED-OUT host has N distinct instance scopes, not the single
-	// default sp-<id> segment hostChildScope computes — tear down all of
-	// them (SRD-056.A FR-10). The lookup is the entries themselves, which is
-	// what makes this the same teardown a fired completionCondition asks for
-	// (SRD-090.A M3b); the two used to be separate mechanisms over one
-	// question.
+	// a FANNED-OUT host has N distinct instance scopes, not the single default
+	// sp-<id> segment hostChildScope computes — tear down all of them. The
+	// lookup is the entries themselves, which is what makes this the same
+	// teardown a fired completionCondition asks for.
 	if open := ls.iterationScopesOf(host); len(open) > 0 {
 		for _, p := range open {
 			ls.cancelScope(ctx, p, observability.PhaseCanceled)
@@ -815,7 +812,7 @@ func (ls *loopState) matchErrorBoundary(ctx context.Context, t *track) bool {
 					continue
 				}
 
-				// The boundary caught the thrown fault (SRD-041 §3.4).
+				// The boundary caught the thrown fault.
 				ls.inst.report(observability.Fact{
 					Kind:     observability.KindFault,
 					Phase:    observability.PhaseCaught,
@@ -855,14 +852,14 @@ func (ls *loopState) reportUncaught(t *track) {
 }
 
 // matchErrorScopeChain walks the failing track's enclosing composites,
-// innermost first (§10.5.1/§10.5.7 — the innermost enclosing catcher;
-// ADR-023, §2.6): at each open scope, an Error boundary on the composite
-// host whose errorRef code matches catches — the scope cancels as a unit
-// and the exception flow continues in the HOST's context (the host itself
-// is canceled: the exception routing replaces its continuation). Fired
-// directly rather than through fireBoundary — an Error boundary is never
-// armed as a watch (SRD-029 §4.4), so armedFor cannot guard it. Returns
-// false when the chain misses up to the root. Runs on the loop goroutine.
+// innermost first (the innermost enclosing catcher, ADR-023, §2.6): at each
+// open scope, an Error boundary on the composite host whose errorRef code
+// matches catches — the scope cancels as a unit and the exception flow
+// continues in the HOST's context (the host itself is canceled: the exception
+// routing replaces its continuation). Fired directly rather than through
+// fireBoundary — an Error boundary is never armed as a watch (ADR-007, §2.4),
+// so armedFor cannot guard it. Returns false when the chain misses up to the
+// root. Runs on the loop goroutine.
 func (ls *loopState) matchErrorScopeChain(ctx context.Context, t *track) bool {
 	var be *events.BpmnError
 	if !errors.As(t.lastErr, &be) {
@@ -876,10 +873,9 @@ func (ls *loopState) matchErrorScopeChain(ctx context.Context, t *track) bool {
 		}
 
 		// an event-sub Error handler INSIDE this scope catches before the Error
-		// boundary ON the scope host (§10.5.6 precedence — the inline handler is
-		// the more inner catcher): it absorbs the fault and the scope runs the
-		// handler (SRD-052 FR-8/FR-9). Skipped once the scope is already
-		// interrupted (its budget is spent).
+		// boundary ON the scope host (ADR-023, §2.10 — the inline handler is the
+		// more inner catcher): it absorbs the fault and the scope runs the handler.
+		// Skipped once the scope is already interrupted (its budget is spent).
 		if w := ls.errorHandlerAt(path, be.Code); w != nil &&
 			!ls.scopeInterrupted[path] {
 			ls.inst.report(observability.Fact{
@@ -915,9 +911,9 @@ func (ls *loopState) matchErrorScopeChain(ctx context.Context, t *track) bool {
 
 // errorHandlerAt returns the armed event-sub Error handler at path whose
 // triggered start's errorRef code matches, or nil — the scope-chain peer of
-// errorBoundaryOn (SRD-052 FR-8). An Error handler is armed with no hub waiter
-// (armScopeHandlers), so like the Error boundary it is resolved here, at the
-// throw site, not delivered.
+// errorBoundaryOn (ADR-023, §2.10). An Error handler is armed with no hub
+// waiter (armScopeHandlers), so like the Error boundary it is resolved here,
+// at the throw site, not delivered.
 func (ls *loopState) errorHandlerAt(
 	path scope.DataPath,
 	code string,

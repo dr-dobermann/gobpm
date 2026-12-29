@@ -1,10 +1,10 @@
-// Package sqlite provides the embedded Repository adapter (SRD-091,
-// ADR-033): Process Instance checkpoints in a SQLite database the
+// Package sqlite provides the embedded Repository adapter (ADR-033, §2.7,
+// ADR-037, §2.1): Process Instance checkpoints in a SQLite database the
 // adapter migrates itself (renv.Migrator). It implements the full grown
 // contract — CAS saves, ownership leases, the group registry and the
 // group-scoped recovery listing — and declares itself NOT cluster-safe
-// (renv.ClusterAware), because a single-file database cannot honor the
-// lease semantics ADR-033, §2.8 gives a store shared between engines.
+// (renv.ClusterAware), because a single-file database cannot honor the lease
+// semantics ADR-033, §2.8 gives a store shared between engines.
 //
 // The driver is modernc.org/sqlite: a pure-Go translation, so the adapter
 // needs no CGo and no C toolchain, and cross-compiles like the rest of the
@@ -401,8 +401,8 @@ func opErr(op, id string, err error) error {
 // and satisfied structurally, so the engine detects them by type assertion
 // and simply does not call a Repo whose signature has drifted. Nothing would
 // fail — Migrate would stop running and the cluster verdict would stop being
-// asked — which is why FR-4 and FR-5 need a compile-time claim rather than a
-// method that merely looks right.
+// asked — which is why both need a compile-time claim rather than a method
+// that merely looks right.
 var (
 	_ repository.Repository = (*Repo)(nil)
 	_ renv.ClusterAware     = (*Repo)(nil)

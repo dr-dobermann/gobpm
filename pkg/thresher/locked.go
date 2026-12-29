@@ -10,13 +10,13 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 )
 
-// This file holds every t.m-confined registry operation. Each helper acquires
-// t.m, touches ONLY the four registry maps (registrations, nextVersion,
-// instances, seenKeys), and returns plain data — it never takes a callback or
-// runs an EventHub / launchInstance call. Callers do the hub/launch work AFTER
-// the helper has returned (and the lock released), so it is impossible by
-// construction to hold t.m across an engine-subsystem call — the FIX-002 RC2
-// deadlock class the audit (§2.6) flagged.
+// This file holds every t.m-confined registry operation. Each helper acquires t.m, or
+// says that its caller holds it, touches ONLY the registry maps (registrations,
+// nextVersion, instances, settled, seenKeys), and returns plain data — it never takes a
+// callback or runs an EventHub / launchInstance call. Callers do the hub/launch work
+// AFTER the helper has returned (and the lock released), so it is impossible by
+// construction to hold t.m across an engine-subsystem call, which would deadlock on a
+// call that comes back into the engine.
 
 // appendVersionLocked records a new version of s under its process key: it mints
 // the next monotonic version, builds the registration, and appends it. It
@@ -40,7 +40,7 @@ func (t *Thresher) appendVersionLocked(
 	// reuse a still-live version number. The counter resets only when the key is
 	// fully unregistered (removeKeyLocked / full removeVersionLocked).
 	t.nextVersion[s.ProcessID]++
-	// The snapshot carries its registered version (SRD-070 FR-1) — every
+	// The snapshot carries its registered version (ADR-033, §2.1) — every
 	// instance clone inherits it, so checkpoints can pin what they ran.
 	s.Version = t.nextVersion[s.ProcessID]
 	reg = &ProcessRegistration{
@@ -123,11 +123,11 @@ func (t *Thresher) removeKeyLocked(
 // auto-starts; latest-supersedes) — and returns the registrations it claimed,
 // so a caller that fails can give every one of them back.
 //
-// The claim is what makes the two wiring paths idempotent against each other
-// (FIX-036 §1.8). Run publishes Started before it sweeps, so a RegisterProcess
-// that lands in between sees a started engine and wires its own starters, while
-// the sweep still finds that version in the registry and would wire them a
-// second time. Whichever arrives first claims; the other skips that key.
+// The claim is what makes the two wiring paths idempotent against each other.
+// Run publishes Started before it sweeps, so a RegisterProcess that lands in
+// between sees a started engine and wires its own starters, while the sweep
+// still finds that version in the registry and would wire them a second time.
+// Whichever arrives first claims; the other skips that key.
 func (t *Thresher) claimLatestRegistrationsLocked() []*ProcessRegistration {
 	t.m.Lock()
 	defer t.m.Unlock()
@@ -195,9 +195,9 @@ const keyInFlight = ""
 //
 // A reservation whose instance has finished is NOT such a conversation: it is
 // taken over, so a later message carrying the same business key starts a new
-// process instead of joining an instance that no longer exists (FIX-036 §1.2).
-// The check-and-record is atomic, so two concurrent same-key starts still
-// cannot both create an instance.
+// process instead of joining an instance that no longer exists (ADR-016,
+// §2.3). The check-and-record is atomic, so two concurrent same-key starts
+// still cannot both create an instance.
 func (t *Thresher) reserveKeyLocked(nsKey string) bool {
 	t.m.Lock()
 	defer t.m.Unlock()
@@ -250,7 +250,7 @@ func (t *Thresher) freeKeyLocked(nsKey, owner string) {
 }
 
 // bindKeyLocked names the instance that owns a reservation, once its launch has
-// succeeded (FIX-036 §1.2).
+// succeeded.
 func (t *Thresher) bindKeyLocked(nsKey, instanceID string) {
 	t.m.Lock()
 	defer t.m.Unlock()
@@ -269,8 +269,8 @@ func (t *Thresher) releaseKeyLocked(nsKey string) {
 
 // rebindKeysLocked re-establishes the correlation reservations of an instance
 // the engine has just rebuilt from its checkpoint — a cold restart recovery or
-// a wake (FIX-036 §1.2). seenKeys is in-memory bookkeeping, so without this a
-// live conversation comes back unreserved and the next message carrying its key
+// a wake. seenKeys is in-memory bookkeeping, so without this a live
+// conversation comes back unreserved and the next message carrying its key
 // starts a DUPLICATE instance beside it. The keys are the conversation values
 // the checkpoint carries (ADR-033, §2.1's ConvKeys), which are the same values
 // the instance-starter reserved when it first created the conversation.
@@ -294,9 +294,9 @@ func (t *Thresher) rebindKeysLocked(
 	}
 }
 
-// releaseKeysOfLocked drops every reservation owned by instanceID — the
-// forgetting half of §1.2, so the map shrinks with the instances it tracks
-// rather than growing for the engine's lifetime. Caller holds m.
+// releaseKeysOfLocked drops every reservation owned by instanceID, so the map
+// shrinks with the instances it tracks rather than growing for the engine's
+// lifetime. Caller holds m.
 func (t *Thresher) releaseKeysOfLocked(instanceID string) {
 	for nsKey, owner := range t.seenKeys {
 		if owner == instanceID {
@@ -307,7 +307,7 @@ func (t *Thresher) releaseKeysOfLocked(instanceID string) {
 
 // pendingInstancesLocked returns the tracked instances whose ids are NOT in
 // settled — the work one Shutdown drain pass still has to await. A fresh call
-// picks up anything born since the previous pass (FIX-036 §1.7).
+// picks up anything born since the previous pass.
 func (t *Thresher) pendingInstancesLocked(
 	settled map[string]struct{},
 ) []instanceReg {
@@ -382,10 +382,10 @@ func (t *Thresher) forgetLocked(
 		delete(t.instances, id)
 
 		// Forget everything the engine holds for the instance, not just its
-		// registration (FIX-036 §1.2/§1.3): its terminal signal and any
-		// correlation reservation it owns. Both are safe here precisely
-		// because the loop above proved the instance terminal — nothing can
-		// rebuild it and wait on a channel we dropped.
+		// registration: its terminal signal and any correlation reservation it
+		// owns. Both are safe here because the loop above proved the instance over
+		// for this engine: a finished one is never rebuilt, and a detached one that
+		// recovery brings back gets a new signal.
 		delete(t.settled, id)
 		t.releaseKeysOfLocked(id)
 	}
@@ -408,12 +408,13 @@ func (t *Thresher) latestSnapshotLocked(key string) *snapshot.Snapshot {
 }
 
 // resolveCallLocked resolves a Call Activity binding to a snapshot AND its
-// resolved 1-based version (SRD-050): version 0 binds latest-at-launch (the last
-// element, ascending order), else the pinned version (scanned by NUMBER, gap-safe
-// like snapshotForVersionLocked). ok is false when no matching registration
-// exists — the caller turns that into a classified call-resolution error. The
-// resolved version is returned because a latest-at-launch call must record which
-// concrete version it actually bound (the KindCall audit point, ADR-023, §6).
+// resolved 1-based version (ADR-023, §2.7): version 0 binds latest-at-launch (the
+// last element, ascending order), else the pinned version (scanned by NUMBER,
+// gap-safe like snapshotForVersionLocked). ok is false when no matching
+// registration exists — the caller turns that into a classified call-resolution
+// error. The resolved version is returned because a latest-at-launch call must
+// record which concrete version it actually bound (the KindCall audit point,
+// ADR-013, §2.6).
 func (t *Thresher) resolveCallLocked(
 	key string,
 	version int,
@@ -477,7 +478,7 @@ func (t *Thresher) handleForLocked(
 // settledFor returns the per-instance-ID terminal signal, creating it if this
 // is the first time the engine touches the id. The SAME channel is handed to
 // every rebuild, so a host waiting for completion is not woken by a mere
-// dehydration (SRD-071).
+// dehydration (ADR-013, §2.2).
 func (t *Thresher) settledFor(instanceID string) chan struct{} {
 	t.m.Lock()
 	defer t.m.Unlock()
@@ -496,12 +497,12 @@ func (t *Thresher) settledFor(instanceID string) chan struct{} {
 // read-only handle, returning the handle AND the cancel it displaced.
 //
 // The displaced cancel belongs to the PREVIOUS incarnation's context, and the
-// caller must run it once the lock is released (FIX-037 §1.4). Dropping it
-// leaves that child attached to the engine context's children for the engine's
-// whole lifetime, and a dehydrating instance replaces its registration on every
-// wake — so the leak is per cycle, not per instance. It is returned rather than
-// canceled here because canceling under t.m is the shape this file exists to
-// forbid. A first registration displaces nothing and returns nil.
+// caller must run it once the lock is released. Dropping it leaves that child
+// attached to the engine context's children for the engine's whole lifetime,
+// and a dehydrating instance replaces its registration on every wake — so the
+// leak is per cycle, not per instance. It is returned rather than canceled here
+// because canceling under t.m is the shape this file exists to forbid. A first
+// registration displaces nothing and returns nil.
 func (t *Thresher) trackInstanceLocked(
 	inst *instance.Instance,
 	cancel context.CancelFunc,
@@ -510,10 +511,10 @@ func (t *Thresher) trackInstanceLocked(
 	t.m.Lock()
 	defer t.m.Unlock()
 
-	// A REBUILT instance keeps the handle callers already hold (SRD-071): the
-	// instance's identity outlives its object, so the handle is re-pointed at
-	// the new one rather than replaced — otherwise every reference taken before
-	// a dehydration would answer for a dead object forever.
+	// A REBUILT instance keeps the handle callers already hold: the instance's
+	// identity outlives its object, so the handle is re-pointed at the new one
+	// rather than replaced — otherwise every reference taken before a
+	// dehydration would answer for a dead object forever.
 	h := t.handleForLocked(inst.ID(), settled)
 	h.adopt(inst)
 
