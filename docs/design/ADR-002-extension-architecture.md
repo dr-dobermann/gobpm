@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.4 |
-| Date | 2026-12-29 |
+| Status | Draft |
+| Version | v.5 |
+| Date | 2026-12-30 |
 | Owner | Ruslan Gabitov |
 | Supersedes | — |
 | Refines | [SAD-001, §11 Extension Model](SAD-001-vision-and-architecture.md) |
@@ -421,11 +421,18 @@ extensions of §4.2 are not asked. The engine accepts instances and events only 
 everything that may still fail in `Run` is done, the migration, the group and the
 recovery of ADR-033, §2.7 and §2.8, included.
 
+**What comes during the start.** `Run` subscribes to the events that start an instance before
+the recovery, so that a recovered instance can start another one by a signal. Such an event
+waits until the engine has started: by then every recovered conversation has its keys back, and
+a message joins it and doesn't start a second one. The recovered instances already work, so they
+may wait for events, throw them and call other processes. The same calls of the host are refused
+until the engine has started.
+
 **A failed start aborts `Run`.** This holds until `Run` returns, so also for an error
 after the last extension has started. Those that have started are stopped in the reverse
 order, and their errors are added to the first one. The engine is then not started, and
 `Run` may be called again. An extension that failed to stop may still hold its resources;
-the error names it.
+the error names it. A message that has come meanwhile goes back to the broker.
 
 **Stop.** After its instances have ended, the engine stops the extensions that
 implement `Stopper`, in the reverse order. One that fails does not keep the others
@@ -725,3 +732,4 @@ This separation lets one runtime serve both "no classification needed" (internal
 | v.2 | 2026-06-16 | Ruslan Gabitov | **§4.4.1 startup logging revised.** Relax v.1's "required, not optional" stance: the startup report is now two independently opt-out blocks — `WithoutBanner()` and `WithoutStartupConfig()` — still visible by default (opt-out, never opt-in). Reconciles §4.4.1's prose with what shipped (a banner + one INFO record per extension, replacing the originally-illustrated single structured `thresher.starting` line); the separator closes the report only when a block printed, so suppressing both is fully silent. §6 decision row and §7 acceptance row updated. Landed by its accompanying implementing SRD. |
 | v.3 | 2026-12-26 | Ruslan Gabitov | **§4.4: a nil option is an error** in every constructor that takes options; one without an error result skips it. Until now each constructor decided for itself, and most of them panicked. |
 | v.4 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§4.8, new: when the engine calls an extension.** The order of start and stop, a failed start, and the rule that no code of the host runs under a lock of the engine. Until now only the recommendations of §8.3 spoke of start and stop. |
+| v.5 | 2026-12-30 | Ruslan Gabitov | **Draft. §4.8: what comes during the start.** An event that starts an instance waits until the recovery is done; the recovered instances work meanwhile, and the calls of the host are refused. After a failed start `Run` can be called again, which the section promised and the engine didn't do. |

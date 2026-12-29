@@ -2,14 +2,14 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.1 |
-| Date | 2026-06-28 |
+| Status | Draft |
+| Version | v.2 |
+| Date | 2026-12-30 |
 | Owner | Ruslan Gabitov |
 | Refines | [SAD-001 Vision & Architecture](SAD-001-vision-and-architecture.md) |
 
-> **Accepted** — landed by its implementing SRDs (SRD-031.A versioning,
-> SRD-031.B registry concurrency).
+> v.1 was landed by its implementing SRDs (SRD-031.A versioning, SRD-031.B registry
+> concurrency); v.2 is a draft.
 > Decides **definition versioning**: registering a process produces an immutable,
 > **versioned** snapshot addressed by a **registration handle**, rather than a
 > single mutable-by-accident registration keyed on the process id. Re-registering
@@ -228,6 +228,13 @@ untouched (they own their snapshots); only the live latest's starters are ever
 torn down. Whole-process removal also retires the key's version counter, so a
 later registration of that id restarts at v1.
 
+**A change that fails changes nothing.** A registration and both removals first move the
+subscriptions, and the registry follows only if that has succeeded. If a subscription can't be
+withdrawn or the promoted version can't subscribe, the subscriptions are put back, the error is
+returned, and the version is still registered, so the call can be repeated. If putting them back
+fails too, the error says so. A paused engine has no such subscriptions (ADR-013, §2.5); when it
+goes on, the version that is the latest then gets them.
+
 Correlation/dedup of an in-flight conversation ([ADR-016](ADR-016-message-correlation.md)) remains keyed within the spawning version's
 lineage; because only the latest version auto-starts, create-or-join stays
 coherent. Cross-version correlation (a conversation begun under v1 routed into a
@@ -411,5 +418,6 @@ deferrals (§2.8).
 
 | Version | Date | Author | Change |
 |---|---|---|---|
+| v.2 | 2026-12-30 | Ruslan Gabitov | **Draft. §2.5: a registration or a removal that fails changes nothing** and can be repeated; what holds on a paused engine. |
 | v.1 (Accepted) | 2026-06-29 | Ruslan Gabitov | **Accepted** — conception realized; landed by its implementing SRDs: **SRD-031.A** (versioning — registration handle, monotonic per-key versions, latest-supersedes + promote-on-removal, gapped versions, `UnregisterVersion` vs `UnregisterProcess`, `Registrations(key)`) and **SRD-031.B** (registry concurrency — atomic engine `state` with transitional `Starting`/`Stopping`, lock-free `State`/`UpdateState`/`ensureStarted`, registry critical sections confined to `…Locked` helpers; retires audit §2.6). `make ci` green, `-race` clean, diff-coverage 100% on touched files, 18 examples run. The model-editing API (rich-editing ADR) and durable versioning/migration remain deferred. |
 | v.1 (Draft) | 2026-06-28 | Ruslan Gabitov | Draft. **Definition versioning**: `RegisterProcess` returns a **registration handle** naming a `(key, version)`; the versioning **key is the process id** (BPMN identity, not the display name), anonymous processes are singleton v1; the snapshot **deep-copies the graph at registration** so each version is frozen and the model stays **mutable** without a freeze (closing audit §3.3's leak/race by isolation); start **by handle** (exact), **by key+version** (specific), or **by key** (latest); **latest-supersedes** auto-start keeps the latest version as the sole live auto-starter — registering a newer version transfers the instance-starters to it, and unregistering the latest promotes the now-newest remaining version back to live (Camunda-grounded, symmetric in both directions). Refines SAD-001; siblings ADR-009, ADR-015, ADR-016, ADR-001, ADR-013. The **model-editing API** is carved out to a sibling rich-editing ADR; the **registry concurrency discipline** (audit §2.6) to a dedicated SRD; durable versioning/migration/cross-version correlation/version tags deferred. |
