@@ -348,7 +348,8 @@ func (ls *loopState) seedOpenedScope(
 	}
 
 	for _, b := range req.binds {
-		if err := ls.inst.sc.bindDataItemAt(child, b.name, b.value); err != nil {
+		if err := ls.inst.sc.bindDataItemAt(
+			child, b.name, b.value, itemIDOf(b.itemID)...); err != nil {
 			return err
 		}
 	}

@@ -28,6 +28,8 @@ type loopSpec struct {
 	// IDREF and the item's name-or-id.
 	inputRef, inputItem   string
 	outputRef, outputItem string
+	// inputItemType is the itemSubjectRef of the input item.
+	inputItemType string
 	// behavior and the two event refs arrive as attributes; complex holds the
 	// parsed complexBehaviorDefinition children.
 	behavior        string
@@ -226,8 +228,20 @@ func miCardinalityOpts(
 		return nil, err
 	}
 
+	collection := activities.WithInputCollection(name, spec.inputItem)
+
+	if spec.inputItemType == "" {
+		return []activities.MultiInstanceOption{collection}, nil
+	}
+
+	item, err := itemFor(p, asm, "the "+tagInputDataItem+" of "+owner,
+		spec.inputItem, spec.inputItemType)
+	if err != nil {
+		return nil, err
+	}
+
 	return []activities.MultiInstanceOption{
-		activities.WithInputCollection(name, spec.inputItem)}, nil
+		collection, activities.WithInputItemDefinition(item)}, nil
 }
 
 // miOutputOpts maps the output pair: both halves or neither (ADR-025, §2.6).
@@ -600,6 +614,8 @@ func (p *parser) parseLoopChild(spec *loopSpec, se xml.StartElement) error {
 	case tagInputDataItem:
 		spec.hasInputItem = true
 
+		spec.inputItemType = strings.TrimSpace(attrValue(se, attrItemSubjectRef))
+
 		return p.loopItem(&spec.inputItem, se)
 
 	case tagOutputDataItem:
@@ -653,9 +669,9 @@ func (p *parser) loopRef(dst *string, se xml.StartElement) error {
 }
 
 // loopItem reads an inputDataItem/outputDataItem: the model's binding is its
-// NAME (id fallback); a declared itemSubjectRef has no model slot — the
-// item's type comes from the collection's elements at run time — and is
-// reported rather than silently dropped (ADR-024, §2.15).
+// NAME (id fallback). The itemSubjectRef of an outputDataItem has no model slot — the
+// item's type comes from what the instance writes — and is reported rather than
+// silently dropped (ADR-024, §2.15).
 func (p *parser) loopItem(dst *string, se xml.StartElement) error {
 	id := strings.TrimSpace(attrValue(se, "id"))
 
@@ -665,11 +681,12 @@ func (p *parser) loopItem(dst *string, se xml.StartElement) error {
 		}
 	}
 
-	if ref := strings.TrimSpace(attrValue(se, attrItemSubjectRef)); ref != "" {
+	ref := strings.TrimSpace(attrValue(se, attrItemSubjectRef))
+	if ref != "" && se.Name.Local == tagOutputDataItem {
 		p.report(fallbackName(id, p.owner), attrItemSubjectRef,
-			"types a Multi-Instance item, whose binding is a NAME — the "+
-				"item's type comes from the collection's elements at run "+
-				"time, so the declared type has nowhere to land")
+			"types a Multi-Instance output item, whose binding is a NAME — the "+
+				"item's type comes from what the instance writes, so the "+
+				"declared type has nowhere to land")
 	}
 
 	*dst = fallbackName(id, strings.TrimSpace(attrValue(se, "name")))

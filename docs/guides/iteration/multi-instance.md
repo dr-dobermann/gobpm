@@ -73,6 +73,7 @@ The full family, from `MultiInstanceOption`:
 |---|---|
 | `WithCardinality(expr data.FormalExpression)` | count from an integer expression (XOR the input collection). |
 | `WithInputCollection(ref, item string)` | count = collection size; element *i* bound to `item` in iteration *i*'s scope. |
+| `WithInputItemDefinition(def *data.ItemDefinition)` | give the element the id of an item definition, so that an operation with an input message can take it (below). |
 | `WithOutputCollection(ref, item string)` | assemble each iteration's `item` into `ref`, in input order. |
 | `WithSequential()` | sequential execution; iteration *i+1* opens only after *i* drains. |
 | `WithCompletionCondition(expr data.FormalExpression)` | boolean re-evaluated after each completion; `true` finishes the activity now. |
@@ -122,6 +123,24 @@ op, _ := gooper.New("tax",
     })
 task, _ := activities.NewServiceTask("tax", op, activities.WithoutParams())
 ```
+
+An operation with an **input message** looks for its datum by the id of the
+message's item, not by a name. Give the element that id, and each iteration
+hands its own element to the operation, or to the worker of the task:
+
+```go
+order := func() *data.ItemDefinition {
+    return data.MustItemDefinition(values.NewVariable(""), foundation.WithID("order_in"))
+}
+
+mi, _ := activities.NewMultiInstance(
+    activities.WithInputCollection("orders", "order"),
+    activities.WithInputItemDefinition(order()))
+op, _ := gooper.New("ship", ship, // ship gets the element as its input
+    gooper.WithInMessage(bpmncommon.MustMessage("ship order", order())))
+```
+
+An imported model does the same by the `itemSubjectRef` of its `inputDataItem`.
 
 ## Run it
 

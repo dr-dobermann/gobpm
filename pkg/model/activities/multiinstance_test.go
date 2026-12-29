@@ -5,8 +5,10 @@ import (
 
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
+	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/stretchr/testify/require"
 )
 
@@ -138,4 +140,27 @@ func TestEventSubProcessRejectsMultiInstance(t *testing.T) {
 	err = es.Validate()
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "must not carry loop")
+}
+
+// FIX-067 T-3: the definition belongs to the item of a collection.
+func TestTheInputItemMayHaveADefinition(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	def := data.MustItemDefinition(values.NewVariable(""), foundation.WithID("order_in"))
+	coll := activities.WithInputCollection("orders", "order")
+
+	mi, err := activities.NewMultiInstance(coll, activities.WithInputItemDefinition(def))
+	require.NoError(t, err)
+	require.Same(t, def, mi.InputItemDefinition())
+
+	mi, err = activities.NewMultiInstance(coll)
+	require.NoError(t, err)
+	require.Nil(t, mi.InputItemDefinition())
+
+	_, err = activities.NewMultiInstance(coll, activities.WithInputItemDefinition(nil))
+	require.ErrorContains(t, err, "WithInputItemDefinition")
+
+	_, err = activities.NewMultiInstance(activities.WithCardinality(intExpr(t)),
+		activities.WithInputItemDefinition(def))
+	require.ErrorContains(t, err, "needs WithInputCollection")
 }

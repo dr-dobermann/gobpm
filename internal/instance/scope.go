@@ -2,7 +2,6 @@ package instance
 
 import (
 	"fmt"
-	"github.com/dr-dobermann/gobpm/pkg/observability"
 
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/datastore"
@@ -12,7 +11,9 @@ import (
 	dataobjects "github.com/dr-dobermann/gobpm/pkg/model/data_objects"
 	"github.com/dr-dobermann/gobpm/pkg/model/expression"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/options"
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
 // datumErr classifies a runtime datum build failure at path (a commit path
@@ -193,9 +194,9 @@ func (sc *instanceScope) bindEventPayloadAt(
 // engine-maintained values, not modeled data changes, so the changed-path set
 // is dropped and no DataChange facts are raised.
 func (sc *instanceScope) bindDataItemAt(
-	path scope.DataPath, name string, value any,
+	path scope.DataPath, name string, value any, itemOpts ...options.Option,
 ) error {
-	return sc.bindValueAt(path, name, datumValue(value))
+	return sc.bindValueAt(path, name, datumValue(value), itemOpts...)
 }
 
 // datumValue is the data.Value a datum is bound with: a clone of a value that is
@@ -214,9 +215,9 @@ func datumValue(value any) data.Value {
 // Multi-Instance publishes its assembled output collection through it, so the
 // datum's value IS the collection rather than a Variable wrapping it).
 func (sc *instanceScope) bindValueAt(
-	path scope.DataPath, name string, value data.Value,
+	path scope.DataPath, name string, value data.Value, itemOpts ...options.Option,
 ) error {
-	datum, err := data.ReadyValueParameter(name, value)
+	datum, err := data.ReadyValueParameter(name, value, itemOpts...)
 	if err != nil {
 		return datumErr("value", name, path, err)
 	}

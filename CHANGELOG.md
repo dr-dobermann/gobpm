@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The item of a Multi-Instance iteration can have an item definition** (#418):
+  `activities.WithInputItemDefinition`. An operation whose input message has an item with the same
+  id, in the engine or for a worker, takes the element of its iteration. The BPMN import reads it
+  from the `itemSubjectRef` of the `inputDataItem`, which it reported as dropped; an
+  `itemSubjectRef` that names no item definition is refused now.
 - **Tables for your own structs, written by `go generate`** (#407). `gobpm-adapters`
   describes a struct type field by field, so that a renamed field breaks the build and not
   a running process. `adapters.Describe` takes such a table by hand. `Wrap` stays as it is,

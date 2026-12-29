@@ -1,0 +1,160 @@
+package thresher_test
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dr-dobermann/gobpm/pkg/messaging/membroker"
+	"github.com/dr-dobermann/gobpm/pkg/model/activities"
+	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
+	"github.com/dr-dobermann/gobpm/pkg/model/data"
+	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/events"
+	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/model/options"
+	"github.com/dr-dobermann/gobpm/pkg/model/service"
+	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
+	"github.com/dr-dobermann/gobpm/pkg/thresher"
+)
+
+// orderItem is the definition that the message of an operation and the item share.
+func orderItem() *data.ItemDefinition {
+	return data.MustItemDefinition(values.NewVariable(""), foundation.WithID("order_in"))
+}
+
+// inBody is the step itself, or a Sub-Process with it, that runs for each item.
+func inBody(
+	t *testing.T, nested bool, mi *activities.MultiInstanceLoopCharacteristics,
+	step func(opts ...options.Option) flow.Element,
+) flow.Element {
+	t.Helper()
+
+	if !nested {
+		return step(activities.WithLoop(mi))
+	}
+
+	body, err := activities.NewSubProcess("body", activities.WithLoop(mi))
+	require.NoError(t, err)
+
+	start, err := events.NewStartEvent("b-start")
+	require.NoError(t, err)
+
+	end, err := events.NewEndEvent("b-end")
+	require.NoError(t, err)
+	addChain(t, body, start, step(), end)
+
+	return body
+}
+
+// FIX-067 T-1: the input message of an operation takes the item of its iteration.
+func TestAnOperationTakesTheItemOfItsIteration(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		for _, sequential := range []bool{false, true} {
+			t.Run(fmt.Sprint("nested=", nested, " sequential=", sequential), func(t *testing.T) {
+				require.NoError(t, data.CreateDefaultStates())
+
+				opts := []activities.MultiInstanceOption{
+					activities.WithInputCollection("items", "item"),
+					activities.WithInputItemDefinition(orderItem()),
+				}
+				if sequential {
+					opts = append(opts, activities.WithSequential())
+				}
+
+				mi, err := activities.NewMultiInstance(opts...)
+				require.NoError(t, err)
+
+				got := make(chan string, 9)
+				op, err := gooper.New("take", func(ctx context.Context,
+					_ service.DataReader, in *data.ItemDefinition,
+				) (*data.ItemDefinition, error) {
+					got <- fmt.Sprint(in.Structure().Get(ctx))
+
+					return nil, nil
+				}, gooper.WithInMessage(bpmncommon.MustMessage("in", orderItem())))
+				require.NoError(t, err)
+
+				p := iterCorrAround(t, "oi", []string{"a", "b", "c"}, inBody(t, nested, mi,
+					func(more ...options.Option) flow.Element {
+						st, err := activities.NewServiceTask("take", op,
+							append(more, activities.WithoutParams())...)
+						require.NoError(t, err)
+
+						return st
+					}))
+
+				h, err := receiveEngine(t, membroker.New(), nil, p).StartLatest(p.ID())
+				require.NoError(t, err)
+				completes(t, h)
+				close(got)
+
+				taken := slices.Collect(func(yield func(string) bool) {
+					for g := range got {
+						if !yield(g) {
+							return
+						}
+					}
+				})
+				if !sequential {
+					slices.Sort(taken)
+				}
+
+				require.Equal(t, []string{"a", "b", "c"}, taken)
+			})
+		}
+	}
+}
+
+// FIX-067 T-2: a worker gets the item of the iteration as the payload of its job.
+func TestAWorkerGetsTheItemOfItsIteration(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	mi, err := activities.NewMultiInstance(
+		activities.WithInputCollection("items", "item"),
+		activities.WithInputItemDefinition(orderItem()))
+	require.NoError(t, err)
+
+	p := iterCorrAround(t, "ow", []string{"a", "b"}, inBody(t, true, mi,
+		func(more ...options.Option) flow.Element {
+			st, err := activities.NewServiceTask("ask",
+				service.MustOperation("op",
+					bpmncommon.MustMessage("in", orderItem()), nil, nil),
+				append(more, activities.WithWorker("orders"),
+					activities.WithoutParams())...)
+			require.NoError(t, err)
+
+			return st
+		}))
+
+	disp := &capDispatcher{}
+	th, err := thresher.New("engine", thresher.WithoutBanner(),
+		thresher.WithoutStartupConfig(), thresher.WithWorkerDispatcher(disp))
+	require.NoError(t, err)
+
+	_, err = th.RegisterProcess(p)
+	require.NoError(t, err)
+	require.NoError(t, th.Run(t.Context()))
+
+	_, err = th.StartLatest(p.ID())
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		disp.mu.Lock()
+		defer disp.mu.Unlock()
+
+		var got []string
+		for _, j := range disp.jobs {
+			got = append(got, fmt.Sprint(j.Input.Structure().Get(t.Context())))
+		}
+
+		slices.Sort(got)
+
+		return slices.Equal(got, []string{"a", "b"})
+	}, 5*time.Second, 5*time.Millisecond)
+}

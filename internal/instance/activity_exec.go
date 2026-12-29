@@ -1669,7 +1669,7 @@ func (d *iterDecorator) compositeIterationFor(
 		}
 
 		e.binds = append(e.binds,
-			miBinding{name: st.inputItem, value: elem})
+			miBinding{name: st.inputItem, value: elem, itemID: st.inputItemID})
 	}
 
 	item := ""
@@ -1718,7 +1718,7 @@ func iterationLocals(
 	}
 
 	item, err := data.ReadyValueParameter(
-		st.inputItem, datumValue(elem))
+		st.inputItem, datumValue(elem), itemIDOf(st.inputItemID)...)
 	if err != nil {
 		return nil, err
 	}

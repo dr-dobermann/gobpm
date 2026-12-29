@@ -142,11 +142,11 @@ func TestUnnamedInputDataItemTakesItsID(t *testing.T) {
 	}
 }
 
-// TestItemSubjectRefOnAnItemIsReported is T-19 (§4.5): the binding is a
-// name, the declared type has no model slot.
+// TestItemSubjectRefOnAnItemIsReported is T-19 (§4.5): the binding of an output
+// item is a name, the declared type has no model slot.
 func TestItemSubjectRefOnAnItemIsReported(t *testing.T) {
 	_, dropped, err := loopFrag(t, tagMultiInstance,
-		`<bpmn:inputDataItem id="item1" name="order" itemSubjectRef="idOrder"/>`)
+		`<bpmn:outputDataItem id="item1" name="order" itemSubjectRef="idOrder"/>`)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -670,6 +670,36 @@ func TestMultiInstanceCollectionImports(t *testing.T) {
 
 	if !mi.IsSequential() {
 		t.Error("IsSequential() = false, want the attribute honored")
+	}
+}
+
+// TestMultiInstanceItemTypeImports is FIX-067 T-4: the itemSubjectRef of the
+// input item becomes its definition, and one that names nothing is refused.
+func TestMultiInstanceItemTypeImports(t *testing.T) {
+	typed := func(ref string) string {
+		return strings.Replace(miDoc(miMarker), `name="order"/>`,
+			`name="order" itemSubjectRef="`+ref+`"/>`, 1)
+	}
+
+	res, err := importEventDoc(t, typed("idOrders"))
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+
+	def := miOf(t, res).InputItemDefinition()
+	if def == nil || def.ID() != "idOrders" {
+		t.Errorf("InputItemDefinition() = %v, want idOrders", def)
+	}
+
+	for _, r := range res.Dropped {
+		if r.Construct == attrItemSubjectRef {
+			t.Errorf("reported as dropped: %v", r)
+		}
+	}
+
+	_, err = importEventDoc(t, typed("nowhere"))
+	if err == nil || !strings.Contains(err.Error(), "nowhere") {
+		t.Errorf("error = %v, want the missing definition", err)
 	}
 }
 

@@ -85,6 +85,7 @@ type MultiInstanceLoopCharacteristics struct {
 	loopDataInputRef          string
 	loopDataOutputRef         string
 	inputDataItem             string
+	inputItemDefinition       *data.ItemDefinition
 	outputDataItem            string
 	// result is the declared reading of the instances' results, nil for the
 	// last-wins default (ADR-025, §2.6.1).
@@ -144,6 +145,25 @@ func WithInputCollection(ref, item string) MultiInstanceOption {
 
 		mi.loopDataInputRef = ref
 		mi.inputDataItem = item
+
+		return nil
+	}
+}
+
+// WithInputItemDefinition gives the per-instance datum of WithInputCollection an
+// ItemDefinition (ADR-025, §2.6). The datum has its id in every instance, so an operation
+// whose input message has an item of the same id takes the element of the instance. The
+// value of def isn't used.
+func WithInputItemDefinition(def *data.ItemDefinition) MultiInstanceOption {
+	return func(mi *MultiInstanceLoopCharacteristics) error {
+		if def == nil {
+			return errs.New(
+				errs.M("WithInputItemDefinition: a nil item definition isn't "+
+					"allowed"),
+				errs.C(errorClass, errs.InvalidParameter, errs.EmptyNotAllowed))
+		}
+
+		mi.inputItemDefinition = def
 
 		return nil
 	}
@@ -288,6 +308,12 @@ func NewMultiInstance(
 				"required — WithCardinality or WithInputCollection, not both"),
 			errs.C(errorClass, errs.InvalidParameter))
 
+	case hasCardinality && mi.inputItemDefinition != nil:
+		return nil, errs.New(
+			errs.M("NewMultiInstance: WithInputItemDefinition describes the item "+
+				"of a collection — it needs WithInputCollection"),
+			errs.C(errorClass, errs.InvalidParameter))
+
 	case hasCardinality && mi.loopCardinality.ResultType() != resultTypeInt:
 		return nil, errs.New(
 			errs.M("NewMultiInstance: loopCardinality must be an integer "+
@@ -392,6 +418,12 @@ func (mi *MultiInstanceLoopCharacteristics) LoopDataOutputRef() string {
 // InputDataItem returns the per-instance input datum name.
 func (mi *MultiInstanceLoopCharacteristics) InputDataItem() string {
 	return mi.inputDataItem
+}
+
+// InputItemDefinition returns the definition of the per-instance input datum, or nil if
+// the model gives none.
+func (mi *MultiInstanceLoopCharacteristics) InputItemDefinition() *data.ItemDefinition {
+	return mi.inputItemDefinition
 }
 
 // OutputDataItem returns the per-instance output datum name.

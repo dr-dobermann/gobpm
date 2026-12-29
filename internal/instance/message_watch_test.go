@@ -161,7 +161,8 @@ func watchedItems(
 	op, err := gooper.New("tell", func(ctx context.Context, r service.DataReader,
 		_ *data.ItemDefinition,
 	) (*data.ItemDefinition, error) {
-		item, err := r.GetData("item")
+		// FIX-067: the item has the definition that the model gives
+		item, err := r.GetDataByID("the_item")
 		if err != nil {
 			return nil, err
 		}
@@ -180,7 +181,9 @@ func watchedItems(
 	tell, err := activities.NewServiceTask("tell", op, activities.WithoutParams())
 	require.NoError(t, err)
 
-	mi, err := activities.NewMultiInstance(activities.WithInputCollection("items", "item"))
+	mi, err := activities.NewMultiInstance(activities.WithInputCollection("items", "item"),
+		activities.WithInputItemDefinition(data.MustItemDefinition(
+			values.NewVariable(""), foundation.WithID("the_item"))))
 	require.NoError(t, err)
 
 	hold, err := events.NewIntermediateCatchEvent("hold", sigDefN(t, "go"))

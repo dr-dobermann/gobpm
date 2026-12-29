@@ -5,16 +5,16 @@ import (
 	"encoding/json"
 	"math"
 
-	"github.com/dr-dobermann/gobpm/pkg/observability"
-
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
-
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/model/options"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
 // multiInstance is the runtime capability a Multi-Instance marker exposes (ADR-025, §2.4, §2.5,
@@ -28,6 +28,7 @@ type multiInstance interface {
 	LoopDataInputRef() string
 	LoopDataOutputRef() string
 	InputDataItem() string
+	InputItemDefinition() *data.ItemDefinition
 	OutputDataItem() string
 	Behavior() activities.MultiInstanceBehavior
 	NoneBehaviorEvent() flow.EventDefinition
@@ -72,6 +73,7 @@ type miState struct {
 	collection        data.Collection
 	staging           *values.Array[any]
 	inputItem         string
+	inputItemID       string // "" if the model gives the item no definition
 	outputRef         string
 	outputItem        string
 	numberOfInstances int
@@ -79,10 +81,22 @@ type miState struct {
 }
 
 // miBinding is one named per-pass datum a Multi-Instance publishes at the host
-// scope for the body to resolve by name.
+// scope for the body to resolve by name, or by the id of its item definition if the
+// model gives one.
 type miBinding struct {
-	value any
-	name  string
+	value  any
+	name   string
+	itemID string
+}
+
+// itemIDOf is the option that gives a datum the item definition id of the model, and none
+// if the model gives no id (ADR-025, §2.6).
+func itemIDOf(id string) []options.Option {
+	if id == "" {
+		return nil
+	}
+
+	return []options.Option{foundation.WithID(id)}
 }
 
 // miIterator is the iteration strategy for a Multi-Instance activity: the count
@@ -310,12 +324,14 @@ func (it miIterator) bindIteration(
 			return err
 		}
 
-		binds = append(binds, miBinding{name: st.inputItem, value: elem})
+		binds = append(binds, miBinding{
+			name: st.inputItem, value: elem, itemID: st.inputItemID,
+		})
 	}
 
 	for _, b := range binds {
 		if err := host.instance.sc.bindDataItemAt(
-			host.scopePath, b.name, b.value); err != nil {
+			host.scopePath, b.name, b.value, itemIDOf(b.itemID)...); err != nil {
 			return err
 		}
 	}
@@ -356,7 +372,13 @@ func (t *track) prepareIteration(
 		}
 	}
 
+	itemID := ""
+	if def := mi.InputItemDefinition(); def != nil {
+		itemID = def.ID()
+	}
+
 	t.miState = &miState{
+		inputItemID:       itemID,
 		collection:        col,
 		inputItem:         mi.InputDataItem(),
 		outputRef:         mi.LoopDataOutputRef(),
