@@ -548,7 +548,10 @@ func TestCompositeCallKillAndResume(t *testing.T) {
 			if tr.Iteration != nil && tr.Iteration.Completed == 1 {
 				childID = doc.Calls[0].ChildID
 
-				return true
+				// the call is recorded before the child is
+				_, ok, _ = repo.Load(context.Background(), childID)
+
+				return ok
 			}
 		}
 
