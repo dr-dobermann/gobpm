@@ -1,7 +1,7 @@
 # FIX-053 «Nothing checks the references between living documents»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-29.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/document-references`.
@@ -294,7 +294,52 @@ branch is only what is compared. Any other difference is an error.
 
 ## §8 Implementation summary
 
-Filled after the landing.
+### §8.1 Milestones
+
+| Commit | What |
+|---|---|
+| `616fad74` | this document |
+| `4968cb02` | the English documents: sentences that were out of date (§3.3.2), the table of SAD-001 (§3.3.3) |
+| `af1ebb4c` | the outcome of an uncaught error, the twins, the test of the table, comments in Go |
+| `364ab8a9` | the same outcome, grounded in the text of BPMN 2.0.2 |
+| `66d45eec` | the form of every reference (§3.3.1) |
+| `f816480b` | `living`, its tests, `CLAUDE.md`, `CONTRIBUTING.md` (§3.3.4 to §3.3.6) |
+| `70f64e3c` | the findings of the branch review |
+
+`make ci` passes on the tree of `70f64e3c`, 16 of 16 steps. The comparison of §4.2
+read 3255 references in 222 documents and found no difference; it caught all 14
+defects that were put in on purpose. `make docs-build` passes. Each of ten breaks of
+the script failed a test.
+
+### §8.2 What differs from the plan
+
+- **Two decisions contradicted each other.** ADR-006, ADR-013, ADR-018, ADR-021 and
+  ADR-023 said that an uncaught Error ends the instance. ADR-036, §2.1 says that the
+  one of an activity opens an incident and the instance lives, and that an uncaught
+  Error End Event ends the instance in error. The owner decided for ADR-036, which the
+  code follows. The guides on errors, escalations, call activities and observability,
+  both READMEs and the comments in five Go files said the old outcome too.
+- **The extract of the standard claimed more than the standard.** BPMN 2.0.2 leaves
+  the behavior of the Process unspecified after an uncaught Error End Event (§10.5.3,
+  Table 10.88). ADR-036 and `docs/bpmn-spec` now say so.
+- **Sentences about the future that has come.** ADR-001, 002, 004, 005, 006, 009, 010,
+  011, 013, 014, 015, 016, 018, 021, 026, 027, 028, 030 and SAD-001 called decisions
+  open that a later ADR has made. They now name it.
+- **Wrong sections.** `examples/structural-output-mapping` and `examples/README.md`
+  meant ADR-011, §2.9.3; ADR-026 meant ADR-006, §2.2; ADR-040 named rows that stand in
+  the register of the import epic and not in ADR-024, §2.16.
+- **A version in a history row** was first moved before the identifier. `refcheck`
+  took it for a version of the document before it in a list, and the owner dropped
+  the exception: a document relies on the current text of the others (§3.2, rule 2).
+- **The branch review added three things.** `living` also names `docs/index.md`,
+  `SECURITY.md` and the READMEs under `internal`; §3.3 did not list them. The test of
+  the table reports a line that it can't read as a row, where it skipped it. The
+  comments of `BpmnError` and `PhaseIncident` name every outcome and kind.
+
+### §8.3 Not in this change
+
+- #426: ADR-002, ADR-003 and ADR-013 describe code that has changed.
+- #427: an Error boundary without a code catches nothing; the standard says any Error.
 
 ## §9 Open questions
 

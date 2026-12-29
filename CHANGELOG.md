@@ -181,6 +181,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The guides and the README say what an uncaught error really does.** One of an activity
+  opens an incident and the instance stays alive; an uncaught Error End Event ends the
+  instance in error. They said that the instance always ends. The engine has not
+  changed. (#424)
 - **An object that several parts of a wrapped struct lead to is cloned once**, also if it is
   a `data.Value`, or if two pointer types lead to it. (#407)
 - **A nil pointer of a type that is a `data.Value` counts as absent** in a field and in a map
