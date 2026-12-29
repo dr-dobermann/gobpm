@@ -5,8 +5,8 @@
 **Date:** 2026-12-30.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/engine-start` (found by the review of FIX-073 and FIX-074).
-**Paired doc:** ADR-014 v.3 (Draft), changed by this fix.
-**Upstream:** ADR-014 v.3 §2.1; ADR-016 v.2 §2.3.
+**Paired doc:** ADR-014 v.4 (Draft), changed by this fix.
+**Upstream:** ADR-014 v.4 §2.1; ADR-016 v.2 §2.3.
 
 **Grounded in (internal artifacts):**
 - `pkg/messaging/membroker/membroker.go`: `Publish`, `drainInboxLocked`.
