@@ -93,20 +93,36 @@ func (a *resultAssembly) take(
 	if err != nil {
 		// an iteration that produced no result leaves its slot empty, as a
 		// canceled one does: an activity whose output is optional is not an
-		// error here.
+		// error here. The slot is still there: the array of a loop grows by it.
+		if a.byOrdinal != nil {
+			return a.set(ord, nil)
+		}
+
 		return nil
 	}
 
 	v := iterationResult(ctx, d.Value())
 
 	if a.byOrdinal != nil {
-		a.m.Lock()
-		defer a.m.Unlock()
-
-		return a.byOrdinal.SetAt(ctx, ord, v)
+		return a.set(ord, v)
 	}
 
 	return a.keyed(ctx, inst, f, ord, v)
+}
+
+// set puts one result into the slot of its iteration. The array of a loop grows by its
+// passes, and a pass that a record of an earlier engine left out gets an empty slot.
+func (a *resultAssembly) set(ord int, v any) error {
+	a.m.Lock()
+	defer a.m.Unlock()
+
+	for n := a.byOrdinal.Count(); n < ord; n++ {
+		if err := a.byOrdinal.SetAtT(n, nil); err != nil {
+			return err
+		}
+	}
+
+	return a.byOrdinal.SetAtT(ord, v)
 }
 
 // keyed places one result under the key its own iteration computed.

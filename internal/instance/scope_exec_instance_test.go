@@ -63,8 +63,10 @@ func TestCompositeInstanceCarriesItsOwnScope(t *testing.T) {
 		"instance 2 opens sp-<id>-2, not the node's shared sp-<id>")
 	require.Equal(t, 2, req.ordinal,
 		"and reports its OWN ordinal as its Opened fact (SRD-056.A FR-14)")
-	require.Equal(t, []miBinding{{name: "loopCounter", value: 2}}, req.binds,
-		"a cardinality-driven instance publishes only its loopCounter")
+	require.Equal(t, append([]miBinding{{name: "loopCounter", value: 2}},
+		iterationBindings(host.scopePath.String(), d.iterKind(), node, 2)...),
+		req.binds, "a cardinality-driven iteration has no input item")
+	require.Len(t, req.binds, 4)
 	require.Nil(t, req.capture,
 		"an activity assembling no output allocates no capture cell")
 }
@@ -88,10 +90,9 @@ func TestCompositeInstanceSplitsItsInputItem(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t,
-		[]miBinding{
-			{name: "loopCounter", value: 1},
-			{name: "item", value: any("b")},
-		},
+		append(append([]miBinding{{name: "loopCounter", value: 1}},
+			iterationBindings(host.scopePath.String(), d.iterKind(), node, 1)...),
+			miBinding{name: "item", value: any("b")}),
 		e.(*scopeExec).binds)
 }
 
@@ -140,7 +141,7 @@ func TestCaptureInstanceOutputReadsTheDrainingScope(t *testing.T) {
 	entry := &scopeEntry{host: host, node: node, capture: c}
 
 	require.NoError(t,
-		ls.captureIterationOutput(t.Context(), entry, host.scopePath))
+		ls.captureIterationOutput(t.Context(), entry, host.scopePath, false))
 	require.True(t, c.filled)
 	require.Equal(t, 42, c.value)
 }
@@ -162,7 +163,7 @@ func TestCaptureInstanceOutputWithNothingToCapture(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t,
-				ls.captureIterationOutput(t.Context(), entry, host.scopePath))
+				ls.captureIterationOutput(t.Context(), entry, host.scopePath, false))
 
 			if entry.capture != nil {
 				require.False(t, entry.capture.filled)
@@ -174,7 +175,7 @@ func TestCaptureInstanceOutputWithNothingToCapture(t *testing.T) {
 		&scopeEntry{
 			host: host, node: node,
 			capture: &iterationCapture{item: "absent"},
-		}, host.scopePath),
+		}, host.scopePath, false),
 		"a declared output item the body did not produce is a fault")
 }
 

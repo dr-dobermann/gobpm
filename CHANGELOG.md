@@ -197,6 +197,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returned an error, and `WaitCompletion` waited for ever. It stays in memory now, with one
   goroutine, until the incident is resolved, the instance is canceled or the engine
   stops. (#440)
+- **An iterated Sub-Process publishes its declared result.** The array or the map of a
+  Standard Loop or of a Multi-Instance stayed empty. A key that is empty opens an incident
+  now, as it does for a task. The key of a parallel one can use `ITERATION_NUMBER`,
+  `ITERATION_ID` and `ITERATION_MODE`. (#411)
+- **An iteration of a Sub-Process that ends by a Terminate End Event, or by the completion
+  condition of an Ad-Hoc Sub-Process, keeps its output**, and doesn't end the next
+  iteration. A branch that it canceled could be counted in the next one, which then ended
+  before its work was done. (#411)
 - **An incident takes no operation while its retry runs.** `RetryIncident`,
   `ResolveIncident` and `DropIncident` return an error of the class `errs.InvalidState`
   then. A second retry executed the step twice at once, and the process went on

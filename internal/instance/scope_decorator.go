@@ -137,11 +137,39 @@ type scopeRequest struct {
 // close is the happens-before edge.
 type iterationCapture struct {
 	value any
+	// err says why the result wasn't taken. The executor returns it, so it fails the
+	// activity, as it does for a task, and not the instance.
+	err error
+	// results is the declared result of the activity (ADR-025, §2.6.1), nil when it
+	// declares none, and ord is the iteration that adds to it.
+	results *resultAssembly
 	// item is the output data item's name in the child scope.
 	item string
+	ord  int
 	// filled stays false when the iteration produced no output — that slot keeps
 	// its nil, exactly as a canceled one does (ADR-025, §2.7).
 	filled bool
+}
+
+// newIterationCapture makes the cell of iteration ord, or nil when there is nothing
+// to read out of its scope. item is empty when the activity has no output collection.
+func newIterationCapture(
+	item string, results *resultAssembly, ord int,
+) *iterationCapture {
+	if item == "" && results == nil {
+		return nil
+	}
+
+	return &iterationCapture{item: item, results: results, ord: ord}
+}
+
+// failed returns the error of a capture. A cell that nobody needed has none.
+func (c *iterationCapture) failed() error {
+	if c == nil {
+		return nil
+	}
+
+	return c.err
 }
 
 // scopeReply is the loop's answer to a scopeRequest: the opened child path,

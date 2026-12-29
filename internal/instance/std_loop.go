@@ -295,6 +295,7 @@ func (d *loopDecorator) runPass(ctx context.Context, pass int) error {
 	if d.composite {
 		e := newScopeExec(d.t, d.step, pass)
 		e.iterKind = d.iterKind()
+		e.capture = newIterationCapture("", d.results, pass)
 		d.live.Store(&execHandle{e: e, node: e.step.node})
 
 		_, err := e.run(ctx)

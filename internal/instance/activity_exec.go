@@ -285,6 +285,9 @@ func (d *iterDecorator) buildIteration(
 	if d.composite {
 		e := newScopeExec(d.t, d.step, ord)
 		e.iterKind = d.iterKind()
+		// the loop stages the output collection of a sequential pass itself
+		// (captureSequentialOutput), so the cell has only the declared result
+		e.capture = newIterationCapture("", d.results, ord)
 
 		return e
 	}
@@ -1551,11 +1554,13 @@ func (d *iterDecorator) compositeIterationFor(
 	e.iterKind = d.iterKind()
 	e.segment = scopeSegment(d.step.node) + "-" + strconv.Itoa(ord)
 
-	// the 0-based loopCounter, and the split input item when the iteration
-	// is collection-driven — bound at the iteration's own scope, which is
+	// the 0-based loopCounter, the engine's own names, and the split input item
+	// when the iteration is collection-driven — bound at the iteration's own scope, which is
 	// what makes them concurrency-safe where the sequential slice's
 	// host-scope binds are not.
-	e.binds = []miBinding{{name: data.LoopCounterName, value: ord}}
+	e.binds = append([]miBinding{{name: data.LoopCounterName, value: ord}},
+		iterationBindings(
+			d.t.scopePath.String(), d.iterKind(), d.step.node, ord)...)
 
 	if st != nil && st.collection != nil {
 		elem, err := st.collection.GetAt(ctx, ord)
@@ -1567,9 +1572,12 @@ func (d *iterDecorator) compositeIterationFor(
 			miBinding{name: st.inputItem, value: elem})
 	}
 
+	item := ""
 	if st != nil && st.staging != nil {
-		e.capture = &iterationCapture{item: st.outputItem}
+		item = st.outputItem
 	}
+
+	e.capture = newIterationCapture(item, d.results, ord)
 
 	return e, e.capture, nil
 }

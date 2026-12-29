@@ -539,6 +539,9 @@ func (ls *loopState) interrupt(t *track) {
 var continuations = set.New(
 	evFork, evParked, evWaiting, evTaskWaiting, evJobWaiting, evCallWaiting)
 
+// scopeEnds are the events by which a track ends the scope it runs in.
+var scopeEnds = set.New(evScopeTerminate, evTransactionCancel)
+
 // settled adjusts an event that a track sent before it noticed that it was
 // interrupted, and reports whether the event still counts. Work it would begin is
 // dropped, and a failure is only its end: nobody is left to catch it.
@@ -554,6 +557,10 @@ func (ls *loopState) settled(ev trackEvent) (trackEvent, bool) {
 
 	if ev.kind == evFailed {
 		ev.kind = evEnded
+	}
+
+	if ev.track.scopeGone && scopeEnds.Has(ev.kind) {
+		return ev, false
 	}
 
 	return ev, !continuations.Has(ev.kind)

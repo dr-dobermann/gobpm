@@ -392,6 +392,10 @@ type track struct {
 	// interrupted says that the loop has ended this track from outside
 	// (loopState.interrupt). Loop-owned, like cancel.
 	interrupted bool
+	// scopeGone says that the scope of this track was canceled with it. The next
+	// iteration may have opened one under the same path, and what this track still
+	// reports doesn't concern that one. Loop-owned.
+	scopeGone bool
 	// woken marks a continuation-fork track spawned to WAKE a dehydrated wait
 	// (ADR-007, §2.3): it re-enters the wait node with the trigger already
 	// present in evtCh and fires through it, so it must NOT be re-armed as a

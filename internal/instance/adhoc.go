@@ -204,6 +204,10 @@ func (ls *loopState) routeAdHoc(
 			// directly). An ad-hoc container COMPLETES when its condition fires,
 			// so the host is resumed here — otherwise it would stay parked with
 			// nothing left to wake it.
+			if !ls.takeIteration(ctx, entry, path, true) {
+				return
+			}
+
 			ls.cancelScope(ctx, path, observability.PhaseCanceled)
 			ls.releaseScopeHost(ctx, path, entry)
 		}

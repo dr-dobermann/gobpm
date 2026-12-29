@@ -799,6 +799,10 @@ func (ls *loopState) decScopePinned(ctx context.Context, path scope.DataPath) {
 // drained (ADR-023, §2.4 — no tokens remain) and completes. Runs on the loop
 // goroutine.
 func (ls *loopState) decScope(ctx context.Context, t *track) {
+	if t.scopeGone {
+		return
+	}
+
 	entry, ok := ls.scopes[t.scopePath]
 	if !ok {
 		return
@@ -843,29 +847,9 @@ func (ls *loopState) completeScope(
 	path scope.DataPath,
 	entry *scopeEntry,
 ) {
-	// A sequential Multi-Instance captures the draining instance's output item
-	// before the child scope closes — the last point its data is readable, and a
-	// loop-side step the off-loop decorator cannot do. A no-op for a non-MI
-	// scope (host.miState nil).
-	if err := ls.captureSequentialOutput(ctx, entry, path); err != nil {
-		ls.inst.fail(err)
-		ls.stopAll()
-
+	if !ls.takeIteration(ctx, entry, path, false) {
 		return
 	}
-
-	// The OPENING INSTANCE's own capture — read here for the same reason as the
-	// one above, and handed over by the drain close below rather than by a lock.
-	if err := ls.captureIterationOutput(ctx, entry, path); err != nil {
-		ls.inst.fail(err)
-		ls.stopAll()
-
-		return
-	}
-
-	// One serial pass completed — advance the loop-owned iteration mirror before
-	// the runner resumes.
-	ls.markIterDrain(entry)
 
 	// A completing composite enters the parent's completion ledger (its own
 	// handler and/or its folded child ledger, ADR-026, §2.1) — recorded here,
@@ -1011,6 +995,7 @@ func (ls *loopState) cancelScope(
 
 		t.stop()
 		ls.interrupt(t)
+		t.scopeGone = true
 	}
 
 	// close deepest-first: collect the subtree entries, longest path first.
@@ -1064,6 +1049,10 @@ func (ls *loopState) cancelScope(
 func (ls *loopState) terminateScope(ctx context.Context, path scope.DataPath) {
 	entry, ok := ls.scopes[path]
 	if !ok {
+		return
+	}
+
+	if !ls.takeIteration(ctx, entry, path, true) {
 		return
 	}
 
