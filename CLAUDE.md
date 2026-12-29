@@ -554,10 +554,10 @@ sees, or that several packages share, belongs to the ADR or the SAD.
 **Russian twins (`.ru.md`) are a SAD/ADR privilege, and they live in
 `docs/design/ru/`.** A twin is a full translation of a continuously-current
 contract. English is the base language: a text is written, reviewed and
-approved in English, and only the approved text is translated, because a twin
-made before the review doubles every repair. The twin is ready before the
-merge and before code that refers to the changed point; until then it stays at
-its previous version. SRD and FIX documents **never**
+approved in English, and it is translated once, when the status of the document
+becomes `Accepted`, before the PR. A Draft is not translated, even when its text is
+approved, because it may change again; until then the twin stays at its previous
+version. SRD and FIX documents **never**
 get a twin: they are one-shot landing records, and a translation nobody
 re-reads rots the moment it lands (the 38 stale SRD/FIX twins deleted by
 SRD-081 are the precedent). When adding or refreshing an ADR twin, put it in
