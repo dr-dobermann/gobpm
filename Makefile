@@ -158,7 +158,7 @@ GOLANGCI_VERSION    := v2.16.0
 GOVULNCHECK_VERSION := v1.11.0
 COVERCHECK_VERSION  := v0.2.0
 LINKCHECK_VERSION   := v0.1.3
-REFCHECK_VERSION    := v0.2.0
+REFCHECK_VERSION    := v0.3.0
 
 define require-go-tool
 @tool_bin="$$(command -v "$(1)" 2>/dev/null)" || { \
