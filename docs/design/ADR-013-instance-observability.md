@@ -658,8 +658,8 @@ Advisory, not gating — for the implementing SRD(s):
   channels (§2.7), the **engine-scope registry** receiving everything (§2.8),
   the **details map keyed by the ADR-022, §2.5 vocabulary** with masking intact
   (§2.9), the three **corrections** to the landed minimum — un-collapsed
-  node phases, first-class faults, data changes via the existing callback with
-  no log echo (§2.10) — and the **visibility-policy seam** (optional
+  node phases, first-class faults, data changes published at the commit of the
+  frame, with no log echo (§2.10) — and the **visibility-policy seam** (optional
   capabilities on the authorization extension, pass-through default; §2.11).
   Exact type shapes, the emitter API's form, buffer sizes, and the staging of
   emission sites are implementation concerns for the accompanying SRD(s).

@@ -584,7 +584,7 @@ backslash-escapable string in brackets — selects a **map** entry
 (`rates["EUR"].value`). The bracket forms do not collide: a bare number is a
 list index, a quoted string is a map key (`[0]` indexes a list; `["0"]`
 addresses the map key `"0"`). Inside the quotes a backslash forms exactly two
-escapes, `\"` and `\\`; any other is an error. A name of a datum or a field therefore
+escapes, `\"` and `\\`; any other is an error. Only a map key can be quoted, so a name of a datum or a field
 contains none of `.`, `[` and `]`, and no `/` either (ADR-010, §2.7). Crucially this is a property of **data access** — the
 `data.Source` / scope resolver — **not** of the mapping code. So **every**
 consumer navigates through the one resolver: input mapping, output mapping,

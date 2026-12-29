@@ -281,7 +281,7 @@ Ownership. Every externally-triggered wait (message, timer, signal) stays
 hub-owned as above.
 
 **A refused correlation key.** A message waiter may serve several processors, and each
-may add its own correlation key to the one subscription at the broker. If the broker
+may add its own correlation keys to the one subscription at the broker. If the broker
 refuses the first new key of a processor that joins, only this processor is turned away.
 If it has already taken one of them and refuses the next, the subscription holds a part
 of the keys and cannot be repaired: the hub discards the whole subscription. The

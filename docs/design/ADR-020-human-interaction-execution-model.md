@@ -438,7 +438,7 @@ type OutputValidator interface {
 ```
 
 The **`Instance` is a thin orchestrator**: `Take` → authorize; `Complete` →
-authorize, then validate; on success it binds the outputs and resumes the token. It
+authorize, check the ownership, then validate; on success it binds the outputs and resumes the token. It
 *provides* the runtime context (a `data.Source` view over its scope + the
 expression engine) but holds **no** check logic; the `TaskDistributor` holds none
 either. This keeps layering clean — the `UserTask` self-checks using only
@@ -520,7 +520,7 @@ intent. It is engine-written, never actor-supplied — a self-reported performer
 identity is precisely the field that must not come from the caller (§4, alternative
 15).
 
-### 2.5 Authorization — eligibility, and the ownership it makes exclusive
+### 2.5 Authorization — eligibility, and the ownership that makes it exclusive
 
 Two questions have to be answered separately. **Eligibility** — who *may* act on
 this task — is process definition, decided by the model. **Ownership** — who holds
@@ -1170,7 +1170,7 @@ decision, not attributed to the spec:**
   `taskPriority` as a **reported value with no engine meaning**, with its setter an
   extension (§2.11);
 - **per-iteration task identity, eligibility and ownership** for an iterated
-  UserTask, and **withdrawal as a refusable outcome** (§2.12) — the standard
+  UserTask, and **withdrawal as an outcome after which every action on the task is refused** (§2.12) — the standard
   supplies the cancellation semantics (§13.3.7) and says nothing about how human
   work is addressed.
 
@@ -1605,4 +1605,4 @@ None.
 | v.1 | 2026-07-02 | Initial version. UserTask decided as a **wait node** parking on the shared park/resume mechanism, with completion delivered as an external event through the instance loop; the `TaskDistributor` boundary and the authorization-gated `Take`/`Complete` entry points; the Camunda triad expressed over BPMN's `ResourceRole` (static identifiers or a `FormalExpression`); the `Actor` runtime identity; `Authorizer` + `OutputValidator` owned by the `UserTask` with the `Instance` as orchestrator; `TaskView` as the authorized snapshot; renderer multiplicity by identity; ManualTask as a no-op pass-through. |
 | v.2 | 2026-07-30 | **The ownership lifecycle.** Implements BPMN's `actualOwner` instance attribute (§10.3.4.1, Table 10.14) rather than inventing an ownership concept: `actualOwner` as runtime state distinct from design-time eligibility (§2.5.1); `Claim` (checked) / `Unclaim` (owner-only) / `Reassign` (unguarded at the task level, embedder-gated, nominee still checked) (§2.5.2); birth-ownership for a single resolved assignee (§2.5.3); strict owner-only completion as a third rejectable stage (§2.4.1); the durable `completedBy` register in the read-only `RUNTIME` subtree (§2.4.2); and ownership as an attribute of an `Active` activity — never a state, never resuming a token, never resisting cancellation, and served without hydrating a released instance (§2.1.1). **Contract change:** eligibility resolution moves from per-authorization-call to **once at distribution** (§2.7). |
 | v.3 | 2026-08-01 | **The standard-named roles.** A declared `HumanPerformer` / `PotentialOwner` becomes an authorization source, resolved at distribution and unioned into the eligible set under the `assignee` gate's precedence, with the subclass chain modelled as a **kind discriminator** rather than four types, and a human-kind role that can never authorize refused rather than carried inertly — directory mode at registration, a role naming nobody at construction (§2.5.4, §1.5). **Contract change:** a declared role is no longer inert. Adds `taskPriority` as a reader with no engine meaning and an extension setter (§2.11), and corrects §10.3.4.1's Table 8.49 → Table 10.4 erratum in §3. |
-| v.4 | 2026-08-25 | **An iterated UserTask is N ordinary tasks** (§2.12): each instance is an ordinary parked task with its own id, eligibility, `actualOwner`, `TaskView` and completion, so nothing in §2.1–§2.11 is special-cased and an embedder learns no new call; withdrawal on a `completionCondition` becomes a refusable outcome rather than a teardown detail; one actor may hold several instances by decision. Routing stays on the engine-minted `TaskID` while the completion account is kept by person; the announcement carries the instance's **ordinal**, so an inbox can label and order work before anyone is authorized to see the data behind it; an instance whose eligibility resolves to nobody holds the activity open, the fail-closed stance of §2.5 reaching its end; cancelling the activity withdraws every instance; and a superseded id names nothing. The iteration machinery this rests on is [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md), §2.15's to build — §2.12 is the human-interaction contract it must satisfy. Document rewritten for currency: the changelog preamble and the per-version annotations are removed (git carries the history), §7 is now scope-and-deferrals rather than a landed rollout plan, §4's alternatives are one continuous list, and every claim is re-grounded against the code. |
+| v.4 | 2026-08-25 | **An iterated UserTask is N ordinary tasks** (§2.12): each instance is an ordinary parked task with its own id, eligibility, `actualOwner`, `TaskView` and completion, so nothing in §2.1–§2.11 is special-cased and an embedder learns no new call; withdrawal on a `completionCondition` becomes an outcome after which every action on the task is refused, rather than a teardown detail; one actor may hold several instances by decision. Routing stays on the engine-minted `TaskID` while the completion account is kept by person; the announcement carries the instance's **ordinal**, so an inbox can label and order work before anyone is authorized to see the data behind it; an instance whose eligibility resolves to nobody holds the activity open, the fail-closed stance of §2.5 reaching its end; cancelling the activity withdraws every instance; and a superseded id names nothing. The iteration machinery this rests on is [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md), §2.15's to build — §2.12 is the human-interaction contract it must satisfy. Document rewritten for currency: the changelog preamble and the per-version annotations are removed (git carries the history), §7 is now scope-and-deferrals rather than a landed rollout plan, §4's alternatives are one continuous list, and every claim is re-grounded against the code. |
