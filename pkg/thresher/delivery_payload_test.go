@@ -108,13 +108,19 @@ func TestParallelMISignalPayloadPerDelivery(t *testing.T) {
 	th, cancel := runEngine(t, p)
 	defer cancel()
 
+	fw := &factWatch{}
+	sub := th.Observe(fw)
+	defer sub.Cancel()
+
 	h, err := th.StartLatest(p.ID())
 	require.NoError(t, err)
 
-	// both iterations must be parked at the shared catch before the
-	// broadcast, or a late registration misses it (subscribe-before-
-	// publish, ADR-006, §2.4).
-	awaitParked(t, h, 2)
+	// both iterations must have subscribed at the shared catch before the
+	// broadcast, or a late one misses it (subscribe-before-publish,
+	// ADR-006, §2.4). A token shows WaitForEvent before it has subscribed.
+	require.Eventually(t, func() bool {
+		return fw.subscribed(sDef.ID()) == 2
+	}, 5*time.Second, 5*time.Millisecond)
 
 	firedSig, err := events.NewSignal("dp-go",
 		data.MustItemDefinition(values.NewVariable("PAY-7"),
@@ -133,6 +139,24 @@ func TestParallelMISignalPayloadPerDelivery(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, thresher.StateCompleted, st,
 		"ONE broadcast must wake BOTH iterations at the shared catch")
+}
+
+// subscribed counts the subscriptions to the event definition.
+func (fw *factWatch) subscribed(defID string) int {
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+
+	n := 0
+
+	for _, f := range fw.facts {
+		if f.Kind == observability.KindEventFlow &&
+			f.Phase == observability.PhaseRegistered &&
+			f.Details[observability.AttrEventDefinitionID] == defID {
+			n++
+		}
+	}
+
+	return n
 }
 
 // awaitParked polls until n tokens of the instance are waiting for an

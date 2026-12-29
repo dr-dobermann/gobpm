@@ -915,6 +915,12 @@ func TestContinuationTrackInputFailureIsLoud(t *testing.T) {
 		})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "prepared input")
+
+	// Restore refuses such a record before it comes to the input
+	_, err = Restore(&broken, s2, scope.EmptyDataPath, enginert.Default(), ep, nil,
+		&PendingTrigger{TrackID: broken.Tracks[0].ID, EDef: trigger})
+	require.ErrorContains(t, err,
+		`is recorded in the scope "/no/such/scope", which isn't open`)
 }
 
 // TestValidatedTemplateGuards covers New's collaborator guards, which the

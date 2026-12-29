@@ -211,44 +211,11 @@ func TestInclusiveRecheckScopes(t *testing.T) {
 
 // TestArrivalParameters: a wrong parameter is an error that names it (FIX-059 T-19).
 func TestArrivalParameters(t *testing.T) {
-	conv := gateways.WithDirection(gateways.Converging)
-
-	pg, err := gateways.NewParallelGateway(conv)
-	require.NoError(t, err)
-	ig, err := gateways.NewInclusiveGateway(conv)
-	require.NoError(t, err)
-	cg, err := gateways.NewComplexGateway(conv, gateways.WithActivationThreshold(1))
-	require.NoError(t, err)
-
-	for _, g := range []any{pg, ig, cg} {
-		linkJoin(t, g)
-	}
-
-	calls := map[string]func(scopeID, trackID string) (bool, error){
-		"ParallelGateway.Arrive": func(s, id string) (bool, error) {
-			ok, _, err := pg.Arrive(s, "f", id)
-
-			return ok, err
-		},
-		"InclusiveGateway.Arrive": func(s, id string) (bool, error) {
-			ok, _, err := ig.Arrive(s, "f", id)
-
-			return ok, err
-		},
-		"ComplexGateway.Record": func(s, id string) (bool, error) {
-			return cg.Record(s, "f", id)
-		},
-	}
-
-	for method, call := range calls {
-		for _, tc := range []struct{ scopeID, trackID, param string }{
-			{"", "t", "scopeID"},
-			{" ", "t", "scopeID"},
-			{"s", "", "arrivingTrackID"},
-			{"s", " ", "arrivingTrackID"},
-		} {
-			done, err := call(tc.scopeID, tc.trackID)
-			require.ErrorContains(t, err, method+": "+tc.param+" is empty")
+	for name, p := range joinProbes(t) {
+		method, call := arrivalOf(t, p.join)
+		refused := func(scopeID, flowID, trackID, msg string) {
+			done, err := call(scopeID, flowID, trackID)
+			require.ErrorContains(t, err, method+": "+msg)
 
 			var ae *errs.ApplicationError
 			require.ErrorAs(t, err, &ae)
@@ -256,17 +223,56 @@ func TestArrivalParameters(t *testing.T) {
 			require.False(t, done, "%s: nothing is recorded", method)
 		}
 
-		_, err := call("s", "t")
-		require.ErrorContains(t, err,
-			method+`: incomingFlowID "f" isn't an incoming flow`)
+		t.Run(name, func(t *testing.T) {
+			refused("", p.b, "t", "scopeID is empty")
+			refused(" ", p.b, "t", "scopeID is empty")
+			refused("s", p.b, "", "arrivingTrackID is empty")
+			refused("s", p.b, " ", "arrivingTrackID is empty")
+			refused("s", "f", "t",
+				`incomingFlowID "f" isn't an incoming flow`)
 
-		var ae *errs.ApplicationError
-		require.ErrorAs(t, err, &ae)
-		require.True(t, ae.HasClass(errs.InvalidParameter))
+			fired, _ := p.come(t, "s", p.a, "t1")
+			require.False(t, fired, "a refused arrival has left a mark")
+
+			fired, merged := p.come(t, "s", p.b, "t2")
+			require.True(t, fired)
+			require.Equal(t, []string{"t1"}, merged)
+		})
 	}
 }
 
-// A join that has fired before a restart consumes the late tokens of that scope only.
+// arrivalOf is the method by which a token arrives at the join, and its name.
+func arrivalOf(
+	t *testing.T, j exec.JoinScopes,
+) (string, func(scopeID, flowID, trackID string) (bool, error)) {
+	t.Helper()
+
+	switch g := j.(type) {
+	case *gateways.ParallelGateway:
+		return "ParallelGateway.Arrive",
+			func(s, f, id string) (bool, error) {
+				done, _, err := g.Arrive(s, f, id)
+
+				return done, err
+			}
+
+	case *gateways.InclusiveGateway:
+		return "InclusiveGateway.Arrive",
+			func(s, f, id string) (bool, error) {
+				done, _, err := g.Arrive(s, f, id)
+
+				return done, err
+			}
+
+	case *gateways.ComplexGateway:
+		return "ComplexGateway.Record", g.Record
+	}
+
+	t.Fatal("not a join")
+
+	return "", nil
+}
+
 func TestRestoreFired(t *testing.T) {
 	for name, p := range joinProbes(t) {
 		fj, ok := p.join.(exec.FiringJoin)

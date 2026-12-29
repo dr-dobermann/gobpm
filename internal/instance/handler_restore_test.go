@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"context"
 	"errors"
 	"sync/atomic"
 	"testing"
@@ -13,7 +14,10 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
+	"github.com/dr-dobermann/gobpm/pkg/model/service"
+	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
 )
 
 // A restart while a compensation handler runs (ADR-033, §2.10).
@@ -107,11 +111,14 @@ func TestAnIncidentInAHandler(t *testing.T) {
 		}
 
 		t.Run(name, func(t *testing.T) {
-			var ok atomic.Bool
+			var (
+				ok    atomic.Bool
+				calls atomic.Int32
+			)
 
 			tick := newTicker()
-			inst, s, store, stop := recorded(t, compensated(t,
-				failsUntil(t, "undo", &ok, errors.New("boom")), tick))
+			inst, s, store, stop := recorded(t,
+				compensated(t, countedFails(t, "undo", &ok, &calls), tick))
 			id := openIncident(t, inst)
 
 			if !restart {
@@ -126,11 +133,39 @@ func TestAnIncidentInAHandler(t *testing.T) {
 			doc := tick.record(t, store, stop)
 			require.Empty(t, doc.Incidents, "the handler runs again")
 			ok.Store(true)
+			before := calls.Load()
 			restored := afterRestart(t, doc, s)
 			require.Equal(t, Completed, ended(t, restored))
 			require.Empty(t, restored.IncidentViews())
+			require.Equal(t, before+1, calls.Load(), "the handler has run once more")
 		})
 	}
+}
+
+// countedFails is failsUntil that counts its executions.
+func countedFails(
+	t *testing.T, name string, ok *atomic.Bool, calls *atomic.Int32,
+) flow.Element {
+	t.Helper()
+
+	op, err := gooper.New(name,
+		func(context.Context, service.DataReader,
+			*data.ItemDefinition) (*data.ItemDefinition, error) {
+			calls.Add(1)
+
+			if !ok.Load() {
+				return nil, errors.New("boom")
+			}
+
+			return nil, nil
+		})
+	require.NoError(t, err)
+
+	st, err := activities.NewServiceTask(name, op,
+		activities.WithoutParams(), foundation.WithID(name))
+	require.NoError(t, err)
+
+	return st
 }
 
 // What a handler has opened is left out, and everything else stays.
@@ -142,90 +177,88 @@ func TestWithoutHandlers(t *testing.T) {
 		other  = "/p/sp-undoing"
 	)
 
-	paths := []string{root, opened, nested, other}
-	doc := &checkpoint.Document{Sweeps: []checkpoint.SweepRecord{
-		{ScopePath: root, Running: &checkpoint.LedgerRecord{HandlerID: "handler"}},
-		{ScopePath: opened, Running: &checkpoint.LedgerRecord{HandlerID: "inner"}},
-	}}
-	hosts := map[string]string{opened: "gone", nested: opened, other: root}
+	source := func() *checkpoint.Document {
+		doc := &checkpoint.Document{Sweeps: []checkpoint.SweepRecord{
+			{ScopePath: root,
+				Running: &checkpoint.LedgerRecord{HandlerID: "handler"}},
+			{ScopePath: opened,
+				Running: &checkpoint.LedgerRecord{HandlerID: "inner"}},
+		}}
+		hosts := map[string]string{opened: "gone", nested: opened, other: root}
 
-	for _, p := range paths {
-		doc.Scopes = append(doc.Scopes,
-			checkpoint.ScopeRecord{Path: p, HostTrack: hosts[p]})
-		doc.Tracks = append(doc.Tracks, checkpoint.TrackRecord{ID: p, ScopePath: p})
-		doc.Ledgers = append(doc.Ledgers, checkpoint.LedgerRecord{ScopePath: p})
-		doc.AdHoc = append(doc.AdHoc, checkpoint.AdHocRecord{ScopePath: p})
-		doc.Incidents = append(doc.Incidents,
-			checkpoint.IncidentRecord{TrackID: "i" + p, ScopePath: p})
-		doc.FiredJoins = append(doc.FiredJoins, checkpoint.JoinRecord{ScopePath: p})
-		doc.Boundaries = append(doc.Boundaries,
-			checkpoint.BoundaryRecord{HostTrack: p},
-			checkpoint.BoundaryRecord{HostTrack: "i" + p})
+		for _, p := range []string{root, opened, nested, other} {
+			addScopeRecords(doc, p, hosts[p])
+		}
+
+		doc.Scopes = append(doc.Scopes, strayScopes(other, "i"+root)...)
 		doc.Calls = append(doc.Calls,
-			checkpoint.CallRecord{ChildID: "c" + p, TrackID: p})
+			checkpoint.CallRecord{ChildID: "own", TrackID: "gone", NodeID: "handler"},
+			checkpoint.CallRecord{
+				ChildID: "inner", TrackID: "gone too", NodeID: "inner"},
+			checkpoint.CallRecord{
+				ChildID: "stray", TrackID: "gone", NodeID: "elsewhere"})
+
+		return doc
 	}
 
-	// no handler has opened these: no host is recorded, no sweep runs around the scope, and
-	// the host is known by its incident
-	doc.Scopes = append(doc.Scopes,
-		checkpoint.ScopeRecord{Path: "/p/sp-old"},
-		checkpoint.ScopeRecord{Path: other + "/sp-x", HostTrack: "gone"},
-		checkpoint.ScopeRecord{Path: "/p/sp-failed", HostTrack: "i" + root})
-
-	doc.Calls = append(doc.Calls,
-		checkpoint.CallRecord{ChildID: "own", TrackID: "gone", NodeID: "handler"},
-		checkpoint.CallRecord{ChildID: "inner", TrackID: "gone too", NodeID: "inner"},
+	want := &checkpoint.Document{Sweeps: []checkpoint.SweepRecord{
+		{ScopePath: root, Running: &checkpoint.LedgerRecord{HandlerID: "handler"},
+			Calls: []string{"c" + opened, "c" + nested, "own", "inner"}},
+	}}
+	addScopeRecords(want, root, "")
+	addScopeRecords(want, other, root)
+	want.Scopes = append(want.Scopes, strayScopes(other, "i"+root)...)
+	want.Calls = append(want.Calls,
 		checkpoint.CallRecord{ChildID: "stray", TrackID: "gone", NodeID: "elsewhere"})
 
-	kept := []string{root, other}
+	doc := source()
 	got := withoutHandlers(doc)
 
-	require.Len(t, got.Scopes, 5)
-	require.Len(t, got.Tracks, 2)
-
-	for i, p := range kept {
-		require.Equal(t, p, got.Scopes[i].Path)
-		require.Equal(t, p, got.Tracks[i].ScopePath)
-		require.Equal(t, p, got.Ledgers[i].ScopePath)
-		require.Equal(t, p, got.AdHoc[i].ScopePath)
-		require.Equal(t, p, got.Incidents[i].ScopePath)
-		require.Equal(t, p, got.FiredJoins[i].ScopePath)
-	}
-
-	require.Len(t, got.Ledgers, 2)
-	require.Len(t, got.AdHoc, 2)
-	require.Len(t, got.Incidents, 2)
-	require.Len(t, got.FiredJoins, 2)
-	require.Equal(t, []checkpoint.BoundaryRecord{
-		{HostTrack: root}, {HostTrack: "i" + root},
-		{HostTrack: other}, {HostTrack: "i" + other},
-	}, got.Boundaries)
-	require.Equal(t, []checkpoint.CallRecord{
-		{ChildID: "c" + root, TrackID: root}, {ChildID: "c" + other, TrackID: other},
-		{ChildID: "stray", TrackID: "gone", NodeID: "elsewhere"},
-	}, got.Calls)
-	require.Len(t, got.Sweeps, 1)
-	require.Equal(t, []string{"c" + opened, "c" + nested, "own", "inner"}, got.Sweeps[0].Calls)
+	require.Equal(t, want, got)
 	require.Equal(t, []string{
 		"c" + root, "c" + other, "stray", "c" + opened, "c" + nested, "own", "inner",
 	}, got.Children())
-
-	// a second pass changes nothing, and the source stays as it was
-	require.Equal(t, got, withoutHandlers(got))
-	require.Len(t, doc.Scopes, 7)
-	require.Empty(t, doc.Sweeps[0].Calls)
+	require.Equal(t, want, withoutHandlers(got))
+	require.Equal(t, want, got, "the second pass changes nothing")
+	require.Equal(t, source(), doc, "the source isn't changed")
 
 	plain := &checkpoint.Document{Scopes: doc.Scopes}
 	require.Same(t, plain, withoutHandlers(plain))
 }
 
-// endedChild counts how often it is terminated.
-type endedChild struct {
-	exec.ChildProcess
-	n *atomic.Int32
+// addScopeRecords adds a record of every kind for the scope at p.
+func addScopeRecords(doc *checkpoint.Document, p, host string) {
+	doc.Scopes = append(doc.Scopes,
+		checkpoint.ScopeRecord{Path: p, HostTrack: host})
+	doc.Tracks = append(doc.Tracks, checkpoint.TrackRecord{ID: p, ScopePath: p})
+	doc.Ledgers = append(doc.Ledgers, checkpoint.LedgerRecord{ScopePath: p})
+	doc.AdHoc = append(doc.AdHoc, checkpoint.AdHocRecord{ScopePath: p})
+	doc.Incidents = append(doc.Incidents,
+		checkpoint.IncidentRecord{TrackID: "i" + p, ScopePath: p})
+	doc.FiredJoins = append(doc.FiredJoins, checkpoint.JoinRecord{ScopePath: p})
+	doc.Boundaries = append(doc.Boundaries,
+		checkpoint.BoundaryRecord{HostTrack: p},
+		checkpoint.BoundaryRecord{HostTrack: "i" + p})
+	doc.Calls = append(doc.Calls,
+		checkpoint.CallRecord{ChildID: "c" + p, TrackID: p})
 }
 
-func (c endedChild) Terminate() { c.n.Add(1) }
+// strayScopes are scopes that no handler has opened.
+func strayScopes(other, failed string) []checkpoint.ScopeRecord {
+	return []checkpoint.ScopeRecord{
+		{Path: "/p/sp-old"},
+		{Path: other + "/sp-x", HostTrack: "gone"},
+		{Path: "/p/sp-failed", HostTrack: failed},
+	}
+}
+
+type endedChild struct {
+	exec.ChildProcess
+	ended map[string]int
+	id    string
+}
+
+func (c endedChild) Terminate() { c.ended[c.id]++ }
 
 // FIX-060 T-20: the called instances of a handler are ended before it runs again, also if
 // its scope is canceled by then.
@@ -238,20 +271,19 @@ func TestTheCallsOfAHandlerAreEnded(t *testing.T) {
 
 	require.ErrorContains(t, ls.adoptRestoredSweeps(t.Context()), "no call re-attach seam")
 
-	var (
-		n    atomic.Int32
-		seen []string
-	)
+	var seen []string
+
+	ends := map[string]int{}
 
 	ls.inst.callReattach = func(id string) (exec.ChildProcess, error) {
 		seen = append(seen, id)
 
-		return endedChild{n: &n}, nil
+		return endedChild{ended: ends, id: id}, nil
 	}
 
 	require.NoError(t, ls.adoptRestoredSweeps(t.Context()))
 	require.Equal(t, []string{"one", "two", "three"}, seen)
-	require.EqualValues(t, 3, n.Load())
+	require.Equal(t, map[string]int{"one": 1, "two": 1, "three": 1}, ends)
 
 	ls.inst.callReattach = func(string) (exec.ChildProcess, error) {
 		return nil, errors.New("no such child")

@@ -3,6 +3,7 @@ package thresher_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -159,14 +160,28 @@ func docOf(
 ) (repository.InstanceRecord, *checkpoint.Document) {
 	t.Helper()
 
-	rec, ok, err := repo.Load(context.Background(), id)
-	require.NoError(t, err)
-	require.True(t, ok)
-
-	doc, err := checkpoint.Unmarshal(rec.Payload)
+	rec, doc, err := loadDoc(repo, id)
 	require.NoError(t, err)
 
 	return rec, doc
+}
+
+// loadDoc is docOf for a polled condition, which mustn't fail the test.
+func loadDoc(
+	repo repository.Repository, id string,
+) (repository.InstanceRecord, *checkpoint.Document, error) {
+	rec, ok, err := repo.Load(context.Background(), id)
+	if err != nil {
+		return rec, nil, err
+	}
+
+	if !ok {
+		return rec, nil, fmt.Errorf("no record of %q", id)
+	}
+
+	doc, err := checkpoint.Unmarshal(rec.Payload)
+
+	return rec, doc, err
 }
 
 // parkedHandlerCall stops the engine when the handler has called and its children wait.
@@ -184,12 +199,8 @@ func parkedHandlerCall(
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {
-		if _, ok, _ := repo.Load(context.Background(), h.ID()); !ok {
-			return false
-		}
-
-		_, doc := docOf(t, repo, h.ID())
-		if len(doc.Sweeps) != 1 || len(doc.Sweeps[0].Calls) != calls {
+		_, doc, err := loadDoc(repo, h.ID())
+		if err != nil || len(doc.Sweeps) != 1 || len(doc.Sweeps[0].Calls) != calls {
 			return false
 		}
 
@@ -284,10 +295,18 @@ func TestAHandlerCallsAnewAfterARestart(t *testing.T) {
 			starts := fw.callStarts()
 			require.Len(t, starts, tc.calls, "the handler has called once more")
 
-			for _, f := range starts {
-				require.NotContains(t, children,
-					f.Details[observability.AttrChildInstanceID])
+			// every child, old or new, has its own id
+			ids := map[string]bool{}
+			for _, id := range children {
+				ids[id] = true
 			}
+
+			for _, f := range starts {
+				ids[f.Details[observability.AttrChildInstanceID]] = true
+			}
+
+			require.NotContains(t, ids, "")
+			require.Len(t, ids, 2*tc.calls)
 		})
 	}
 }
@@ -313,6 +332,7 @@ func TestACallerThatIsLostGivesTheCallOfItsHandlerBack(t *testing.T) {
 	rec.Payload, err = doc.Marshal()
 	require.NoError(t, err)
 	require.NoError(t, repo.Save(context.Background(), rec))
+	left, _ := docOf(t, repo, children[0])
 	time.Sleep(120 * time.Millisecond) // the lease lapses
 
 	_, fw, cancel := bootCallEngine(t, "engine-2", repo,
@@ -320,9 +340,32 @@ func TestACallerThatIsLostGivesTheCallOfItsHandlerBack(t *testing.T) {
 	defer cancel()
 
 	require.Eventually(t, func() bool {
-		child, _ := docOf(t, repo, children[0])
+		return fw.notBack(callerID) != ""
+	}, 5*time.Second, 5*time.Millisecond, "the restore of the caller fails")
+	require.Contains(t, fw.notBack(callerID), "sp-stray")
 
-		return child.Lease.Owner == "" && child.Status == repository.StatusActive
-	}, 5*time.Second, 5*time.Millisecond, "the child doesn't run on here")
+	require.Eventually(t, func() bool {
+		child, _, err := loadDoc(repo, children[0])
+
+		return err == nil && child.Lease.Owner == "" &&
+			child.Lease.Incarnation > left.Lease.Incarnation &&
+			child.Status == repository.StatusActive
+	}, 5*time.Second, 5*time.Millisecond, "the child is taken and given back")
 	require.Empty(t, fw.callStarts())
+}
+
+// notBack is the reported reason why the recovery of the instance has failed.
+func (fw *factWatch) notBack(id string) string {
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+
+	for _, f := range fw.facts {
+		if f.Kind == observability.KindInstanceState &&
+			f.Phase == observability.PhaseFailed &&
+			f.Details[observability.AttrInstanceID] == id {
+			return f.Details[observability.AttrError]
+		}
+	}
+
+	return ""
 }

@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -286,19 +287,19 @@ func TestAJoinGoesOnAfterARestart(t *testing.T) {
 		toJoin   bool
 		steps    int32
 		end      State
+		fired    bool // the join fires before the restart
 	}{
-		{"parallel", []string{"a", "b"}, true, 1, Completed},
-		{"parallel", []string{"a", "b"}, false, 0, Completed},
-		{"parallel", []string{"a"}, true, 1, Completed},
-		{"inclusive", []string{"a", "b"}, true, 1, Completed},
-		{"inclusive", []string{"a", "b"}, false, 1, Completed},
-		{"inclusive", []string{"a"}, false, 1, Completed},
-		{"complex 3", []string{"a", "b"}, true, 1, Completed},
-		{"complex 3", []string{"a", "b"}, false, 0, Terminated},
-		{"complex 2", []string{"a"}, true, 1, Completed},
-		// it has fired before the restart
-		{"complex 1", []string{"a"}, true, 1, Completed},
-		{"complex 1", []string{"a"}, false, 1, Completed},
+		{"parallel", []string{"a", "b"}, true, 1, Completed, false},
+		{"parallel", []string{"a", "b"}, false, 0, Completed, false},
+		{"parallel", []string{"a"}, true, 1, Completed, false},
+		{"inclusive", []string{"a", "b"}, true, 1, Completed, false},
+		{"inclusive", []string{"a", "b"}, false, 1, Completed, false},
+		{"inclusive", []string{"a"}, false, 1, Completed, false},
+		{"complex 3", []string{"a", "b"}, true, 1, Completed, false},
+		{"complex 3", []string{"a", "b"}, false, 0, Terminated, false},
+		{"complex 2", []string{"a"}, true, 1, Completed, false},
+		{"complex 1", []string{"a"}, true, 1, Completed, true},
+		{"complex 1", []string{"a"}, false, 1, Completed, true},
 	} {
 		name := tc.kind + ", c comes"
 		if !tc.toJoin {
@@ -311,10 +312,25 @@ func TestAJoinGoesOnAfterARestart(t *testing.T) {
 				m.process(t, joinOf(t, tc.kind), tc.branches...))
 
 			eventually(t, "the other branches have come", func() bool {
-				return m.c.calls.Load() == 1 && (tc.kind == "complex 1" &&
-					m.after.calls.Load() == 1 || atJoin(inst) == len(tc.branches))
+				if m.c.calls.Load() != 1 {
+					return false
+				}
+
+				if tc.fired {
+					return m.after.calls.Load() == 1
+				}
+
+				return atJoin(inst) == len(tc.branches)
 			})
 			doc := m.tick.record(t, store, stop)
+
+			var fired []checkpoint.JoinRecord
+			if tc.fired {
+				fired = []checkpoint.JoinRecord{
+					{NodeID: "join", ScopePath: string(inst.sc.root)}}
+			}
+
+			require.Equal(t, fired, doc.FiredJoins)
 
 			restored := afterRestart(t, doc, s)
 			require.Equal(t, tc.end, ended(t, restored))
@@ -323,12 +339,15 @@ func TestAJoinGoesOnAfterARestart(t *testing.T) {
 	}
 }
 
-// completedIterations is what the instance has written about its Multi-Instance.
+// completedIterations is what the instance has written about its Multi-Instance, -1
+// if it can't be read.
 func completedIterations(t *testing.T, inst *Instance) int {
 	t.Helper()
 
 	dd, err := inst.sc.plane.OwnData(inst.sc.root)
-	require.NoError(t, err)
+	if err != nil {
+		return -1
+	}
 
 	for _, d := range dd {
 		if d.Name() == "numberOfCompletedInstances" {
@@ -386,7 +405,7 @@ func TestAJoinOfAnIterationGoesOnAfterARestart(t *testing.T) {
 				doc := tick.record(t, store, stop)
 
 				require.Equal(t, Completed, ended(t, afterRestart(t, doc, s)))
-				require.EqualValues(t, 3, after.calls.Load())
+				require.Equal(t, oncePerIteration(3), after.perIteration())
 			})
 		}
 	}
@@ -517,55 +536,57 @@ func TestASurvivorGoesOnAfterARestart(t *testing.T) {
 // restart; and a record of an earlier engine in which its retry waits at the join.
 func TestASurvivorIsRetriedAfterARestart(t *testing.T) {
 	for _, kind := range []string{"inclusive", "complex 2"} {
-		var (
-			ok   atomic.Bool
-			doc  *checkpoint.Document
-			s    *snapshot.Snapshot
-			inst *Instance
-		)
-
-		after, tick := holdCalls(), newTicker()
-
-		fail := func(t *testing.T) string {
-			var (
-				store *savesStore
-				stop  context.CancelFunc
-			)
-
-			inst, s, store, stop = recorded(t,
-				survivorAtJoin(t, kind, tick, after, ok.Load))
-			id := openIncident(t, inst)
-			doc = tick.record(t, store, stop)
-
-			return id
-		}
-
 		t.Run(kind, func(t *testing.T) {
-			id := fail(t)
-			ok.Store(true)
+			f := failedSurvivor(t, kind)
+			f.ok.Store(true)
 
 			// nothing else runs, so the retry comes with the restore
 			resp := make(chan error, 1)
-			restored := afterRestart(t, doc, s,
-				WithPendingIncidentOp(IncidentRetry, id, resp))
-			require.NoError(t, <-resp)
+			restored := afterRestart(t, f.doc, f.s,
+				WithPendingIncidentOp(IncidentRetry, f.id, resp))
+			require.NoError(t, received(t, resp))
 			require.Equal(t, Completed, ended(t, restored))
-			require.EqualValues(t, 1, after.calls.Load())
+			require.EqualValues(t, 1, f.after.calls.Load())
 		})
 
 		t.Run(kind+", schema 7, the retry waits", func(t *testing.T) {
-			old := asSchema7(doc)
+			f := failedSurvivor(t, kind)
+			f.ok.Store(true)
+
+			old := asSchema7(f.doc)
 			old.Tracks = append(old.Tracks, checkpoint.TrackRecord{
 				ID: old.Incidents[0].TrackID, NodeID: "join",
 				State:     TrackAwaitSync.String(),
 				ScopePath: old.Incidents[0].ScopePath,
 			})
 
-			restored := afterRestart(t, old, s)
+			restored := afterRestart(t, old, f.s)
 			require.Equal(t, Completed, ended(t, restored))
 			require.Zero(t, restored.OpenIncidents())
-			require.EqualValues(t, 2, after.calls.Load())
+			require.EqualValues(t, 1, f.after.calls.Load())
 		})
+	}
+}
+
+// survivorRecord is the record of an instance whose survivor has failed at the join.
+type survivorRecord struct {
+	doc   *checkpoint.Document
+	s     *snapshot.Snapshot
+	after *heldCalls
+	ok    *atomic.Bool
+	id    string // of the incident
+}
+
+func failedSurvivor(t *testing.T, kind string) survivorRecord {
+	t.Helper()
+
+	ok, after, tick := &atomic.Bool{}, holdCalls(), newTicker()
+	inst, s, store, stop := recorded(t,
+		survivorAtJoin(t, kind, tick, after, ok.Load))
+	id := openIncident(t, inst)
+
+	return survivorRecord{
+		doc: tick.record(t, store, stop), s: s, after: after, ok: ok, id: id,
 	}
 }
 
@@ -672,7 +693,7 @@ func TestAFiredJoinOfAnIterationAfterARestart(t *testing.T) {
 			require.NotEqual(t, string(inst.sc.root), doc.FiredJoins[0].ScopePath)
 
 			require.Equal(t, Completed, ended(t, afterRestart(t, doc, s)))
-			require.EqualValues(t, 2, after.calls.Load())
+			require.Equal(t, oncePerIteration(2), after.perIteration())
 		})
 	}
 }
@@ -716,6 +737,69 @@ func TestASecondRestartKeepsTheJoins(t *testing.T) {
 	}
 
 	require.Positive(t, n)
+}
+
+// A token that still waits after a restart keeps its flow in the next record too.
+func TestASecondRestartKeepsAWaitingToken(t *testing.T) {
+	m := &lateBranch{
+		c: holdCalls(1, 2), after: holdCalls(), tick: newTicker(), toJoin: true,
+	}
+	other := holdCalls(1, 2) // its end in the restored instance writes a record
+	p := m.process(t, newJoin(t, "parallel"), "a")
+	task, end := other.task(t, "other"), endEvent(t, "other-end")
+	require.NoError(t, p.Add(task))
+	require.NoError(t, p.Add(end))
+	link(t, task, end)
+
+	for _, n := range p.Nodes() {
+		if g, ok := n.(*gateways.ParallelGateway); ok && len(g.Incoming()) == 1 {
+			link(t, g, task)
+		}
+	}
+
+	inst, s, store, stop := recorded(t, p)
+	eventually(t, "a waits at the join", func() bool {
+		return atJoin(inst) == 1 && m.c.calls.Load() == 1 && other.calls.Load() == 1
+	})
+	first := m.tick.record(t, store, stop)
+
+	rt := cpRuntime(t)
+	again := &savesStore{Repository: rt.Repository()}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	restored, err := Restore(first, s, scope.EmptyDataPath, savesRuntime{rt, again},
+		laxEP(t), nil, nil, WithCheckpointing("engine-B", "engine-A", time.Minute))
+	require.NoError(t, err)
+	require.NoError(t, restored.Run(ctx))
+	eventually(t, "a waits again", func() bool {
+		return atJoin(restored) == 1 && m.c.calls.Load() == 2 &&
+			other.calls.Load() == 2
+	})
+
+	before := len(again.saved())
+	other.release(2)
+
+	var second *checkpoint.Document
+
+	eventually(t, "the next record is written", func() bool {
+		docs := again.saved()
+		if len(docs) == before {
+			return false
+		}
+
+		second = docs[len(docs)-1]
+
+		return recordedAt(second, "other") == 0
+	})
+	cancel()
+
+	require.Equal(t, 1, recordedAt(second, "join"))
+	require.NotEmpty(t, waiting(t, first).InFlow)
+	require.Equal(t, waiting(t, first).InFlow, waiting(t, second).InFlow)
+
+	require.Equal(t, Completed, ended(t, afterRestart(t, second, s)))
+	require.EqualValues(t, 1, m.after.calls.Load())
 }
 
 // waitingRecord is the record of an instance in which some branches wait at the join and
@@ -1038,6 +1122,72 @@ func TestTheFiredJoinsOfEveryScope(t *testing.T) {
 	require.Equal(t, want, ls.firedJoinRecords())
 }
 
+// The fired joins of one scope are listed in the order of their node ids.
+func TestTheFiredJoinsOfOneScope(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	ids := []string{"e", "d", "c", "b", "a"}
+	split := fork(t)
+
+	var flows [][2]flow.Element
+
+	for _, id := range ids {
+		join, err := gateways.NewInclusiveGateway(foundation.WithID(id),
+			gateways.WithDirection(gateways.Converging))
+		require.NoError(t, err)
+
+		flows = append(flows, [2]flow.Element{split, join},
+			[2]flow.Element{join, endEvent(t, "end-"+id)})
+	}
+
+	p := joinProcess(t,
+		append(flows, [2]flow.Element{startEvent(t, "s"), split})...)
+
+	for i := 0; i < len(flows); i += 2 {
+		link(t, split, flows[i][1])
+	}
+
+	ls := newLoopState(newDiamondInstance(t, p))
+	root := ls.inst.sc.root
+
+	var want []checkpoint.JoinRecord
+
+	slices.Reverse(ids)
+
+	for _, id := range ids {
+		n, ok := ls.inst.nodeByID(id)
+		require.True(t, ok)
+		require.NoError(t, n.(exec.FiringJoin).RestoreFired(ls.runIDOf(root)))
+
+		want = append(want,
+			checkpoint.JoinRecord{NodeID: id, ScopePath: string(root)})
+	}
+
+	require.Equal(t, want, ls.firedJoinRecords())
+}
+
+// forwardEvent passes on the next event of the loop until the test is over.
+func forwardEvent(t *testing.T, ls *loopState, to chan<- trackEvent) {
+	select {
+	case ev := <-ls.inst.events:
+		to <- ev
+	case <-t.Context().Done():
+	}
+}
+
+// received is a receive that fails the test instead of hanging it.
+func received[T any](t *testing.T, ch <-chan T) (v T) {
+	t.Helper()
+
+	select {
+	case v = <-ch:
+	case <-time.After(joinWait):
+		t.Fatal("nothing is received")
+	}
+
+	return v
+}
+
 // FIX-060 T-14: a join is complete, and the loop hasn't heard of it. A record would show
 // the survivor behind the join and the other token still before it.
 func TestARecordWaitsForAMerge(t *testing.T) {
@@ -1055,14 +1205,14 @@ func TestARecordWaitsForAMerge(t *testing.T) {
 			last.steps[0].inFlow = ff[1]
 
 			merged := make(chan trackEvent, 1)
-			go func() { merged <- <-ls.inst.events }()
+			go forwardEvent(t, ls, merged)
 
 			goesOn, err := last.synchronize(last.currentStep())
 			require.NoError(t, err)
 			require.True(t, goesOn)
 			require.True(t, ls.eventOwed())
 
-			ls.apply(t.Context(), <-merged)
+			ls.apply(t.Context(), received(t, merged))
 			require.False(t, ls.eventOwed())
 			require.True(t, first.inState(TrackMerged))
 		})
@@ -1108,9 +1258,15 @@ func TestAnAbsorbedTokenStaysAbsorbed(t *testing.T) {
 			first, last := runningAt(t, ls, join, root), runningAt(t, ls, join, root)
 
 			absorb := func() {
-				require.True(t, arriveAt(t, ls, join, ff[1], last))
-				ls.applyMerged(trackEvent{track: last, mergedIDs: []string{first.ID()}})
+				complete, merged, err := join.(exec.SynchronizingJoin).Arrive(
+					last.scopeID, ff[1].ID(), last.ID())
+				require.NoError(t, err)
+				require.True(t, complete)
+				require.Equal(t, []string{first.ID()}, merged)
+				ls.applyMerged(trackEvent{track: last, mergedIDs: merged})
 			}
+
+			events := make(chan trackEvent, 1)
 
 			step := first.currentStep()
 			step.inFlow = ff[0]
@@ -1122,7 +1278,7 @@ func TestAnAbsorbedTokenStaysAbsorbed(t *testing.T) {
 			case *gateways.InclusiveGateway:
 				step.node = quickInclusive{g, absorb}
 
-				go func() { <-ls.inst.events }()
+				go forwardEvent(t, ls, events)
 			}
 
 			goesOn, err := first.synchronize(step)
@@ -1130,6 +1286,10 @@ func TestAnAbsorbedTokenStaysAbsorbed(t *testing.T) {
 			require.False(t, goesOn)
 			require.True(t, first.inState(TrackMerged))
 			require.Equal(t, evEnded, trackEndKind(first))
+
+			if kind == "inclusive" {
+				require.Same(t, first, received(t, events).track)
+			}
 
 			hist := *first.hist.Load()
 			require.Equal(t, TrackMerged, hist[len(hist)-1].state)

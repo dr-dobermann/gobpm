@@ -804,14 +804,9 @@ func TestLeafMISequentialKillAndResume(t *testing.T) {
 	doc := captureAt(t, s, func(d *checkpoint.Document) bool {
 		rec := leafMIRec(d, "lm-skr-work")
 
-		return rec != nil && rec.Completed == 1
+		// captureAt stops the instance, so pass b must have started before
+		return rec != nil && rec.Completed == 1 && count.Load() == 2
 	})
-
-	// the checkpoint lands as pass a completes, so pass b may not have
-	// entered its op yet — poll instead of asserting the instant.
-	require.Eventually(t, func() bool { return count.Load() == 2 },
-		3*time.Second, 5*time.Millisecond,
-		"pass a completed, pass b started and blocked")
 
 	gate.Store(1)
 
@@ -858,12 +853,8 @@ func TestLeafMIParallelKillAndResume(t *testing.T) {
 		rec := leafMIRec(d, "lm-pkr-work")
 
 		return rec != nil && rec.Kind == "mi_parallel" && rec.Completed == 1 &&
-			liveOrdinals(rec) == 2
+			liveOrdinals(rec) == 2 && count.Load() == 3
 	})
-
-	require.Eventually(t, func() bool { return count.Load() == 3 },
-		3*time.Second, 5*time.Millisecond,
-		"all three started; a completed, b and c blocked in flight")
 
 	gate.Store(1)
 
@@ -1029,12 +1020,8 @@ func TestLeafMIRestoresFromASchemaFiveGroup(t *testing.T) {
 		rec := leafMIRec(d, "lm-s5-work")
 
 		return rec != nil && rec.Kind == "mi_parallel" && rec.Completed == 1 &&
-			liveOrdinals(rec) == 2
+			liveOrdinals(rec) == 2 && count.Load() == 3
 	})
-
-	require.Eventually(t, func() bool { return count.Load() == 3 },
-		3*time.Second, 5*time.Millisecond,
-		"all three started; one completed, two blocked in flight")
 
 	doc = asSchemaFiveLeaf(t, doc, "lm-s5-work")
 

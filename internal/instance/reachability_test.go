@@ -94,6 +94,31 @@ func TestReachesOccupied(t *testing.T) {
 		})
 }
 
+// The walk meets the stop node on a back edge and doesn't go through it.
+func TestReachesOccupiedStopsAtTheJoin(t *testing.T) {
+	start, err := events.NewStartEvent("start")
+	require.NoError(t, err)
+
+	gate := func() *gateways.ExclusiveGateway {
+		g, err := gateways.NewExclusiveGateway()
+		require.NoError(t, err)
+
+		return g
+	}
+	join, a, b := gate(), gate(), gate()
+
+	link(t, start, join)
+	link(t, join, a)
+	link(t, a, b)
+	link(t, b, a) // a cycle that the walk has to leave
+	link(t, b, join)
+
+	occupied := map[string]bool{start.ID(): true}
+	require.False(t, reachesOccupied(b, join.ID(), occupied, nil))
+	require.True(t, reachesOccupied(b, "no-stop", occupied, nil))
+	require.False(t, reachesOccupied(b, "no-stop", map[string]bool{}, nil))
+}
+
 func newDiamondInstance(t *testing.T, p *process.Process) *Instance {
 	t.Helper()
 

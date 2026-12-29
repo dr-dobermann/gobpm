@@ -2,7 +2,9 @@ package instance
 
 import (
 	"context"
+	"maps"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -92,6 +94,8 @@ func wire(t *testing.T, c elementAdder, flows ...[2]flow.Element) {
 type heldCalls struct {
 	hold  map[int32]chan struct{}
 	calls atomic.Int32
+	mu    sync.Mutex
+	iters map[int]int // calls by loopCounter
 }
 
 func holdCalls(nn ...int32) *heldCalls {
@@ -105,12 +109,50 @@ func holdCalls(nn ...int32) *heldCalls {
 
 func (h *heldCalls) release(n int32) { close(h.hold[n]) }
 
+func (h *heldCalls) count(ctx context.Context, r service.DataReader) {
+	d, err := r.GetData("loopCounter")
+	if err != nil {
+		return // not in an iteration
+	}
+
+	if n, ok := d.Value().Get(ctx).(int); ok {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+
+		if h.iters == nil {
+			h.iters = map[int]int{}
+		}
+
+		h.iters[n]++
+	}
+}
+
+// perIteration tells how many calls every iteration has made.
+func (h *heldCalls) perIteration() map[int]int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	return maps.Clone(h.iters)
+}
+
+// oncePerIteration is one call of each of n iterations.
+func oncePerIteration(n int) map[int]int {
+	m := map[int]int{}
+	for i := range n {
+		m[i] = 1
+	}
+
+	return m
+}
+
 func (h *heldCalls) op(t *testing.T, name string) service.Operation {
 	t.Helper()
 
 	op, err := gooper.New(name,
-		func(ctx context.Context, _ service.DataReader,
+		func(ctx context.Context, r service.DataReader,
 			_ *data.ItemDefinition) (*data.ItemDefinition, error) {
+			h.count(ctx, r)
+
 			if ch, held := h.hold[h.calls.Add(1)]; held {
 				select {
 				case <-ch:
@@ -321,7 +363,7 @@ func TestEveryIterationPassesItsJoin(t *testing.T) {
 						holdCalls(), holdCalls(), after)))
 
 				requireJoinsCompleted(t, inst)
-				require.EqualValues(t, 3, after.calls.Load())
+				require.Equal(t, oncePerIteration(3), after.perIteration())
 			})
 		}
 	}
@@ -384,10 +426,11 @@ func TestAJoinWaitsForItsOwnIteration(t *testing.T) {
 		return after.calls.Load() == 1 && b.calls.Load() == 1 && atJoin(inst) == 1
 	})
 	stays(t, "iteration 1 waits for its own branch", 1, after)
+	require.Equal(t, map[int]int{0: 1}, after.perIteration())
 
 	b.release(1)
 	requireJoinsCompleted(t, inst)
-	require.EqualValues(t, 2, after.calls.Load())
+	require.Equal(t, oncePerIteration(2), after.perIteration())
 }
 
 // FIX-059 T-3: a pass that has ended early leaves nothing at the join. In the next pass
@@ -1020,7 +1063,7 @@ func TestAGuardReadsItsIteration(t *testing.T) {
 	inst, _ := startJoins(t, inProcess(t, sub))
 
 	requireJoinsCompleted(t, inst)
-	require.EqualValues(t, 2, after.calls.Load())
+	require.Equal(t, oncePerIteration(2), after.perIteration())
 	require.Positive(t, seen[0].Load())
 	require.Positive(t, seen[1].Load())
 }
@@ -1039,7 +1082,7 @@ func TestIterationsShareAJoinNode(t *testing.T) {
 				parallelMI(t, n), holdCalls(), holdCalls(), after)))
 
 			requireJoinsCompleted(t, inst)
-			require.EqualValues(t, n, after.calls.Load())
+			require.Equal(t, oncePerIteration(n), after.perIteration())
 		})
 	}
 }
@@ -1200,9 +1243,9 @@ func TestAHandlerStartLeadsToAJoin(t *testing.T) {
 	}
 }
 
-// A join that refuses an arrival has got wrong parameters from the engine: the failure is
-// one that ends the instance and opens no incident.
-func TestARefusedArrivalFailsTheInstance(t *testing.T) {
+// A join that refuses an arrival has got wrong parameters from the engine: the track
+// fails with an invariant failure.
+func TestARefusedArrivalIsAnInvariantFailure(t *testing.T) {
 	for _, kind := range bothBranches {
 		t.Run(kind, func(t *testing.T) {
 			ls, join, _ := joinLoop(t, kind)
@@ -1216,7 +1259,6 @@ func TestARefusedArrivalFailsTheInstance(t *testing.T) {
 			require.True(t, isInvariantFailure(tr.lastErr))
 			require.ErrorContains(t, tr.lastErr, `join "join" has refused an arrival`)
 			require.ErrorContains(t, tr.lastErr, "scopeID is empty")
-
 		})
 	}
 }

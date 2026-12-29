@@ -115,12 +115,12 @@ func TestComplexIsActivationJoin(t *testing.T) {
 func TestComplexFiresAtThreshold(t *testing.T) {
 	cg, flows := convergingComplex(t,
 		gateways.WithActivationThreshold(2), "in0", "in1", "in2")
-	reachable := stubChecker{reachable: flows} // non-empty → "more can arrive"
+	reachable := stubChecker{reachable: flows[2:]} // non-empty → "more can arrive"
 
 	require.False(t, record(t, cg, flows[0].ID(), "t1"))
 	d, err := cg.Recheck("s", guardTrue, reachable)
 	require.NoError(t, err)
-	require.False(t, d.Fired) // 1 of 2 → wait
+	require.Equal(t, exec.Decision{}, d) // 1 of 2 → wait
 
 	require.False(t, record(t, cg, flows[1].ID(), "t2"))
 	d, err = cg.Recheck("s", guardTrue, reachable)
@@ -148,8 +148,7 @@ func TestComplexGuardGatesFire(t *testing.T) {
 	// count met at 2 but guard false, third still reachable → wait.
 	d, err := cg.Recheck("s", guardFalse, moreToCome)
 	require.NoError(t, err)
-	require.False(t, d.Fired)
-	require.False(t, d.Aborted)
+	require.Equal(t, exec.Decision{}, d)
 
 	// the guard turns true → fire.
 	d, err = cg.Recheck("s", guardTrue, moreToCome)
@@ -174,8 +173,7 @@ func TestComplexRequiredFires(t *testing.T) {
 	d, err := cg.Recheck("s", guardTrue,
 		stubChecker{reachable: []*flow.SequenceFlow{cg.Incoming()[0]}})
 	require.NoError(t, err)
-	require.False(t, d.Fired)
-	require.False(t, d.Aborted)
+	require.Equal(t, exec.Decision{}, d)
 
 	// in0 arrives → required satisfied, count met → fire.
 	require.False(t, record(t, cg, "in0", "t3"))
@@ -194,8 +192,7 @@ func TestComplexAbortCountUnreachable(t *testing.T) {
 	// one arrival, the rest still reachable → 1 of 3 → wait.
 	d, err := cg.Recheck("s", guardTrue, stubChecker{reachable: flows[1:]})
 	require.NoError(t, err)
-	require.False(t, d.Fired)
-	require.False(t, d.Aborted)
+	require.Equal(t, exec.Decision{}, d)
 
 	// a death makes the rest unreachable → 1 + 0 < 3 → abort.
 	d, err = cg.Recheck("s", guardTrue, stubChecker{reachable: nil})
@@ -218,7 +215,7 @@ func TestComplexAbortRequiredUnreachable(t *testing.T) {
 	// count 2 met but the required in0 is absent; in0 still reachable → wait.
 	d, err := cg.Recheck("s", guardTrue, in0Reachable)
 	require.NoError(t, err)
-	require.False(t, d.Aborted)
+	require.Equal(t, exec.Decision{}, d)
 
 	// a death makes in0 unreachable → the required gate can never come → abort.
 	d, err = cg.Recheck("s", guardTrue, stubChecker{reachable: nil})
@@ -238,7 +235,7 @@ func TestComplexExhaustionNoMatch(t *testing.T) {
 	// in0 in, in1 still reachable → wait.
 	d, err := cg.Recheck("s", guardFalse, stubChecker{reachable: flows[1:]})
 	require.NoError(t, err)
-	require.False(t, d.Aborted)
+	require.Equal(t, exec.Decision{}, d)
 
 	// in1 arrives: count met but the guard is false and nothing more can arrive →
 	// exhaustion no-match → abort.
@@ -258,8 +255,7 @@ func TestComplexRecheckReachabilityError(t *testing.T) {
 	// a reachability error is treated conservatively: wait (no fire, no abort).
 	d, err := cg.Recheck("s", guardTrue, stubChecker{err: errStub})
 	require.NoError(t, err)
-	require.False(t, d.Fired)
-	require.False(t, d.Aborted)
+	require.Equal(t, exec.Decision{}, d)
 }
 
 func TestComplexGuardError(t *testing.T) {
@@ -284,8 +280,7 @@ func TestComplexRecheckNoArrivals(t *testing.T) {
 	// no arrival yet → Recheck is a no-op (neither fire nor abort).
 	d, err := cg.Recheck("s", guardTrue, stubChecker{reachable: nil})
 	require.NoError(t, err)
-	require.False(t, d.Fired)
-	require.False(t, d.Aborted)
+	require.Equal(t, exec.Decision{}, d)
 }
 
 func TestComplexGatewayClone(t *testing.T) {

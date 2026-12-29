@@ -125,17 +125,27 @@ func TestRecheckJoins(t *testing.T) {
 	ls := newLoopState(inst)
 
 	due := map[string]struct{}{"s1": {}, "s2": {}}
-	ls.recheckJoins(due)
-	require.Empty(t, j.asked)
-
-	for _, scopeID := range []string{"s1", "s1", "s2", "s3"} {
+	at := func(scopeID string) *track {
 		tr, err := newTrack(j, inst, nil)
 		require.NoError(t, err)
 
 		tr.scopeID = scopeID
 		inst.tracks[tr.ID()] = tr
 		ls.position[tr.ID()] = j
-		ls.parked[tr.ID()] = j
+
+		return tr
+	}
+
+	// a token that is at the join and doesn't wait there yet
+	moving := at("s1")
+
+	ls.recheckJoins(due)
+	require.Empty(t, j.asked)
+
+	ls.dropPosition(moving.ID())
+
+	for _, scopeID := range []string{"s1", "s1", "s2", "s3"} {
+		ls.parked[at(scopeID).ID()] = j
 	}
 
 	ls.recheckJoins(due)
@@ -145,6 +155,44 @@ func TestRecheckJoins(t *testing.T) {
 // TestConsumeTrailing covers the trailing-token branch (FIX-006, SRD-028 FR-5/FR-6): a
 // token that parks at an OR-join which has ALREADY fired is consumed (Merged), woken, and dropped
 // from the loop-owned position/parked views.
+// A scope that an owed fork holds doesn't hold the other one, and is asked once after.
+func TestAHeldScopeDoesNotHoldItsNeighbour(t *testing.T) {
+	p, split, _, _, _ := orDiamond(t)
+	inst := newDiamondInstance(t, p)
+
+	ig, err := gateways.NewInclusiveGateway()
+	require.NoError(t, err)
+
+	j := &askedJoin{InclusiveGateway: ig, asked: map[string]int{}}
+	ls := newLoopState(inst)
+	at := func(node flow.Node, scopeID string) *track {
+		tr, err := newTrack(node, inst, nil)
+		require.NoError(t, err)
+
+		tr.scopeID = scopeID
+		inst.tracks[tr.ID()] = tr
+		ls.position[tr.ID()] = node
+
+		return tr
+	}
+
+	for _, scopeID := range []string{"held", "ready"} {
+		ls.parked[at(j, scopeID).ID()] = j
+		ls.dueScopes[scopeID] = struct{}{}
+	}
+
+	mover := at(split, "held")
+	ls.forking[mover.ID()] = struct{}{}
+
+	ls.askJoins()
+	require.Equal(t, map[string]int{"ready": 1}, j.asked)
+
+	delete(ls.forking, mover.ID())
+	ls.askJoins()
+	ls.askJoins()
+	require.Equal(t, map[string]int{"ready": 1, "held": 1}, j.asked)
+}
+
 func TestConsumeTrailing(t *testing.T) {
 	_ = data.CreateDefaultStates()
 
