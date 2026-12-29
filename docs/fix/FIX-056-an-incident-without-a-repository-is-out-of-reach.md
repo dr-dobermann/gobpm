@@ -136,7 +136,15 @@ The comment of the new condition names the reason, ADR-036 §2.2.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+| Stage | Commit | Scope |
+|---|---|---|
+| Document | `8d82c83e` | this document, ADR-036 §2.2 |
+| Code | `5f841aa3` | `goesOn`, the guides, T-1 to T-6 |
+| Review | `65255d48` | the comment of `InstanceHandle.Cancel`, a sentence of the changelog that this change made untrue |
+
+The work follows §3.
+
+**Backlog:** none.
 
 ---
 

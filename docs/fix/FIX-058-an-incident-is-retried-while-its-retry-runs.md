@@ -120,7 +120,15 @@ is refused as well.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+| Stage | Commit | Scope |
+|---|---|---|
+| Document | `8d82c83e` | this document, ADR-036 §2.3 and §2.6 |
+| Code | `10aaae6f` | the refusal, the guide, T-1 to T-7 |
+| Review | `65255d48` | T-6 cancels a step that waits for its context; the guide says when `Cancel` waits |
+
+The work follows §3.
+
+**Backlog:** none.
 
 ---
 

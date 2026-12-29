@@ -190,7 +190,33 @@ The tests walk the three kinds of iteration in one table, so a new kind is one m
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| Document | `8d82c83e` | this document, ADR-025 §2.6.1 and §2.12 |
+| Code | `2827f266` | the capture of the result, early ends, `scopeGone`, T-1 to T-9 |
+| Review 1 | `65255d48` | `endScopeEarly`, gaps when nothing else runs, late throws, T-10 |
+| Review 2 | `3a0f68d4` | records of a scope that is over, `eventOwed`, T-12 and T-13 |
+| Review 3 | `1bcb005c` | `drainRestoredScopes`, `ending`, `confirmOwner`, the test of an open pass, T-11 and T-14 to T-16 |
+
+### §8.2 Where the work differs from the first draft
+
+The draft filled the result where the scope drains. An iteration can end in other ways, and
+each one showed a further defect, most of them older than this change: the ends from
+inside, the late events of a canceled branch, and the records that are taken at such a
+moment.
+
+**Holding a record back was wrong.** `3a0f68d4` wrote no record while a scope waited for
+its host. A host that never attaches then stopped every later record. A record of any
+moment has to be readable, so the restore was made right instead (`1bcb005c`).
+
+### §8.3 Backlog
+
+A joining gateway keeps its arrivals in the node, which all iterations share. Steps behind
+a join are left out in the later iterations, and with an inclusive join in parallel
+iterations the instance can wait forever. That needs a decision in ADR-005 and changes
+interfaces of `pkg/exec`, so it gets an issue of its own.
 
 ---
 

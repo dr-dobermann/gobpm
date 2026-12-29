@@ -163,7 +163,15 @@ restore. Its comment says that `Restore` doesn't call it and why.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+| Stage | Commit | Scope |
+|---|---|---|
+| Document | `a8cc9934` | this document, ADR-013 |
+| Code | `e78689d7` | the restore, the report of `Created`, T-1 to T-5 |
+
+The work follows §3. Every state from which an instance comes back is covered: a wake, a
+takeover, and a called instance.
+
+**Backlog:** none.
 
 ---
 
