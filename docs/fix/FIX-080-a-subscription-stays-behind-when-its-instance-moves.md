@@ -5,8 +5,8 @@
 **Date:** 2026-12-30.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/message-delivery` (issue #414; the branch also holds FIX-077, FIX-078 and FIX-081).
-**Paired doc:** ADR-033 v.9 (Draft), changed by this fix.
-**Upstream:** ADR-033 v.9 §2.8; ADR-007 v.2.5 §2.4; ADR-014 v.3 §2.1.
+**Paired doc:** ADR-033 v.9 and ADR-014 v.4 (both Draft), changed by this fix.
+**Upstream:** ADR-033 v.9 §2.8; ADR-007 v.2.5 §2.4; ADR-014 v.4 §2.1.
 
 **Grounded in (internal artifacts):**
 - `pkg/messaging/messagebroker.go`, `pkg/messaging/membroker/membroker.go`;
@@ -60,7 +60,10 @@ The optional interface `WaitSubscriber` with `SubscribeWait(ctx, waitID, name, k
 #### §3.2.2 `pkg/messaging/membroker/membroker.go`
 
 `SubscribeWait`: a new subscription replaces the one with the same `waitID`, takes over what is left in
-its channel and closes it.
+its channel, in its order, and closes it. The channel may just be filled by the goroutine that serves a
+busy subscriber, so the change waits for that goroutine to end. What the new subscription doesn't match is
+offered to the others, and a message with a key isn't given to a wildcard while a subscriber with that
+key exists, as in `Publish`.
 
 #### §3.2.3 `pkg/messaging/messagingtest/conformance.go`
 
@@ -70,20 +73,23 @@ Two cases for a broker that offers the interface; they are skipped for others.
 
 `InstanceWait` marks a processor that is a wait of an instance. The waiter names such a wait by the id
 of its event definition. The start events of a process and the processors of the host subscribe
-without a name. A channel that the broker has closed ends the waiter, and the processor is told by
-`WaitMoved`.
+without a name. A channel that the broker has closed ends the waiter, and the hub and the processor
+are told, the latter by `WaitMoved`. If the subscription had no name, that is logged as an error. A waiter
+that fails while it runs ends its goroutine, also with a broker that doesn't close the channel.
 
 #### §3.2.5 `internal/eventproc/eventhub/eventhub.go`
 
 Two registrations for one definition at the same time built two waiters, and the hub stopped one of
 them. With one subscription per wait the second would end that of the first, and the hub might keep the
-first. The second registration waits for the first now and joins its waiter.
+first. The second registration waits for the first now and joins its waiter. If the hub is stopped
+meanwhile, it is refused.
 
 #### §3.2.6 `pkg/thresher/subscription_holder.go`, `revive.go`
 
 The holder gives its hold up at `WaitMoved`. An engine that rebuilds an instance which another one has
 had meanwhile withdraws its old holds first, so that the instance subscribes anew. If the rebuild
-fails, it takes them back.
+fails, it takes them back before it gives the instance back: another engine that claims it after that
+has the last subscription.
 
 #### §3.2.7 ADR-033, ADR-014, the guides and CHANGELOG
 
@@ -97,10 +103,17 @@ fails, it takes them back.
 |---|---|---|
 | T-1 | B takes the instance over, and the message comes | it is published once, B goes on, and A holds nothing |
 | T-2 | the instance returns to A; with a broker that moves subscriptions and with one that can't | A gets the message |
-| T-3 | the message comes while the instance moves | it is served once |
+| T-3 | the message comes while the instance moves | it is served |
 | T-4 | conformance: a wait moves; waits are kept apart | the new subscription gets what was left, the old channel is closed, another wait keeps its own |
 | T-5 | several registrations for one definition at the same time | one waiter is built |
 | T-6 | a key is added to a subscription that is over | nothing comes into its channel |
+| T-7 | the hub is stopped while a registration waits for the waiter of another one | it is refused, and no waiter is built |
+| T-8 | a wait moves while 60 messages for it are published | the new subscription gets all that is left, in order; the old channel is empty and closed |
+| T-9 | the new subscription doesn't match what is left | another subscriber gets it, and the limit of the inbox holds |
+| T-10 | a wildcard subscribes while messages wait for a busy subscriber with their key | it gets none, until that subscriber is over |
+| T-11 | the broker closes a channel by itself | the hub and the wait are told |
+| T-12 | a running waiter loses its subscription, and the broker doesn't close the channel | its goroutine ends |
+| T-13 | the instance can't be rebuilt | the engine subscribes first and gives the claim back then |
 
 ### §4.2 The gate
 
@@ -119,6 +132,9 @@ Known limits:
 - One engine listens for the messages of an instance that is out of memory. If it crashes, they wait
   with the broker until another engine brings the instance back: at its start, or by a timer or a
   signal that it holds.
+- An engine that stands still for longer than its lease may subscribe for an instance that another
+  engine has by then, and ends the subscription of that one. The next message comes to it, is returned,
+  and waits with the broker until the instance waits anew. The broker doesn't know the claims.
 
 ---
 
@@ -126,7 +142,8 @@ Known limits:
 
 - A broker without the interface works as before.
 - A broker that closes a channel by itself ends the waiter now with the state `Ended`, where it was
-  `Stopped`.
+  `Stopped`, and the engine gives up its hold of the wait. The instance waits again when it is rebuilt
+  for another reason.
 - Rollback: nothing stored changes.
 
 ---

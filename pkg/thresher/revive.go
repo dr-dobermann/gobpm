@@ -84,8 +84,8 @@ func (t *Thresher) revive(ctx context.Context, r revival) error {
 
 	insts, err := tree.build(r)
 	if err != nil {
-		tree.giveBack(ctx)
 		t.holdAgain(outdated)
+		tree.giveBack(ctx)
 
 		return err
 	}
@@ -95,8 +95,8 @@ func (t *Thresher) revive(ctx context.Context, r revival) error {
 			built.Discard()
 		}
 
-		tree.giveBack(ctx)
 		t.holdAgain(outdated)
+		tree.giveBack(ctx)
 
 		return claimErr("the engine has been stopped", err)
 	}

@@ -2,6 +2,7 @@ package thresher_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -132,14 +133,17 @@ func TestASubscriptionMovesWithItsInstance(t *testing.T) {
 // FIX-080 T-2: the instance returns to the first engine, by a timer that this one has kept.
 // Its subscription comes back too.
 func TestASubscriptionReturnsWithItsInstance(t *testing.T) {
-	for name, wrap := range map[string]func(*movingBroker) messaging.MessageBroker{
-		"the broker moves subscriptions": func(b *movingBroker) messaging.MessageBroker { return b },
-		"the broker can't move them": func(b *movingBroker) messaging.MessageBroker {
-			return plainBroker{b}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			broker := wrap(&movingBroker{Broker: membroker.New()})
+	for _, moves := range []bool{true, false} {
+		t.Run(fmt.Sprint("the broker moves subscriptions: ", moves), func(t *testing.T) {
+			var (
+				moving                         = &movingBroker{Broker: membroker.New()}
+				broker messaging.MessageBroker = moving
+			)
+
+			if !moves {
+				broker = plainBroker{moving}
+			}
+
 			m := takenOver(t, broker)
 
 			m.clkA.Advance(2 * time.Hour)
@@ -149,14 +153,24 @@ func TestASubscriptionReturnsWithItsInstance(t *testing.T) {
 				return thresher.HeldSubscriptions(m.a) == 1
 			}, 5*time.Second, time.Millisecond)
 
+			if moves {
+				require.Eventually(t, func() bool {
+					return thresher.HeldSubscriptions(m.b) == 0
+				}, 5*time.Second, time.Millisecond, "the second engine forgets the wait")
+			}
+
 			publish(t, broker, "mv-msg", "x")
 			m.finished(t)
 			require.EqualValues(t, 1, m.lane.Load())
+
+			if moves {
+				require.EqualValues(t, 1, moving.published.Load(), "nobody has returned it")
+			}
 		})
 	}
 }
 
-// FIX-080 T-3: the message comes while the instance moves. It is served, once.
+// FIX-080 T-3: the message comes while the instance moves. It is served.
 func TestAMessageDuringAMoveIsServed(t *testing.T) {
 	for range 20 {
 		broker := &movingBroker{Broker: membroker.New()}

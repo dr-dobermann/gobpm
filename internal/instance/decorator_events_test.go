@@ -361,9 +361,14 @@ func TestTheDecoratorsDoorbellEmitsToTheLoop(t *testing.T) {
 // fakeIterProc is a stand-in decorator: it records what the loop hands it.
 type fakeIterProc struct {
 	delivered []int
+	refuses   bool
 }
 
 func (f *fakeIterProc) deliverTo(ord int, _ flow.EventDefinition) bool {
+	if f.refuses {
+		return false
+	}
+
 	f.delivered = append(f.delivered, ord)
 
 	return true
@@ -414,6 +419,18 @@ func TestAMessageGoesToOneIteration(t *testing.T) {
 	require.Equal(t, []int{1, 2}, proc.delivered)
 	require.Contains(t, ls.waiting, tr.ID(), "the other iteration still waits")
 	require.Len(t, ls.msgIdx[def.ID()], 1)
+}
+
+// FIX-077 T-13: the iteration has stopped waiting, and the loop doesn't know it yet. Its
+// message isn't taken.
+func TestAMessageForAnIterationThatIsOver(t *testing.T) {
+	_, tr, ls := userTaskArmed(t)
+	def := firedConfirm(t, "d", "m")
+	ls.msgIdx[def.ID()] = []msgSub{
+		{track: tr, iterProc: &fakeIterProc{refuses: true}, ord: 1}}
+
+	require.False(t, ls.dispatchMessage(t.Context(), def))
+	require.NotContains(t, ls.served, def.ID())
 }
 
 // TestTheOrdinalComesFromTheExecutor (SRD-090.B FR-2): the ordinal a waiter

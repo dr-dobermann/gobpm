@@ -462,18 +462,19 @@ func (eh *EventHub) joinExistingWaiter(
 	eh.m.Lock()
 	defer eh.m.Unlock()
 
-	if eh.getState() == hubStopped {
-		return false, nil, errs.New(
-			errs.M("event hub is shut down; registration rejected"),
-			errs.C(errorClass, errs.InvalidState),
-			errs.D(observability.AttrEventDefinitionID, eDef.ID()))
-	}
-
 	w, ok := eh.waiters[eDef.ID()]
 	for !ok && eh.starting[eDef.ID()] > 0 {
 		eh.started.Wait()
 
 		w, ok = eh.waiters[eDef.ID()]
+	}
+
+	// after the pause: the hub may have been stopped in it
+	if eh.getState() == hubStopped {
+		return false, nil, errs.New(
+			errs.M("event hub is shut down; registration rejected"),
+			errs.C(errorClass, errs.InvalidState),
+			errs.D(observability.AttrEventDefinitionID, eDef.ID()))
 	}
 
 	if !ok {

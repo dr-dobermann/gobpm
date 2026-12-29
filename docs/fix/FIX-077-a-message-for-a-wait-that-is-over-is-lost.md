@@ -94,16 +94,18 @@ record doesn't have is refused after the rebuild, by the same class.
 | # | Test | Assertion |
 |---|---|---|
 | T-1 | an Event-Based Gateway takes one message, and another one for its other arm comes before the subscriptions end | the second message is with the broker |
-| T-2 | two messages come for one wait at once | the second one is with the broker; in a loop back to the wait it is taken there |
-| T-3 | a message for a boundary event and for an Event Sub-Process comes when the activity or the scope is over | it is with the broker |
+| T-2 | two messages come for one wait at once | the second one is with the broker, and the next instance takes it |
+| T-3 | the loop gets a message for a boundary event or an Event Sub-Process that isn't armed | it answers that the message isn't taken |
 | T-4 | a message comes to an instance that is being ended, or that another engine has | not taken |
 | T-5 | a message of another conversation, or for no iteration that waits | it is dropped, and the wait goes on |
 | T-6 | the passes of a sequential activity wait for one message each, and all messages come at once | every pass gets one |
 | T-7 | a subscriber registers again while the waiter asks another one | it is asked; the waiter goes on |
 | T-8 | a holder brings a message to an instance in memory whose wait is over | the hold is given up, the message is with the broker |
 | T-9 | the store fails at the first wake | the message wakes the instance at the next attempt |
-| T-10 | the engine stops, or the hold is released, between two attempts | the message is with the broker |
+| T-10 | the engine stops, the hold is released, or another engine takes the instance, between two attempts | the message is with the broker |
 | T-11 | a message comes for a wait that the record doesn't have | the instance goes on from the record and gets the message at that wait |
+| T-12 | a message comes for a boundary event or an Event Sub-Process whose scope another event has interrupted | not taken |
+| T-13 | the activity ends while the loop hands a message to one of its iterations | not taken |
 
 ### §4.2 The gate
 

@@ -104,7 +104,17 @@ It works as `Subscribe`, with one subscription for each `waitID`. A second call 
 same `waitID` takes the place of the first subscription, whichever engine made it:
 
 - the channel of the first one is **closed**, and its `Unsubscribe` does nothing;
-- the envelopes left in that channel go to the new subscription, if its keys match.
+- the envelopes left in that channel go to the new subscription, in their order, if they
+  match its keys now or after `AddKey`. Those that don't match may go to another
+  subscription.
+
+An empty `waitID` is rejected.
+
+> **Close the channel of a subscription only when another one takes its place.** The
+> engine takes a closed channel to mean that the wait has moved, and gives up its hold. If
+> your broker loses its connection, keep the channel open and subscribe again behind it.
+> The engine logs an error if a subscription without a `waitID` is closed: its messages
+> don't come until the instance is rebuilt and waits again.
 
 `membroker` implements it. `messagingtest` checks it, and skips the check for a broker
 without it.
@@ -206,7 +216,8 @@ The engine reaches the broker off its runtime — you never call `Publish` or
    correlation key, then calls `MessageBroker().Publish(ctx, Envelope{…})`. A
    broker error fails the send (`msgflow.Send: broker rejected message …`).
 2. **Wait.** A Receive Task / message catch arms a waiter that calls
-   `MessageBroker().Subscribe(ctx, name, keys…)` and parks on `sub.C()`. A
+   `SubscribeWait(ctx, waitID, name, keys…)` if the broker implements `WaitSubscriber`,
+   else `Subscribe(ctx, name, keys…)`, and parks on `sub.C()`. A
    matching envelope wakes the waiter and drives the catch.
 3. **Correlation.** When a conversation learns a secondary key mid-flight, the
    waiter calls `AddKey` so later messages under that key reach the same

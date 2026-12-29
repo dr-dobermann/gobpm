@@ -2,6 +2,7 @@ package membroker
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -35,4 +36,75 @@ func TestAKeyAddedTooLate(t *testing.T) {
 			inOrder(t, next.C(), 0, 1)
 		})
 	}
+}
+
+// FIX-080 T-8: a wait moves while its messages are on the way. Its new subscription gets all
+// that the old one hasn't read, in order.
+func TestAWaitMovesUnderLoad(t *testing.T) {
+	const all = 60
+
+	for range 200 {
+		b := New()
+
+		old, err := b.SubscribeWait(context.Background(), "w", "m", "k")
+		require.NoError(t, err)
+
+		var wg sync.WaitGroup
+
+		wg.Go(func() { numbered(t, b, "k", 0, all) })
+
+		inOrder(t, old.C(), 0, 5) // the feeder of the full channel goes on
+
+		next, err := b.SubscribeWait(context.Background(), "w", "m", "k")
+		require.NoError(t, err)
+		require.NoError(t, old.Unsubscribe())
+
+		_, open := <-old.C()
+		require.False(t, open, "nothing is left in the old channel")
+
+		inOrder(t, next.C(), 5, all)
+		wg.Wait()
+	}
+}
+
+// FIX-080 T-9: what the successor doesn't match goes to another one that waits for it. It
+// counts for the limit of the inbox.
+func TestWhatAMovedWaitLeaves(t *testing.T) {
+	b := New(WithMaxInbox(3))
+
+	_, err := b.SubscribeWait(context.Background(), "w", "m", "k1", "k2")
+	require.NoError(t, err)
+	numbered(t, b, "k1", 0, 1)
+	numbered(t, b, "k2", 0, 5)
+
+	other := subscribe(t, b, "m", "k1")
+	require.Empty(t, other.C())
+
+	_, err = b.SubscribeWait(context.Background(), "w", "m", "k3")
+	require.NoError(t, err)
+	inOrder(t, other.C(), 0, 1)
+	require.Len(t, b.inbox, 3)
+	inOrder(t, subscribe(t, b, "m", "k2").C(), 2, 5)
+}
+
+// FIX-080 T-10: a message for a busy subscriber with its key isn't given to a wildcard, until
+// the busy one is over.
+func TestAWildcardTakesNoMessageWithASubscriber(t *testing.T) {
+	b := New()
+	busy := subscribe(t, b, "m", "k")
+
+	numbered(t, b, "k", 0, subBuffer+3)
+
+	wild := subscribe(t, b, "m")
+	require.Empty(t, wild.C())
+
+	require.NoError(t, busy.Unsubscribe())
+	require.Len(t, busy.C(), subBuffer)
+
+	got := map[any]bool{}
+	for range 3 {
+		got[(<-wild.C()).Payload] = true
+	}
+
+	require.Len(t, got, 3)
 }

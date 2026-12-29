@@ -64,6 +64,9 @@ type messageWatch interface {
 	definition() flow.EventDefinition
 	// fire runs the event with the message that has come.
 	fire(ctx context.Context, ls *loopState, eDef flow.EventDefinition)
+	// spent says that the event can't run any more, because another one has interrupted
+	// its scope (ADR-023, §2.10).
+	spent(ls *loopState) bool
 }
 
 func (w *boundaryWatch) definition() flow.EventDefinition { return w.def }
@@ -80,6 +83,20 @@ func (w *scopeHandlerWatch) fire(
 	ctx context.Context, ls *loopState, eDef flow.EventDefinition,
 ) {
 	ls.fireScopeHandler(ctx, trackEvent{handler: w, eDef: eDef})
+}
+
+func (w *boundaryWatch) spent(ls *loopState) bool {
+	if !w.boundary.CancelActivity() {
+		return false
+	}
+
+	child, composite := ls.hostChildScope(w.host)
+
+	return composite && ls.scopeInterrupted[child]
+}
+
+func (w *scopeHandlerWatch) spent(ls *loopState) bool {
+	return w.interrupting && ls.scopeInterrupted[w.path]
 }
 
 // isMessage reports whether the definition is that of a message.
@@ -177,7 +194,9 @@ func (ls *loopState) fireMessage(ctx context.Context, eDef flow.EventDefinition)
 		return false
 	}
 
-	armed := ls.watchesFor(id)
+	armed := slices.DeleteFunc(ls.watchesFor(id), func(w messageWatch) bool {
+		return w.spent(ls)
+	})
 	if len(armed) == 0 {
 		return false
 	}

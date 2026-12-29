@@ -58,10 +58,11 @@ type subscription struct {
 	name string
 	// wait names the wait of an instance that the subscription is for, "" if it is for none.
 	wait string
-	// replaced says that another subscription has taken its place, and closed that ch is
-	// closed for that reason. Both are guarded by Broker.mu.
+	// held is the envelope that feed has had in its hands when sub was replaced.
+	held []messaging.Envelope
+	// replaced says that another subscription has taken its place. It and held are
+	// guarded by Broker.mu.
 	replaced bool
-	closed   bool
 }
 
 // keyed reports whether s restricts delivery to its key-set (vs wildcard).
@@ -151,6 +152,9 @@ func (b *Broker) remove(sub *subscription) <-chan struct{} {
 	b.subs = slices.Delete(b.subs, i, i+1)
 
 	close(sub.over)
+
+	// what has waited for sub to have room may be for another one now
+	b.drainAllLocked()
 
 	b.logger.Debug("membroker: unsubscribed", observability.AttrMessageName, sub.name)
 
@@ -298,15 +302,7 @@ func (b *Broker) subscribe(
 		wait: waitID,
 	}
 
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	if waitID != "" {
-		b.replaceLocked(waitID)
-	}
-
-	b.drainInboxLocked(sub)
-	b.subs = append(b.subs, sub)
+	b.takePlace(sub)
 
 	b.logger.Debug("membroker: subscribed",
 		observability.AttrMessageName, name, "keys", len(sub.keys))
@@ -314,51 +310,102 @@ func (b *Broker) subscribe(
 	return brokerSub{b: b, sub: sub}, nil
 }
 
-// replaceLocked ends the subscription of a wait, if there is one. What is left in its
-// channel goes to the front of the inbox, for the one that takes its place. Caller holds mu.
-func (b *Broker) replaceLocked(waitID string) {
-	i := slices.IndexFunc(b.subs, func(s *subscription) bool { return s.wait == waitID })
+// takePlace makes sub a subscription of the broker, in the place of the one that its wait
+// has had. What that one leaves goes to the front of the inbox, in its order, and sub gets
+// it before anything newer.
+//
+// The old one may just be brought a message. Until that is over, sub counts as fed, so what
+// is published for it meanwhile waits in the inbox.
+func (b *Broker) takePlace(sub *subscription) {
+	b.mu.Lock()
+
+	i := -1
+	if sub.wait != "" {
+		i = slices.IndexFunc(b.subs, func(s *subscription) bool { return s.wait == sub.wait })
+	}
+
 	if i < 0 {
+		b.subs = append(b.subs, sub)
+		b.drainInboxLocked(sub)
+		b.mu.Unlock()
+
 		return
 	}
 
-	old := b.subs[i]
-	b.subs = slices.Delete(b.subs, i, i+1)
+	old, taking := b.subs[i], make(chan struct{})
+	defer close(taking)
+
+	sub.fed = taking
+	b.subs[i] = sub
 	old.replaced = true
 
 	close(old.over)
 
+	fed := old.fed
+	b.mu.Unlock()
+
+	if fed != nil {
+		<-fed
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	// nothing comes into the old channel any more
+	left := append(unread(old.ch), old.held...)
+	b.inbox = append(left, b.inbox...)
+
+	close(old.ch)
+
+	sub.fed = nil
+
+	// what doesn't match sub may be for another one
+	b.drainAllLocked()
+	b.evictInboxLocked()
+
+	b.logger.Debug("membroker: subscription replaced",
+		observability.AttrMessageName, old.name, "left", len(left))
+}
+
+// unread empties the channel without waiting for more.
+func unread(ch <-chan messaging.Envelope) []messaging.Envelope {
 	var left []messaging.Envelope
 
 	for {
 		select {
-		case e := <-old.ch:
+		case e := <-ch:
 			left = append(left, e)
-
-			continue
 		default:
+			return left
 		}
+	}
+}
 
-		break
+// drainAllLocked offers the inbox to every subscription. Caller holds mu.
+func (b *Broker) drainAllLocked() {
+	if len(b.inbox) == 0 {
+		return
 	}
 
-	b.inbox = append(left, b.inbox...)
-
-	if old.fed == nil {
-		old.closed = true
-
-		close(old.ch)
+	for _, s := range b.subs {
+		b.drainInboxLocked(s)
 	}
+}
 
-	b.logger.Debug("membroker: subscription replaced",
-		observability.AttrMessageName, old.name, "left", len(left))
+// nextIndexLocked finds the first envelope of the inbox that is for sub, -1 if there is
+// none. One that a subscription with its key waits for isn't for a wildcard, as in Publish.
+// Caller holds mu.
+func (b *Broker) nextIndexLocked(sub *subscription) int {
+	return slices.IndexFunc(b.inbox, func(e messaging.Envelope) bool {
+		return sub.matches(e) && slices.Contains(b.receiversLocked(e), sub)
+	})
 }
 
 // drainInboxLocked delivers the envelopes of the inbox that match sub, in their order.
 // Those that sub has no room for follow later. Caller holds mu.
 func (b *Broker) drainInboxLocked(sub *subscription) {
 	for sub.fed == nil {
-		i := slices.IndexFunc(b.inbox, sub.matches)
+		i := b.nextIndexLocked(sub)
 		if i < 0 {
 			return
 		}
@@ -389,7 +436,6 @@ func (b *Broker) feedLocked(sub *subscription) {
 // until none is left or the subscription ends.
 func (b *Broker) feed(sub *subscription, fed chan struct{}) {
 	defer close(fed)
-	defer b.stopFeeding(sub)
 
 	for {
 		e, ok := b.nextFor(sub)
@@ -408,37 +454,18 @@ func (b *Broker) feed(sub *subscription, fed chan struct{}) {
 }
 
 // takeBack finds another place for the envelope that feed has had no room for when sub
-// ended. That of a replaced one is for its successor.
+// ended. That of a replaced one is for its successor (see takePlace).
 func (b *Broker) takeBack(sub *subscription, e messaging.Envelope) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if !sub.replaced {
-		b.routeLocked(e)
+	if sub.replaced {
+		sub.held = append(sub.held, e)
 
 		return
 	}
 
-	b.inbox = slices.Insert(b.inbox, 0, e)
-
-	for _, s := range b.subs {
-		if s.wait == sub.wait {
-			b.drainInboxLocked(s)
-		}
-	}
-}
-
-// stopFeeding closes the channel of a replaced subscription, which nothing is brought to
-// any more.
-func (b *Broker) stopFeeding(sub *subscription) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	if sub.replaced && !sub.closed {
-		sub.closed = true
-
-		close(sub.ch)
-	}
+	b.routeLocked(e)
 }
 
 // nextFor takes the first envelope for sub out of the inbox. If there is none, sub isn't
@@ -453,7 +480,7 @@ func (b *Broker) nextFor(sub *subscription) (messaging.Envelope, bool) {
 	default:
 	}
 
-	i := slices.IndexFunc(b.inbox, sub.matches)
+	i := b.nextIndexLocked(sub)
 	if i < 0 {
 		sub.fed = nil
 

@@ -134,7 +134,8 @@ knows them (ADR-025, §2.15a). So the message doesn't travel into the wait node:
 instance rebuilds, the activity takes up its position and waits again, and then the
 message is delivered as to an instance that has never left. The instance doesn't leave
 memory before that. If the activity doesn't wait any more, the message goes back to the
-broker (ADR-006, §2.4). The other iterations wait on, so their holds stay.
+broker (ADR-006, §2.4). The other iterations wait on, so the hold of
+the activity stays.
 
 **A timer boundary fires once for each of its deadlines.** The record says that it
 has fired, or a restart would take the passed deadline for a missed one.

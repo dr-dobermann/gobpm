@@ -1234,37 +1234,40 @@ func (ls *loopState) dispatchMessage(
 		return true
 	}
 
+	if sub.iterProc != nil && !ls.deliverToIteration(sub, id, eDef) {
+		return false // its activity has ended meanwhile
+	}
+
 	ls.served[id] = eDef
 
 	if sub.iterProc == nil {
 		ls.flipNotParked(sub.track)
 		sub.track.evtCh <- eDef
-
-		return true
 	}
-
-	ls.deliverToIteration(sub, id, eDef)
 
 	return true
 }
 
 // deliverToIteration hands a message to the decorator of the iteration that waits for it
 // (ADR-006, §2.9.5) and ends this wait. The track stays parked while another iteration of
-// its activity waits: it is one entry that stands for all of them.
+// its activity waits: it is one entry that stands for all of them. It reports false if the
+// iteration doesn't wait any more.
 func (ls *loopState) deliverToIteration(
 	sub msgSub, id string, eDef flow.EventDefinition,
-) {
+) bool {
 	ls.msgIdx[id] = slices.DeleteFunc(ls.msgIdx[id], func(s msgSub) bool {
 		return s.track == sub.track && s.ord == sub.ord
 	})
 
-	sub.iterProc.deliverTo(sub.ord, eDef)
+	taken := sub.iterProc.deliverTo(sub.ord, eDef)
 
 	if !slices.ContainsFunc(ls.msgIdx[id], func(s msgSub) bool {
 		return s.track == sub.track
 	}) {
 		ls.flipNotParked(sub.track)
 	}
+
+	return taken
 }
 
 // flipNotParked removes tr from the parked set and clears its message-index and

@@ -3,7 +3,7 @@ package thresher_test
 import (
 	"context"
 	"fmt"
-	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,7 +75,7 @@ func TestAMessageForALosingArmIsKept(t *testing.T) {
 		c, err := events.NewIntermediateCatchEvent(name, messageOf(name, name+"_in"))
 		require.NoError(t, err)
 
-		end, err := events.NewEndEvent("end-" + name)
+		end, err := events.NewEndEvent("end-"+name, foundation.WithID("end-"+name))
 		require.NoError(t, err)
 		addChain(t, p, c, end)
 		link(t, gate, c)
@@ -93,22 +93,39 @@ func TestAMessageForALosingArmIsKept(t *testing.T) {
 			messaging.Envelope{Name: "refuse", Payload: "n"}))
 		completes(t, h)
 
-		left := 0
+		var left []any
 		for _, name := range []string{"confirm", "refuse"} {
 			sub, err := broker.Subscribe(context.Background(), name)
 			require.NoError(t, err)
 
 			select {
-			case <-sub.C():
-				left++
+			case e := <-sub.C():
+				left = append(left, e.Payload)
 			case <-time.After(50 * time.Millisecond):
 			}
 
 			require.NoError(t, sub.Unsubscribe())
 		}
 
-		require.Equal(t, 1, left, "one was taken, and one is kept")
+		lost := map[string]any{"end-confirm": "n", "end-refuse": "m"}
+		require.Equal(t, []any{lost[lastNode(h)]}, left,
+			"one was taken, and the other one is kept")
 	}
+}
+
+// lastNode returns the End Event that the only path of the instance has come to.
+func lastNode(h *thresher.InstanceHandle) string {
+	last := ""
+
+	for _, p := range h.History() {
+		for _, s := range p.Steps {
+			if strings.HasPrefix(s.NodeID, "end-") {
+				last = s.NodeID
+			}
+		}
+	}
+
+	return last
 }
 
 // FIX-077 T-6: the passes of a sequential activity wait one after another, and all their
@@ -139,9 +156,7 @@ func TestEveryPassGetsAMessage(t *testing.T) {
 
 	select {
 	case res := <-got:
-		sorted := []rune(res)
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
-		require.Equal(t, "  123[]", string(sorted))
+		require.Equal(t, "[1 2 3]", res)
 	case <-time.After(5 * time.Second):
 		t.Fatal("a pass has got no message")
 	}
@@ -220,17 +235,37 @@ func (b *claimBed) pauseIsOver(t *testing.T) {
 
 // FIX-077 T-10: the engine stops, or the wait is given up, before the next attempt.
 func TestAMessageOfAFailedWakeIsReturned(t *testing.T) {
-	for _, stopped := range []bool{false, true} {
-		t.Run(fmt.Sprint("stopped=", stopped), func(t *testing.T) {
+	for _, why := range []string{"the engine stops", "the hold is released", "claimed"} {
+		t.Run(why, func(t *testing.T) {
 			c := claimCases()["message"]
 			b := c.bed(t)
 
 			b.repo.broken.Store(true)
 			require.NoError(t, b.raised(t, c))
 
-			if stopped {
+			switch why {
+			case "the engine stops":
 				require.NoError(t, b.th.Shutdown(shortCtx(t)))
-			} else {
+
+			case "the hold is released":
+				for _, p := range b.h.History() {
+					b.th.ReleaseWaits(b.h.ID(), p.TrackID)
+				}
+
+				require.Zero(t, thresher.HeldSubscriptions(b.th))
+
+				reads := b.repo.reads.Load()
+
+				defer func() { require.Equal(t, reads, b.repo.reads.Load()) }()
+
+				go func() {
+					for range 50 {
+						b.clk.Advance(time.Second)
+						time.Sleep(time.Millisecond)
+					}
+				}()
+
+			default:
 				b.repo.broken.Store(false)
 				b.change(t, func(r *repository.InstanceRecord) {
 					r.Lease.Owner = "engine-9"

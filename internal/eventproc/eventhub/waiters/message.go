@@ -65,6 +65,10 @@ type messageWaiter struct {
 	pendingKeys []string
 	state       eventproc.EventWaiterState
 	m           sync.Mutex
+	// asking is true while deliver asks the processors: only then rejoined is kept.
+	asking bool
+	// named says that the broker keeps the subscription for the wait of an instance.
+	named bool
 }
 
 // AddKey extends the waiter's broker subscription with key (lazy association,
@@ -248,7 +252,9 @@ func (mw *messageWaiter) AddEventProcessor(ep eventproc.EventProcessor) error {
 		mw.processors = append(mw.processors, ep)
 	}
 
-	mw.rejoined = append(mw.rejoined, ep)
+	if mw.asking {
+		mw.rejoined = append(mw.rejoined, ep)
+	}
 
 	return nil
 }
@@ -416,6 +422,10 @@ func (mw *messageWaiter) discardSubscription(
 	mw.m.Lock()
 	mw.sub = nil
 	mw.state = eventproc.WSFailed
+
+	if mw.stopCh != nil {
+		close(mw.stopCh) // a broker needn't close the channel
+	}
 	mw.m.Unlock()
 
 	uerr := sub.Unsubscribe()
@@ -481,7 +491,7 @@ func (mw *messageWaiter) EventProcessors() []eventproc.EventProcessor {
 	mw.m.Lock()
 	defer mw.m.Unlock()
 
-	return mw.processors
+	return slices.Clone(mw.processors)
 }
 
 // Process isn't used by the messageWaiter: messages arrive through the broker
@@ -598,26 +608,49 @@ func (mw *messageWaiter) subscribe(
 		return broker.Subscribe(ctx, mw.name, keys...)
 	}
 
+	mw.named = true
+
 	return ws.SubscribeWait(ctx, mw.eDef.ID(), mw.name, keys...)
 }
 
-// brokerHasClosed ends the waiter whose subscription the broker has ended: the wait has
-// moved to another engine (ADR-033, §2.8).
+// brokerHasClosed ends the waiter whose subscription the broker has ended. For a wait that
+// the broker keeps apart this means that it has moved to another engine (ADR-033, §2.8). Any
+// other subscription has broken: nobody gets its messages now, so that is an error.
 func (mw *messageWaiter) brokerHasClosed() {
-	if _, over := terminalStates[mw.State()]; over {
+	procs, ended := mw.endRunning()
+	if !ended {
 		return // it has been stopped, and another one listens already
 	}
 
-	mw.setState(eventproc.WSEnded)
+	log, msg := mw.rt.Logger().Error,
+		"the broker has closed a subscription: its messages reach nobody here any more"
+	if mw.named {
+		log, msg = mw.rt.Logger().Debug, "a wait has moved to another engine"
+	}
 
-	mw.rt.Logger().Debug("the broker has closed the subscription of a wait",
-		observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name)
+	log(msg, observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name)
 
-	for _, p := range slices.Clone(mw.EventProcessors()) {
+	for _, p := range procs {
 		if w, ok := p.(eventproc.InstanceWait); ok {
 			w.WaitMoved()
 		}
 	}
+
+	mw.reportEnded()
+}
+
+// endRunning ends a waiter that nothing has ended yet, and returns whom it has served.
+func (mw *messageWaiter) endRunning() ([]eventproc.EventProcessor, bool) {
+	mw.m.Lock()
+	defer mw.m.Unlock()
+
+	if _, over := terminalStates[mw.state]; over {
+		return nil, false
+	}
+
+	mw.state = eventproc.WSEnded
+
+	return slices.Clone(mw.processors), true
 }
 
 // runMessageService waits for matching envelopes (or a stop/cancel) and forwards each
@@ -673,7 +706,7 @@ func (mw *messageWaiter) runMessageService(
 			if errors.Is(err, eventproc.ErrNotTaken) {
 				notTaken = append(notTaken, env)
 
-				mw.reportUntaken()
+				mw.reportEnded()
 
 				return
 			}
@@ -769,6 +802,8 @@ func (mw *messageWaiter) deliver(
 ) error {
 	var asked []eventproc.EventProcessor
 
+	defer mw.stopAsking()
+
 	for {
 		processors := mw.unaskedOrEnd(asked)
 		if len(processors) == 0 {
@@ -802,9 +837,17 @@ func (mw *messageWaiter) deliver(
 	}
 }
 
+// stopAsking ends what unaskedOrEnd has begun.
+func (mw *messageWaiter) stopAsking() {
+	mw.m.Lock()
+	defer mw.m.Unlock()
+
+	mw.rejoined, mw.asking = nil, false
+}
+
 // unaskedOrEnd returns the processors that are not in asked, or have registered again since
-// the last call. If there are none, it ends
-// the waiter under the same lock, so that nobody joins one that serves no more.
+// the last call. If there are none, it ends the waiter under the same lock, so that nobody
+// joins one that serves no more.
 func (mw *messageWaiter) unaskedOrEnd(
 	asked []eventproc.EventProcessor,
 ) []eventproc.EventProcessor {
@@ -820,7 +863,7 @@ func (mw *messageWaiter) unaskedOrEnd(
 		}
 	}
 
-	mw.rejoined = nil
+	mw.rejoined, mw.asking = nil, true
 
 	if _, over := terminalStates[mw.state]; len(left) == 0 && !over {
 		mw.state = eventproc.WSEnded
@@ -829,10 +872,10 @@ func (mw *messageWaiter) unaskedOrEnd(
 	return left
 }
 
-// reportUntaken tells the hub that the waiter has ended because nobody has taken its
-// message. If the processors have unregistered already, the hub has stopped the waiter
+// reportEnded tells the hub that the waiter has ended because nobody has taken its
+// message, or the broker has closed the subscription. If the processors have unregistered already, the hub has stopped the waiter
 // and doesn't know it any more.
-func (mw *messageWaiter) reportUntaken() {
+func (mw *messageWaiter) reportEnded() {
 	if mw.State() != eventproc.WSEnded {
 		return
 	}

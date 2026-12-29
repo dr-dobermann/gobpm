@@ -3,6 +3,8 @@ package thresher
 import (
 	"context"
 	"errors"
+	"github.com/dr-dobermann/gobpm/pkg/messaging"
+	"github.com/dr-dobermann/gobpm/pkg/messaging/membroker"
 	"sync"
 	"testing"
 	"time"
@@ -933,6 +935,53 @@ func TestRebuildRefusesABrokenRecord(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, stored.Lease.Owner, "the claim is given back")
 	require.EqualValues(t, 1, stored.Lease.Incarnation)
+}
+
+// ownerAtSubscribe notes who has had the instance at each subscription.
+type ownerAtSubscribe struct {
+	*membroker.Broker
+
+	owner  func() string
+	owners []string
+}
+
+func (b *ownerAtSubscribe) SubscribeWait(
+	ctx context.Context, waitID, name string, keys ...string,
+) (messaging.Subscription, error) {
+	b.owners = append(b.owners, b.owner())
+
+	return b.Broker.SubscribeWait(ctx, waitID, name, keys...)
+}
+
+// FIX-080 T-13: the instance can't be rebuilt. The engine subscribes for it again, and only
+// then gives it back: another engine that takes it after that has the last subscription.
+func TestAFailedRebuildSubscribesBeforeItGivesBack(t *testing.T) {
+	broker := &ownerAtSubscribe{Broker: membroker.New(),
+		owner: func() string { return "" }}
+
+	th, err := New("engine-back", WithoutBanner(), WithoutStartupConfig(),
+		WithRepository(memrepo.New()), WithMessageBroker(broker),
+		WithClock(clocktest.New(wakeEpoch)))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	require.NoError(t, th.Run(ctx))
+
+	rec := waitingRecord(t, th, "back")
+	addBrokenTrack(t, &rec)
+	require.NoError(t, th.cfg.Repository().Save(ctx, rec))
+	require.NoError(t, th.HoldSubscription("back", "t-9", wakeMessageDef(t, "m"), nil,
+		exec.WaitNode, nil))
+
+	broker.owner = func() string { return leaseOf(t, th, "back").Owner }
+	require.ErrorContains(t, th.rebuildAndContinue("back", armedTimer(t, "back")),
+		"doesn't rebuild")
+
+	require.Equal(t, []string{"", "engine-back"}, broker.owners)
+	require.Empty(t, leaseOf(t, th, "back").Owner)
+	require.Equal(t, 1, HeldSubscriptions(th))
 }
 
 // TestWakeOutcomeReadsTerminalStates: the residency fact distinguishes a wake

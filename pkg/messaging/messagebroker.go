@@ -62,9 +62,11 @@ type MessageBroker interface {
 type WaitSubscriber interface {
 	// SubscribeWait is Subscribe for the wait that waitID names. There is one
 	// subscription for a wait: a new one takes the place of the one before, whoever has
-	// made that, and gets the envelopes that are left in its channel and that it matches
-	// now or after AddKey. The channel of the one before is closed, and its Unsubscribe
-	// is a no-op. An empty waitID is rejected.
+	// made that, and gets the envelopes that are left in its channel, in their order, if it
+	// matches them now or after AddKey. Another subscription may take those that it doesn't
+	// match. The channel of the one before is closed, and its Unsubscribe is a no-op. The
+	// engine takes a closed channel for the sign that the wait has moved, so a broker closes
+	// one for no other reason. An empty waitID is rejected.
 	SubscribeWait(
 		ctx context.Context, waitID, name string, keys ...string,
 	) (Subscription, error)

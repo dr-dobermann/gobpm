@@ -82,6 +82,7 @@ type WaitHolders interface {
     HoldSubscription(instanceID, trackID string, eDef flow.EventDefinition,
         convKeys []string, kind WaitKind, iteration *WaitIteration) error
     HoldTask(instanceID, trackID, taskID string) error
+    EndWait(instanceID, trackID string)
     ReleaseWaits(instanceID, trackID string)
     MoveWaits(instanceID, fromTrackID, toTrackID string)
 }
@@ -118,7 +119,8 @@ more. A wake that fails keeps its hold. A timer or a message is tried again afte
 `EndWait` withdraws the holds of the wait that is over — which is also how an
 Event-Based Gateway's losing arms are released when one wins. The boundaries of the
 activity stay held until it ends, so one that repeats keeps its deadline.
-`ReleaseWaits` withdraws *every* hold of a track that is over. A track really can
+`ReleaseWaits` withdraws *every* hold of a track that has left its activity or is over, also
+when the instance ends. A track really can
 own several: an Event-Based Gateway holds one per arm, and a wait guarded by a
 timer boundary holds its own deadline alongside the boundary's. `MoveWaits` gives
 the holds of a failed track to the one that retries its node, so its boundaries

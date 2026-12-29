@@ -165,7 +165,7 @@ func (ls *loopState) fireHeldBoundary(ctx context.Context, a heldArm) bool {
 
 	for _, ws := range ls.watchers {
 		for _, w := range ws {
-			if w.stands(a) {
+			if w.stands(a) && (!isMessage(a.eDef) || !w.spent(ls)) {
 				armed = append(armed, w)
 			}
 		}
@@ -754,7 +754,7 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	// double-fire.
 	child, composite := ls.hostChildScope(ev.track)
 	if be.CancelActivity() && composite && ls.scopeInterrupted[child] {
-		return
+		return // a message is asked for that before (see messageWatch.spent)
 	}
 
 	if err := ls.bindBoundaryItem(ctx, ev.track, ev.node, ev.eDef); err != nil {

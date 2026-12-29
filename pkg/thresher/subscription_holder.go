@@ -303,7 +303,8 @@ func (t *Thresher) takeOutdatedHolds(claims []*claim) map[subKey]*subHolder {
 }
 
 // holdAgain takes back what takeOutdatedHolds has withdrawn, because the instance couldn't
-// be rebuilt: these subscriptions may be the only ones that can still wake it.
+// be rebuilt: these subscriptions may be the only ones that can still wake it. The caller
+// still has the claims, or another engine could subscribe first and lose its subscription.
 func (t *Thresher) holdAgain(taken map[subKey]*subHolder) {
 	for key, h := range taken {
 		t.subMu.Lock()

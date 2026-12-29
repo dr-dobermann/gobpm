@@ -14,6 +14,7 @@ package messagingtest
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -447,7 +448,7 @@ func subscribeWait(
 }
 
 // testAWaitMoves subscribes twice for one wait: the second subscription gets what the
-// first one hasn't read, and everything that comes later.
+// first one hasn't read, in its order, and everything that comes later.
 func testAWaitMoves(t tb, b messaging.MessageBroker) {
 	t.Helper()
 
@@ -458,16 +459,22 @@ func testAWaitMoves(t tb, b messaging.MessageBroker) {
 
 	const many = 50
 
-	for range many {
-		publish(t, b, env("order", "k1"))
+	for i := range many {
+		publish(t, b, messaging.Envelope{
+			Name: "order", CorrelationKey: "k1", Payload: strconv.Itoa(i)})
 	}
 
 	publish(t, b, env("order", "k2"))
 
 	second := subscribeWait(t, b, "w", "order", "k1")
-	for range many {
-		expectEnvelope(t, second, "order", "k1")
+	for i := range many {
+		e := expectEnvelope(t, second, "order", "k1")
+		if e.Payload != strconv.Itoa(i) {
+			t.Fatalf("delivered %v in the place of %d: the order has changed", e.Payload, i)
+		}
 	}
+
+	expectSilence(t, second, "it has no key for the last one yet")
 
 	if err := second.AddKey("k2"); err != nil {
 		t.Fatalf("AddKey: %v", err)

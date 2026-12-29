@@ -400,8 +400,8 @@ with the Distribution & Scale ADR (§5). The model:
   there is one. The host reads the outcome from the store, or asks that owner by
   its own means. The state of such an instance is `Detached`: it is over for
   this engine only. An instance that has left memory here is not lost when
-  another engine takes it: its state and its waits stay, and they may still
-  bring it back. It is lost when the record is finished or gone. Waiting for the
+  another engine takes it: its state and its waits stay, except a message wait whose
+  subscription the broker has moved, and they may still bring it back. It is lost when the record is finished or gone. Waiting for the
   completion of such an instance looks at the record once in a lease window and
   returns the same error in both cases, since this engine cannot tell when the
   other one will finish.
@@ -461,9 +461,10 @@ with the Distribution & Scale ADR (§5). The model:
   wait has one subscription, named by the id of its event definition (ADR-007, §2.4).
   An engine that brings an instance back subscribes for its waits anew, the broker ends
   the subscription that another engine had, and what was left in it follows the wait.
-  The engine that has lost the subscription gives up its hold of the wait. The
+  The engine that has lost the subscription gives up its hold of the wait: it takes a
+  closed channel for this sign, so a broker must close a channel for no other reason. The
   default broker offers it. Between the claim of the instance and the new subscription
-  a message may still reach the engine before, and with a broker that does not offer it
+  a message may still reach the engine that had it before, and with a broker that does not offer it
   this may happen at any time: then the message is returned as described above.
   One engine at a time listens for the messages of an instance that is out of memory:
   the last one that had it or that took it over at its start. If that engine crashes,
