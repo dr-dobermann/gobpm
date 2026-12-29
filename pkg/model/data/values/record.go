@@ -8,12 +8,12 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 )
 
-// Record is the dynamic, engine-assembled record value — the zero-setup tier
-// of ADR-011, §2.9.5. It is a string-keyed, insertion-ordered, heterogeneous
+// Record is the dynamic, engine-assembled record value (ADR-011, §2.9.1): it needs no
+// Go struct. It is a string-keyed, insertion-ordered, heterogeneous
 // set of field Values; it implements data.Value and the data.Record capability,
 // so a structural path ("order.items[0].price") navigates into it via Field.
-// It is permissive: SetField adds an unknown field (native-struct-backed records
-// that reject unknown fields are the S4 adapter tier).
+// It is permissive: SetField adds an unknown field (the record of a wrapped Go
+// struct refuses one).
 type Record struct {
 	fields map[string]data.Value
 	order  []string

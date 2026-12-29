@@ -8,7 +8,8 @@ description: Register a builder so your Go type participates as a data.Value.
 gobpm navigates process data through one interface — `data.Value` — with the
 optional structural capabilities `Record` (fields) and `Collection` (elements)
 layered on top. Your own Go types can join that data plane three ways: **tag**
-the struct and `adapters.Wrap` it (reflection, once per type), **implement**
+the struct and `adapters.Wrap` it (by reflection, or by a generated table),
+**implement**
 `data.Value` directly, or — for a type you *cannot* modify or tag (a
 third-party struct, `time.Time`, a map type) — **register a builder** that
 lifts it into a `Value`. This page is the third seam: `adapters.Register`.
@@ -29,14 +30,15 @@ func Register[T any](build func(v *T) data.Value) error
 | | |
 |---|---|
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/data/adapters` |
-| Type parameter | `T` — the concrete Go type you are lifting (never a pointer). |
+| Type parameter | `T` — the Go type you are lifting. For a pointer type `*T` a factory of its own answers before that of `T`. |
 | `build` | receives the live `*T`, returns the `data.Value` view. Must be non-nil. |
 | Returns | an error (`build == nil` is rejected); never panics. |
 
-`Register` pre-empts the reflection builder at two points: at `adapters.Wrap`
-of a `T`, and at field classification when a `T` appears as a field or slice
-element of another wrapped struct. Registration is **init-time by convention**;
-a later `Register[T]` replaces the cache entry for *future* wraps only.
+The factory answers wherever a `T` appears: at `adapters.Wrap` of a `T`, and as a field, a
+list element or a map entry of another wrapped object. It goes before a table of `T` and
+before reflection. **Register at the start of the program.** A view that is already built
+keeps its adapter; a new one uses the factory, also for a part of an object that was
+wrapped before. Of two factories the last one answers.
 
 The value your factory returns is the ordinary `data.Value` contract:
 
@@ -84,7 +86,7 @@ func init() {
 
 After this, any `adapters.Wrap(&stamp{…})` — or any wrapped struct with a
 `stamp` field — surfaces `stamp` as a one-field record navigable at `.unix`,
-without reflection touching it. The factory is the **Marshaler-analog**: it is
+without its fields being looked at. The factory is the **Marshaler-analog**: it is
 your `MarshalJSON` for the process data plane.
 
 ## A minimal real implementation
@@ -119,23 +121,19 @@ rejected input.
 
 ## How the engine uses it
 
-The factory runs the first time a `T` is wrapped; the resulting view is then
+The factory runs every time a view of a `T` is needed; the view is then
 consumed exactly like any other `Value` — path walks, `SetPath`, `DiffValues`,
 gateway conditions, and I/O mappings all go through the `Value` /
-`Record` / `Collection` methods, with zero engine change. Reflection over a
-registered type is skipped entirely: the factory *is* the adapter.
+`Record` / `Collection` methods, with zero engine change. The fields of a
+registered type aren't looked at: the factory *is* the adapter.
 
 | You want to… | Do this |
 |---|---|
 | Wrap a struct **you own** | tag it + `adapters.Wrap` — no `Register`. |
+| Have the compiler check its fields | let `go generate` write its [table](../data/native-structs.md#let-the-compiler-check-the-fields). |
 | Wrap a type **you can't modify** | `adapters.Register[T]` a builder (this page). |
 | Give a type its **own** `Value` behavior | implement `data.Value` directly — the passthrough kind, no adapter. |
 | Make it navigable by path | return `values.MustRecord(…)` (or your own `data.Record`/`Collection`). |
-
-> The registry is the one place gobpm's anti-reflection stance is deliberately
-> relaxed, and it is bounded: a registered type never touches reflection at
-> all, and a wrapped-by-tags type reflects **once** at first `Wrap`, then uses a
-> cached-index accessor. Hot-path reflection stays rejected.
 
 ## Reference implementation
 

@@ -35,7 +35,7 @@ type outputHead struct {
 // data to commit as the ServiceTask's output, one datum per Var head. A plain Var
 // ("orderId") emits its evaluated value whole; a set of structural Vars sharing a
 // head ("order.total", "order.items[0].price") assembles ONE record for that head
-// via values.SetPath (ADR-011, §2.9.3, §2.9.5). Mixing a whole-value and a
+// via values.SetPath (ADR-011, §2.9.3). Mixing a whole-value and a
 // structural rule on one head, or a malformed Var path, is a classified mapping
 // error; a required path that fails to evaluate is a fault (a worker response that
 // violates the contract → technical fault), an optional one is skipped. The body

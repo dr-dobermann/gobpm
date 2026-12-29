@@ -460,7 +460,8 @@ Process data is fully **structural**: values are navigable by path
 (`order.items[0].price`, `rates["EUR"]`) in every seam — conditions,
 expressions, mappings, service code — writable and assemblable by the same
 grammar, change-detected per path at commit, and your **own Go structs
-participate live** via `adapters.Wrap` (wrap, not convert). The value kinds
+participate live** via `adapters.Wrap` (wrap, not convert), with a table from
+`go generate` where the compiler should check the fields. The value kinds
 are scalar, list, record, and **map** — a data-keyed dictionary you grow
 key-by-key, with sorted enumeration and a `["key"]` path step. The complete
 guide — the value model, the tiers, reading/writing/observing,

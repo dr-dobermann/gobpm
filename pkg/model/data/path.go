@@ -173,6 +173,11 @@ func KeyLabel(key string) string {
 	return `["` + keyEscaper.Replace(key) + `"]`
 }
 
+// entryStep appends the step into an entry of a map.
+func entryStep(path []byte, key string) []byte {
+	return append(path, KeyLabel(key)...)
+}
+
 func pathErr(format string, args ...any) error {
 	return errs.New(
 		errs.M(format, args...),

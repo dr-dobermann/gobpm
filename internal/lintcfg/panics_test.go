@@ -24,6 +24,8 @@ var sanctionedPanics = map[string]string{
 		"refuse anything",
 	"pkg/model/data/adapters.Register": "the factory runs only for the type " +
 		"it was registered under",
+	"pkg/model/data/adapters.given": "every value is resolved to the type " +
+		"of its place before it is stored",
 	"internal/eventproc.EventWaiterState.String": "every state is set by the " +
 		"engine",
 	"pkg/errs.Panic": "the one door to the built-in panic",
