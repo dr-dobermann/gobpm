@@ -3,6 +3,7 @@ package thresher_test
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
@@ -189,4 +191,55 @@ func TestAdHocHandleRejections(t *testing.T) {
 	require.Error(t, err, "an unknown container reports rather than empty")
 
 	require.Error(t, ah.Activate(ctx, "review"))
+}
+
+// callRouter runs the activity "invoke" once, then ends the container.
+type callRouter struct{ asked atomic.Int32 }
+
+func (r *callRouter) Next(context.Context, adhoc.State) ([]string, error) {
+	if r.asked.Add(1) > 1 {
+		return nil, nil
+	}
+
+	return []string{"invoke"}, nil
+}
+
+// ADR-035, §2.8: a Call Activity is a unit of work that a Router can select. The
+// called process runs, and the container ends after it.
+func TestAdHocRunsACallActivity(t *testing.T) {
+	var called, after atomic.Int32
+
+	child := rowProc(t, "ahc-child", countingTask(t, "ahc-step", &called, nil))
+
+	call, err := activities.NewCallActivity("invoke", child.ID(),
+		foundation.WithID("ahc-call"))
+	require.NoError(t, err)
+
+	r := &callRouter{}
+	box, err := activities.NewSubProcess("box", activities.WithAdHoc(r))
+	require.NoError(t, err)
+	require.NoError(t, box.Add(call))
+
+	p := rowProc(t, "ahc", box, countingTask(t, "ahc-after", &after, nil))
+
+	th, err := thresher.New("test-adhoc-call")
+	require.NoError(t, err)
+
+	ctx := shortCtx(t)
+	require.NoError(t, th.Run(ctx))
+
+	for _, proc := range []*process.Process{child, p} {
+		_, err = th.RegisterProcess(proc)
+		require.NoError(t, err)
+	}
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+
+	st, err := h.WaitCompletion(ctx)
+	require.NoError(t, err)
+	require.Equal(t, thresher.StateCompleted, st)
+	require.Equal(t, int32(1), called.Load(), "the called process ran once")
+	require.Equal(t, int32(1), after.Load(), "the token left the container")
+	require.Equal(t, int32(2), r.asked.Load(), "asked again after the call ended")
 }

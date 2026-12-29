@@ -161,9 +161,8 @@ func (t *Thresher) hasInstance(id string) bool {
 	return err == nil && inst.State() != instance.Detached
 }
 
-// ensureGroup establishes — or, under WithExistingEngineGroup, asserts
-// — the engine's group in the repository's registry at startup
-// (SRD-078 FR-2, ADR-033, §2.8).
+// ensureGroup establishes — or, under WithExistingEngineGroup, asserts — the
+// engine's group in the repository's registry at startup (ADR-033, §2.8).
 func (t *Thresher) ensureGroup(ctx context.Context) error {
 	repo := t.cfg.Repository()
 
@@ -197,7 +196,7 @@ func (t *Thresher) ensureGroup(ctx context.Context) error {
 }
 
 // reportRecoveryFailure surfaces one instance's failed recovery — the
-// instance stays unclaimed/failed, the rest recover (SRD-070 FR-7).
+// instance stays unclaimed/failed, the rest recover (ADR-033, §2.5).
 func (t *Thresher) reportRecoveryFailure(id string, err error) {
 	t.reportNotBack(id, "recovery", err)
 }

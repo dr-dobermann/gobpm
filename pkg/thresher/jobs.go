@@ -13,7 +13,7 @@ import (
 // embedded in the job id (JobID.InstanceID), so no separate registry is needed:
 // the engine binds itself as the dispatcher's JobCompletionSink at New, the
 // dispatcher calls this from Complete/Fail, and it forwards to the owning
-// instance (SRD-036 §4.5). It implements tasks.JobCompletionSink.
+// instance (ADR-021, §2.4). It implements tasks.JobCompletionSink.
 func (t *Thresher) ReportJobCompletion(
 	ctx context.Context,
 	outcome *tasks.WorkerOutcome,

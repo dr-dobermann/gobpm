@@ -16,12 +16,12 @@ import (
 )
 
 // InvokeProcess launches a registered process as a CHILD instance on behalf of a
-// Call Activity (ADR-023, §2.7, SRD-050 FR-4). It resolves the callable
-// (version 0 = latest-at-launch, else the pinned 1-based version), builds the
-// child through the launchInstance path with the call's inputs seeded into its
-// root scope and the call linkage stamped on its facts, runs it, and returns a
-// watch handle. A missing key/version is a classified error that fails the CALL
-// (the caller track faults), not the engine. Implements exec.ProcessInvoker.
+// Call Activity (ADR-023, §2.7). It resolves the callable (version 0 =
+// latest-at-launch, else the pinned 1-based version), builds the child through
+// the launchInstance path with the call's inputs seeded into its root scope and
+// the call linkage stamped on its facts, runs it, and returns a watch handle. A
+// missing key/version is a classified error that fails the CALL (the caller
+// track faults), not the engine. Implements exec.ProcessInvoker.
 func (t *Thresher) InvokeProcess(
 	ctx context.Context,
 	call exec.ProcessCall,
@@ -65,7 +65,7 @@ func (t *Thresher) InvokeProcess(
 
 	// Resolve to a snapshot AND the concrete version bound (a latest-at-launch
 	// call records which version it actually got). Lock-confined and released
-	// before launch (the FIX-002 RC2 discipline every Start* path follows).
+	// before launch, as on every Start* path.
 	s, resolved, ok := t.resolveCallLocked(key, call.Version)
 	if !ok {
 		return nil, errs.New(
@@ -77,8 +77,8 @@ func (t *Thresher) InvokeProcess(
 
 	// The callee's contract is fixed the moment its version is (ADR-019
 	// latest-at-launch), so this is where the caller's declared outputs are
-	// checked against it (ADR-040, §2.4, SRD-093 FR-10); the inputs are
-	// checked by the child's own construction below.
+	// checked against it (ADR-040, §2.4); the inputs are checked by the child's
+	// own construction below.
 	if err := checkCallOutputs(s, call); err != nil {
 		return nil, err
 	}
@@ -88,11 +88,10 @@ func (t *Thresher) InvokeProcess(
 	// defensive wrap (the launchInstance pattern).
 	settled := make(chan struct{})
 
-	// the child receives the SAME engine-supplied option set as every
-	// other launch path (SRD-082 FR-7): with a configured repository it
-	// checkpoints under this engine's lease and carries the parent
-	// linkage in its own record — a durable instance in its own right,
-	// re-linkable after a restart.
+	// the child receives the SAME engine-supplied option set as every other
+	// launch path (ADR-033, §2.10): with a configured repository it checkpoints
+	// under this engine's lease and carries the parent linkage in its own record
+	// — a durable instance in its own right, re-linkable after a restart.
 	inst, err := instance.NewChild(s, &t.cfg, t, t.taskDist, t,
 		call.Inputs, call.ParentInstanceID, call.CallNodeID,
 		t.instanceOptions(settled)...)
@@ -104,7 +103,7 @@ func (t *Thresher) InvokeProcess(
 	// The child owns this context for its lifetime; cancel is retained in
 	// instanceReg.stop for teardown. It must NOT be deferred — Run is
 	// non-blocking (launchInstance's rationale). The engine pair is loaded
-	// atomically (FIX-036 §1.1).
+	// atomically, because Run replaces it.
 	ctx, cancel, err := t.instanceContext("InvokeProcess")
 	if err != nil {
 		return nil, err
@@ -120,8 +119,8 @@ func (t *Thresher) InvokeProcess(
 }
 
 // checkCallOutputs refuses a call whose caller declares an output the callee's
-// contract does not (ADR-040, §2.4, SRD-093 FR-10). A contract-less callee
-// declares nothing to check against and serves what its scope holds.
+// contract does not (ADR-040, §2.4). A contract-less callee declares nothing
+// to check against and serves what its scope holds.
 func checkCallOutputs(s *snapshot.Snapshot, call exec.ProcessCall) error {
 	if s.IOSpec == nil {
 		return nil
@@ -199,7 +198,7 @@ func (c *childProcess) Version() int { return c.version }
 // Done is closed when the child reaches a terminal state. It is the settled
 // signal, not the loop-exit one: a child that parks (dehydration) has not
 // finished, and reporting its park as completion would resume the caller with
-// a phantom success (SRD-079 §3.2's single-task contract for calls).
+// a phantom success (to its caller a call is one task, ADR-036, §2.1).
 func (c *childProcess) Done() <-chan struct{} { return c.settled }
 
 // Failed reports the child's terminal fault after Done: the instance's fatal
@@ -215,12 +214,12 @@ func (c *childProcess) Failed() error {
 // a contract-less one reads its root scope, where a missing name is a
 // classified error (the call contract is broken).
 func (c *childProcess) Outputs(names []string) ([]data.Data, error) {
-	// A contracted child serves its collected result — the values read at
-	// its completion (SRD-093 FR-9); a contract-less one serves whatever
-	// its root scope holds, as it always has (ADR-040, §2.5). The result is
-	// nil only for a contract-less child: a contracted one that produced
-	// nothing holds an EMPTY result, and must not fall through to its raw
-	// scope — that is the boundary.
+	// A contracted child serves its collected result — the values read at its
+	// completion (ADR-040, §2.3); a contract-less one serves whatever its root
+	// scope holds, as it always has (ADR-040, §2.5). The result is nil only for
+	// a contract-less child: a contracted one that produced nothing holds an
+	// EMPTY result, and must not fall through to its raw scope — that is the
+	// boundary.
 	inst := c.h.current()
 	if result := inst.Outputs(); result != nil {
 		return outputsFromResult(result, names), nil
@@ -304,15 +303,13 @@ func (t *Thresher) reportChildCancelFailure(h *InstanceHandle, err error) {
 	})
 }
 
-// Interface implementation checks.
-// reattachChild re-finds a recorded child instance after a restart
-// (SRD-082 FR-7, the instance.CallReattacher seam). Three shapes:
-// resident (already recovered / never left) — a live handle; a
-// TERMINAL repository record (the child finished while the engine was
-// down) — an already-settled handle built from the record; an
-// in-flight record — a lazy handle over the engine's settled registry,
-// resolved when recovery claims the child. No record at all is loud:
-// a recorded call names recorded state (ADR-033, §2.10).
+// reattachChild re-finds a recorded child instance after a restart (the
+// instance.CallReattacher seam). Three shapes: resident (already recovered /
+// never left) — a live handle; a TERMINAL repository record (the child
+// finished while the engine was down) — an already-settled handle built from
+// the record; an in-flight record — a lazy handle over the engine's settled
+// registry, resolved when recovery claims the child. No record at all is
+// loud: a recorded call names recorded state (ADR-033, §2.10).
 func (t *Thresher) reattachChild(childID string) (exec.ChildProcess, error) {
 	// one that is lost here has ended elsewhere, and its record says how
 	if h, ok := t.Instance(childID); ok &&
@@ -355,10 +352,8 @@ func (t *Thresher) reattachChild(childID string) (exec.ChildProcess, error) {
 		return newSettledChild(childID, rec)
 	}
 
-	// in flight: recovery claims it in this same group sweep and closes
-	// the registry channel. (A multi-engine group may split the pair —
-	// the other engine's claim then resolves the child there; the
-	// re-link across engines is future work, documented in the SRD.)
+	// in flight: recovery claims it with its caller's whole call tree; the
+	// settled channel closes when it finishes.
 	return &lazyChild{thr: t, id: childID,
 		settled: t.settledFor(childID)}, nil
 }
@@ -528,9 +523,8 @@ var (
 //
 // It runs HOLDING NO LOCK, and that is the point: the resolver is host code,
 // free to call back into this Thresher, so reaching it from inside a critical
-// section is the deadlock FIX-038/FIX-041 exist to forbid. `make lock-sweep`
-// checks the same rule syntactically; TestResolverMayReEnterTheEngine checks
-// it dynamically.
+// section is a deadlock (ADR-023, §2.7). `make lock-sweep` checks the same
+// rule syntactically; TestResolverMayReEnterTheEngine checks it dynamically.
 func (t *Thresher) resolveCallable(
 	ctx context.Context, call exec.ProcessCall,
 ) (string, error) {

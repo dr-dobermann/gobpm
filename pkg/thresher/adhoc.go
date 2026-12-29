@@ -7,9 +7,8 @@ import (
 )
 
 // AdHocHandle is the host's control surface over one open Ad-Hoc Sub-Process
-// (BPMN §13.3.5, ADR-035, §2.6): it reports what the container currently
-// offers for selection and what it is already running, and it performs the
-// selection itself.
+// (ADR-035, §2.6): it reports what the container currently offers for selection
+// and what it is already running, and it performs the selection itself.
 //
 // An instance may hold several ad-hoc containers, including nested ones, so the
 // handle is per-container rather than per-instance — Enabled and Activate always

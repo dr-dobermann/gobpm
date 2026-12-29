@@ -13,7 +13,7 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/instance"
 )
 
-// HoldTimer implements exec.WaitHolders (SRD-071 FR-6): a dehydratable timer
+// HoldTimer implements exec.WaitHolders (ADR-007, §2.4): a dehydratable timer
 // registers its absolute deadline with the engine timer service at arm time, so
 // the timer fires — and wakes the instance — even after it releases its
 // goroutines. Without a running service (checkpointing off), it declines, and
@@ -32,9 +32,9 @@ func (t *Thresher) HoldTimer(
 	}
 
 	// Announce the arm BEFORE building it, so a ReleaseWaits landing between
-	// here and the hold below can cancel it (FIX-037 §1.5). Arming blind let a
-	// release that found nothing be followed by a hold that registered a
-	// deadline for the wait it had just canceled.
+	// here and the hold below can cancel it. Arming blind would let a release
+	// that found nothing be followed by a hold that registered a deadline for
+	// the wait it had just canceled.
 	token := t.timerSvc.beginArm(instanceID, trackID)
 
 	if !t.timerSvc.hold(timerHold{
@@ -55,7 +55,7 @@ func (t *Thresher) HoldTimer(
 // reportRefusedArm records an arm the timer service refused because a release
 // withdrew the track's waits while it was in flight. It is NOT a failure: the
 // release is authoritative and there is nothing left to hold, exactly as a
-// withdrawn subscription hold reports success (FIX-037 §1.5).
+// withdrawn subscription hold reports success.
 func (t *Thresher) reportRefusedArm(instanceID, trackID string) {
 	t.cfg.logger.Debug("timer hold refused — the wait was released mid-arm",
 		observability.AttrInstanceID, instanceID, observability.AttrTrackID, trackID)
@@ -105,8 +105,8 @@ func (t *Thresher) reportRefusedWake(
 // wakeInstance forks on residency (ADR-007, §2.4): a RESIDENT instance still
 // has its loop, so the trigger delivers into the live parked track; a
 // DEHYDRATED one is rebuilt from its checkpoint and its woken wait continues as
-// a fork. Single-flight (§4.6): the wake latch serializes concurrent triggers
-// for one instance, so it hydrates exactly once.
+// a fork. Single-flight: the wake latch serializes concurrent triggers for one
+// instance, so it hydrates exactly once.
 func (t *Thresher) wakeInstance(
 	instanceID string, pending *instance.PendingTrigger,
 ) error {
@@ -119,12 +119,11 @@ func (t *Thresher) wakeInstance(
 func (t *Thresher) wakeInstanceAttempt(
 	instanceID string, pending *instance.PendingTrigger, attempt int,
 ) error {
-	// Still resident? Deliver into the live loop (today's path, reached through
-	// the holder instead of a hub waiter). The instance may release its
+	// Still resident? Deliver into the live loop (the resident path, reached
+	// through the holder instead of a hub waiter). The instance may release its
 	// goroutines between this check and the delivery, so the delivery itself
 	// reports whether the loop took it; if it did not, fall through and wake the
-	// instance from its checkpoint — the trigger is never lost to that race
-	// (SRD-071 NFR-1).
+	// instance from its checkpoint — the trigger is never lost to that race.
 	if inst, err := t.instanceByID(instanceID); err == nil {
 		if instanceOver(inst.State()) {
 			t.cfg.logger.Debug("a trigger came for an instance that is over",
@@ -156,11 +155,11 @@ func (t *Thresher) wakeInstanceAttempt(
 	}
 
 	// Another wake is rebuilding the instance. It carries ITS OWN trigger and
-	// cannot deliver this one, so returning here would drop the event and
-	// report success to a caller that treats nil as delivered — the hub
-	// reports nothing, the timer service surrenders the deadline (FIX-037
-	// §1.1). Wait for that wake, then retry this trigger from the top: the
-	// instance is resident by then, so the delivery above takes it.
+	// cannot deliver this one, so returning here would drop the event and report
+	// success to a caller that treats nil as delivered — the hub reports
+	// nothing, the timer service surrenders the deadline. Wait for that wake,
+	// then retry this trigger from the top: the instance is resident by then, so
+	// the delivery above takes it.
 	if !t.awaitWake(context.Background(), done) {
 		return wakeErr("the engine stopped while awaiting an in-flight wake", nil)
 	}
@@ -223,8 +222,7 @@ func (t *Thresher) retryWake(
 }
 
 // wokenTrackID names the wait the trigger woke, or "all" for a trigger-absent
-// hydration, which re-enters every recorded track rather than one (SRD-071
-// FR-10).
+// hydration, which re-enters every recorded track rather than one.
 func wokenTrackID(pending *instance.PendingTrigger) string {
 	if pending == nil {
 		return "all"
@@ -234,7 +232,7 @@ func wokenTrackID(pending *instance.PendingTrigger) string {
 }
 
 // wakeOutcome reports whether the wake CONTINUED the flow or finished the
-// instance outright (SRD-071 FR-10) — the difference between "this trigger
+// instance outright (ADR-007, §2.7) — the difference between "this trigger
 // moved it along" and "this trigger was the last thing it was waiting for",
 // which is what an operator reading a residency trace wants to know.
 //
@@ -257,7 +255,7 @@ func wakeOutcome(inst *instance.Instance) string {
 }
 
 // wakeTriggerLabel names what woke the instance — the trigger's kind, or the
-// trigger-absent hydration a human task action performs (SRD-071 FR-8).
+// trigger-absent hydration a human task action performs (ADR-007, §2.7).
 func wakeTriggerLabel(pending *instance.PendingTrigger) string {
 	if pending == nil || pending.EDef == nil {
 		return "TaskAction"
@@ -267,21 +265,21 @@ func wakeTriggerLabel(pending *instance.PendingTrigger) string {
 }
 
 // wakeDeliverAttempts bounds how many times a trigger that lost the wake latch
-// waits for the in-flight rebuild and re-tries its own delivery (FIX-037 §1.1).
-// Each round costs one rebuild's wait, and a third failure means something is
-// re-parking the instance as fast as it wakes — a condition to report, not to
-// keep retrying.
+// waits for the in-flight rebuild and re-tries its own delivery. Each round
+// costs one rebuild's wait, and a third failure means something is re-parking
+// the instance as fast as it wakes — a condition to report, not to keep
+// retrying.
 const wakeDeliverAttempts = 3
 
-// claimWake latches an instance's wake (single-flight, SRD-071 §4.6).
+// claimWake latches an instance's wake (single-flight).
 //
 // The winner gets ok=true and MUST releaseWake when it is done. A loser gets
 // ok=false and a channel closed when the in-flight wake finishes — it waits on
 // that and then retries its OWN path, because the latch only says the instance
 // is being rebuilt by someone else. It says nothing about the caller's payload,
 // and every caller has one: a pending trigger, a residency pin, an operator's
-// incident operation. Treating a refusal as "my work is done too" is what lost
-// them (FIX-037 §1.1-1.3).
+// incident operation. Treating a refusal as "my work is done too" would lose
+// them.
 func (t *Thresher) claimWake(instanceID string) (<-chan struct{}, bool) {
 	t.wakeMu.Lock()
 	defer t.wakeMu.Unlock()
@@ -300,9 +298,8 @@ func (t *Thresher) claimWake(instanceID string) (<-chan struct{}, bool) {
 // longer than its ctx allows. The number of attempts isn't limited: when many people
 // answer their tasks of one instance at once, each waits for its turn.
 //
-// It is the shared form of "I need to rebuild this instance, and someone else
-// may be rebuilding it right now" — the shape every rebuild path needs and only
-// some of them had (FIX-037 §1.3).
+// It is the shared form of "I need to rebuild this instance, and someone else may be
+// rebuilding it right now" — the shape every rebuild path needs.
 func (t *Thresher) awaitClaim(
 	ctx context.Context, instanceID, op string,
 ) error {

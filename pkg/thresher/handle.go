@@ -17,7 +17,7 @@ import (
 
 // ErrNotImplemented marks a control operation that is part of the stable handle
 // contract but not yet implemented — Suspend/Resume await the Paused subsystem
-// (ADR-013, §2.3, SRD-019).
+// (ADR-013, §2.3).
 var ErrNotImplemented = errs.New(
 	errs.M("operation reserved, not yet implemented"),
 	errs.C(errorClass, errs.OperationFailed))
@@ -30,41 +30,38 @@ type residence struct {
 }
 
 // InstanceHandle is a read-only window onto one running process instance
-// (SRD-018, ADR-013, §2.1). It is returned by StartProcess and found by
+// (ADR-013, §2.1). It is returned by StartProcess and found by
 // Thresher.Instance. It wraps the engine's internal instance by reference but
 // exposes only observation — never the instance object itself nor any mutating
 // method, so a host cannot corrupt a running instance.
 type InstanceHandle struct {
-	// at is the instance object the handle currently speaks for. It is
-	// SWAPPED when the engine rebuilds a dehydrated instance (SRD-071): an
+	// at is the instance object the handle currently speaks for. It is SWAPPED
+	// when the engine rebuilds a dehydrated instance (ADR-013, §2.1): an
 	// instance's identity outlives its object, so a handle that captured the
-	// first object would answer "Dehydrated" forever while the real instance
-	// ran on and finished.
+	// first object would answer "Dehydrated" forever while the real instance ran
+	// on and finished.
 	at atomic.Pointer[residence]
 	// settled is the terminal signal, owned per instance ID and shared with
 	// every rebuild — closed only when the instance genuinely finishes, never
 	// when it merely releases its goroutines.
 	settled chan struct{}
-	// th is the owning engine — the incident operations route through it so
-	// an op on a PARKED instance (its loop exited on an incident park or a
-	// dehydration) can rebuild it from its checkpoint first (SRD-079 §3.6).
+	// th is the owning engine — the incident operations route through it so an
+	// op on a PARKED instance (its loop exited on an incident park or a
+	// dehydration) can rebuild it from its checkpoint first.
 	th *Thresher
-	// parentID/callNodeID cache the call linkage — immutable identity,
-	// captured at adopt so a handle answers correctly even before or
-	// after the instance object itself is reachable (SRD-082 FR-7,
-	// independent-review note A3).
-	// observers are the handle's own observer registrations. They live HERE,
-	// not on the instance object, because the object is replaced on every
-	// rebuild: registering on h.current() alone meant a host observer stopped
-	// receiving facts after the first dehydration, silently, while its
-	// Subscription still reported itself live (FIX-038 §1.8). The handle owns
-	// identity across rebuilds (SRD-071), so it owns these too.
+	// parentID/callNodeID cache the call linkage — immutable identity, captured
+	// at adopt so a handle answers correctly even before or after the instance
+	// object itself is reachable. observers are the handle's own observer
+	// registrations. They live HERE, not on the instance object, because the
+	// object is replaced on every rebuild: registering on h.current() alone
+	// would stop a host observer receiving facts after the first dehydration,
+	// silently, while its Subscription still reported itself live. The handle
+	// owns identity across rebuilds, so it owns these too.
 	observers  map[uint64]*handleObserver
 	parentID   string
 	callNodeID string
-	// processID answers ProcessID() without reaching the instance
-	// object, the same immutable-identity reason as the pair above
-	// (SRD-084 FR-2).
+	// processID answers ProcessID() without reaching the instance object, the
+	// same immutable-identity reason as the pair above.
 	processID string
 	nextObs   uint64
 	obsMu     sync.Mutex
@@ -164,9 +161,9 @@ func (h *InstanceHandle) Data() service.DataReader {
 }
 
 // Outputs returns the instance's declared result — the process's declared
-// outputs, read at its normal completion (ADR-040, §2.3, SRD-093 FR-9). Empty
-// before completion, after an abnormal end, and for a process that declares
-// no contract; read it after WaitCompletion reports Completed.
+// outputs, read at its normal completion (ADR-040, §2.3). Empty before
+// completion, after an abnormal end, and for a process that declares no
+// contract; read it after WaitCompletion reports Completed.
 func (h *InstanceHandle) Outputs() []data.Data {
 	return h.current().Outputs()
 }
@@ -221,16 +218,16 @@ func (h *InstanceHandle) History() []TokenPath {
 }
 
 // OpenIncidents reports the number of open incidents on the instance — the
-// failures waiting for a retry or an operator (SRD-079). Lock-free. The full
-// incident view and the resolution operations arrive with the visibility and
-// resolution slices; this count is the minimal "does it need me?" probe.
+// failures waiting for a retry or an operator (ADR-036, §2.2). Lock-free.
+// Incidents gives the full view; this count is the minimal "does it need me?"
+// probe.
 func (h *InstanceHandle) OpenIncidents() int {
 	return h.current().OpenIncidents()
 }
 
-// IncidentView is one incident's read-only projection (SRD-079 §3.6): a
-// failure the model did not handle, waiting for a retry or an operator —
-// or closed (resolved / dead-lettered / overtaken), retained as the record.
+// IncidentView is one incident's read-only projection (ADR-036, §2.1): a
+// failure the model did not handle, waiting for a retry or an operator — or
+// closed (resolved / dead-lettered / overtaken), retained as the record.
 type IncidentView struct {
 	FirstAt    time.Time
 	LastAt     time.Time
@@ -249,7 +246,7 @@ type IncidentView struct {
 }
 
 // RetryIncident re-enters the incident's failed node now, regardless of the
-// retry policy's remaining budget (ADR-036, §2.6, SRD-079 §3.6).
+// retry policy's remaining budget (ADR-036, §2.6).
 func (h *InstanceHandle) RetryIncident(
 	ctx context.Context, incidentID string,
 ) error {
@@ -543,9 +540,9 @@ const (
 	StateTerminated  InstanceState = "Terminated"
 	// StateDehydrated: the instance is waiting with NO goroutines — it released
 	// them while every track was parked on a held, dehydratable wait, and its
-	// checkpoint is the wake source (SRD-071). It is IN-FLIGHT, not terminal:
-	// a trigger rebuilds it and it returns to Active, so treat it exactly as
-	// you would a running instance that happens to be idle.
+	// checkpoint is the wake source (ADR-007, §2.2). It is IN-FLIGHT, not
+	// terminal: a trigger rebuilds it and it returns to Active, so treat it
+	// exactly as you would a running instance that happens to be idle.
 	StateDehydrated InstanceState = "Dehydrated"
 	// StateDetached: another engine of the group runs the instance or has finished
 	// it, or its record is gone (ADR-033, §2.8). It is over for this engine only: it
@@ -565,7 +562,7 @@ const (
 	TokenWaitForEvent TokenState = "WaitForEvent"
 	TokenConsumed     TokenState = "Consumed"
 	// TokenIncident is a token preserved at a node whose failure opened an
-	// incident (SRD-079 FR-4): visible, not consumed, until the incident
+	// incident (ADR-036, §2.2): visible, not consumed, until the incident
 	// closes.
 	TokenIncident TokenState = "Incident"
 	TokenInvalid  TokenState = "Invalid"
@@ -621,16 +618,15 @@ func tokenState(ts instance.TokenState) TokenState {
 	}
 }
 
-// ParentID returns the caller instance's id when this instance is a
-// Call Activity child, "" for a root instance (SRD-082 FR-7 — the
-// discovery separation: a host lists roots and reaches children
-// through their parent).
+// ParentID returns the caller instance's id when this instance is a Call
+// Activity child, "" for a root instance (the discovery separation: a host
+// lists roots and reaches children through their parent).
 func (h *InstanceHandle) ParentID() string { return h.parentID }
 
 // CallNodeID returns the caller's Call Activity node id for a child,
 // "" for a root instance.
 func (h *InstanceHandle) CallNodeID() string { return h.callNodeID }
 
-// ProcessID returns the key of the process this instance runs
-// (SRD-084 FR-3 — cached at adopt: the key is immutable after birth).
+// ProcessID returns the key of the process this instance runs (cached at
+// adopt: the key is immutable after birth).
 func (h *InstanceHandle) ProcessID() string { return h.processID }

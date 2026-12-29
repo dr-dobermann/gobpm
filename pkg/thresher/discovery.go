@@ -6,7 +6,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/set"
 )
 
-// InstanceKind is the root/child axis of an InstanceQuery (SRD-084).
+// InstanceKind is the root/child axis of an InstanceQuery.
 type InstanceKind uint8
 
 const (
@@ -24,9 +24,9 @@ const (
 	kindEnd // the validation bound, not a value
 )
 
-// InstanceStage is the lifecycle axis of an InstanceQuery (SRD-084) —
-// deliberately coarser than InstanceState: running vs settled is what
-// discovery composes on.
+// InstanceStage is the lifecycle axis of an InstanceQuery — deliberately
+// coarser than InstanceState: running vs settled is what discovery composes
+// on.
 type InstanceStage uint8
 
 const (
@@ -42,11 +42,11 @@ const (
 	stageEnd // the validation bound, not a value
 )
 
-// InstanceQuery selects tracked instances (SRD-084). The predicates
-// AND together, and the zero value selects every tracked instance.
-// ProcessID and ParentID are exact matches; "" means any. A
-// contradictory combination (KindRoots with a non-empty ParentID) is a
-// well-formed empty intersection, not an error.
+// InstanceQuery selects tracked instances (ADR-013, §2.1). The predicates AND
+// together, and the zero value selects every tracked instance. ProcessID and
+// ParentID are exact matches; "" means any. A contradictory combination
+// (KindRoots with a non-empty ParentID) is a well-formed empty intersection,
+// not an error.
 type InstanceQuery struct {
 	ProcessID string
 	ParentID  string
@@ -67,14 +67,12 @@ func instanceOver(s instance.State) bool {
 	return overStates.Has(s)
 }
 
-// Instances returns the ids of tracked instances matching the query
-// (SRD-084): the axes AND together and InstanceQuery{} lists
-// everything. An out-of-range Kind or Stage refuses — the retired
-// filter enum silently returned EVERYTHING for an unknown value, and
-// a widened result for invalid input is exactly the defect class the
-// validation rule forbids. The host reads each id's state/tokens/data
-// via Instance(id). Snapshot-consistent under the engine lock; order
-// is unspecified.
+// Instances returns the ids of tracked instances matching the query: the axes
+// AND together and InstanceQuery{} lists everything. An out-of-range Kind or
+// Stage refuses — a widened result for invalid input is exactly the defect
+// class the validation rule forbids. The host reads each id's
+// state/tokens/data via Instance(id). Snapshot-consistent under the engine
+// lock; order is unspecified.
 func (t *Thresher) Instances(q InstanceQuery) ([]string, error) {
 	if q.Kind >= kindEnd {
 		return nil, errs.New(
@@ -135,25 +133,24 @@ func (q InstanceQuery) matches(inst *instance.Instance) bool {
 	return true
 }
 
-// Forget releases the listed instances from the engine's tracking (SRD-019), so a
-// long-running engine doesn't accumulate those that are over: the finished ones and
-// the detached ones, which another engine has.
-// All-or-nothing: every id is validated first (known AND over); on any
-// unknown or still-live id none are removed and an error naming it is returned.
-// Forget over an InstanceQuery{Stage: StageSettled} listing sweeps all
-// finished instances.
+// Forget releases the listed instances from the engine's tracking (ADR-013, §2.5),
+// so a long-running engine doesn't accumulate those that are over: the finished
+// ones and the detached ones, which another engine has. All-or-nothing: every id is
+// validated first (known AND over); on any unknown or still-live id none are
+// removed and an error naming it is returned. Forget over an InstanceQuery{Stage:
+// StageSettled} listing sweeps all finished instances.
 func (t *Thresher) Forget(ids ...string) error {
 	stops, err := t.forgetLocked(ids)
 	if err != nil {
 		return err
 	}
 
-	// Release each instance's context OUTSIDE t.m. Every launch path derives
-	// the instance's context from the engine's and retains the cancel here, so
-	// until it is called the child stays attached to the engine context's
-	// children — for the engine's whole lifetime. Forget is the reaping path;
-	// reaping the registration and leaving the context behind is exactly the
-	// accumulation this method exists to prevent (FIX-036 §8.2).
+	// Release each instance's context OUTSIDE t.m. Every launch path derives the
+	// instance's context from the engine's and retains the cancel here, so until
+	// it is called the child stays attached to the engine context's children —
+	// for the engine's whole lifetime. Forget is the reaping path; reaping the
+	// registration and leaving the context behind is exactly the accumulation
+	// this method exists to prevent.
 	for _, stop := range stops {
 		stop()
 	}
@@ -178,17 +175,17 @@ func (t *Thresher) Registrations(key string) []*ProcessRegistration {
 	return out
 }
 
-// StarterInfo describes one event-start registration (SRD-019): a process
-// awaiting an event to instantiate — there is no instance yet, so it cannot
-// appear under Instances. A manual-start process registers no starter, so every
-// listed starter is auto-start.
+// StarterInfo describes one event-start registration: a process awaiting an
+// event to instantiate — there is no instance yet, so it cannot appear under
+// Instances. A manual-start process registers no starter, so every listed
+// starter is auto-start.
 type StarterInfo struct {
 	ProcessID string // the process a matching event instantiates
 	StartNode string // the start node fired on a match
 	Trigger   string // the message the starter waits on
 }
 
-// Starters lists the registered event-start registrations (SRD-019).
+// Starters lists the registered event-start registrations.
 // Snapshot-consistent under the engine lock; order is unspecified.
 func (t *Thresher) Starters() []StarterInfo {
 	t.m.Lock()

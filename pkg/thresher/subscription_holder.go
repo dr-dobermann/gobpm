@@ -15,12 +15,12 @@ import (
 )
 
 // subHolder is the engine-owned hub subscriber standing in for ONE
-// message/signal wait of one track (ADR-007, §2.4, SRD-071 FR-3/FR-7). The
-// hub points at it from the moment the wait is armed, so it outlives the
-// instance's goroutines: a trigger arriving after the instance released them
-// reaches the holder, never a vanished loop. On fire it drives the shared wake
-// path, which forks on residency (resident → deliver into the live loop;
-// dehydrated → gate correlation, then rebuild and continue).
+// message/signal wait of one track (ADR-007, §2.4). The hub points at it from
+// the moment the wait is armed, so it outlives the instance's goroutines: a
+// trigger arriving after the instance released them reaches the holder, never
+// a vanished loop. On fire it drives the shared wake path, which forks on
+// residency (resident → deliver into the live loop; dehydrated → gate
+// correlation, then rebuild and continue).
 type subHolder struct {
 	th   *Thresher
 	eDef flow.EventDefinition
@@ -46,7 +46,7 @@ type subHolder struct {
 }
 
 // CorrelationKeys implements the message waiter's declared-filter capability
-// (SRD-017 §4.3): the holder stands in for the instance, so it contributes the
+// (ADR-007, §2.4): the holder stands in for the instance, so it contributes the
 // same conversation keys — a foreign conversation is filtered at the broker and
 // never reaches a released instance.
 func (h *subHolder) CorrelationKeys() []string { return h.convKeys }
@@ -69,7 +69,7 @@ func (h *subHolder) ProcessEvent(
 }
 
 // subKey identifies one held subscription — a track may hold several (the
-// Event-Based Gateway arms a set, SRD-071 FR-3a).
+// Event-Based Gateway arms a set, ADR-007, §2.4).
 type subKey struct {
 	instanceID string
 	trackID    string
@@ -81,7 +81,7 @@ func (h *subHolder) key() subKey {
 	return subKey{h.instanceID, h.trackID, h.eDef.ID()}
 }
 
-// HoldSubscription implements exec.WaitHolders (SRD-071 FR-7): register the
+// HoldSubscription implements exec.WaitHolders (ADR-007, §2.4): register the
 // engine's own subscriber for a message/signal wait so the subscription
 // survives the instance's release. The instance then registers nothing itself.
 func (t *Thresher) HoldSubscription(
@@ -124,11 +124,11 @@ func (t *Thresher) HoldSubscription(
 	// The arm is not atomic, so a ReleaseWaits for this track — an interrupting
 	// boundary, an Event-Based gateway's losing arm — can land in the middle of
 	// it. Recording first makes the hold VISIBLE to that release; confirming
-	// afterwards makes it EFFECTIVE. Neither half suffices alone (FIX-036
-	// §1.4): arm-then-record leaves a release scanning an empty map while the
-	// holder is already live on the hub, and record-then-arm alone leaves the
-	// release unregistering a holder the hub does not know yet — both end with
-	// a subscription registered forever, able to wake an instance for a wait
+	// afterwards makes it EFFECTIVE. Neither half suffices alone:
+	// arm-then-record leaves a release scanning an empty map while the holder is
+	// already live on the hub, and record-then-arm alone leaves the release
+	// unregistering a holder the hub does not know yet — both end with a
+	// subscription registered forever, able to wake an instance for a wait
 	// nobody is waiting on.
 	key := subKey{instanceID, trackID, eDef.ID()}
 
@@ -306,13 +306,12 @@ func (t *Thresher) withdraw(instanceID, trackID string, h *subHolder) {
 	}
 }
 
-// wakeFromSubscription drives a fired message/signal into the wake path
-// (SRD-071 FR-4/FR-7). Correlation is already settled by the time a message
-// arrives here — the holder subscribes keyed to the instance's conversation,
-// so the broker filters foreign ones exactly as it does for a resident
-// instance. The rebuilt instance still applies the authoritative rule (it also
-// ASSOCIATES the derived keys), and a message that fails it there is a benign
-// drop, not an engine failure.
+// wakeFromSubscription drives a fired message/signal into the wake path (ADR-007,
+// §2.4). Correlation is already settled by the time a message arrives here — the holder
+// subscribes keyed to the instance's conversation, so the broker filters foreign ones
+// exactly as it does for a resident instance. The rebuilt instance still applies the
+// authoritative rule (it also ASSOCIATES the derived keys), and a message that fails it
+// there is a benign drop, not an engine failure.
 //
 // A message that is refused because the instance or the wait isn't this engine's any
 // more is not dropped: the hold is given up, and the answer eventproc.ErrNotTaken makes

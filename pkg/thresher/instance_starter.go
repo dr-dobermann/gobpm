@@ -16,12 +16,12 @@ import (
 
 // instanceStarter is the definition-level collaborator that turns an
 // event-triggered start (a message or signal StartEvent; an instantiate
-// ReceiveTask) into a new process instance (ADR-015, §2.2; signals SRD-026 §4.2).
-// It is registered on the engine EventHub as a persistent EventProcessor — one
-// per instantiating start trigger of a process — so it fires for every matching
-// message or signal broadcast and is never removed after a single fire. It owns
-// no Instance state; on a fired event it asks the Thresher to launch a new
-// instance born from that event.
+// ReceiveTask) into a new process instance (ADR-015, §2.2). It is registered on
+// the engine EventHub as a persistent EventProcessor — one per instantiating
+// start trigger of a process — so it fires for every matching message or signal
+// broadcast and is never removed after a single fire. It owns no Instance state;
+// on a fired event it asks the Thresher to launch a new instance born from that
+// event.
 type instanceStarter struct {
 	thr       *Thresher
 	snapshot  *snapshot.Snapshot
@@ -40,8 +40,8 @@ func (s *instanceStarter) ID() string {
 // ProcessEvent is the EventProcessor entry point invoked by the persistent
 // waiter on a matching message: it derives the incoming message's correlation
 // key from the payload (ADR-016, §2.2) and asks the Thresher to resolve
-// create-or-route-or-join by that key (§2.3), launching a new instance born
-// from the event when the key is unseen.
+// create-or-route-or-join by that key (ADR-016, §2.3), launching a new
+// instance born from the event when the key is unseen.
 func (s *instanceStarter) ProcessEvent(
 	ctx context.Context,
 	eDef flow.EventDefinition,
@@ -52,15 +52,15 @@ func (s *instanceStarter) ProcessEvent(
 	}
 
 	// A Parallel-start gate's messages MUST share the gate's correlation
-	// information (BPMN §10.6.6, SRD-033 FR-3). The gate's key is validated
-	// present at registration, so an empty key here means the payload couldn't
-	// populate it — a non-conformant message. It must not instantiate (the
-	// empty-key branch would spawn a stuck, uncorrelatable instance); consume
-	// it with a warning instead. No payload values are logged.
+	// information (ADR-005, §2.12.4). The gate's key is validated present at
+	// registration, so an empty key here means the payload couldn't populate it
+	// — a non-conformant message. It must not instantiate (the empty-key branch
+	// would spawn a stuck, uncorrelatable instance); consume it instead. No
+	// payload values are logged.
 	if key == "" && parallelStart(s.startNode) {
 		// A non-conformant message that correctly does not instantiate is a
-		// standard-mandated (BPMN §10.6.6) expected no-op, not a degradation —
-		// Debug with the reason, not Warn (ADR-022, §2.4 corollary).
+		// standard-mandated expected no-op, not a degradation — Debug with the
+		// reason, not Warn (ADR-022, §2.4 corollary).
 		s.thr.cfg.logger.Debug(
 			"instance-starter: message can't populate the Parallel-start "+
 				"gate's correlation key — not instantiating (BPMN §10.6.6)",
@@ -89,9 +89,8 @@ func (s *instanceStarter) ProcessEvent(
 // deriveKey computes the incoming message's composite correlation key from the
 // fired event's payload, or "" when the starter declares no CorrelationKey (or
 // the key can't be fully resolved — an underivable key correlates nothing, so
-// the message instantiates without dedup, ADR-016, §2.2; a Parallel-start
-// gate is the exception: ProcessEvent refuses to instantiate on an empty key,
-// SRD-033 FR-3).
+// the message instantiates without dedup, ADR-016, §2.2; a Parallel-start gate
+// is the exception: ProcessEvent refuses to instantiate on an empty key).
 func (s *instanceStarter) deriveKey(
 	ctx context.Context,
 	eDef flow.EventDefinition,
@@ -151,7 +150,7 @@ func (s *instanceStarter) messageName() string {
 // snapshot.New) into an instanceStarter, binding the engine: the live Thresher and
 // a fresh starter id. It builds the starters but does not register them — the
 // Thresher decides when (auto mode, at the later of RegisterProcess/Run) and
-// whether (manual mode registers none, FR-9).
+// whether (manual mode registers none, ADR-015, §2.2).
 //
 // It is an unexported helper called only by RegisterProcess with a freshly built
 // snapshot and the live Thresher, so it takes both as guaranteed non-nil.
@@ -173,8 +172,8 @@ func scanInstantiatingStarts(s *snapshot.Snapshot, thr *Thresher) []*instanceSta
 }
 
 // triggerName returns the human-readable trigger name of a starter's definition:
-// the message name for a message starter, the signal name for a signal starter
-// (SRD-026), or "" for any other kind.
+// the message name for a message starter, the signal name for a signal starter,
+// or "" for any other kind.
 func triggerName(eDef flow.EventDefinition) string {
 	switch d := eDef.(type) {
 	case *events.MessageEventDefinition:

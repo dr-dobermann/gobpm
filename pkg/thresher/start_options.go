@@ -13,7 +13,7 @@ type startConfig struct {
 	rootData []data.Data
 }
 
-// StartOption configures one launch of a process instance (SRD-093 FR-6).
+// StartOption configures one launch of a process instance (ADR-040, §2.2).
 type StartOption func(*startConfig) error
 
 // WithStartInputs supplies the launch's input values by name — the host's

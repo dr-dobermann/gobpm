@@ -21,7 +21,7 @@ type seam struct {
 
 // lifecycleSeams lists the seams the engine starts and stops, in START order.
 //
-// The order is a correctness requirement, not tidiness (SRD-088 §3.2):
+// The order is a correctness requirement, not tidiness (ADR-002, §4.8):
 // telemetry first, so a failure in anything below it is observable; storage
 // before the things that write to it; input last, so nothing arrives before the
 // machinery that serves it exists. Shutdown walks the reverse — the message
@@ -29,8 +29,8 @@ type seam struct {
 // lost, and telemetry flushes after everything it observes.
 //
 // A generic sweep over an abstract "plugin list" could not express that, which
-// is why the engine names its seams here rather than iterating a registry
-// (§1.1: the extension surface is a closed list of ports).
+// is why the engine names its seams here rather than iterating a registry (the
+// extension surface is a closed list of ports).
 //
 // Logger, Clock, ExpressionEngine, RuleEngine and ScriptEngine are deliberately
 // absent: they hold nothing whose release is the engine's business. An
@@ -68,13 +68,12 @@ func (t *Thresher) startSeams(ctx context.Context) error {
 		}
 
 		if err := st.Start(ctx); err != nil {
-			// Unwind what is already running before giving up. Run resets the
-			// engine to NotStarted on this path, so the caller may legitimately
-			// call it again — and everything started before the failure would
-			// otherwise still be live, with nothing holding a reference to stop
-			// it. That is the same reasoning §3.2 applies to shutdown: leaving a
-			// live resource behind with no second chance is the failure mode,
-			// not the aborted start itself.
+			// Unwind what is already running before giving up. Run resets the engine
+			// to NotStarted on this path, so the caller may legitimately call it again
+			// — and everything started before the failure would otherwise still be
+			// live, with nothing holding a reference to stop it. The failure mode is a
+			// live resource left behind with no second chance, not the aborted start
+			// itself; Shutdown stops every seam for the same reason.
 			return errors.Join(
 				fmt.Errorf("starting the %s extension: %w", s.name, err),
 				t.stopStartedPrefix(ctx, seams[:i]))
@@ -118,8 +117,7 @@ func (t *Thresher) stopStartedPrefix(ctx context.Context, started []seam) error 
 //
 // Joining rather than returning at the first failure is deliberate: abandoning
 // the remaining seams leaves live resources with no second chance, and the
-// caller is shutting down precisely because it wants them released. The same
-// reasoning FIX-038 §1.5 landed on for a failed registration rollback.
+// caller is shutting down precisely because it wants them released.
 func (t *Thresher) stopSeams(ctx context.Context) error {
 	seams := t.lifecycleSeams()
 
@@ -160,7 +158,7 @@ func (t *Thresher) shareRuntime() {
 // the rest tells an operator to fix one thing at a time.
 //
 // A seam that does not implement it is not asked, and its silence is not a
-// failure: the capability is optional, like the rest of §8.3.
+// failure: the capability is optional.
 func (t *Thresher) HealthCheck(ctx context.Context) error {
 	var errs []error
 
@@ -190,39 +188,38 @@ func (t *Thresher) HealthCheck(ctx context.Context) error {
 // adapter should prefer RuntimeAware.
 func (t *Thresher) bindCapabilities() {
 	// Bind the producer to the dispatcher (when it accepts one) so the
-	// dispatcher's job-lifecycle events land on the same seam (SRD-041 §3.2). A
-	// dispatcher without the binder simply does not emit.
+	// dispatcher's job-lifecycle events land on the same seam. A dispatcher
+	// without the binder simply does not emit.
 	if ob, ok := t.cfg.WorkerDispatcher().(tasks.ReporterBinder); ok {
 		ob.BindReporter(t.producer)
 	}
 
 	// Bind the engine as the worker dispatcher's completion sink (when it accepts
 	// one) so a worker's Complete/Fail routes back to the owning instance by the id
-	// embedded in the job id (SRD-036 §4.5). A dispatcher that reaches the engine
-	// another way (a remote adapter) need not implement SinkBinder.
+	// embedded in the job id. A dispatcher that reaches the engine another way (a
+	// remote adapter) need not implement SinkBinder.
 	if binder, ok := t.cfg.WorkerDispatcher().(tasks.SinkBinder); ok {
 		binder.BindSink(t)
 	}
 
 	// Bind the engine's configured logger so the dispatcher's own lifecycle logging
-	// uses the embedder's logger rather than its private default (SRD-037). Done
-	// after all options are applied, so a WithLogger override is honored.
+	// uses the embedder's logger rather than its private default. Done after all
+	// options are applied, so a WithLogger override is honored.
 	if lb, ok := t.cfg.WorkerDispatcher().(tasks.LoggerBinder); ok {
 		lb.BindLogger(t.cfg.Logger())
 	}
 
 	// Bind the engine's expression engine so the dispatcher can run a Job's
-	// ErrorMapper when it classifies a raw fault engine-side (EngineAuthoritative,
-	// SRD-038). A dispatcher that never classifies engine-side need not implement
-	// ExpressionEngineBinder.
+	// ErrorMapper when it classifies a raw fault engine-side
+	// (EngineAuthoritative). A dispatcher that never classifies engine-side need
+	// not implement ExpressionEngineBinder.
 	if eb, ok := t.cfg.WorkerDispatcher().(tasks.ExpressionEngineBinder); ok {
 		eb.BindExpressionEngine(t.cfg.ExpressionEngine())
 	}
 
-	// Bind the sink into the rule engine's registrar surfaces (SRD-069
-	// FR-3): once bound, register/deploy calls on the live engine emit
-	// their KindRules audit facts. An engine without the capability
-	// simply doesn't emit.
+	// Bind the sink into the rule engine's registrar surfaces (ADR-027, §2.1):
+	// once bound, register/deploy calls on the live engine emit their KindRules
+	// audit facts. An engine without the capability simply doesn't emit.
 	if rb, ok := t.cfg.RuleEngine().(rules.ReporterBinder); ok {
 		rb.BindReporter(t.producer)
 	}

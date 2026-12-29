@@ -13,10 +13,8 @@ import (
 )
 
 // ErrRejected is returned by an EventProcessor that declines a fired event that
-// isn't for it — a correlation mismatch (SRD-017 §4.5 / BPMN §8.4.2: a message
-// whose already-initialized key differs does not route to this conversation). A
-// single-shot message waiter treats it specially: it stays subscribed and keeps
-// waiting (the message is dropped) instead of terminating.
+// isn't for it. The signal waiter takes it as a benign drop, not as a delivery
+// failure.
 var ErrRejected = errors.New("event rejected: not for this processor")
 
 // ErrNotTaken is returned by an EventProcessor that hasn't taken the event and takes no
@@ -52,11 +50,11 @@ type EventHub interface {
 	// returns. Start MUST be called exactly once before Run; calling Start
 	// twice returns an "already started" error.
 	//
-	// The synchronous nature of Start is load-bearing: it ensures that
-	// EventHub state (started flag, ctx) is visible to any subsequent caller
-	// of RegisterEvent / UnregisterEvent / PropagateEvent without requiring
-	// callers to synchronize via timing hacks or atomic primitives. See
-	// FIX-001 for the race that motivated splitting Start from Run.
+	// The synchronous nature of Start is load-bearing: it ensures that EventHub
+	// state (started flag, ctx) is visible to any subsequent caller of
+	// RegisterEvent / UnregisterEvent / PropagateEvent without requiring callers
+	// to synchronize via timing hacks or atomic primitives. That is why Start is
+	// split from Run.
 	Start(context.Context) error
 
 	// Run is the blocking event-processing loop. It MUST be called only
@@ -92,11 +90,11 @@ type EventHub interface {
 	WaiterFired(eDefID, waiterID string) error
 
 	// RegisterPersistentEvent registers a persistent (never single-shot)
-	// subscription for an event-triggered instance-starter (SRD-015): the
+	// subscription for an event-triggered instance-starter (ADR-015, §2.2): the
 	// waiter fires for every matching message and is retained until it is
-	// unregistered (UnregisterEvent) or stopped, rather than being removed
-	// after the first fire like the single-shot in-instance receiver
-	// RegisterEvent builds. Only message triggers are accepted.
+	// unregistered (UnregisterEvent) or stopped, rather than being removed after
+	// the first fire like the single-shot in-instance receiver RegisterEvent
+	// builds. Only message and signal triggers are accepted.
 	RegisterPersistentEvent(ep EventProcessor, eDef flow.EventDefinition) error
 
 	// Shutdown stops every registered waiter and waits — bounded by ctx — for
@@ -136,8 +134,8 @@ type EventWaiter interface {
 	//
 	// The two are separate rather than one method because the second half is a
 	// call into the host and the first is called under the EventHub's
-	// engine-wide lock; merging them puts a host call back inside that lock
-	// (FIX-038 §1.1). EventHub.registerWaiter is the reference caller.
+	// engine-wide lock; merging them puts a host call back inside that lock.
+	// EventHub.registerWaiter is the reference caller.
 	AddEventProcessor(EventProcessor) error
 
 	// RemoveEventProcessor removes the ep EventProcessor from waiter's event
@@ -177,7 +175,7 @@ type EventWaiter interface {
 //
 // Declared rather than asserted anonymously so both implementors can be
 // compile-checked against one contract and a third is written from it rather
-// than by imitation (FIX-041 §1.8).
+// than by imitation.
 type KeyedProcessor interface {
 	EventProcessor
 
@@ -196,12 +194,12 @@ type KeyedProcessor interface {
 // simply do not implement.
 //
 // Both methods are FOREIGN — they reach the host's MessageBroker — and MUST be
-// called with no EventHub lock held (FIX-038 §1.1, FIX-041 §1.1).
+// called with no EventHub lock held.
 type KeyedWaiter interface {
 	EventWaiter
 
 	// AddKey extends the waiter's subscription with a single correlation key
-	// learned after the waiter parked (SRD-017 §4.5 lazy association).
+	// learned after the waiter parked (lazy association, ADR-016, §2.4).
 	AddKey(key string) error
 
 	// ApplyProcessorKeys applies the correlation keys of a processor already
@@ -210,9 +208,9 @@ type KeyedWaiter interface {
 	// the broker work after the lock is released. A processor that is not a
 	// KeyedProcessor is a no-op.
 	//
-	// On failure the waiter has discarded its subscription and is WSFailed:
-	// the port cannot un-apply a key, so a partly-applied key-set can only be
-	// thrown away, never repaired (FIX-041 §3.1 D2).
+	// On failure the waiter has discarded its subscription and is WSFailed: the
+	// port cannot un-apply a key, so a partly-applied key-set can only be thrown
+	// away, never repaired (ADR-006, §2.5).
 	ApplyProcessorKeys(ep EventProcessor) error
 }
 

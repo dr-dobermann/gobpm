@@ -11,7 +11,7 @@ import (
 
 // observerBuffer is the per-observer Fact-channel depth. A slower observer than
 // this many buffered Facts drops the excess (Subscription.Dropped) rather than
-// blocking the engine (ADR-013, §2.2; the buffer size is an SRD-018 choice).
+// blocking the engine (ADR-013, §2.2).
 const observerBuffer = 64
 
 // Observer is the canonical observation receiver — a type alias of
@@ -30,7 +30,7 @@ type Subscription struct {
 }
 
 // Dropped reports how many Facts were dropped because the observer fell behind
-// the buffer (SRD-018 FR-9). Best-effort, monotonic.
+// the buffer (ADR-013, §2.2). Best-effort, monotonic.
 func (s *Subscription) Dropped() uint64 {
 	return s.dropped.Load()
 }
@@ -50,11 +50,11 @@ func (s *Subscription) Cancel() {
 	s.cancel()
 }
 
-// Observe registers o on the instance's Fact stream (SRD-018, ADR-013, §2.8).
-// Delivery is best-effort and lossy: Facts are buffered per observer and drained
-// by one goroutine; if the observer is slower than the buffer, the excess is
-// dropped (Subscription.Dropped) and the engine never blocks. A panicking OnFact
-// is recovered, logged and counted (Subscription.Panicked). Cancel the returned
+// Observe registers o on the instance's Fact stream (ADR-013, §2.8). Delivery is
+// best-effort and lossy: Facts are buffered per observer and drained by one
+// goroutine; if the observer is slower than the buffer, the excess is dropped
+// (Subscription.Dropped) and the engine never blocks. A panicking OnFact is
+// recovered, logged and counted (Subscription.Panicked). Cancel the returned
 // Subscription to stop observing. The delivered Fact already carries instance_id
 // in its Details (stamped by the instance).
 func (h *InstanceHandle) Observe(o Observer) *Subscription {
@@ -99,10 +99,10 @@ func (h *InstanceHandle) Observe(o Observer) *Subscription {
 		}
 	}
 
-	// Record on the HANDLE, then attach to the instance it currently speaks
-	// for. Registering only on the instance object meant the subscription died
-	// silently at the first dehydration, because a rebuild replaces that object
-	// (FIX-038 §1.8); the handle re-attaches this entry on every adopt.
+	// Record on the HANDLE, then attach to the instance it currently speaks for.
+	// Registering only on the instance object would let the subscription die
+	// silently at the first dehydration, because a rebuild replaces that object;
+	// the handle re-attaches this entry on every adopt.
 	ho := &handleObserver{fanout: fanout}
 
 	h.obsMu.Lock()
@@ -152,7 +152,7 @@ func (h *InstanceHandle) Observe(o Observer) *Subscription {
 }
 
 // deliver calls the observer, containing any panic so one bad observer cannot
-// crash the drain goroutine or affect others (ADR-013, §5), and RETURNING
+// crash the drain goroutine or affect others (ADR-013, §2.2), and RETURNING
 // what it recovered so the caller can report it. A nil recovered value means
 // OnFact returned normally. Since Go 1.21 a panic(nil) is recovered as a
 // non-nil *runtime.PanicNilError unless the panicnil GODEBUG setting is on, and
@@ -161,13 +161,13 @@ func (h *InstanceHandle) Observe(o Observer) *Subscription {
 // a main module whose go line is lower than a dependency's: every embedding
 // application declares go 1.27 or later, so panicnil defaults to off and nil is
 // an unambiguous "no panic" rather than a lost one. An application that sets
-// GODEBUG=panicnil=1 explicitly gets the pre-1.21 behavior, and a panic(nil)
-// in its observer then reads as a normal return.
+// GODEBUG=panicnil=1 explicitly gets the pre-1.21 behavior, and a panic(nil) in
+// its observer then reads as a normal return.
 //
 // The stack is captured only when wantStack is set. A broken observer panics on
 // every Fact, and debug.Stack formats the whole goroutine stack, so paying for
 // it per delivery would be a hot-path cost for information the first record
-// already carries (FIX-035 §3.1.D).
+// already carries.
 func deliver(
 	o Observer, f observability.Fact, wantStack bool,
 ) (recovered any, stack []byte) {
@@ -186,10 +186,8 @@ func deliver(
 	return nil, nil
 }
 
-// deliverObserved calls o.OnFact under panic containment and records any panic,
-// completing ADR-013, §5's drop-with-WARNING (the recover and the drop landed
-// with SRD-018; the warning did not, so a broken observer was indistinguishable
-// from a working one).
+// deliverObserved calls o.OnFact under panic containment and records any panic
+// (ADR-013, §2.2).
 //
 // The FIRST panic per subscription logs at Warn with a stack; later ones log at
 // Debug; every one increments panicked, which Subscription.Panicked() exposes.

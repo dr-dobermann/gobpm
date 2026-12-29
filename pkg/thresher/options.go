@@ -48,9 +48,8 @@ type thresherConfig struct {
 	metrics           observability.MetricsRecorder
 	dataStores        *memstore.Registry
 	// registeredStores is what WithDataStore put in dataStores, kept in
-	// registration order. datastore.Registry resolves a ref to a store and
-	// does not enumerate, so this is how Shutdown reaches the stores it must
-	// stop (SRD-088 §3.2).
+	// registration order. datastore.Registry resolves a ref to a store and does
+	// not enumerate, so this is how Shutdown reaches the stores it must stop.
 	//
 	// It is keyed by REF, not a flat slice, because WithDataStore replaces a
 	// store when its ref is reused. A slice that only appended would keep the
@@ -63,10 +62,10 @@ type thresherConfig struct {
 	incidentRetryPolicy tasks.RetryPolicy
 	taskDist            interactor.TaskDistributor
 	scriptRegistry      *script.Registry
-	// engineGroup is the configured engine group (SRD-078 FR-2); empty
-	// means the solo default (New resolves it to the engine id).
-	// groupJoinOnly asserts membership: Run refuses when the group is
-	// not established in the repository's registry.
+	// engineGroup is the configured engine group (ADR-033, §2.8); empty means
+	// the solo default (New resolves it to the engine id). groupJoinOnly asserts
+	// membership: Run refuses when the group is not established in the
+	// repository's registry.
 	engineGroup           string
 	scriptEngines         []script.Engine
 	workerTrustDefault    tasks.TrustMode
@@ -144,12 +143,11 @@ func WithClock(ck clock.Clock) Option {
 	}
 }
 
-// WithRepository sets the repository AND arms checkpointing (SRD-070
-// FR-7): an explicitly configured repository is meant to hold the state
-// of record, so every instance checkpoints into it and Run recovers the
-// claimable in-flight instances at start. The zero-config default
-// (memrepo, unconfigured) stays volatile — today's behavior, zero
-// overhead.
+// WithRepository sets the repository AND arms checkpointing: an explicitly
+// configured repository is meant to hold the state of record, so every
+// instance checkpoints into it and Run recovers the claimable in-flight
+// instances at start. The zero-config default (memrepo, unconfigured) writes
+// no checkpoints (ADR-033, §2.2).
 func WithRepository(r repository.Repository) Option {
 	return func(c *thresherConfig) error {
 		if r == nil {
@@ -328,10 +326,10 @@ func WithScriptEngine(e script.Engine) Option {
 }
 
 // WithDataStore registers the engine-global Data Store a DataStoreReference
-// with dataStoreRef=ref reads and writes (BPMN §10.4.1, ADR-030, §2.5). Each
-// store outlives every instance and is shared across them; call it once per
-// distinct store. A store may be any datastore.DataStore — the in-memory
-// memstore, or a durable adapter. Registering an already-used ref replaces it.
+// with dataStoreRef=ref reads and writes (ADR-030, §2.5). Each store outlives
+// every instance and is shared across them; call it once per distinct store. A
+// store may be any datastore.DataStore — the in-memory memstore, or a durable
+// adapter. Registering an already-used ref replaces it.
 func WithDataStore(ref string, store datastore.DataStore) Option {
 	return func(c *thresherConfig) error {
 		if err := c.dataStores.Register(ref, store); err != nil {
@@ -364,7 +362,7 @@ type registeredStore struct {
 
 // WithWorkerErrorMapper sets the engine-wide default ErrorMapper applied to a
 // worker-dispatched ServiceTask's raw fault when it carries no per-service
-// activities.WithErrorMapper (SRD-037 FR-3, two-level config).
+// activities.WithErrorMapper (ADR-021, §2.2).
 func WithWorkerErrorMapper(m tasks.ErrorMapper) Option {
 	return func(c *thresherConfig) error {
 		if m == nil {
@@ -381,7 +379,7 @@ func WithWorkerErrorMapper(m tasks.ErrorMapper) Option {
 
 // WithWorkerRetryPolicy sets the engine-wide default RetryPolicy applied to a
 // worker-dispatched ServiceTask's technical fault when it carries no per-service
-// activities.WithRetryPolicy (SRD-038 FR-6, two-level config).
+// activities.WithRetryPolicy (ADR-021, §2.7).
 func WithWorkerRetryPolicy(p tasks.RetryPolicy) Option {
 	return func(c *thresherConfig) error {
 		if p == nil {
@@ -397,7 +395,7 @@ func WithWorkerRetryPolicy(p tasks.RetryPolicy) Option {
 }
 
 // WithIncidentRetryPolicy sets the engine-wide default incident retry policy
-// (ADR-036, §2.3, SRD-079 §3.5), applied when a failing activity carries no
+// (ADR-036, §2.3), applied when a failing activity carries no
 // activities.WithIncidentRetryPolicy of its own. Without either, every
 // incident waits for an operator — the deliberate conservative default.
 func WithIncidentRetryPolicy(p tasks.RetryPolicy) Option {
@@ -416,7 +414,7 @@ func WithIncidentRetryPolicy(p tasks.RetryPolicy) Option {
 
 // WithWorkerTrustDefault sets the engine-wide default trust mode applied to a
 // worker-dispatched ServiceTask that carries no per-service activities.WithWorkerTrust
-// (SRD-039 M9, two-level config). An invalid mode is rejected.
+// (ADR-021, §2.2). An invalid mode is rejected.
 func WithWorkerTrustDefault(mode tasks.TrustMode) Option {
 	return func(c *thresherConfig) error {
 		if mode != tasks.WorkerTrusted && mode != tasks.EngineAuthoritative {
@@ -468,13 +466,11 @@ func (c *thresherConfig) Repository() repository.Repository              { retur
 const DefaultLeaseTTL = 30 * time.Second
 
 // DefaultWakeRetryBackoff is how long the engine waits before re-attempting a
-// wake that failed (FIX-027 §3.2.3). A held wait is a released instance's only
-// way back, so a failed wake keeps its hold and tries again — this is the pause
-// between attempts, which is what stops the retry becoming a spin.
+// wake that failed (ADR-007, §2.4). A held timer is a way back for a released
+// instance, so a failed wake by a timer keeps it and tries again — this is the
+// pause between attempts, which is what stops the retry becoming a spin.
 //
-// Derived from the lease window rather than picked independently: an operator
-// who lengthens the lease is describing a slower-moving deployment, and a retry
-// cadence that outpaced it would just churn.
+// It is half of DefaultLeaseTTL and does not follow WithLeaseTTL.
 const DefaultWakeRetryBackoff = DefaultLeaseTTL / 2
 
 // setEngineGroup validates and stores the group both group options
@@ -502,23 +498,22 @@ func setEngineGroup(
 	return nil
 }
 
-// WithEngineGroup names the engine's group (SRD-078 FR-2, ADR-033,
-// §2.8): engines deliberately sharing a group name over one repository
-// form a cluster — they recover and claim each other's instances. The
-// group is established in the repository's group registry at Run if
-// absent. Unset, the engine forms a single-engine group under its own
-// engine id — clustering is explicit opt-in, never accidental.
+// WithEngineGroup names the engine's group (ADR-033, §2.8): engines
+// deliberately sharing a group name over one repository form a cluster — they
+// recover and claim each other's instances. The group is established in the
+// repository's group registry at Run if absent. Unset, the engine forms a
+// single-engine group under its own engine id — clustering is explicit
+// opt-in, never accidental.
 func WithEngineGroup(name string) Option {
 	return func(c *thresherConfig) error {
 		return setEngineGroup(c, "WithEngineGroup", name, false)
 	}
 }
 
-// WithExistingEngineGroup joins an ALREADY-established engine group
-// (SRD-078 FR-2): at Run the engine asserts the group exists in the
-// repository's registry and refuses to start when it does not — the
-// typo-guard that keeps a misspelled group name from silently minting
-// a fresh partition.
+// WithExistingEngineGroup joins an ALREADY-established engine group (ADR-033,
+// §2.8): at Run the engine asserts the group exists in the repository's
+// registry and refuses to start when it does not — the typo-guard that keeps
+// a misspelled group name from silently minting a fresh partition.
 func WithExistingEngineGroup(name string) Option {
 	return func(c *thresherConfig) error {
 		return setEngineGroup(c, "WithExistingEngineGroup", name, true)
@@ -543,11 +538,12 @@ func WithLeaseTTL(d time.Duration) Option {
 	}
 }
 
-// WithWakeRetryBackoff sets the pause before a failed wake is re-attempted
-// (FIX-027). A dehydrated instance is woken by its hold; when the wake fails —
-// an unregistered pinned version, a checkpoint that will not decode — the hold
-// is KEPT and retried after this interval, so the instance self-heals once the
-// cause clears instead of being stranded until the engine restarts.
+// WithWakeRetryBackoff sets the pause before a failed timer wake is
+// re-attempted (ADR-007, §2.4). A dehydrated instance is woken by its hold;
+// when a timer's wake fails — an unregistered pinned version, a checkpoint
+// that will not decode — the timer is KEPT and retried after this interval, so
+// the instance self-heals once the cause clears instead of being stranded
+// until the engine restarts.
 //
 // Default: DefaultWakeRetryBackoff.
 func WithWakeRetryBackoff(d time.Duration) Option {
@@ -591,7 +587,8 @@ func (c *thresherConfig) WorkerErrorMapper() tasks.ErrorMapper { return c.worker
 func (c *thresherConfig) WorkerRetryPolicy() tasks.RetryPolicy { return c.workerRetryPolicy }
 
 // IncidentRetryPolicy is the engine-wide incident retry default the instance
-// loop reads through a capability assertion (SRD-079 §3.5); nil = operator-only.
+// loop reads through a capability assertion (ADR-036, §2.3); nil =
+// operator-only.
 func (c *thresherConfig) IncidentRetryPolicy() tasks.RetryPolicy { return c.incidentRetryPolicy }
 
 func (c *thresherConfig) WorkerTrustDefault() tasks.TrustMode { return c.workerTrustDefault }
