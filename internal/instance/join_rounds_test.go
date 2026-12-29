@@ -161,12 +161,14 @@ func TestAJoinAtTheHeadOfACycle(t *testing.T) {
 // FIX-061 T-3: the second round overtakes the slow branch of the first one, which is
 // consumed all the same.
 func TestALateTokenOfAnEarlierRound(t *testing.T) {
-	a, b, after := holdCalls(2), holdCalls(1), holdCalls()
+	a, b, after := holdCalls(1, 2), holdCalls(1), holdCalls()
 	p := newProcess(t)
 	addCycle(t, p, startEvent(t, "s"), "complex 1",
 		a.task(t, "a"), b.task(t, "b"), after, fewerThan(after, 2))
 	inst, _ := startJoins(t, p)
 
+	runs(t, "b of round 1", b, 1) // else the first call could be of round 2
+	a.release(1)
 	runs(t, "b of round 2 has fired the join", after, 2)
 	b.release(1)
 	stays(t, "b of round 1 is consumed", 2, after)
