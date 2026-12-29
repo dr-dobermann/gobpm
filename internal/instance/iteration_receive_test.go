@@ -137,7 +137,7 @@ func runReceiveEach(
 	return inst, ctx
 }
 
-// TestAParallelReceiveSubscribesOnce (FIX-063 T-8): the activity is one subscriber with the
+// TestAParallelReceiveSubscribesOnce (FIX-063 T-9): the activity is one subscriber with the
 // keys of all iterations that wait, and with no key when it is over.
 func TestAParallelReceiveSubscribesOnce(t *testing.T) {
 	hub := &oneSubscriber{}
@@ -179,7 +179,7 @@ func TestTheConditionEndsTheSubscription(t *testing.T) {
 	require.Equal(t, []string{d.ID()}, hub.left())
 }
 
-// TestARefusedSubscriptionIsAnIncident (FIX-063 T-9): the activity can't wait, and says so.
+// TestARefusedSubscriptionIsAnIncident (FIX-063 T-10): the activity can't wait, and says so.
 func TestARefusedSubscriptionIsAnIncident(t *testing.T) {
 	hub := &oneSubscriber{
 		recordingProducer: recordingProducer{regErr: errors.New("no hub")},

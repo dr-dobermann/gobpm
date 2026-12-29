@@ -256,15 +256,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   terminated first. (#450)
 - **The guard of a Complex join reads the data of its iteration**, `loopCounter` for
   example. The instance failed with "activation rule is unsatisfiable". (#448)
-- **A Receive Task with parallel iterations takes the message of each iteration** (#430). The
-  expression of `WithIterationCorrelation` couldn't read the data of its iteration, so the
-  task ended in an incident, or a message with a foreign key completed an iteration.
-- **An activity that is over takes no message any more** (#420). A Receive Task with
+- **A Receive Task with iterations takes the message of each iteration.** The expression of
+  `WithIterationCorrelation` couldn't read the data of its iteration, parallel or
+  sequential, so the task ended in an incident (#420). In a parallel one a message with a
+  foreign key completed an iteration (#430).
+- **An activity that is over takes no message any more.** A Receive Task with
   iterations that an interrupting boundary event had ended kept its subscription, and
   a message for another instance could be lost there.
 - **A completion condition ends the parallel iterations that still wait** (#445). The activity
   waited for all of them after the condition had held. Their User Tasks are withdrawn now, and
   their messages are free for others. If the activity fails, its open tasks are withdrawn too.
+- **A completion condition sees the same counters after a restart.** When an instance came back
+  to memory, a parallel activity counted no active iteration, so a condition over
+  `numberOfActiveInstances` could hold too early.
+- **A Multi-Instance over an empty collection publishes an empty output collection.** It
+  published none, and a step that read it failed.
 - **An instance of a process with a required input comes back** from its record: when the
   event that it waits for wakes it, and when another engine takes it over. It was refused
   with "required input … is unbound at launch" and stayed active in the store for ever. Such

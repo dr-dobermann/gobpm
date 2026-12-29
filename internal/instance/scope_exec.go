@@ -289,15 +289,12 @@ func (ls *loopState) iterationScopesOf(host *track) []scope.DataPath {
 }
 
 // handleCancelIterations tears down every still-open instance scope of the
-// requesting host and reports the count, which the decorator's barrier
-// carries as its terminated tally (ADR-025, §2.9). Runs on the loop
-// goroutine.
+// requesting host, or ends the waits of a leaf's iterations, which have no
+// scope. Runs on the loop goroutine.
 func (ls *loopState) handleCancelIterations(
 	ctx context.Context, req scopeRequest,
 ) {
-	paths := ls.iterationScopesOf(req.host)
-
-	for _, p := range paths {
+	for _, p := range ls.iterationScopesOf(req.host) {
 		ls.cancelScope(ctx, p, observability.PhaseCanceled)
 	}
 
@@ -310,7 +307,7 @@ func (ls *loopState) handleCancelIterations(
 		ls.flipNotParked(req.host)
 	}
 
-	req.reply <- scopeReply{terminated: len(paths)}
+	req.reply <- scopeReply{}
 }
 
 // captureIterationOutput reads the opening instance's declared output item

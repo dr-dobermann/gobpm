@@ -227,10 +227,9 @@ func TestInstanceScopesOfIsEmptyForAHostWithNone(t *testing.T) {
 	require.Empty(t, ls.iterationScopesOf(host))
 }
 
-// TestHandleCancelInstancesTearsDownAndCounts: the loop cancels every open
-// instance scope of the requesting host and reports how many, which is the
-// terminated tally the barrier publishes as numberOfTerminatedInstances.
-func TestHandleCancelInstancesTearsDownAndCounts(t *testing.T) {
+// TestHandleCancelInstancesTearsDown: the loop cancels every open iteration scope
+// of the requesting host.
+func TestHandleCancelInstancesTearsDown(t *testing.T) {
 	_, ls, node, host := decoratorFixture(t)
 
 	for i, seg := range []string{"sp-b-0", "sp-b-1"} {
@@ -246,7 +245,7 @@ func TestHandleCancelInstancesTearsDownAndCounts(t *testing.T) {
 	reply := make(chan scopeReply, 1)
 	ls.handleCancelIterations(context.Background(), scopeRequest{host: host, reply: reply})
 
-	require.Equal(t, 2, (<-reply).terminated)
+	require.NoError(t, (<-reply).err)
 	require.Empty(t, ls.iterationScopesOf(host),
 		"a canceled instance's scope is gone, not merely marked")
 }

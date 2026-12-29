@@ -92,9 +92,13 @@ withdrawal.
 | T-3 | a parallel Receive Task, the condition holds after one message | the instance completes; the message with the other key serves another instance |
 | T-4 | the engine crashes between the saved position and the end of the activity | the next engine offers no new task, withdraws the two and completes the activity |
 | T-5 | the condition fails, then a retry | the open tasks are withdrawn and can't be claimed; the retry offers three new ones and completes |
-| T-6 | two completions of one batch, the first makes the condition true | the second isn't counted |
+| T-6 | a completion that is applied after the condition has held | it isn't counted, and the wait ends |
+| T-7 | the condition compares the complete iterations with the active ones, and the instance leaves memory between two completions | the condition gives the same answer after the return, and the second completion counts |
+| T-8 | the condition ends two of three iterations | two are counted as terminated |
+| T-9 | a Multi-Instance over an empty collection | the step behind it reads an empty output collection |
 
-T-2 to T-5 are in `pkg/thresher/iteration_stop_test.go`, T-1 and T-6 in `internal/instance`.
+T-2 to T-5 and T-7 to T-9 are in `pkg/thresher/iteration_stop_test.go`, T-1 and T-6 in
+`internal/instance`, which also has a T-3 for the subscription itself.
 
 ### §4.2 The gate
 
@@ -127,7 +131,29 @@ One request ends the iterations of an activity, whether they have scopes or wait
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| Documents | `a6f141e0` | with FIX-063 |
+| Code | `70dd3911` | with FIX-063; T-1 to T-6 |
+| Review | the next commit | the counters after a restart, the empty output; T-7 to T-9 |
+
+### §8.2 Where the work differs from the first draft
+
+**A restored condition saw no active iterations.** The engine asks the condition again when a
+parallel activity comes back to memory, and told it that nothing runs. A condition such as
+"more are complete than active" then held at once, and the activity ended without the
+completion that had brought it back. It now sees the counters that it saw before. The defect is
+older than this change, which made its result count.
+
+**An activity without iterations published no output collection**, so the step behind it failed
+to read one. It publishes an empty one now (ADR-025 §2.6).
+
+### §8.3 Known by design
+
+A completion or a message that the engine has accepted while the condition is being decided
+isn't counted (ADR-025 §2.15a). The one who sent it has been told that it was accepted.
 
 ---
 

@@ -20,7 +20,7 @@ A Receive Task is a parallel Multi-Instance over three items and names its key b
 `WithIterationCorrelation`.
 
 - **§1.1** The expression can't read the item of its iteration: the activity ends in an
-  incident (#420).
+  incident, in a sequential Multi-Instance too (#420).
 - **§1.2** With an expression that reads nothing of the iteration, one message with a foreign key
   completes the whole activity, and the results are `[zzz nil nil]`. With a repository the
   right messages leave it active for ever (#430).
@@ -60,8 +60,9 @@ A Receive Task is a parallel Multi-Instance over three items and names its key b
 #### §3.2.1 `internal/instance/track.go`
 
 A wait for an event has two steps. `declareWait` computes the key over the data of the
-iteration, tells the decorator the key and the loop the wait. `armWaiters` subscribes. The arrival of
-the token at an iterated activity declares nothing: its iterations do.
+iteration, tells the decorator the key and the loop the wait. `armWaiters` subscribes; a
+parallel activity subscribes in `armFanOut`, after all its iterations have declared. The arrival
+of the token at an iterated activity declares nothing: its iterations do.
 
 #### §3.2.2 `internal/instance/activity_exec.go`, `decorator_events.go`, `std_loop.go`
 
@@ -73,13 +74,13 @@ the token at an iterated activity declares nothing: its iterations do.
   instance that leaves memory keeps its waits.
 - The identity of the subscriber has the track besides the instance and the node: two
   iterations of an outer Sub-Process are two subscribers.
-- The engine doesn't hold the subscription of a parallel activity, so the instance stays in
-  memory, as with a plain Receive Task (#412).
+- The engine doesn't hold the subscription of a parallel activity. The instance stays in memory, as
+  every instance with a Receive Task does (#412); to release this one, the hold is needed too.
 
 #### §3.2.3 `internal/instance/loop.go`
 
-- A wait names its iteration and its key. A message goes to the first of the waiting ones by the
-  order of ADR-006 §2.9.3, and to nobody if the key is foreign.
+- A wait names its iteration and its key. A message goes to the first of those that wait for
+  its key, in the order of ADR-006 §2.9.3, and to nobody if none does.
 - The gate of the conversation (ADR-016 §2.4) holds for an iterated Receive Task as for every
   other wait for a message.
 - The hub brings one message to each subscriber. Two decorators of one node, in two iterations of an
@@ -100,13 +101,13 @@ the token at an iterated activity declares nothing: its iterations do.
 | T-4 | a restart after one of three messages, parallel and sequential | the served iteration stays served, the other two wait and complete |
 | T-5 | an outer parallel Sub-Process runs the same Receive Task twice, with the same keys | one message ends one wait, and four messages complete the instance |
 | T-6 | an interrupting boundary event ends the activity, parallel and sequential, with and without a repository | the messages serve the next instance, and the engine holds no subscription |
-| T-7 | the message of a decorated wait in the loop | nobody waits: nothing changes; one of two waits: the track still waits; the second copy serves nobody |
-| T-8 | the subscriber of a parallel activity | one subscription with the keys of the waiting iterations; it is withdrawn after the last one |
-| T-9 | the hub refuses the subscription | an incident |
+| T-7 | a message with the key of a waiting iteration from another conversation | it is dropped, the next one of the conversation is taken |
+| T-8 | the message of a decorated wait in the loop | nobody waits: nothing changes; one of two waits: the track still waits; the second copy serves nobody |
+| T-9 | the subscriber of a parallel activity | one subscription with the keys of the waiting iterations; it is withdrawn after the last one |
+| T-10 | the hub refuses the subscription | an incident |
 
-T-1 to T-6 are in `pkg/thresher/iteration_receive_test.go`, T-7 is
-`TestAMessageGoesToOneIteration`, T-8 and T-9 are in `iteration_receive_test.go`, all in
-`internal/instance`.
+T-1 to T-7 are in `pkg/thresher/iteration_receive_test.go`. T-8 to T-10 are in `internal/instance`:
+T-8 is `TestAMessageGoesToOneIteration`, T-9 and T-10 are in its `iteration_receive_test.go`.
 
 ### §4.2 The gate
 
@@ -147,7 +148,19 @@ its subscriptions in one place, whichever way it ends.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| Documents | `a6f141e0` | this document, FIX-064, ADR-006, ADR-025 |
+| Code | `70dd3911` | the waits of the iterations and their end; T-1 to T-6, T-8 to T-10 |
+| Review | the next commit | T-7, and the last message of a definition stays known (§8.2) |
+
+### §8.2 Where the work differs from the first draft
+
+**The second copy of a message was known only while somebody waited.** The loop forgot the last
+message of a definition together with its last wait. The second subscriber could begin to wait
+before its copy came, and take it. Now the last message stays known.
 
 ---
 

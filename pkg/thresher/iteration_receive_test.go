@@ -74,15 +74,28 @@ func receiveTask(
 func reportResults(t *testing.T, key string, got chan<- string) *activities.ServiceTask {
 	t.Helper()
 
+	return reportOf(t, key, "results", got)
+}
+
+// reportOf sends the datum of the name as text.
+func reportOf(
+	t *testing.T, key, name string, got chan<- string,
+) *activities.ServiceTask {
+	t.Helper()
+
 	op, err := gooper.New(key+"-report", func(ctx context.Context,
 		r service.DataReader, _ *data.ItemDefinition,
 	) (*data.ItemDefinition, error) {
-		d, err := r.GetData("results")
+		d, err := r.GetData(name)
 		if err != nil {
 			return nil, err
 		}
 
-		got <- fmt.Sprint(d.Value().(data.Collection).GetAll(ctx))
+		if col, ok := d.Value().(data.Collection); ok {
+			got <- fmt.Sprint(col.GetAll(ctx))
+		} else {
+			got <- fmt.Sprint(d.Value().Get(ctx))
+		}
 
 		return nil, nil
 	})
@@ -216,6 +229,23 @@ func TestIterationsWithOneKeyAreServedInTheirOrder(t *testing.T) {
 	}
 
 	served(t, got, "[a/o/first b/o/only a/o/second]")
+	completes(t, h)
+}
+
+// FIX-063 T-7: the first message begins the conversation of the instance, and one of
+// another conversation is dropped, though an iteration waits for its key.
+func TestAnIterationTakesNoMessageOfAnotherConversation(t *testing.T) {
+	got, broker := make(chan string, 1), membroker.New()
+	p := receiveEach(t, "rv", got, []string{"a", "b"})
+	h, err := receiveEngine(t, broker, nil, p).StartLatest(p.ID())
+	require.NoError(t, err)
+	waitsAt(t, h)
+
+	for _, m := range []string{"a/o/1", "b/other/2", "b/o/3"} {
+		confirm(t, broker, m, m[:1])
+	}
+
+	served(t, got, "[a/o/1 b/o/3]")
 	completes(t, h)
 }
 

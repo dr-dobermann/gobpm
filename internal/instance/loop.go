@@ -50,7 +50,8 @@ type loopState struct {
 	// it flips out of waiting or ends, so an index entry never outlives its track.
 	msgIdx map[string][]msgSub
 	// served is the last message that an iteration got, by the id of its definition
-	// (dispatchMessage).
+	// (dispatchMessage). It stays when nobody waits any more: the second subscriber of
+	// the message may begin to wait before its copy comes.
 	served map[string]flow.EventDefinition
 	// position is the loop-owned token-position view (ADR-017, §2): live trackID → its current
 	// node. Seeded at spawn, advanced by evMoved, and cleared when a track ends, is merged away,
@@ -1241,7 +1242,6 @@ func (ls *loopState) clearMsgIdx(tr *track) {
 
 		if len(kept) == 0 {
 			delete(ls.msgIdx, id)
-			delete(ls.served, id)
 
 			continue
 		}

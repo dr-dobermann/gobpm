@@ -178,13 +178,11 @@ func (c *iterationCapture) failed() error {
 	return c.err
 }
 
-// scopeReply is the loop's answer to a scopeRequest: the opened child path,
-// the count of iterations torn down (scopeCancelInstances), or an error the
-// decorator faults on.
+// scopeReply is the loop's answer to a scopeRequest: the opened child path, or an
+// error the decorator faults on.
 type scopeReply struct {
-	err        error
-	scopePath  scope.DataPath
-	terminated int
+	err       error
+	scopePath scope.DataPath
 }
 
 // scopeRoundtrip hands req to the loop and blocks for the reply, honoring ctx and
@@ -202,8 +200,7 @@ func (inst *Instance) scopeRoundtrip(
 }
 
 // scopeExchange is scopeRoundtrip's full-reply form: it hands req to the loop and
-// returns the whole scopeReply, so a caller that needs a field other than the
-// opened path (a teardown reads the terminated count) can read it.
+// returns the whole scopeReply.
 // scopeRoundtrip is the thin path-only wrapper.
 func (inst *Instance) scopeExchange(
 	ctx context.Context,
