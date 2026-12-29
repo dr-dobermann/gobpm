@@ -2612,7 +2612,11 @@ func (t *track) checkFlows(flows []*flow.SequenceFlow) error {
 // (ADR-035, §2.2).
 func (t *track) advance(succs []successor) error {
 	if len(succs) == 0 {
+		// parallel iterations have steps of their own and leave this one untouched: run
+		// would take it for a step still to do
+		t.currentStep().state = StepEnded
 		t.updateState(TrackEnded)
+
 		return nil
 	}
 

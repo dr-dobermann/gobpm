@@ -218,6 +218,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A joining gateway goes on after a restart.** The branches that had arrived, and the
   fact that the gateway had fired, were lost: the instance hung, or the steps behind the
   gateway were left out or ran twice. (#450)
+- **An activity with parallel iterations and no outgoing flow ends.** It ran again and
+  again without an end: such an activity at the end of a process, and every compensation
+  handler with parallel iterations.
 - **Two tokens that come to an Inclusive or a Complex join by one flow don't hang the
   instance.** The second one was left waiting forever. A token that is absorbed in the
   moment of its arrival can't go on beside the survivor any more. (#448)

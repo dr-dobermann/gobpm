@@ -105,7 +105,7 @@ func holdCalls(nn ...int32) *heldCalls {
 
 func (h *heldCalls) release(n int32) { close(h.hold[n]) }
 
-func (h *heldCalls) task(t *testing.T, name string) *activities.ServiceTask {
+func (h *heldCalls) op(t *testing.T, name string) service.Operation {
 	t.Helper()
 
 	op, err := gooper.New(name,
@@ -123,7 +123,13 @@ func (h *heldCalls) task(t *testing.T, name string) *activities.ServiceTask {
 		})
 	require.NoError(t, err)
 
-	st, err := activities.NewServiceTask(name, op,
+	return op
+}
+
+func (h *heldCalls) task(t *testing.T, name string) *activities.ServiceTask {
+	t.Helper()
+
+	st, err := activities.NewServiceTask(name, h.op(t, name),
 		activities.WithoutParams(), foundation.WithID(name))
 	require.NoError(t, err)
 
