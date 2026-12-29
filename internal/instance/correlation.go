@@ -195,6 +195,10 @@ func (w messageWait) ProcessEvent(ctx context.Context, eDef flow.EventDefinition
 	return w.t.instance.ProcessEvent(ctx, eDef)
 }
 
+// WaitMoved implements eventproc.InstanceWait. Another engine has the instance, and this
+// one learns that from its next save (ADR-033, §2.8).
+func (w messageWait) WaitMoved() {}
+
 // CorrelationKeys returns the keys by which the instance takes messages.
 func (w messageWait) CorrelationKeys() []string {
 	return w.t.instance.CorrelationKeys()

@@ -115,8 +115,10 @@ left to wake: the instance is finished or gone, or it doesn't wait for this even
 more. A wake that fails keeps its hold. A timer or a message is tried again after
 `WithWakeRetryBackoff`, so the instance recovers by itself once the cause clears.
 
-`ReleaseWaits` withdraws *every* hold a track owns at once — which is also how an
-Event-Based Gateway's losing arms are released when one wins. A track really can
+`EndWait` withdraws the holds of the wait that is over — which is also how an
+Event-Based Gateway's losing arms are released when one wins. The boundaries of the
+activity stay held until it ends, so one that repeats keeps its deadline.
+`ReleaseWaits` withdraws *every* hold of a track that is over. A track really can
 own several: an Event-Based Gateway holds one per arm, and a wait guarded by a
 timer boundary holds its own deadline alongside the boundary's. `MoveWaits` gives
 the holds of a failed track to the one that retries its node, so its boundaries

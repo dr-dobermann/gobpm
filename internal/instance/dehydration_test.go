@@ -526,6 +526,11 @@ func (f *fakeHolders) MoveWaits(instanceID, from, to string) {
 	f.moved = append(f.moved, instanceID+"|"+from+"|"+to)
 }
 
+// EndWait keeps no kinds: the tests of the engine show that the boundaries stay.
+func (f *fakeHolders) EndWait(instanceID, trackID string) {
+	f.ReleaseWaits(instanceID, trackID)
+}
+
 func (f *fakeHolders) ReleaseWaits(instanceID, trackID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

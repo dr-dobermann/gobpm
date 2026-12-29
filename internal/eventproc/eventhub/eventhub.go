@@ -271,10 +271,11 @@ type waiterBuilder func(
 // RegisterEvent and RegisterPersistentEvent.
 //
 // The lookup and the insert are two critical sections, because the waiter is built
-// and started between them, unlocked. Two concurrent registrations of the same
-// eDef.ID() may therefore both build one; publishWaiter installs the first, and
-// the other registration joins it and stops its own, so that no waiter and no
-// serving goroutine is orphaned.
+// and started between them, unlocked. A second registration of the same eDef.ID()
+// waits for the first and joins its waiter: two waiters would subscribe for one wait,
+// and a broker that keeps one subscription per wait would end that of the first
+// (ADR-033, §2.8). Registrations of other definitions don't wait. If a waiter appears
+// in between all the same, publishWaiter joins it and stops the new one.
 //
 // What may run under eh.m is decided by ONE property: whether the call is
 // FOREIGN — whether it can reach the host (a broker, a processor, a logger the
@@ -453,7 +454,8 @@ func (eh *EventHub) undoFailedJoin(
 }
 
 // joinExistingWaiter adds ep to the waiter already serving eDef, if there is
-// one. Registry work only, so it runs under eh.m.
+// one. If one is being started, it waits for it. Registry work only, so it runs
+// under eh.m.
 func (eh *EventHub) joinExistingWaiter(
 	ep eventproc.EventProcessor, eDef flow.EventDefinition,
 ) (joined bool, w eventproc.EventWaiter, err error) {
@@ -468,6 +470,12 @@ func (eh *EventHub) joinExistingWaiter(
 	}
 
 	w, ok := eh.waiters[eDef.ID()]
+	for !ok && eh.starting[eDef.ID()] > 0 {
+		eh.started.Wait()
+
+		w, ok = eh.waiters[eDef.ID()]
+	}
+
 	if !ok {
 		eh.starting[eDef.ID()]++
 

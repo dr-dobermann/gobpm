@@ -430,7 +430,7 @@ func TestMessageWaiterClosedChannel(t *testing.T) {
 	require.NoError(t, w.Service(context.Background()))
 
 	require.Eventually(t, func() bool {
-		return w.State() == eventproc.WSStopped
+		return w.State() == eventproc.WSEnded
 	}, time.Second, 10*time.Millisecond)
 }
 

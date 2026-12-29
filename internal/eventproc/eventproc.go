@@ -184,6 +184,17 @@ type KeyedProcessor interface {
 	CorrelationKeys() []string
 }
 
+// InstanceWait is an EventProcessor that is the wait of a process instance, or stands in
+// for one. The id of its event definition names the wait in every engine that has the
+// instance (ADR-007, §2.4), so its subscription can move with the instance (ADR-033, §2.8).
+type InstanceWait interface {
+	EventProcessor
+
+	// WaitMoved tells that the subscription is over, because the broker has given the wait
+	// to another subscriber. The processor isn't called any more for it.
+	WaitMoved()
+}
+
 // KeyedWaiter is an EventWaiter whose broker delivery is filtered by
 // correlation key, and whose key-set therefore keeps growing after the
 // subscription exists.

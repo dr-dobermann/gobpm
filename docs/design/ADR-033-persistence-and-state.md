@@ -457,6 +457,18 @@ with the Distribution & Scale ADR (§5). The model:
     owner crashes, the instance is found by the listing of a starting engine, or
     by another wait that is still held for it.
 
+  A broker can spare the engines this. If it offers `messaging.WaitSubscriber`, each
+  wait has one subscription, named by the id of its event definition (ADR-007, §2.4).
+  An engine that brings an instance back subscribes for its waits anew, the broker ends
+  the subscription that another engine had, and what was left in it follows the wait.
+  The engine that has lost the subscription gives up its hold of the wait. The
+  default broker offers it. Between the claim of the instance and the new subscription
+  a message may still reach the engine before, and with a broker that does not offer it
+  this may happen at any time: then the message is returned as described above.
+  One engine at a time listens for the messages of an instance that is out of memory:
+  the last one that had it or that took it over at its start. If that engine crashes,
+  a message waits with the broker until another engine brings the instance back.
+
   The engines of a group therefore share one message broker. This is the
   operator's contract, as deployment parity is.
 - **A signal is not returned.** It is given to everyone who waits for it when it
@@ -696,7 +708,7 @@ finalized); then suspend/resume and the engine pause.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.9 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1, item 8, and §2.10: the record keeps what a synchronizing join knows**: the incoming flow of a waiting token, the survivor, and which tokens are trailing. Without it a restart left steps out in silence, ran them twice, or left the instance waiting forever. §2.10 also says how a record of an earlier engine is read. **§2.1, item 3: the record keeps the id of the item definition of a datum**, because operations find their data by it. **§5: the nesting of the completion ledger is recorded**, so it is no deferral any more. **§2.8: a message whose wake fails is kept and tried again**; until now it was lost. |
+| v.9 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1, item 8, and §2.10: the record keeps what a synchronizing join knows**: the incoming flow of a waiting token, the survivor, and which tokens are trailing. Without it a restart left steps out in silence, ran them twice, or left the instance waiting forever. §2.10 also says how a record of an earlier engine is read. **§2.1, item 3: the record keeps the id of the item definition of a datum**, because operations find their data by it. **§5: the nesting of the completion ledger is recorded**, so it is no deferral any more. **§2.8: a message whose wake fails is kept and tried again**; until now it was lost. **The subscriptions of an instance move with it**, if the broker offers that. |
 | v.8 | 2026-12-29 | Ruslan Gabitov | Accepted. **§2.2: an engine without a configured Repository writes no checkpoints.** **§2.7: when `Migrator` is called, and for which extension.** **§2.8: the recovery listing leaves out suspended instances.** |
 | v.7 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8: a message for an instance of another engine goes back to the broker; v.6 dropped it and relied on a repetition by the sender, who isn't told. A last save that fails is repeated while the lease is valid, and an end that could not be saved is reported with an error; v.6 made one attempt and reported the end as any other. A signal is dropped, not repeated. The engines of a group share one message broker. §2.3: correlation routes a message and doesn't recognize a repeated one. §2.5 and §2.6 no longer count on a sender that repeats a message either. |
 | v.6 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8 decides what v.5 left open about the ownership of an instance: when a lease is renewed and released, what a refused save means, what happens to a lost instance and to those who wait for it (the state `Detached`), when a trigger may claim, and the second listing after a start. §2.10: a claimable child whose caller another engine holds is no failure; a trigger finishes an interrupted cancel cascade as recovery does. §4: alternatives G to J. §5: the search for orphans while an engine runs. §2.5: a recovered job is enqueued again under its id. References to other documents lose their versions. Motivated by #405: two engines on one store could run one instance at the same time. |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
+	"github.com/dr-dobermann/gobpm/pkg/renv"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -288,4 +291,41 @@ func TestWaiterFired(t *testing.T) {
 	require.NotEmpty(t, facts.free)
 	require.NotContains(t, facts.free, false,
 		"the host is told without the lock of the hub")
+}
+
+// FIX-080 T-5: registrations for one definition at the same time build one waiter, since a
+// second one would end the subscription of the first.
+func TestOneWaiterIsBuiltForADefinition(t *testing.T) {
+	hub, err := New(enginert.Default())
+	require.NoError(t, err)
+	require.NoError(t, hub.Start(context.Background()))
+
+	def, err := events.NewTerminateEventDefinition()
+	require.NoError(t, err)
+
+	var built atomic.Int32
+
+	build := func(_ eventproc.EventHub, ep eventproc.EventProcessor,
+		_ flow.EventDefinition, _ renv.EngineRuntime,
+	) (eventproc.EventWaiter, error) {
+		built.Add(1)
+		time.Sleep(20 * time.Millisecond) // the others come meanwhile
+
+		w := newCountingWaiter(def)
+
+		return w, w.AddEventProcessor(ep)
+	}
+
+	var wg sync.WaitGroup
+
+	for i := range 5 {
+		ep := mockeventproc.NewMockEventProcessor(t)
+		ep.EXPECT().ID().Return(fmt.Sprint("ep-", i)).Maybe()
+
+		wg.Go(func() { assert.NoError(t, hub.registerWaiter(ep, def, build)) })
+	}
+
+	wg.Wait()
+	require.EqualValues(t, 1, built.Load())
+	require.Len(t, hub.waiters[def.ID()].EventProcessors(), 5)
 }

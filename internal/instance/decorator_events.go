@@ -543,6 +543,9 @@ func (es *eventSubs) keyed(ord int, key string) {
 	es.keys[ord] = key
 }
 
+// WaitMoved implements eventproc.InstanceWait, as messageWait does.
+func (es *eventSubs) WaitMoved() {}
+
 // CorrelationKeys implements eventproc.KeyedProcessor: the one subscription of the
 // activity answers to its conversation and to each iteration that waits.
 func (es *eventSubs) CorrelationKeys() []string {
@@ -600,7 +603,7 @@ func (es *eventSubs) endWaits(t *track, proc eventproc.EventProcessor) {
 	clear(es.capParked)
 	es.mu.Unlock()
 
-	t.releaseHolds()
+	t.endHeldWait()
 
 	for _, id := range defs {
 		if err := t.instance.UnregisterEvent(proc, id); err != nil {

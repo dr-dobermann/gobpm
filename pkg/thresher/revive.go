@@ -80,9 +80,12 @@ func (t *Thresher) revive(ctx context.Context, r revival) error {
 		return err
 	}
 
+	outdated := t.takeOutdatedHolds(tree.claims)
+
 	insts, err := tree.build(r)
 	if err != nil {
 		tree.giveBack(ctx)
+		t.holdAgain(outdated)
 
 		return err
 	}
@@ -93,6 +96,7 @@ func (t *Thresher) revive(ctx context.Context, r revival) error {
 		}
 
 		tree.giveBack(ctx)
+		t.holdAgain(outdated)
 
 		return claimErr("the engine has been stopped", err)
 	}
@@ -306,6 +310,14 @@ func (t *Thresher) resume(
 	inst.Report(revivalFact(r, c, inst))
 
 	return nil
+}
+
+// hasRunElsewhere reports whether another engine has claimed the instance since this one
+// has had it. If this one never has, it holds nothing of it.
+func (t *Thresher) hasRunElsewhere(c *claim) bool {
+	inst, err := t.instanceByID(c.rec.ID)
+
+	return err != nil || inst.Incarnation()+1 != c.rec.Lease.Incarnation
 }
 
 // endWait releases the holds of the track whose wait has ended with the trigger; for an

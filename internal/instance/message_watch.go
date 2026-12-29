@@ -26,6 +26,9 @@ type messageAddress struct {
 // address gives the address itself, so that the kinds of watches look alike to the loop.
 func (a *messageAddress) address() *messageAddress { return a }
 
+// WaitMoved implements eventproc.InstanceWait, as messageWait does.
+func (a *messageAddress) WaitMoved() {}
+
 // CorrelationKeys implements eventproc.KeyedProcessor: the broker brings only what is
 // for this watch.
 func (a *messageAddress) CorrelationKeys() []string {

@@ -337,12 +337,6 @@ func TestAHeldBoundaryNamesItsIteration(t *testing.T) {
 	_, err := ls.holdBoundary(w)
 	require.ErrorContains(t, err, "declined")
 
-	w.held = true
-	ls.watchers[w.host.ID()] = []*boundaryWatch{w}
-	ls.retakeBoundaryHolds(w.host.ID())
-	require.False(t, w.held)
-	require.ErrorContains(t, inst.LastErr(), "declined")
-
 	require.Empty(t, (&messageAddress{}).CorrelationKeys())
 	require.Nil(t, (&messageAddress{}).iteration())
 }

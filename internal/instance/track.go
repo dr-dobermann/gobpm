@@ -1303,14 +1303,31 @@ func (t *track) holdTask(flow.Node) bool {
 	return inst.waitHolders.HoldTask(inst.ID(), t.ID(), t.taskID) == nil
 }
 
+// endHeldWait withdraws the engine-level holds of the wait that is over while the track
+// goes on. The holds of the boundaries stay: they guard the activity until it ends, and
+// one that repeats waits again (ADR-007, §2.4).
+//
+// The hold belongs to the activity, not to the iteration that has got its event: while
+// another one waits, it stays (ADR-006, §2.9.5).
+func (t *track) endHeldWait() {
+	if owner := t.activityOwner(); owner != nil && owner.anyWaiting() {
+		return
+	}
+
+	t.held.Store(false)
+
+	if t.holding.Swap(false) && t.instance.waitHolders != nil {
+		t.instance.waitHolders.EndWait(t.instance.ID(), t.ID())
+	}
+}
+
 // releaseHolds withdraws every engine-level hold this track's wait registered —
 // its timer deadline, its subscriptions, the whole set an Event-Based Gateway
-// armed (ADR-007, §2.4). It is the ONE place that withdrawal happens, and every
-// path a wait can exit by calls it: the wait fired (deliver), the track ended or
-// failed without delivery (the loop's evEnded/evFailed — an interrupting boundary
-// canceling its host lands here), the track was dropped before it started (spawn),
-// or the instance tore down (stopTracks). The one path that deliberately does NOT
-// call it is dehydration: there the hold is the wake source and must outlive the
+// armed (ADR-007, §2.4) — when the track is over: it ended without delivery (the
+// loop's evEnded — an interrupting boundary canceling its host lands here), it was
+// dropped before it started (spawn), or the instance tore down (stopTracks). While the
+// track goes on, endHeldWait withdraws the holds of its own wait only. Dehydration
+// calls neither: there the hold is the wake source and must outlive the
 // goroutine.
 //
 // Idempotent — the flag is swapped, so a teardown following a delivery is a
@@ -2968,7 +2985,7 @@ func (t *track) deliver(
 	// withdraw-the-losing-siblings step: the whole set goes at once.
 	// It comes after the unregistration, which ends the wait of an iteration: while one
 	// waits, the holds stay.
-	t.releaseHolds()
+	t.endHeldWait()
 
 	// An Event-Based gateway subscribes on behalf of its arms (ADR-005, §2.12.1): the
 	// fired event belongs to one of those arm nodes, not the gate. Advance the track

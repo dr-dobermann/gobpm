@@ -257,14 +257,14 @@ func TestABoundaryFiresOnceOnTheOwner(t *testing.T) {
 		50*time.Millisecond, 5*time.Millisecond)
 }
 
-// Two engines are subscribed for one non-interrupting boundary, and every message fires
-// it once, whoever wakes the instance.
+// Two engines are subscribed for one non-interrupting boundary, since their broker can't
+// move a subscription. Every message fires it once, whoever wakes the instance.
 func TestEachMessageFiresABoundaryOnceInAGroup(t *testing.T) {
 	const messages = 5
 
 	var lane atomic.Int32
 
-	repo, broker := memrepo.New(), membroker.New()
+	repo, broker := memrepo.New(), plainBroker{membroker.New()}
 	clk := clocktest.New(dehydrationEpoch)
 	build := func() *process.Process {
 		return guarded(t, "cl-grp", humanNode(t, "cl-grp-task").(flow.ActivityNode),

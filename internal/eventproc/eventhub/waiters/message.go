@@ -535,7 +535,7 @@ func (mw *messageWaiter) Service(ctx context.Context) error {
 	// so nothing sends any of them a second time later.
 	keys = mw.unsentKeys(keys)
 
-	sub, err := mw.rt.MessageBroker().Subscribe(ctx, mw.name, keys...)
+	sub, err := mw.subscribe(ctx, procs, keys)
 	if err != nil {
 		mw.setState(eventproc.WSFailed)
 
@@ -582,6 +582,44 @@ func (mw *messageWaiter) Service(ctx context.Context) error {
 	return nil
 }
 
+// subscribe asks the broker for the messages. The wait of an instance is named, if the
+// broker can use that: it may have moved here from another engine.
+func (mw *messageWaiter) subscribe(
+	ctx context.Context, procs []eventproc.EventProcessor, keys []string,
+) (messaging.Subscription, error) {
+	broker := mw.rt.MessageBroker()
+
+	ws, ok := broker.(messaging.WaitSubscriber)
+	if !ok || !slices.ContainsFunc(procs, func(p eventproc.EventProcessor) bool {
+		_, ok := p.(eventproc.InstanceWait)
+
+		return ok
+	}) {
+		return broker.Subscribe(ctx, mw.name, keys...)
+	}
+
+	return ws.SubscribeWait(ctx, mw.eDef.ID(), mw.name, keys...)
+}
+
+// brokerHasClosed ends the waiter whose subscription the broker has ended: the wait has
+// moved to another engine (ADR-033, §2.8).
+func (mw *messageWaiter) brokerHasClosed() {
+	if _, over := terminalStates[mw.State()]; over {
+		return // it has been stopped, and another one listens already
+	}
+
+	mw.setState(eventproc.WSEnded)
+
+	mw.rt.Logger().Debug("the broker has closed the subscription of a wait",
+		observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name)
+
+	for _, p := range slices.Clone(mw.EventProcessors()) {
+		if w, ok := p.(eventproc.InstanceWait); ok {
+			w.WaitMoved()
+		}
+	}
+}
+
 // runMessageService waits for matching envelopes (or a stop/cancel) and forwards each
 // one to the waiting node. A taken message does not end the waiter (ADR-017, §2): it
 // loops, forwarding every coarse-matched message, until the context is canceled, it is
@@ -626,7 +664,7 @@ func (mw *messageWaiter) runMessageService(
 
 		case env, ok := <-ch:
 			if !ok {
-				mw.setStateUnlessFailed(eventproc.WSStopped)
+				mw.brokerHasClosed()
 
 				return
 			}

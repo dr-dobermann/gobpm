@@ -1592,13 +1592,10 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 		ls.clearPosition(ev.track)
 	}
 
-	// the same withdrawal evEnded performs, for the track that failed rather
-	// than ended: its wait is over either way.
-	ev.track.releaseHolds()
+	// The wait of a failed track is over. Its boundaries stay held over an incident.
+	ev.track.endHeldWait()
 
-	if incident {
-		ls.retakeBoundaryHolds(ev.track.ID())
-	} else {
+	if !incident {
 		ls.disarmBoundaries(ev.track.ID())
 	}
 }

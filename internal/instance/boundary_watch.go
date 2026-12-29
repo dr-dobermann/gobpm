@@ -426,24 +426,6 @@ func (ls *loopState) releaseBoundaryHolds(trackID string) {
 	}
 }
 
-// retakeBoundaryHolds holds the boundaries of a failed track again. They stay armed
-// over its incident (ADR-036, §2.4), but the withdrawal of the track's own wait
-// takes every hold of the track, theirs included.
-func (ls *loopState) retakeBoundaryHolds(trackID string) {
-	for _, w := range ls.watchers[trackID] {
-		if w.held {
-			var err error
-
-			w.held, err = ls.holdBoundary(w)
-			if err != nil {
-				ls.failArm(w, w.boundary, err)
-
-				return
-			}
-		}
-	}
-}
-
 // boundariesHeld reports whether every boundary armed over trackID can wake a
 // RELEASED instance (ADR-007, §2.4). A track with no boundaries trivially
 // qualifies; one guarded by an arm no holder took keeps its instance resident. A
@@ -690,12 +672,9 @@ func (ls *loopState) disarmBoundaries(trackID string) {
 	// not outlive it — a stale hold would wake a later cycle for a guard that no
 	// longer exists.
 	//
-	// ReleaseWaits is all-or-nothing per track, and that is correct here
-	// rather than merely convenient: every path that disarms — the track left
-	// the activity, ended, failed, or its scope was torn down — is a path on
-	// which the track's OWN wait is over too, and already surrendered on
-	// delivery. A non-interrupting boundary fire, the one case where the host
-	// keeps its wait, does not disarm.
+	// ReleaseWaits takes the holds of the track's own wait along. That is over too on
+	// every path that disarms: the track left the activity, ended, failed, or its
+	// scope was torn down.
 	ls.releaseBoundaryHolds(trackID)
 
 	for _, w := range ls.watchers[trackID] {

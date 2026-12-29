@@ -37,7 +37,7 @@ func (t *Thresher) HoldTimer(
 	// here and the hold below can cancel it. Arming blind would let a release
 	// that found nothing be followed by a hold that registered a deadline for
 	// the wait it had just canceled.
-	token := t.timerSvc.beginArm(instanceID, trackID)
+	token := t.timerSvc.beginArm(instanceID, trackID, kind)
 
 	if !t.timerSvc.hold(timerHold{
 		instanceID: instanceID,

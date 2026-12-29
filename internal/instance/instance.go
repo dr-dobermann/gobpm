@@ -264,6 +264,20 @@ func (inst *Instance) seedBoundaryPlans(rr []checkpoint.BoundaryRecord) {
 	}
 }
 
+// moveBoundaryPlans gives the plans of a dehydrated track to the one that goes on in its
+// place. The boundaries are the same: one that has fired doesn't fire again, and the
+// deadline of the others stays (ADR-007, §2.3 and §2.4).
+func (inst *Instance) moveBoundaryPlans(from, to string) {
+	for k, rec := range inst.boundaryPlans {
+		if k.trackID == from {
+			delete(inst.boundaryPlans, k)
+
+			k.trackID = to
+			inst.boundaryPlans[k] = rec
+		}
+	}
+}
+
 // takeBoundaryPlan returns the recorded plan for one boundary arm and removes
 // it: the plan describes the ONE window the checkpoint captured, so re-entering
 // the same activity later is a new window that resolves its own deadline.

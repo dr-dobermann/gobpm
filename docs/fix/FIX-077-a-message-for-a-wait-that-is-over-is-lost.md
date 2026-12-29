@@ -98,7 +98,7 @@ record doesn't have is refused after the rebuild, by the same class.
 | T-3 | a message for a boundary event and for an Event Sub-Process comes when the activity or the scope is over | it is with the broker |
 | T-4 | a message comes to an instance that is being ended, or that another engine has | not taken |
 | T-5 | a message of another conversation, or for no iteration that waits | it is dropped, and the wait goes on |
-| T-6 | the passes of a sequential activity wait for one message each, and all messages come at once | every pass gets one, in order |
+| T-6 | the passes of a sequential activity wait for one message each, and all messages come at once | every pass gets one |
 | T-7 | a subscriber registers again while the waiter asks another one | it is asked; the waiter goes on |
 | T-8 | a holder brings a message to an instance in memory whose wait is over | the hold is given up, the message is with the broker |
 | T-9 | the store fails at the first wake | the message wakes the instance at the next attempt |

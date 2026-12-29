@@ -54,3 +54,18 @@ type MessageBroker interface {
 	// matches only a message whose CorrelationKey is in the key-set.
 	Subscribe(ctx context.Context, name string, keys ...string) (Subscription, error)
 }
+
+// WaitSubscriber is an optional part of a MessageBroker. The engines of a group share a
+// broker, and an instance may move from one of them to another. A broker that implements
+// this moves the subscriptions of the instance along (ADR-033, §2.8). With another one an
+// engine that has had the instance may still get a message for it, and publishes it again.
+type WaitSubscriber interface {
+	// SubscribeWait is Subscribe for the wait that waitID names. There is one
+	// subscription for a wait: a new one takes the place of the one before, whoever has
+	// made that, and gets the envelopes that are left in its channel and that it matches
+	// now or after AddKey. The channel of the one before is closed, and its Unsubscribe
+	// is a no-op. An empty waitID is rejected.
+	SubscribeWait(
+		ctx context.Context, waitID, name string, keys ...string,
+	) (Subscription, error)
+}

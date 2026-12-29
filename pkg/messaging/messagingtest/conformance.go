@@ -131,6 +131,8 @@ var conformanceTests = map[string]func(tb, messaging.MessageBroker){
 	"AddKeyEmptyRejected":          testAddKeyEmptyRejected,
 	"UnsubscribeStopsDelivery":     testUnsubscribeStopsDelivery,
 	"UnsubscribeIsIdempotent":      testUnsubscribeIsIdempotent,
+	"AWaitMoves":                   testAWaitMoves,
+	"WaitsAreKeptApart":            testWaitsAreKeptApart,
 }
 
 // env builds an envelope whose payload identifies its own name and key, so a
@@ -410,4 +412,104 @@ func applyWaits(w WaitConfig) func() {
 	}
 
 	return func() { deliveryWait, silenceWait = prev.Delivery, prev.Silence }
+}
+
+// subscribeWait subscribes for the wait id. A broker that can't tell waits apart is
+// excused: messaging.WaitSubscriber is optional.
+func subscribeWait(
+	t tb, b messaging.MessageBroker, id, name string, keys ...string,
+) messaging.Subscription {
+	t.Helper()
+
+	ws, ok := b.(messaging.WaitSubscriber)
+	if !ok {
+		t.Skip("the broker doesn't implement messaging.WaitSubscriber")
+
+		return nil
+	}
+
+	if _, err := ws.SubscribeWait(context.Background(), "", name); err == nil {
+		t.Fatal("SubscribeWait accepted an empty waitID")
+	}
+
+	s, err := ws.SubscribeWait(context.Background(), id, name, keys...)
+	if err != nil {
+		t.Fatalf("SubscribeWait(%q, %q): %v", id, name, err)
+	}
+
+	t.Cleanup(func() {
+		if err := s.Unsubscribe(); err != nil {
+			t.Fatalf("Unsubscribe: %v", err)
+		}
+	})
+
+	return s
+}
+
+// testAWaitMoves subscribes twice for one wait: the second subscription gets what the
+// first one hasn't read, and everything that comes later.
+func testAWaitMoves(t tb, b messaging.MessageBroker) {
+	t.Helper()
+
+	first := subscribeWait(t, b, "w", "order", "k1", "k2")
+	if first == nil {
+		return
+	}
+
+	const many = 50
+
+	for range many {
+		publish(t, b, env("order", "k1"))
+	}
+
+	publish(t, b, env("order", "k2"))
+
+	second := subscribeWait(t, b, "w", "order", "k1")
+	for range many {
+		expectEnvelope(t, second, "order", "k1")
+	}
+
+	if err := second.AddKey("k2"); err != nil {
+		t.Fatalf("AddKey: %v", err)
+	}
+
+	expectEnvelope(t, second, "order", "k2")
+
+	select {
+	case e, open := <-first.C():
+		if open {
+			t.Fatalf("the replaced subscription still has %v", e.Payload)
+		}
+	case <-time.After(currentWaits().Delivery):
+		t.Fatal("the channel of the replaced subscription isn't closed")
+	}
+
+	if err := first.Unsubscribe(); err != nil {
+		t.Fatalf("Unsubscribe of the replaced subscription: %v", err)
+	}
+
+	publish(t, b, env("order", "k1"))
+	expectEnvelope(t, second, "order", "k1")
+}
+
+// testWaitsAreKeptApart checks that neither another wait nor a subscription without a wait
+// takes the place of one.
+func testWaitsAreKeptApart(t tb, b messaging.MessageBroker) {
+	t.Helper()
+
+	first := subscribeWait(t, b, "w1", "order", "k1")
+	if first == nil {
+		return
+	}
+
+	second := subscribeWait(t, b, "w2", "order", "k2")
+	third := subscribe(t, b, "order", "k3")
+	fourth := subscribe(t, b, "order", "k4")
+
+	for key, s := range map[string]messaging.Subscription{
+		"k1": first, "k2": second, "k3": third, "k4": fourth,
+	} {
+		publish(t, b, env("order", key))
+		expectEnvelope(t, s, "order", key)
+	}
 }

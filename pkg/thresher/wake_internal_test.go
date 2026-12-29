@@ -111,7 +111,7 @@ func TestTimerServiceReleaseAndIdle(t *testing.T) {
 
 	deadline := wakeEpoch.Add(time.Hour)
 	ts.hold(timerHold{instanceID: "i-1", trackID: "t-1", deadline: deadline},
-		ts.beginArm("i-1", "t-1"))
+		ts.beginArm("i-1", "t-1", exec.WaitNode))
 
 	got, ok := ts.nearest()
 	require.True(t, ok)
@@ -120,7 +120,7 @@ func TestTimerServiceReleaseAndIdle(t *testing.T) {
 	// an earlier hold wins the nearest slot.
 	earlier := wakeEpoch.Add(30 * time.Minute)
 	ts.hold(timerHold{instanceID: "i-2", trackID: "t-2", deadline: earlier},
-		ts.beginArm("i-2", "t-2"))
+		ts.beginArm("i-2", "t-2", exec.WaitNode))
 
 	got, _ = ts.nearest()
 	require.True(t, earlier.Equal(got))
@@ -163,7 +163,7 @@ func TestTimerServiceRunStops(t *testing.T) {
 	ts.hold(timerHold{
 		instanceID: "i-1", trackID: "t-1",
 		deadline: wakeEpoch.Add(time.Hour),
-	}, ts.beginArm("i-1", "t-1"))
+	}, ts.beginArm("i-1", "t-1", exec.WaitNode))
 
 	cancel()
 
@@ -184,7 +184,7 @@ func TestTimerServiceRunStops(t *testing.T) {
 		})
 	ts2.hold(timerHold{
 		instanceID: "i-9", trackID: "t-9", deadline: wakeEpoch,
-	}, ts2.beginArm("i-9", "t-9"))
+	}, ts2.beginArm("i-9", "t-9", exec.WaitNode))
 	ts2.fireDue(ctx)
 	require.Zero(t, woke, "a canceled wake batch fires nothing")
 }
@@ -1348,7 +1348,7 @@ func TestReleaseWaitsDuringHoldTimerRefusesTheArm(t *testing.T) {
 	}
 
 	// the ordinary path: an uncontended arm is accepted.
-	require.True(t, ts.hold(h, ts.beginArm("i-1", "t-1")),
+	require.True(t, ts.hold(h, ts.beginArm("i-1", "t-1", exec.WaitNode)),
 		"an arm nothing released must be accepted")
 
 	ts.mu.Lock()
@@ -1359,7 +1359,7 @@ func TestReleaseWaitsDuringHoldTimerRefusesTheArm(t *testing.T) {
 
 	// the raced path: the arm is announced, THEN the release runs, THEN the
 	// hold lands. It must be refused and leave nothing behind.
-	token := ts.beginArm("i-1", "t-1")
+	token := ts.beginArm("i-1", "t-1", exec.WaitNode)
 	ts.release("i-1", "t-1")
 
 	require.False(t, ts.hold(h, token),
@@ -1830,14 +1830,14 @@ func TestAReleaseLeavesTheNewerHold(t *testing.T) {
 		func(string, *instance.PendingTrigger) bool { return true })
 	h := timerHold{instanceID: "i", trackID: "t", deadline: wakeEpoch.Add(time.Hour)}
 
-	require.True(t, ts.hold(h, ts.beginArm("i", "t")))
+	require.True(t, ts.hold(h, ts.beginArm("i", "t", exec.WaitNode)))
 	ts.releaseOne("i", "t", "")
 
 	_, ok := ts.nearest()
 	require.True(t, ok)
 
 	h.firing = true
-	require.True(t, ts.hold(h, ts.beginArm("i", "t")))
+	require.True(t, ts.hold(h, ts.beginArm("i", "t", exec.WaitNode)))
 	ts.releaseOne("i", "t", "")
 
 	_, ok = ts.nearest()

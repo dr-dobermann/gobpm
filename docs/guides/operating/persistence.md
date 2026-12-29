@@ -354,7 +354,9 @@ that gets the trigger first claims the instance and runs it. The others look
 at the record before they wake anything. While its lease is valid, a timer is
 tried again later, and a signal is dropped with a warning that names the owner. A
 message goes back to the broker: the engine gives its subscription up and publishes the
-message again, so the broker hands it to the owner. That is one more reason why the
+message again, so the broker hands it to the owner. The default broker moves the
+subscription to the owner as soon as that has the instance, so this is rare
+([`WaitSubscriber`](../extending/message-broker.md)). It is one more reason why the
 engines of a group share one broker. When the wait is over, they give their holds up.
 `WaitCompletion` on such an
 engine looks at the record once in a lease window, and returns an error of

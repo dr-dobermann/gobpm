@@ -87,6 +87,28 @@ type Subscription interface {
 | `AddKey(key)` | grow the correlation key-set so subsequent **and already-buffered** messages carrying `key` are delivered here; an empty key is rejected. Backs a conversation learning a new key at runtime (SRD-017). |
 | `Unsubscribe()` | detach; no further message is routed here. A stopped subscriber **must** call it — a buffered channel otherwise keeps claiming matches and silently swallows them away from live subscribers. What is in the channel already **stays there**, and nothing is put there after the call has returned: the engine reads the rest and publishes it again. Idempotent: a second call (or one after the broker already dropped it) is a no-op. |
 
+### WaitSubscriber — optional, for a group of engines
+
+The engines of a group share one broker, and an instance may move from one engine to
+another. The engine that had it before may still be subscribed for its waits. If it
+gets a message, it publishes the message again. A broker that also implements
+`messaging.WaitSubscriber` makes this unnecessary:
+
+```go
+type WaitSubscriber interface {
+    SubscribeWait(ctx context.Context, waitID, name string, keys ...string) (Subscription, error)
+}
+```
+
+It works as `Subscribe`, with one subscription for each `waitID`. A second call with the
+same `waitID` takes the place of the first subscription, whichever engine made it:
+
+- the channel of the first one is **closed**, and its `Unsubscribe` does nothing;
+- the envelopes left in that channel go to the new subscription, if its keys match.
+
+`membroker` implements it. `messagingtest` checks it, and skips the check for a broker
+without it.
+
 ## Installing your broker
 
 Pass it to the engine with the `thresher` option:
@@ -192,7 +214,7 @@ The engine reaches the broker off its runtime — you never call `Publish` or
 4. **Return.** A message that the wait has taken from the channel and given to nobody,
    or left in it, is published again after `Unsubscribe`. That happens when a wait
    ends with messages in its channel, and when the message is for an instance that
-   another engine runs. So your broker may see a message a second time, and its order
+   another engine runs (rarely, if the broker implements `WaitSubscriber`). So your broker may see a message a second time, and its order
    among the others may change.
 
 So a single `WithMessageBroker` re-points every message flow in every process the
