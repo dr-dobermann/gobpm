@@ -257,11 +257,13 @@ breaking change — the reconciliation of §1.4.
 - **`UpdateState`** — an operator moves the engine between `Started` and `Paused` and
   nowhere else; starting and stopping belong to `Run` and `Shutdown`. A paused engine
   refuses new instances and events. Its processes don't wait for their start events: a message
-  that would start an instance stays with the broker until the engine goes on, and a signal
-  passes unheard. The instances that are running are not stopped, and they may give up a wait. A
-  signal that they throw is refused as well, and so is a wait that needs the event hub.
+  that would start an instance stays with the broker until the engine goes on, and the throw of a
+  signal is refused. The instances that are running are not stopped, and they may give up a wait.
+  Their signals and calls of processes are refused as well, and so is a wait that needs the event hub.
   Messages are still sent, and conditions and durable timers still work. A pause that
-  first brings the instances to rest is decided in ADR-033, §2.6.
+  first brings the instances to rest is decided in ADR-033, §2.6. A subscription that can't be
+  withdrawn is reported by an error, and the engine is paused all the same. If one can't be made
+  when the engine goes on, the engine stays paused.
 
 ### 2.6 The observable-event taxonomy (v.2) — kinds, phases, scope, log echo
 

@@ -57,7 +57,7 @@ nil.
 
 | # | Test | Assertion |
 |---|---|---|
-| T-1 | a message without a readable key, then a good one | an error in the log with the cause; the good one starts an instance |
+| T-1 | a message on which the expression of the key fails, then a good one | an error in the log with the cause; the good one starts an instance |
 | T-2 | a signal that doesn't fill a required input of one of two processes | the other process starts, the thrower goes on, and the next signal reaches both |
 
 ### §4.2 The gate

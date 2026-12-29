@@ -211,8 +211,8 @@ starters, so there is nothing to supersede.
 The supersession is symmetric on removal: **un**registering the latest version
 **promotes** the now-newest remaining version — its starters are registered in
 turn, so it becomes the live auto-start version. The invariant *the latest
-registered version is the live auto-start version* therefore holds at all times,
-in both directions. This mirrors Camunda's delete-deployment behaviour (the
+registered version is the live auto-start version* therefore holds in both directions while the
+engine works, unless a failed change couldn't be undone (below). This mirrors Camunda's delete-deployment behaviour (the
 previous version's start-event subscriptions re-activate) and gives users a
 direct lever to re-activate an earlier version's auto-start: remove the later
 versions until the wanted one is latest again. A previous (non-latest) version
@@ -228,8 +228,10 @@ untouched (they own their snapshots); only the live latest's starters are ever
 torn down. Whole-process removal also retires the key's version counter, so a
 later registration of that id restarts at v1.
 
-**A change that fails changes nothing.** A registration and both removals first move the
-subscriptions, and the registry follows only if that has succeeded. If a subscription can't be
+**A change that fails changes nothing.** Both removals first move the subscriptions, and the
+registry follows only if that has succeeded. A registration records the version first, and takes it
+back if the subscriptions can't be moved. Its number isn't used again, because an instance of it may
+have been started by hand meanwhile. If a subscription can't be
 withdrawn or the promoted version can't subscribe, the subscriptions are put back, the error is
 returned, and the version is still registered, so the call can be repeated. If putting them back
 fails too, the error says so. A paused engine has no such subscriptions (ADR-013, §2.5); when it

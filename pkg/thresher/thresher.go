@@ -75,7 +75,7 @@ const (
 	NotStarted
 	// Starting represents a thresher whose Run has claimed the start transition
 	// and hasn't finished: a transient state between NotStarted and Started. The recovered
-	// instances work already, and everything else is refused (ADR-002, §4.8).
+	// instances work already; the host can't start one yet (ADR-002, §4.8).
 	Starting
 	// Started represents a thresher that has been started and is accepting
 	// launches.
@@ -458,9 +458,7 @@ func (t *Thresher) engineContext() (context.Context, bool) {
 // instanceContext derives the context an instance owns for its lifetime, from
 // the engine's own. Every launch path needs exactly this — the engine pair,
 // checked, then a cancel the caller retains in instanceReg.stop — so it lives
-// in one place rather than four copies of the same guard, three of which no
-// caller can reach (InvokeProcess and launchInstanceFromEvent are both gated on
-// a started engine long before they get here).
+// in one place rather than four copies of the same guard.
 //
 // The cancel MUST NOT be deferred by the caller: inst.Run is non-blocking, so a
 // deferred cancel would terminate the instance the moment the launch returns.
@@ -607,9 +605,8 @@ func (t *Thresher) reportProcessLifecycle(
 func (t *Thresher) Shutdown(ctx context.Context) error {
 	// Claim the stop transition atomically. Idempotent: a second Shutdown that
 	// finds Stopping/Stopped returns nil; one that finds NotStarted marks Stopped
-	// (nothing to tear down); Starting is rejected (cannot shut down mid-start —
-	// unreachable under the single-caller lifecycle). Started and Paused both own
-	// live engine resources, so both claim teardown.
+	// (nothing to tear down); Starting is rejected: a start is stopped by the context
+	// of Run. Started and Paused both own live engine resources, so both claim teardown.
 	switch st := t.State(); st {
 	case Stopped, Stopping:
 		return nil

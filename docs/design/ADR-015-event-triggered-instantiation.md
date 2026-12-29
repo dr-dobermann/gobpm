@@ -117,17 +117,19 @@ Decided properties:
   waiter (the in-instance receiver) is removed by the hub when nobody is subscribed to it
   any more (ADR-006, §2.9.4); a
   **persistent** waiter (the instance-starter) fires for *every* matching message
-  and is retained until `UnregisterProcess` (→ the hub unregisters it). This both
+  and is retained until the engine withdraws it: when its version is removed or superseded, at a pause
+  and at a stop. This both
   fixes the current waiter self-removal and gives instantiation its long-lived
   subscription with no new lifecycle machinery.
 - **A start that fails concerns its event only.** The message or the signal can be unfit: a
-  correlation key can't be read from it, or it doesn't fill a required input of the process. The
+  expression of its correlation key fails on it, or it doesn't fill a required input of the process. The
   engine logs an error with the process, the start node and the cause, and drops the event,
   because the next attempt would fail in the same way. The starter goes on and serves the next
   one, and who has thrown a signal isn't told.
 - **A starter works only while the engine does.** During the start of the engine an event
   waits (ADR-002, §4.8). While the engine is paused, and when it stops, the starter takes
-  nothing, and the broker keeps the message (ADR-013, §2.5).
+  nothing, and the broker keeps the message (ADR-013, §2.5). A signal has no keeper: one that waits
+  when the engine stops is lost, and the engine logs a warning.
 - **`createTracks` stops seeding instantiating start events.** A start event with
   an instantiating trigger no longer becomes an eager parked initial track; the
   instance is born from the starter when the trigger fires, with that start node
