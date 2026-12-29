@@ -312,8 +312,9 @@ func (t *Thresher) withdraw(instanceID, trackID string, h *subHolder) {
 //
 // A message that is refused because the instance or the wait isn't this engine's any
 // more is not dropped: the hold is given up, and the answer eventproc.ErrNotTaken makes
-// the waiter return the message to the broker (ADR-033, §2.8). So does a message whose
-// wake was interrupted by the stop of the engine.
+// the waiter return the message to the broker (ADR-033, §2.8). If the wake fails, the
+// message is kept and the wake is tried again until it succeeds, the hold is given up or
+// the engine stops; then the message is returned too.
 func (t *Thresher) wakeFromSubscription(
 	h *subHolder, eDef flow.EventDefinition,
 ) error {
@@ -321,19 +322,21 @@ func (t *Thresher) wakeFromSubscription(
 		refused := t.siblingsOf(h)
 		pending, again := t.pendingOf(h, eDef)
 		err := t.wakeInstance(h.instanceID, pending)
-		message := h.eDef.Type() == flow.TriggerMessage
 
-		// the stop has interrupted the wake: another engine may take the message
-		if message && err != nil && !correlationDrop(err) && t.stopping() {
-			t.reportReturned(h, pending, err)
-
-			return eventproc.ErrNotTaken
-		}
-
-		if !message || refusedFor(err) == 0 {
+		if h.eDef.Type() != flow.TriggerMessage || err == nil || correlationDrop(err) {
 			t.reportDropOrFailure(h, pending, eDef, again, err)
 
 			return nil
+		}
+
+		if refusedFor(err) == 0 {
+			if t.failedWakeMayBeRepeated(h, err) {
+				continue
+			}
+
+			t.reportReturned(h, pending, err)
+
+			return eventproc.ErrNotTaken
 		}
 
 		refused[h] = again
@@ -346,6 +349,29 @@ func (t *Thresher) wakeFromSubscription(
 
 		// the instance has come back meanwhile, and the message is for it
 	}
+}
+
+// failedWakeMayBeRepeated reports the failed wake and waits for the time of the next one.
+// It returns false if the engine stops, because another one may take the message then, or
+// if h isn't held any more.
+func (t *Thresher) failedWakeMayBeRepeated(h *subHolder, err error) bool {
+	engCtx, running := t.engineContext()
+	if !running || engCtx.Err() != nil {
+		return false
+	}
+
+	t.reportWakeFailure(h.instanceID, err)
+
+	select {
+	case <-t.cfg.Clock().After(t.cfg.wakeBackoff):
+	case <-engCtx.Done():
+		return false
+	}
+
+	t.subMu.Lock()
+	defer t.subMu.Unlock()
+
+	return t.subs[h.key()] == h
 }
 
 // stopping reports whether the engine doesn't run any more.

@@ -149,7 +149,9 @@ func (ls *loopState) watchesFor(defID string) []messageWatch {
 // goroutine only.
 func (ls *loopState) applyHandlerFire(ctx context.Context, ev trackEvent) {
 	if isMessage(ev.eDef) {
-		ls.fireMessage(ctx, ev.eDef)
+		if ls.fireMessage(ctx, ev.eDef) {
+			ev.taken()
+		}
 
 		return
 	}
@@ -159,25 +161,38 @@ func (ls *loopState) applyHandlerFire(ctx context.Context, ev trackEvent) {
 
 // fireMessage fires the one watch that a message is for (ADR-006, §2.9.2). The hub brings
 // the message to each of them, so the copies after the first are dropped. A message of
-// another conversation fires none (ADR-016, §2.4). Loop goroutine only.
-func (ls *loopState) fireMessage(ctx context.Context, eDef flow.EventDefinition) {
+// another conversation, or for no iteration that waits, fires none (ADR-016, §2.4). It
+// reports false if no watch waits for the message at all, and then it goes back to the
+// broker (ADR-006, §2.4). Loop goroutine only.
+func (ls *loopState) fireMessage(ctx context.Context, eDef flow.EventDefinition) bool {
 	id := eDef.ID()
-	if ls.stopping || ls.served[id] == eDef {
-		return
+	if ls.served[id] == eDef {
+		return true
 	}
 
-	w := ls.addressee(ctx, eDef)
+	if ls.stopping {
+		return false
+	}
+
+	armed := ls.watchesFor(id)
+	if len(armed) == 0 {
+		return false
+	}
+
+	w := ls.addressee(ctx, armed, eDef)
 	if w == nil {
-		return
+		return true
 	}
 
 	ls.served[id] = eDef
 
 	if ls.inst.corr.validateAndAssociate(ctx, eDef) {
-		return
+		return true
 	}
 
 	w.fire(ctx, ls, eDef)
+
+	return true
 }
 
 // addressee picks the watch that a message is for: the only one without a key, or of
@@ -185,13 +200,8 @@ func (ls *loopState) fireMessage(ctx context.Context, eDef flow.EventDefinition)
 // All watches of a definition stand at one event, so they have one key. nil if no watch
 // waits for it.
 func (ls *loopState) addressee(
-	ctx context.Context, eDef flow.EventDefinition,
+	ctx context.Context, armed []messageWatch, eDef flow.EventDefinition,
 ) messageWatch {
-	armed := ls.watchesFor(eDef.ID())
-	if len(armed) == 0 {
-		return nil
-	}
-
 	name := armed[0].address().key.name
 	if name == "" {
 		return armed[0]

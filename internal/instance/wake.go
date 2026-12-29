@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
@@ -12,7 +13,8 @@ import (
 // in-hub waiter's ProcessEvent would, via evDeliver. For a signal or a timer the
 // track is resolved by id from the lock-free snapshot; an unknown or already-moved
 // track is a stale fire and a no-op (the wait moved on before the deadline). A
-// message goes without a track to the loop's correlation gate. A DEHYDRATED
+// message goes without a track to the loop's correlation gate, and the error is
+// eventproc.ErrNotTaken if nobody waits for it any more. A DEHYDRATED
 // instance never reaches here — the engine rebuilds it from its checkpoint
 // instead (the wake fork, ADR-007, §2.3).
 func (inst *Instance) WakeParkedTrack(
@@ -30,7 +32,7 @@ func (inst *Instance) WakeParkedTrack(
 	// and deliver a foreign conversation's message. Signal/timer carry their
 	// track, as they always have.
 	if eDef.Type() == flow.TriggerMessage {
-		return inst.offer(trackEvent{kind: evDeliver, eDef: eDef}), nil
+		return inst.offer(trackEvent{kind: evDeliver, eDef: eDef})
 	}
 
 	snap := inst.tracksSnap.Load()
@@ -41,26 +43,72 @@ func (inst *Instance) WakeParkedTrack(
 	for _, t := range *snap {
 		if t.ID() == trackID {
 			return inst.offer(
-				trackEvent{kind: evDeliver, track: t, eDef: eDef}), nil
+				trackEvent{kind: evDeliver, track: t, eDef: eDef})
 		}
 	}
 
 	return true, nil // the wait moved on — a stale fire, benignly dropped
 }
 
-// offer hands an event to the loop, reporting whether the loop TOOK it. The
+// offer hands an engine-held trigger to the loop, reporting whether it was taken. The
 // send blocks until the loop reads it or the loop is gone, and the loop reads
 // only from inside its event body — which applies the event before it can
 // evaluate dehydration. So a true return means the trigger is guaranteed to be
 // applied to a live loop, and a false return means the instance released its
 // goroutines underneath us and must be woken from its checkpoint instead (a
-// trigger racing the cut is never lost).
-func (inst *Instance) offer(ev trackEvent) bool {
+// trigger racing the cut is never lost). For a message it waits for the answer of the
+// loop too.
+func (inst *Instance) offer(ev trackEvent) (bool, error) {
+	ev.answer = answerFor(ev.message())
+
 	select {
 	case inst.triggers <- ev:
-		return true
+		return true, inst.answerTo(ev)
 
 	case <-inst.loopDone:
-		return false
+		return false, nil
+	}
+}
+
+// askTaken hands the trigger of a subscription to the loop. For a message it waits until
+// the loop has applied it, and returns eventproc.ErrNotTaken if nobody waits for it here
+// any more (ADR-017, §2). The loop needs nothing from the goroutine that waits.
+func (inst *Instance) askTaken(ev trackEvent) error {
+	ev.answer = answerFor(ev.message())
+	inst.emit(ev)
+
+	return inst.answerTo(ev)
+}
+
+// answerFor makes the channel for the answer about a message.
+func answerFor(eDef flow.EventDefinition) chan error {
+	if !isMessage(eDef) {
+		return nil
+	}
+
+	return make(chan error, 1)
+}
+
+// answerTo waits for the answer of the loop. One that has ended without reading the event
+// hasn't taken it.
+func (inst *Instance) answerTo(ev trackEvent) error {
+	if ev.answer == nil {
+		return nil
+	}
+
+	select {
+	case err := <-ev.answer:
+		return err
+
+	case <-inst.loopDone:
+	}
+
+	// the loop may have answered with its last step
+	select {
+	case err := <-ev.answer:
+		return err
+
+	default:
+		return eventproc.ErrNotTaken
 	}
 }

@@ -205,7 +205,8 @@ func (w messageWait) CorrelationKeys() []string {
 // registers its decorator instead: ADR-006, §2.9.5).
 // It does NOT touch track state — it emits the fired event to its own loop carrying NO
 // track; the loop resolves the parked track via its msgEDef→track index and runs
-// validateAndAssociate before dispatch. Returns once enqueued, not once applied.
+// validateAndAssociate before dispatch. It returns when the loop has applied the event:
+// eventproc.ErrNotTaken says that nobody waits for the message any more (ADR-006, §2.4).
 func (inst *Instance) ProcessEvent(
 	_ context.Context,
 	eDef flow.EventDefinition,
@@ -217,9 +218,7 @@ func (inst *Instance) ProcessEvent(
 	}
 
 	// track == nil marks the Message branch — the loop resolves the target via msgIdx.
-	inst.emit(trackEvent{kind: evDeliver, eDef: eDef})
-
-	return nil
+	return inst.askTaken(trackEvent{kind: evDeliver, eDef: eDef})
 }
 
 // CorrelationKeys returns the conversation key values this instance has established

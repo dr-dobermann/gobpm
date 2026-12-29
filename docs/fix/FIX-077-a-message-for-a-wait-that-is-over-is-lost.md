@@ -1,0 +1,144 @@
+# FIX-077 «A message for a wait that is over is lost»
+
+**Type:** FIX (one-shot; not rewritten after landing).
+**Status:** Draft.
+**Date:** 2026-12-30.
+**Author:** Ruslan Gabitov.
+**Branch:** `fix/message-delivery` (issues #415, #414, #412).
+**Paired doc:** ADR-006 v.8, ADR-017 v.2 and ADR-033 v.9 (Draft), changed by this fix.
+**Upstream:** ADR-006 v.8 §2.4; ADR-017 v.2 §2; ADR-033 v.9 §2.8.
+
+**Grounded in (internal artifacts):**
+- `internal/instance`: `Instance.ProcessEvent`, `boundaryWatch.ProcessEvent`,
+  `scopeHandlerWatch.ProcessEvent`, `WakeParkedTrack`, `FireBoundary`, `dispatchMessage`,
+  `fireMessage`, `fireHeldBoundary`;
+- `internal/eventproc/eventhub/waiters/message.go`: `deliver`, `unaskedOrEnd`;
+- `pkg/thresher/subscription_holder.go`: `wakeFromSubscription`.
+
+---
+
+## §1 Symptoms
+
+1. An instance in memory waits at an Event-Based Gateway for a message or a timer. The timer fires,
+   and the message comes before the gateway has ended its subscriptions. The message is dropped,
+   although the broker would have kept it had it come a moment later.
+2. The same happens to the second of two messages that come one after the other, to a message for a
+   boundary event whose activity has just completed, and to one for an instance that is being ended.
+3. An instance that is out of memory gets a message, and the store doesn't answer at that moment. The
+   engine reports the failed wake, and the message is lost. A timer is tried again.
+
+---
+
+## §2 Root Cause Analysis
+
+- `ProcessEvent` returns as soon as the loop has read the event. What the loop does with it stays
+  there: `dispatchMessage` and `fireMessage` drop what nobody waits for.
+- The way back exists: `eventproc.ErrNotTaken` makes the waiter publish the message again (FIX-048).
+  Only the holders of the engine use it.
+- `wakeFromSubscription` treats a failed wake as the end of the message.
+- **Not caught:** no test looked at the broker after a message had come too late.
+
+---
+
+## §3 Solution
+
+### §3.1 Alternatives considered
+
+| Alternative | Pros | Cons | Decision |
+|---|---|---|---|
+| A. The loop answers whether the message was taken, and the waiter returns it if not | one rule for all ways in; the way back exists | the goroutine of the subscription waits for the loop | chosen |
+| B. The loop itself publishes the message again | nobody waits | the subscription is still there and gets the message again at once; the loop calls the host's broker | rejected |
+| C. The broker takes a message back by an acknowledgment | exact also at a crash | changes the contract of every broker; it is a matter of its own | rejected here |
+| For symptom 3: return the message | short | the same subscription gets it at once, and the engine spins | rejected; the engine keeps it and tries again |
+
+### §3.2 Changes by file
+
+#### §3.2.1 `internal/instance/event.go`, `loop.go`, `message_watch.go`, `boundary_watch.go`
+
+An event with a message carries a channel for the answer. The loop answers every event that it has
+read: `taken`, or `eventproc.ErrNotTaken` if nothing has said otherwise, so that a new branch that
+forgets the answer returns the message and doesn't lose it. A loop that has ended answers for the
+events it hasn't read. The rows of ADR-006 v.8 §2.4 decide.
+
+#### §3.2.2 `internal/instance/correlation.go`, `scope_handler.go`, `wake.go`
+
+The four ways in wait for the answer: the wait of a track or of an iterated activity, a boundary
+event, an Event Sub-Process, and a holder of the engine.
+
+#### §3.2.3 `internal/eventproc/eventhub/waiters/message.go`
+
+A subscriber that registers again while the waiter asks the others counts as not asked. Otherwise the
+waiter would end under it. The iterations of an activity need nothing of the kind: a parallel activity
+registers its one subscription after all of them have declared their waits, and a sequential one ends
+each wait before the next.
+
+#### §3.2.4 `pkg/thresher/wake.go`, `subscription_holder.go`
+
+An answer `ErrNotTaken` of an instance in memory is a refusal of the class `waitGone`: the hold is
+given up and the message goes back, unless the instance has taken the same hold again. A wake that
+fails is repeated after the pause of `WithWakeRetryBackoff`. The stop of the engine ends the
+repetition and returns the message, and so does the end of the hold.
+
+#### §3.2.5 ADR-006, ADR-017, ADR-033, the guides and CHANGELOG
+
+---
+
+## §4 Verification
+
+### §4.1 Regression tests
+
+| # | Test | Assertion |
+|---|---|---|
+| T-1 | an Event-Based Gateway takes one message, and another one for its other arm comes before the subscriptions end | the second message is with the broker |
+| T-2 | two messages come for one wait at once | the second one is with the broker; in a loop back to the wait it is taken there |
+| T-3 | a message for a boundary event and for an Event Sub-Process comes when the activity or the scope is over | it is with the broker |
+| T-4 | a message comes to an instance that is being ended, or that another engine has | not taken |
+| T-5 | a message of another conversation, or for no iteration that waits | it is dropped, and the wait goes on |
+| T-6 | the passes of a sequential activity wait for one message each, and all messages come at once | every pass gets one, in order |
+| T-7 | a subscriber registers again while the waiter asks another one | it is asked; the waiter goes on |
+| T-8 | a holder brings a message to an instance in memory whose wait is over | the hold is given up, the message is with the broker |
+| T-9 | the store fails at the first wake | the message wakes the instance at the next attempt |
+| T-10 | the engine stops, or the hold is released, between two attempts | the message is with the broker |
+
+### §4.2 The gate
+
+`make ci`, and the race series of `internal/instance`, `pkg/thresher` and
+`internal/eventproc/eventhub/...`.
+
+---
+
+## §5 Prevention
+
+ADR-006 v.8 §2.4 has the table of the answers. The default answer is "not taken".
+
+A known limit: if one iteration of an event takes a message and a second one with the same key comes
+at once, while other iterations still wait at that event, the second is dropped as one for no
+iteration. Its key is still a key of the subscription, so returning it would bring it back at once.
+
+---
+
+## §6 Regressions and side effects
+
+- A message that was lost until now stays with the broker, and a later wait for the same message and
+  key takes it. A process that relied on the loss sees an old message there.
+- Rollback: nothing stored changes.
+
+---
+
+## §7 Related
+
+- FIX-048: a message for an instance of another engine goes back.
+- FIX-069: a subscription ends with its wait.
+- FIX-066 §5: two messages with one key for two held boundary events.
+
+---
+
+## §8 Implementation summary
+
+To be filled after the landing.
+
+---
+
+## §9 Open questions
+
+None.

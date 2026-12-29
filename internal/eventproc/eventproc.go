@@ -18,9 +18,9 @@ import (
 var ErrRejected = errors.New("event rejected: not for this processor")
 
 // ErrNotTaken is returned by an EventProcessor that hasn't taken the event and takes no
-// other one for this wait: the instance belongs to another engine now, or the wait is
-// over. The waiter of a message gives the message back to the broker then (ADR-033,
-// §2.8).
+// other one for this wait: the wait is over (ADR-006, §2.4), or the instance belongs to
+// another engine now (ADR-033, §2.8). The waiter of a message gives the message back to
+// the broker then.
 var ErrNotTaken = errors.New("event not taken: the wait isn't this processor's any more")
 
 // ErrWaiterOver is returned by an EventWaiter that takes no more processors, because it

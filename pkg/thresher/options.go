@@ -465,9 +465,9 @@ func (c *thresherConfig) Repository() repository.Repository              { retur
 const DefaultLeaseTTL = 30 * time.Second
 
 // DefaultWakeRetryBackoff is how long the engine waits before re-attempting a
-// wake that failed (ADR-007, §2.4). A held timer is a way back for a released
-// instance, so a failed wake by a timer keeps it and tries again — this is the
-// pause between attempts, which is what stops the retry becoming a spin.
+// wake that failed. A held timer is a way back for a released instance (ADR-007, §2.4),
+// and a message has one receiver (ADR-033, §2.8), so both are kept and tried again —
+// this is the pause between attempts, which is what stops the retry becoming a spin.
 //
 // It is half of DefaultLeaseTTL and does not follow WithLeaseTTL.
 const DefaultWakeRetryBackoff = DefaultLeaseTTL / 2
@@ -537,10 +537,10 @@ func WithLeaseTTL(d time.Duration) Option {
 	}
 }
 
-// WithWakeRetryBackoff sets the pause before a failed timer wake is
-// re-attempted (ADR-007, §2.4). A dehydrated instance is woken by its hold;
-// when a timer's wake fails — an unregistered pinned version, a checkpoint
-// that will not decode — the timer is KEPT and retried after this interval, so
+// WithWakeRetryBackoff sets the pause before a failed wake is re-attempted (ADR-007,
+// §2.4). A dehydrated instance is woken by its hold; when the wake for a timer or a
+// message fails — an unregistered pinned version, a checkpoint that will not
+// decode — the trigger is KEPT and retried after this interval, so
 // the instance self-heals once the cause clears instead of being stranded
 // until the engine restarts.
 //

@@ -2,6 +2,7 @@ package thresher
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 
+	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/instance"
 )
 
@@ -168,7 +170,8 @@ func (t *Thresher) wakeInstanceAttempt(
 }
 
 // deliverResident hands the trigger to the loop of an instance in memory, and
-// reports whether the loop took it.
+// reports whether the loop has read it. An error of the class waitGone says that the
+// instance doesn't wait for the message any more (ADR-006, §2.4).
 func deliverResident(
 	inst *instance.Instance, pending *instance.PendingTrigger,
 ) (bool, error) {
@@ -176,12 +179,23 @@ func deliverResident(
 		return false, nil
 	}
 
+	var (
+		delivered bool
+		err       error
+	)
+
 	if pending.Boundary {
-		return inst.FireBoundary(
+		delivered, err = inst.FireBoundary(
 			pending.TrackID, pending.ArmedID(), pending.EDef)
+	} else {
+		delivered, err = inst.WakeParkedTrack(pending.TrackID, pending.EDef)
 	}
 
-	return inst.WakeParkedTrack(pending.TrackID, pending.EDef)
+	if errors.Is(err, eventproc.ErrNotTaken) {
+		err = refuse(waitGone, inst.ID(), "")
+	}
+
+	return delivered, err
 }
 
 // awaitParked reports whether the instance may be rebuilt: this engine doesn't

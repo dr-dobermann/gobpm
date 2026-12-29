@@ -429,19 +429,13 @@ func TestInstanceProcessEventReachesParkedTrack(t *testing.T) {
 		"a nil EventDefinition must be rejected")
 }
 
-// TestLoopDropsTracklessDeliverWithNoIndex: a track-less Message evDeliver whose definition id
-// is not in msgIdx (no parked receiver) is a benign drop — no panic, no send (SRD-027 FR-8).
-func TestLoopDropsTracklessDeliverWithNoIndex(t *testing.T) {
+// FIX-077 T-1: a message that nobody waits for goes back to the broker.
+func TestAMessageForNobodyIsNotTaken(t *testing.T) {
 	inst, _, stop := loopHarness(t)
 	defer stop()
 
-	// No evWaiting seeded msgIdx for this id; the loop must resolve to nil and drop.
-	require.NoError(t, inst.ProcessEvent(context.Background(),
-		msgEDefID(t, "reply", "ORD-1", "absent")))
-
-	// Nothing to assert beyond the loop surviving — give it a tick, then the keeper-backed
-	// loop is still draining (stop() verifies it stops cleanly).
-	time.Sleep(50 * time.Millisecond)
+	require.ErrorIs(t, inst.ProcessEvent(context.Background(),
+		msgEDefID(t, "reply", "ORD-1", "absent")), eventproc.ErrNotTaken)
 }
 
 // TestSpawnSeedsMsgIdxForParkedMessageTrack: a track that starts parked on a Message catch at

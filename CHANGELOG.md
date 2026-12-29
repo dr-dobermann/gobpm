@@ -237,6 +237,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was gone from the registry and still started instances.
 - **One message without a readable key doesn't end the automatic start of its process.** No message
   started an instance any more until the engine was restarted.
+- **A message for a wait that is already over goes back to the broker** (#415, ADR-006, §2.4). An
+  instance in memory dropped it: the second of two messages that came at once, one for the other
+  arm of an Event-Based Gateway, one for a boundary event whose activity had just completed. A
+  message for another conversation is still dropped.
+- **A message whose wake fails is kept** (#415, ADR-033, §2.8), for example because the store doesn't
+  answer. It was lost. The engine wakes the instance again after the pause of
+  `thresher.WithWakeRetryBackoff`, as it does for a timer.
 - **A compensation handler that fails doesn't end the compensation** (#434, ADR-026, §2.11). The
   other activities were never compensated, no fact named them, and a Transaction left through
   its Cancel boundary as if all were undone. The rest waits for the incident now; a retry has

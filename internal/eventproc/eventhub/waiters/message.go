@@ -53,6 +53,9 @@ type messageWaiter struct {
 	// queue-level binding makes a second one.
 	sent       map[string]struct{}
 	processors []eventproc.EventProcessor
+	// rejoined are the processors that have registered since deliver looked last. One that
+	// registers again has a new wait, whatever it has answered for the old one.
+	rejoined []eventproc.EventProcessor
 	// pendingKeys holds correlation keys learned BEFORE the broker
 	// subscription exists. They used to be dropped, which lost a
 	// Multi-Instance iteration's key whenever it was derived while a
@@ -244,6 +247,8 @@ func (mw *messageWaiter) AddEventProcessor(ep eventproc.EventProcessor) error {
 	if idx := slices.IndexFunc(mw.processors, sameProcessor(ep)); idx == -1 {
 		mw.processors = append(mw.processors, ep)
 	}
+
+	mw.rejoined = append(mw.rejoined, ep)
 
 	return nil
 }
@@ -652,10 +657,10 @@ func (mw *messageWaiter) runMessageService(
 
 // processMessageEvent forwards the payload-carrying event to every registered
 // processor, then reports the fire to the hub. It never removes itself — the
-// EventHub is the sole remover (ADR-006, §2.5). A processor's ProcessEvent is
-// fire-and-forget (ADR-017, §2): the receiver's loop runs the correlation
-// gate and drops a mismatch on its side, so the waiter forwards unconditionally
-// and a non-nil return is a real delivery failure, not a correlation mismatch.
+// EventHub is the sole remover (ADR-006, §2.5). The receiver's loop runs the correlation
+// gate and drops a mismatch on its side (ADR-017, §2), so the waiter forwards
+// unconditionally and a non-nil return is a real delivery failure, not a correlation
+// mismatch, or says that nobody has taken the message.
 func (mw *messageWaiter) processMessageEvent(
 	ctx context.Context,
 	env messaging.Envelope,
@@ -715,11 +720,11 @@ func (mw *messageWaiter) processMessageEvent(
 }
 
 // deliver forwards eDef to every registered processor, returning the first
-// delivery error. A processor's ProcessEvent is fire-and-forget (ADR-017,
-// §2): the receiver's loop runs the correlation gate and drops a mismatch on
-// its side, so a non-nil return is a real delivery failure, not a mismatch.
+// delivery error. The receiver's loop runs the correlation gate and drops a mismatch on
+// its side (ADR-017, §2), so a non-nil return is a real delivery failure, not a mismatch.
 // ErrNotTaken is no failure: deliver returns it if no processor has taken the message.
-// One that has joined meanwhile is asked too, and if there is none, the waiter has ended.
+// One that has registered meanwhile is asked too, and if there is none, the waiter has
+// ended.
 func (mw *messageWaiter) deliver(
 	ctx context.Context,
 	eDef flow.EventDefinition,
@@ -759,7 +764,8 @@ func (mw *messageWaiter) deliver(
 	}
 }
 
-// unaskedOrEnd returns the processors that are not in asked. If there are none, it ends
+// unaskedOrEnd returns the processors that are not in asked, or have registered again since
+// the last call. If there are none, it ends
 // the waiter under the same lock, so that nobody joins one that serves no more.
 func (mw *messageWaiter) unaskedOrEnd(
 	asked []eventproc.EventProcessor,
@@ -770,10 +776,13 @@ func (mw *messageWaiter) unaskedOrEnd(
 	var left []eventproc.EventProcessor
 
 	for _, ep := range mw.processors {
-		if !slices.ContainsFunc(asked, sameProcessor(ep)) {
+		if !slices.ContainsFunc(asked, sameProcessor(ep)) ||
+			slices.ContainsFunc(mw.rejoined, sameProcessor(ep)) {
 			left = append(left, ep)
 		}
 	}
+
+	mw.rejoined = nil
 
 	if _, over := terminalStates[mw.state]; len(left) == 0 && !over {
 		mw.state = eventproc.WSEnded

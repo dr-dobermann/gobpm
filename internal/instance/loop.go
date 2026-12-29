@@ -12,6 +12,7 @@ import (
 
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 
+	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
@@ -814,6 +815,9 @@ func (ls *loopState) forget() {
 // apply applies one track→loop event to the loop-owned state on the loop
 // goroutine. Called only by loop().
 func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
+	// what no branch has taken goes back to the broker (ADR-006, §2.4)
+	defer ev.reply(eventproc.ErrNotTaken)
+
 	if trackEnds.Has(ev.kind) {
 		ev.track.running = false
 	}
@@ -1173,7 +1177,9 @@ func (ls *loopState) resolveMsgSub(
 // it touches the loop-owned maps without a lock.
 func (ls *loopState) dispatchToParked(ctx context.Context, ev trackEvent) {
 	if ev.track == nil {
-		ls.dispatchMessage(ctx, ev.eDef)
+		if ls.dispatchMessage(ctx, ev.eDef) {
+			ev.taken()
+		}
 
 		return
 	}
@@ -1188,31 +1194,37 @@ func (ls *loopState) dispatchToParked(ctx context.Context, ev trackEvent) {
 
 // dispatchMessage hands a message to the one execution that it is for (ADR-006, §2.9.2),
 // found by the id of the definition, and by the iteration correlation if several wait. If
-// none waits, the message is dropped. So is one whose correlation does not match this
-// conversation, which is gated here, on the loop goroutine, the sole owner of instance
+// none waits any more, it reports false, and the message goes back to the broker (ADR-006,
+// §2.4). One whose correlation does not match this conversation or a waiting iteration is
+// dropped. That is gated here, on the loop goroutine, the sole owner of instance
 // conversation state: the execution stays parked for the next message (ADR-017, §2).
 func (ls *loopState) dispatchMessage(
 	ctx context.Context, eDef flow.EventDefinition,
-) {
+) bool {
 	id := eDef.ID()
 
 	// two waits at one node, in two iterations of an outer activity, are two
 	// subscribers, and the hub gives each the same message
 	if ls.served[id] == eDef {
-		return
+		return true
 	}
 
-	sub, ok := ls.resolveMsgSub(ctx, ls.msgIdx[id], eDef)
+	waits := ls.msgIdx[id]
+	if len(waits) == 0 {
+		return false // a losing arm, or the wait has got its event already
+	}
+
+	sub, ok := ls.resolveMsgSub(ctx, waits, eDef)
 	if !ok {
-		return
+		return true
 	}
 
 	if _, parked := ls.waiting[sub.track.ID()]; !parked {
-		return // losing arm / already delivered → drop
+		return false
 	}
 
 	if ls.inst.corr.validateAndAssociate(ctx, eDef) {
-		return
+		return true
 	}
 
 	ls.served[id] = eDef
@@ -1221,10 +1233,12 @@ func (ls *loopState) dispatchMessage(
 		ls.flipNotParked(sub.track)
 		sub.track.evtCh <- eDef
 
-		return
+		return true
 	}
 
 	ls.deliverToIteration(sub, id, eDef)
+
+	return true
 }
 
 // deliverToIteration hands a message to the decorator of the iteration that waits for it

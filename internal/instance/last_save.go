@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
@@ -81,6 +82,8 @@ func (ls *loopState) dropLate(ev trackEvent) {
 		observability.AttrInstanceID, ls.inst.ID(),
 		"kind", ev.kind.String(),
 		observability.AttrTrackID, eventTrackID(ev))
+
+	ev.reply(eventproc.ErrNotTaken)
 }
 
 // EndErr returns the error of an instance that has reached its end here: the one that

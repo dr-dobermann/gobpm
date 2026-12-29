@@ -344,8 +344,9 @@ it is rebuilt.
 A dehydrated instance has no loop to renew its lease, so its last
 checkpoint gives the lease back. On one engine nothing changes: the holder
 in memory owns the wake. If a wake fails (say the pinned process version is
-not registered on this engine), the hold is **kept and retried**, so the
-instance recovers by itself once the cause clears.
+not registered on this engine), the hold is **kept and retried** with the timer or the
+message that has come, so the instance recovers by itself once the cause clears. A signal
+is not tried again.
 
 With several engines, more than one may hold the waits of the same
 instance, because a starting engine takes over what nobody owns. The one
