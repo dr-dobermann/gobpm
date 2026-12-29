@@ -814,9 +814,10 @@ func ordinalAfter(s, prefix string) (int, bool) {
 // incidentHoldsScope reports whether the incident still holds its scope's
 // pin: open states do, and so does a dead letter — the token died unconsumed,
 // the scope must never settle past it (ADR-036, §2.6). While a retry runs,
-// its track holds the scope instead.
+// its track holds the scope instead. An incident of an earlier run holds nothing: the
+// present scope has only its path.
 func incidentHoldsScope(inc *incident) bool {
-	return !inc.attempting &&
+	return !inc.attempting && !inc.scopeGone &&
 		(inc.state.open() || inc.state == incidentDeadLettered)
 }
 

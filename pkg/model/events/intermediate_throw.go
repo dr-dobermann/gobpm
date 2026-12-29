@@ -107,8 +107,8 @@ func (ite *IntermediateThrowEvent) SetLinkTarget(target flow.Node) {
 	ite.linkTarget = target
 }
 
-// LinkTarget returns the target catch node of a Link throw, nil for any other event and
-// for a throw that isn't paired yet.
+// LinkTarget returns the target catch node that SetLinkTarget has set, and nil before.
+// Only a Link throw gets one.
 func (ite *IntermediateThrowEvent) LinkTarget() flow.Node {
 	return ite.linkTarget
 }

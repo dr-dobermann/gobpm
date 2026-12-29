@@ -215,7 +215,9 @@ func (inst *Instance) recordedArrivals(
 // checkLeftover refuses a token of a scope that isn't open, unless it waits at a Parallel
 // join: there it was left behind by a scope that has ended.
 func checkLeftover(rec *checkpoint.TrackRecord, n flow.Node) error {
-	if isJoin(n) && rec.State == TrackAwaitingMerge.String() {
+	// the other joins hold their tokens in the scope until they fire
+	_, fires := n.(exec.FiringJoin)
+	if isJoin(n) && !fires && rec.State == TrackAwaitingMerge.String() {
 		return nil
 	}
 

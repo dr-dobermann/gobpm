@@ -54,9 +54,11 @@ import (
 //
 // 7 → 8 added the state of the joins (ADR-005, §2.4.1): the flow of a token at a
 // converging join, the mark of its survivor and the joins that have fired. An incident
-// says that its scope is gone. A Schema ≤ 7 document has none of them, and the free flows
-// are given to its waiting tokens only where that can't be wrong; otherwise it refuses to
-// restore (ADR-033, §2.10).
+// says that its scope is gone. The children that a running compensation handler has called
+// moved from Calls into SweepRecord.Calls, and what the handler has opened isn't recorded;
+// Children returns all of them. A Schema ≤ 7 document has none of this. Its waiting tokens
+// get the free flows if their number leaves no doubt; otherwise it refuses to restore
+// (ADR-033, §2.10).
 const CurrentSchema = 8
 
 // Document is one instance's durable state (ADR-033, §2.1): identity + the

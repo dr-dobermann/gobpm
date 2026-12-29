@@ -20,8 +20,13 @@ type joinState struct {
 }
 
 // mark records a track that comes by the flow. The flow counts once, but the join
-// absorbs every track that has come (ADR-005, §2.10).
+// absorbs every track that has come (ADR-005, §2.10). A track that has come already isn't
+// noted again.
 func (st *joinState) mark(flowID, trackID string) {
+	if slices.Contains(st.order, trackID) {
+		return
+	}
+
 	st.arrived[flowID] = append(st.arrived[flowID], trackID)
 	st.order = append(st.order, trackID)
 }
@@ -95,7 +100,7 @@ func (fs *firingScopes) HasFired(scopeID string) bool {
 }
 
 // RestoreFired says that the gateway fired in the scope scopeID before a restart
-// (ADR-005, §2.4.1). An empty scopeID is an error.
+// (ADR-005, §2.4.1). What has arrived there is forgotten. An empty scopeID is an error.
 func (fs *firingScopes) RestoreFired(scopeID string) error {
 	if strings.TrimSpace(scopeID) == "" {
 		return errs.New(
@@ -106,6 +111,7 @@ func (fs *firingScopes) RestoreFired(scopeID string) error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
+	delete(fs.states, scopeID)
 	fs.of(scopeID).fired = true
 
 	return nil

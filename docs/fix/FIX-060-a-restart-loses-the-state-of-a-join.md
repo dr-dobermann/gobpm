@@ -133,7 +133,8 @@ RestoreFired(scopeID string) error // an empty scopeID is refused
   `fireOrJoin` sets the mark and removes the absorbed tokens in one step of the loop.
 - **A running compensation handler.** `captureDocument` leaves out the scopes that the
   handler has opened and everything under them: data, tracks, ledgers, boundaries, sweeps,
-  ad-hoc states, incidents and fired joins. The calls made there and the call of a handler
+  ad-hoc states, incidents and fired joins. An incident of an earlier run of such a scope
+  stays. The calls made there and the call of a handler
   that is itself a Call Activity go into the new field `SweepRecord.Calls`, the ids of the
   children, and not into `Document.Calls`. If the handler compensates something itself, its
   sweep is left out too, and the calls of that inner handler go into the sweep around it.
@@ -147,7 +148,7 @@ RestoreFired(scopeID string) error // an empty scopeID is refused
   `synchronize`; any other token arrives again. A token that comes to a fired join is
   consumed by the usual rule for a late one.
 - A token at a Parallel join whose scope isn't open in the record is left out, in a record of
-  any schema: it is a leftover (FIX-059 §2.7). At any other node such a token fails the
+  any schema: it is a leftover (FIX-059 §2.7). The other joins leave none. At any other node such a token fails the
   restore with an error that names the track and the scope.
 - In a record of any schema a token at a join that an open incident names is the attempt of a
   retry, so it is the survivor: it goes on and takes no flow.
@@ -260,8 +261,15 @@ recorded shows there, whatever the moment.
   as a first one, as it does today (ADR-033 v.9 §2.10).
 - A record of schema 7 doesn't tell a leftover of an earlier pass from a token of the present
   one under the same path. If their number happens to match the free flows, the join fires.
+- The number of free flows says nothing about two tokens that have come by one flow. If a
+  record of schema 7 has them at a Parallel join, and nobody can come by another flow any
+  more, that flow counts as taken. Before the restart such an instance could never end.
+- A record doesn't say in which order the tokens have come. Which of them goes on may differ
+  after a restart; the step behind the join is the same.
+- A record of schema 4 to 6 doesn't name the host of a scope. With the scope of a running
+  handler it is refused, as before.
 - The effects of a compensation handler are repeated from its beginning after a restart, as
-  for a task today.
+  for a task today. Its old called instance may do a step before it is ended (§3.2.5).
 
 ---
 

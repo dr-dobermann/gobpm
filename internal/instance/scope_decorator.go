@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"errors"
 
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
@@ -446,6 +447,11 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 	}
 
 	if err := ls.seedOpenedScope(req, child); err != nil {
+		// a retry opens the scope again, so nothing of it may stay
+		if cErr := ls.inst.sc.plane.CloseScope(child); cErr != nil {
+			err = errors.Join(err, cErr)
+		}
+
 		req.reply <- scopeReply{err: err}
 
 		return

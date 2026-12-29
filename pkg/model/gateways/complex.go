@@ -312,9 +312,9 @@ func (cg *ComplexGateway) RequiresFlows() bool {
 
 // Recheck is the loop's activation decision for the scope scopeID (ADR-005, §2.11): it
 // fires when a triple is satisfied (survivor = last-in), aborts when the rule is
-// unsatisfiable, or waits. It runs after an arrival parks (the firing path) and whenever
-// a token of its scope leaves a node (the abort path — that can only make the rule unsatisfiable, never newly satisfy
-// it). Atomic under the gateway's own mutex.
+// unsatisfiable, or waits. It runs after an arrival parks and whenever a token of its
+// scope leaves a node: that can make the rule unsatisfiable, and a guard may have become
+// true since. Atomic under the gateway's own mutex.
 func (cg *ComplexGateway) Recheck(
 	scopeID string, eval exec.GuardEval, fc exec.FlowChecker,
 ) (exec.Decision, error) {

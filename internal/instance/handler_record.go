@@ -36,7 +36,10 @@ func withoutHandlers(doc *checkpoint.Document) *checkpoint.Document {
 	out.AdHoc = slices.DeleteFunc(slices.Clone(doc.AdHoc),
 		func(r checkpoint.AdHocRecord) bool { return inside(r.ScopePath) })
 	out.Incidents = slices.DeleteFunc(slices.Clone(doc.Incidents),
-		func(r checkpoint.IncidentRecord) bool { return inside(r.ScopePath) })
+		func(r checkpoint.IncidentRecord) bool {
+			// an earlier run of the scope has left it, and it isn't of this handler
+			return !r.ScopeGone && inside(r.ScopePath)
+		})
 	out.FiredJoins = slices.DeleteFunc(slices.Clone(doc.FiredJoins),
 		func(r checkpoint.JoinRecord) bool { return inside(r.ScopePath) })
 	out.Boundaries = slices.DeleteFunc(slices.Clone(doc.Boundaries),
@@ -44,22 +47,29 @@ func withoutHandlers(doc *checkpoint.Document) *checkpoint.Document {
 	out.Sweeps = slices.DeleteFunc(slices.Clone(doc.Sweeps),
 		func(r checkpoint.SweepRecord) bool { return inside(r.ScopePath) })
 
-	out.Calls = nil
-
-	for _, call := range doc.Calls {
-		path, handler := handlerOfCall(doc, call, known, inside)
-		if !handler {
-			out.Calls = append(out.Calls, call)
-
-			continue
-		}
-
-		// a handler may compensate too, and its own sweep is left out: then the call goes
-		// to the sweep around it. Any sweep there will do, all their calls are ended.
+	// a handler may compensate too, and its own sweep is left out: then its calls go to
+	// the sweep around it. Any sweep there will do, all their calls are ended.
+	give := func(path string, children ...string) {
 		i := slices.IndexFunc(out.Sweeps, func(s checkpoint.SweepRecord) bool {
 			return underScope(scope.DataPath(path), scope.DataPath(s.ScopePath))
 		})
-		out.Sweeps[i].Calls = append(slices.Clone(out.Sweeps[i].Calls), call.ChildID)
+		out.Sweeps[i].Calls = append(slices.Clone(out.Sweeps[i].Calls), children...)
+	}
+
+	for i := range doc.Sweeps {
+		if s := &doc.Sweeps[i]; inside(s.ScopePath) {
+			give(s.ScopePath, s.Calls...)
+		}
+	}
+
+	out.Calls = nil
+
+	for _, call := range doc.Calls {
+		if path, handler := handlerOfCall(doc, call, known, inside); handler {
+			give(path, call.ChildID)
+		} else {
+			out.Calls = append(out.Calls, call)
+		}
 	}
 
 	return &out
@@ -98,7 +108,7 @@ func handlerScopes(
 		parent, err := path.DropTail()
 		if err == nil && slices.ContainsFunc(doc.Sweeps,
 			func(s checkpoint.SweepRecord) bool {
-				return s.ScopePath == string(parent)
+				return s.Running != nil && s.ScopePath == string(parent)
 			}) {
 			opened = append(opened, path)
 		}
@@ -164,6 +174,12 @@ func (ls *loopState) reattachCall(childID string) (exec.ChildProcess, error) {
 			errs.M("restored call: child %q didn't re-attach", childID),
 			errs.C(errorClass, errs.OperationFailed),
 			errs.E(err))
+	}
+
+	if child == nil {
+		return nil, errs.New(
+			errs.M("restored call: the re-attach seam returned no child %q", childID),
+			errs.C(errorClass, errs.InvalidState))
 	}
 
 	return child, nil

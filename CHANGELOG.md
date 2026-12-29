@@ -218,6 +218,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A joining gateway goes on after a restart.** The branches that had arrived, and the
   fact that the gateway had fired, were lost: the instance hung, or the steps behind the
   gateway were left out or ran twice. (#450)
+- **A trigger reaches the Event Sub-Process of every scope that waits for it.** All
+  instances of a process, and all parallel iterations of a Sub-Process, were one subscriber,
+  so a signal started the handler of one of them only, and the end of one took the others'
+  subscription away.
+- **A dead letter of an earlier pass doesn't hold the present one after a restart.** The pass
+  has the same path, and it never ended.
+- **A Sub-Process whose data couldn't be set at the start can be retried.** Its data scope
+  stayed open, and the retry failed.
 - **An activity with parallel iterations and no outgoing flow ends.** It ran again and
   again without an end: such an activity at the end of a process, and every compensation
   handler with parallel iterations.
