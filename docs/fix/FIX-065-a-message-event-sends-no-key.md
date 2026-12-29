@@ -34,7 +34,7 @@ start event.
 ## §2 Root Cause Analysis
 
 - The sending function takes a key, and a throw event has no place for one, so `emitDefinition` passes
-  nil. ADR-016 §2.3 treats tasks and events alike.
+  nil. ADR-016 v.2 §2.3 treats tasks and events alike.
 - **Not caught:** the tests of throw events have one receiver, which waits by the name.
 
 ---
@@ -97,7 +97,7 @@ The comment of the option says for which events it is and what a missing value m
 ## §6 Regressions and side effects
 
 - A model without the option sends as before.
-- An instance that sends by a key takes part in that conversation from then on (ADR-016 §2.4).
+- An instance that sends by a key takes part in that conversation from then on (ADR-016 v.2 §2.4).
 - Rollback: one commit; no stored data changes.
 
 ---

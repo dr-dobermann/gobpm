@@ -618,15 +618,21 @@ It holds for **every** wait for a message: a catch event, a Receive Task, a boun
 and the start of an Event Sub-Process. Each of them belongs to the conversation of its
 instance as well (ADR-016, §2.4), so a message of another conversation fires none of them.
 
-A wait for a message in the body of a parallel activity, at any depth, or a parallel
-Receive Task, that declares **no** iteration correlation is **refused at registration**:
-with N identical subscriptions delivery is genuinely ambiguous, and a loud
-modeling error beats an arbitrary pick (the uncaught-events posture —
-nothing routes silently). A message that is meant for all iterations belongs to a boundary
-event of the parallel activity itself: there is one of it, and it needs no key. An
-Event-Based Gateway has no iteration correlation, so it isn't refused. As soon as two of its
-executions wait for one message, the instance fails, and so it does wherever two tokens
-wait for one message without a key.
+A wait for a message in the body of a parallel Multi-Instance activity, at any depth of its
+Sub-Processes, or a parallel Receive Task, that declares **no** iteration correlation is
+**refused at registration**: with N identical subscriptions delivery is genuinely ambiguous, and
+a loud modeling error beats an arbitrary pick (the uncaught-events posture — nothing routes
+silently). A message that is meant for all iterations belongs to a boundary event of the
+parallel activity itself: there is one of it for each execution of the activity, and it needs no
+key unless the activity stands in the body of a parallel one too. An Event-Based Gateway has no
+iteration correlation, and a key declared on its arm isn't used, so it isn't refused. As soon as
+two of its executions wait, the instance fails, and so it does wherever two tokens wait at one
+event for its message without a key. The process that a Call Activity calls isn't checked: each
+iteration calls an instance of its own, and these are told apart as any two instances of one
+process are.
+
+Two different events that name one message and wait in one instance at the same time aren't
+refused. The message serves one of them, and which one isn't defined.
 
 Iterations may derive equal values, because the values come from data. Each
 message then serves the one with the lowest ordinal among those that wait when

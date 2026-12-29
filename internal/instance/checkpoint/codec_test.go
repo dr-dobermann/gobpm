@@ -2,6 +2,7 @@ package checkpoint_test
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -30,9 +31,8 @@ func mkDatum(t *testing.T, name string, v data.Value) data.Data {
 func roundTrip(t *testing.T, name string, v data.Value) data.Data {
 	t.Helper()
 
-	raw, err := checkpoint.EncodeData(ctx, "/proc", []data.Data{
-		mkDatum(t, name, v),
-	})
+	d := mkDatum(t, name, v)
+	raw, err := checkpoint.EncodeData(ctx, "/proc", []data.Data{d})
 	require.NoError(t, err)
 
 	dd, err := checkpoint.DecodeData(ctx, raw)
@@ -40,8 +40,32 @@ func roundTrip(t *testing.T, name string, v data.Value) data.Data {
 	require.Len(t, dd, 1)
 	require.Equal(t, name, dd[0].Name())
 	require.Equal(t, data.StateReady, dd[0].State().Name())
+	require.Equal(t, d.ItemDefinition().ID(), dd[0].ItemDefinition().ID())
 
 	return dd[0]
+}
+
+// FIX-068 T-2: a record from before the id was kept is read.
+func TestADatumWithoutTheIdOfItsItem(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	raw, err := checkpoint.EncodeData(ctx, "/proc", []data.Data{
+		mkDatum(t, "x", values.NewVariable(1)),
+	})
+	require.NoError(t, err)
+
+	var old []map[string]any
+	require.NoError(t, json.Unmarshal(raw, &old))
+	require.NotEmpty(t, old[0]["item"])
+	delete(old[0], "item")
+
+	raw, err = json.Marshal(old)
+	require.NoError(t, err)
+
+	dd, err := checkpoint.DecodeData(ctx, raw)
+	require.NoError(t, err)
+	require.Equal(t, 1, dd[0].Value().Get(ctx))
+	require.NotEmpty(t, dd[0].ItemDefinition().ID())
 }
 
 // TestScalarRoundTrip covers SRD-070 T-1's scalar half: every canonical

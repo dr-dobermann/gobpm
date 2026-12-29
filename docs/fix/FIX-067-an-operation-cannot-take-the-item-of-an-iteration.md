@@ -100,7 +100,7 @@ The landing needs `make ci` to pass, judged by `.ci/last-run.json`; it runs ever
 The guide shows the option next to an operation with an input message.
 
 **Known limit:** if another datum in the same scope has the same id, the one with the lower name is found
-(ADR-010 §2.1). The element of a sequential Sub-Process is bound in the scope around the activity, so
+(ADR-010 v.4 §2.1). The element of a sequential Sub-Process is bound in the scope around the activity, so
 the id of a process property shouldn't be given to it.
 
 ---
@@ -117,6 +117,7 @@ the id of a process property shouldn't be given to it.
 ## §7 Related
 
 - FIX-050: the test that needed the way around.
+- FIX-068: the id of an item is lost when the instance comes back from its record.
 
 ---
 

@@ -454,7 +454,8 @@ that sharing safe (ADR-006, §2.9):
   is refused at registration, because delivery would be ambiguous.
 
 To stop **all** iterations by one message, put the boundary event on the
-Multi-Instance activity itself. It waits once, and needs no key.
+Multi-Instance activity itself. It waits once, and needs no key, unless this activity is in the
+body of another parallel one.
 
 An Event-Based Gateway has no such option. In a parallel body it works only
 while one iteration at a time waits at it for a message; when a second one

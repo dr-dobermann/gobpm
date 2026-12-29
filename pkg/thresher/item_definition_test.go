@@ -20,6 +20,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
+	"github.com/dr-dobermann/gobpm/pkg/repository/memrepo"
 	"github.com/dr-dobermann/gobpm/pkg/thresher"
 )
 
@@ -157,4 +158,76 @@ func TestAWorkerGetsTheItemOfItsIteration(t *testing.T) {
 
 		return slices.Equal(got, []string{"a", "b"})
 	}, 5*time.Second, 5*time.Millisecond)
+}
+
+// FIX-068 T-1: an instance has left memory before an operation takes a datum by the id of
+// its definition: the property of the process, or the item of an iteration.
+func TestAnOperationTakesADatumAfterARestore(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		t.Run(fmt.Sprint("nested=", nested), func(t *testing.T) {
+			require.NoError(t, data.CreateDefaultStates())
+
+			id := "items" // the definition of the property
+			if nested {
+				id = "order_in"
+			}
+
+			got, dist := make(chan string, 9), &annCollector{}
+			op, err := gooper.New("take", func(ctx context.Context,
+				r service.DataReader, _ *data.ItemDefinition,
+			) (*data.ItemDefinition, error) {
+				d, err := r.GetDataByID(id)
+				if err != nil {
+					return nil, err
+				}
+
+				got <- d.Name()
+
+				return nil, nil
+			})
+			require.NoError(t, err)
+
+			ut, err := activities.NewUserTask("wait", activities.WithCandidateUsers("operator"),
+				activities.WithOutput("result", "string", true), activities.WithoutParams())
+			require.NoError(t, err)
+
+			take, err := activities.NewServiceTask("take", op, activities.WithoutParams())
+			require.NoError(t, err)
+
+			steps, name := []flow.Element{ut, take}, "items"
+
+			if nested {
+				mi, err := activities.NewMultiInstance(
+					activities.WithInputCollection("items", "item"),
+					activities.WithInputItemDefinition(orderItem()))
+				require.NoError(t, err)
+
+				body, err := activities.NewSubProcess("body", activities.WithLoop(mi))
+				require.NoError(t, err)
+
+				start, err := events.NewStartEvent("b-start")
+				require.NoError(t, err)
+
+				end, err := events.NewEndEvent("b-end")
+				require.NoError(t, err)
+				addChain(t, body, start, ut, take, end)
+
+				steps, name = []flow.Element{body}, "item"
+			}
+
+			p := iterCorrAround(t, "od", []string{"a"}, steps...)
+			th, _, stop := bootTaskEngine(t, "engine", memrepo.New(), dist, p)
+			defer stop()
+
+			h, err := th.StartLatest(p.ID())
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				return dist.count() > 0 && h.State() == thresher.StateDehydrated
+			}, 5*time.Second, 5*time.Millisecond)
+
+			completeTask(t, th, dist.taskIDs()[0])
+			served(t, got, name)
+			completes(t, h)
+		})
+	}
 }

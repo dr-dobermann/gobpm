@@ -91,7 +91,7 @@ func NewCorrelationKey(
 | `NewCorrelationKey` | a blank name or an empty property set. |
 
 The key is then declared on both sides with a `WithCorrelationKey` option — one
-per side, from the package that owns each end:
+per side, from the package of the element that declares it:
 
 | Option | Side | Behavior |
 |---|---|---|

@@ -60,7 +60,7 @@ runs of 20. The guide *Boundary events* promises that it is there.
 | Alternative | Pros | Cons | Decision |
 |---|---|---|---|
 | A. A watch declares its key by `events.WithIterationCorrelation`, as a catch event does. A watch without one in a parallel body is refused at registration | one rule for all waits; a model that can't work is found before it runs | a model that used such a boundary to stop all iterations is refused; it needs a boundary of the Multi-Instance itself | chosen |
-| B. Without a key, all iterations fire as before | no model breaks | a message serves one waiter (ADR-006 §2.9.2); the exception would hold for watches only | rejected |
+| B. Without a key, all iterations fire as before | no model breaks | a message serves one waiter (ADR-006 v.8 §2.9.2); the exception would hold for watches only | rejected |
 | C. Without a key, the first iteration fires | no model is refused | an arbitrary choice that looks like a decision | rejected |
 
 ### §3.2 Changes by file
@@ -71,9 +71,11 @@ Both kinds of a watch have an address: the conversation of the instance, the key
 its ordinals. `addressWatch` works it out when the watch is armed. If a second watch of the same
 event has to be armed and one of them has no key, the instance fails.
 
-`fireMessage` is the one way for a message to fire a watch. It takes a message once, although every
-watch brings it. Of the watches with its key it chooses the one with the lowest ordinals. Then it
-checks the conversation.
+A message fires a watch by two ways: `fireMessage` for one that the hub brings, and
+`fireHeldBoundary` for one that a holder of the engine brings, which already names its watch.
+Both check the conversation. `fireMessage` takes a message once, although every watch brings it.
+Of the watches with its key it chooses the one with the lowest ordinals. Then it checks the
+conversation.
 
 `bindBoundaryItem` writes the item into the scope of the guarded activity before the token leaves.
 If this fails, the instance fails.
@@ -136,24 +138,31 @@ of the touched packages are run 15 times with the race detector.
 
 ## §5 Prevention
 
-- ADR-006 §2.9.3 says that the correlation holds for every wait for a message and names the four kinds.
-- All watches fire for a message through one function, so a new kind of watch can't leave out a check.
+- ADR-006 v.8 §2.9.3 says that the correlation holds for every wait for a message and names the
+  four kinds.
+- The start of a handler and a boundary event fire by the same function, so a new kind of watch
+  can't leave out a check.
 
 **Known limits:**
 
 - An Event-Based Gateway has no option for an iteration key. In a parallel body it works while one of its
   executions waits for a message at a time; a second one fails the instance.
-- A watch and a catch event that wait for one message in one instance have separate subscriptions, as
-  before, and both get it.
+- A watch and a catch event that wait for one message in one instance have separate
+  subscriptions, and the message serves one of them. Which one isn't defined (ADR-006 v.8
+  §2.9.3).
+- A key declared on an arm of an Event-Based Gateway isn't used.
 - An Error or Escalation boundary gives no data to its flow, as before.
 
 ---
 
 ## §6 Regressions and side effects
 
-- **A model that worked by accident is refused:** a message boundary, a catch event or an Event Sub-Process
-  without a key in the body of a parallel Multi-Instance. To stop all iterations by one message, put the
-  boundary on the Multi-Instance. To stop one, declare `events.WithIterationCorrelation`.
+- **A model that worked by accident is refused:** a message boundary, a catch event, a Receive
+  Task or an Event Sub-Process without a key in the body of a parallel Multi-Instance. To stop
+  all iterations by one message, put the boundary on the Multi-Instance. To stop one, declare
+  `events.WithIterationCorrelation`.
+- The item of a signal that fires a boundary event is written into the scope of the guarded
+  activity too. It was not written before, and it replaces a datum of the same name there.
 - An instance with two tokens at activities guarded by one keyless message boundary fails, where one
   message fired both.
 - The item of a message overwrites the data with the same name in the scope of the guarded activity, as that

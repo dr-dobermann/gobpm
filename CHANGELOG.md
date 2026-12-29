@@ -47,7 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   correlation** (#416, ADR-006 v.8). A process with a message catch, a `ReceiveTask`, a message
   boundary or an Event Sub-Process that a message starts, without
   `WithIterationCorrelation`, is refused at registration. *If one message has to stop all
-  iterations, put the boundary on the Multi-Instance activity itself.*
+  iterations, put the boundary on the Multi-Instance activity itself, which needs no key
+  unless it is in the body of another parallel one.*
 - **Breaking: the contracts of a joining gateway in `pkg/exec` name the execution scope.**
   `Arrive`, `Record` and `Recheck` take the id of the scope first; `Arrive` also returns an
   error for a wrong parameter, and `Record` returns nothing else: it doesn't say any more
@@ -224,6 +225,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A message boundary and an Event Sub-Process take part in the conversation of their instance**
   (#416). The message of another order could interrupt this one.
 - **The steps behind a message boundary can read the message** (#416). It was lost.
+- **A signal that fires a boundary event gives its item to the steps behind it too.** It is
+  written into the scope of the guarded activity.
+- **A datum keeps the id of its item definition in the record of an instance.** After an
+  instance had left memory and come back, an operation didn't find its input message, and
+  `GetDataByID` found nothing. A property of the process lost its id as well.
 - **A message End Event and a message Intermediate Throw Event can send a correlation key**,
   as a Send Task does: `events.WithCorrelationKey` is accepted by them. Their messages went
   out without a key and never reached the instance that waited by one. (#432)

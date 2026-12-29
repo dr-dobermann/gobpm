@@ -9,6 +9,8 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/model/options"
 )
 
 // decErr builds the classified decode error.
@@ -341,9 +343,14 @@ func defaultStates() map[string]*data.SrcState {
 }
 
 // wrapDatum re-wraps a decoded value as a named parameter in its
-// recorded data-state.
-func wrapDatum(name, stateName string, v data.Value) (data.Data, error) {
-	item, err := data.NewItemDefinition(v)
+// recorded data-state, under the recorded id of its item definition.
+func wrapDatum(name, id, stateName string, v data.Value) (data.Data, error) {
+	var opts []options.Option
+	if id != "" {
+		opts = append(opts, foundation.WithID(id))
+	}
+
+	item, err := data.NewItemDefinition(v, opts...)
 	if err != nil {
 		return nil, decErr("datum", name+": item rebuild failed: "+err.Error())
 	}

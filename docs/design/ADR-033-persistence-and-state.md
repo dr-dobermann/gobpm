@@ -70,12 +70,11 @@ atomically per instance, containing only what cannot be re-derived:
 2. **Status**: the persisted lifecycle status — `Active`, `Suspended`,
    or a terminal `Completed`/`Terminated` (the Repository's status set
    gains `Suspended`).
-3. **The scope tree's data**: every open scope's committed data (path,
-   datum name, value, state), parent links — the ADR-011 data plane at
-   its last consistent commit. Values serialize through the engine's
-   canonical value model (single values, arrays, records, maps —
-   ADR-011); an unserializable payload is a **loud checkpoint
-   error**, not a silent skip.
+3. **The scope tree's data**: every open scope's committed data (path, datum name, the id of its
+   item definition, value, state), parent links — the ADR-011 data plane at its last consistent
+   commit. Values serialize through the engine's canonical value model (single values, arrays,
+   records, maps — ADR-011); an unserializable payload is a **loud checkpoint error**, not a
+   silent skip.
 4. **The track table**: per live track — position (node id), the
    track/step state, lineage (fork parentage), and its scope path.
    Tokens are projections (ADR-001) — persisting the track table IS
@@ -697,7 +696,7 @@ finalized); then suspend/resume and the engine pause.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.9 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1, item 8, and §2.10: the record keeps what a synchronizing join knows**: the incoming flow of a waiting token, the survivor, and which tokens are trailing. Without it a restart left steps out in silence, ran them twice, or left the instance waiting forever. §2.10 also says how a record of an earlier engine is read. |
+| v.9 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1, item 8, and §2.10: the record keeps what a synchronizing join knows**: the incoming flow of a waiting token, the survivor, and which tokens are trailing. Without it a restart left steps out in silence, ran them twice, or left the instance waiting forever. §2.10 also says how a record of an earlier engine is read. **§2.1, item 3: the record keeps the id of the item definition of a datum**, because operations find their data by it. |
 | v.8 | 2026-12-29 | Ruslan Gabitov | Accepted. **§2.2: an engine without a configured Repository writes no checkpoints.** **§2.7: when `Migrator` is called, and for which extension.** **§2.8: the recovery listing leaves out suspended instances.** |
 | v.7 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8: a message for an instance of another engine goes back to the broker; v.6 dropped it and relied on a repetition by the sender, who isn't told. A last save that fails is repeated while the lease is valid, and an end that could not be saved is reported with an error; v.6 made one attempt and reported the end as any other. A signal is dropped, not repeated. The engines of a group share one message broker. §2.3: correlation routes a message and doesn't recognize a repeated one. §2.5 and §2.6 no longer count on a sender that repeats a message either. |
 | v.6 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8 decides what v.5 left open about the ownership of an instance: when a lease is renewed and released, what a refused save means, what happens to a lost instance and to those who wait for it (the state `Detached`), when a trigger may claim, and the second listing after a start. §2.10: a claimable child whose caller another engine holds is no failure; a trigger finishes an interrupted cancel cascade as recovery does. §4: alternatives G to J. §5: the search for orphans while an engine runs. §2.5: a recovered job is enqueued again under its id. References to other documents lose their versions. Motivated by #405: two engines on one store could run one instance at the same time. |
