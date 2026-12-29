@@ -561,6 +561,10 @@ func (ls *loopState) handleIncidentRequest(
 		ls.dropIncident(inc)
 	}
 
+	// a resolved handler may have been the last that an abort waits for, and no event of a
+	// track follows
+	ls.finishAborts(ctx)
+
 	ls.inst.refreshIncidentsSnap()
 	ls.rearmIncidentRetryTimer()
 	ls.maybeCheckpoint(ctx, evIncident)

@@ -475,11 +475,11 @@ func (ls *loopState) callRecords() []checkpoint.CallRecord {
 func (ls *loopState) sweepRecords(
 	ctx context.Context,
 ) ([]checkpoint.SweepRecord, string) {
-	if len(ls.sweeps) == 0 {
+	if len(ls.sweeps)+len(ls.aborts) == 0 {
 		return nil, ""
 	}
 
-	out := make([]checkpoint.SweepRecord, 0, len(ls.sweeps))
+	out := make([]checkpoint.SweepRecord, 0, len(ls.sweeps)+len(ls.aborts))
 
 	for _, run := range ls.sweeps {
 		rec := checkpoint.SweepRecord{

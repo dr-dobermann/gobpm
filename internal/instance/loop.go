@@ -442,7 +442,8 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 			ls.handleScopeRequest(ctx, req)
 		}
 
-		// a request may have taken a token off its node too
+		// a request may have ended a sweep or taken a token off its node too
+		ls.finishAborts(ctx)
 		ls.askJoins()
 	}
 
