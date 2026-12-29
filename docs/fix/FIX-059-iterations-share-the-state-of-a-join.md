@@ -311,7 +311,36 @@ more row. The compiler finds every join that doesn't know its scope.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| Documents | `b1819bd1`, `a0fd5da6` | ADR-005 v.7, ADR-033 v.9, this document and FIX-060 |
+| State by scope | `07156920` | `joinscopes.go`, the id of a scope, `Withdraw`, `EndScope`, the guard; T-1 to T-7, T-11 to T-15, T-18 to T-20 |
+| When a join is asked | `6c5c4096` | the walk back, `recheckJoins`, the survivor of a retry, dead letters; T-8 to T-10, T-16, T-17, T-21 |
+| Two more defects | `1fc4753c` | two tokens of one flow, `TrackMerged`; T-22, T-23 |
+| External review | `32e883f5`, `bb1c344f`, `d203e2bc` | the identity of an Event Sub-Process, the dead letter of an earlier pass, the data scope of a failed start, sharper tests |
+| Second pass | `a7abbd65` | conditions that are armed after an interruption, subscriptions left by a failed arm |
+
+### §8.2 Where the work differs from the first draft
+
+**A cancel and an arrival race.** The draft withdrew the arrival of a canceled token. A track
+learns of its cancel later than the loop decides it, so it could arrive after that. The check
+and the arrival are one step now.
+
+**Asking a join more often shows more.** A join that is asked whenever a token leaves a node is
+also asked at moments that never mattered before: while a fork is owed, on an End Event that
+is about to end the scope, and while a Transaction is being canceled. Each of them needed a
+rule in ADR-005 §2.10.
+
+**An Event Sub-Process had one identity for all scopes.** The hub took the armed start events of
+all parallel iterations, and of all instances of the process, for one subscriber, so a trigger
+started one handler only. The identity names the instance and the scope now.
+
+### §8.3 Backlog
+
+- A join works once in a cycle of sequence flows: #451.
+- A scope completes although a token waits at a Parallel join in it: #452.
 
 ---
 

@@ -293,7 +293,33 @@ recorded shows there, whatever the moment.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| Documents | `b1819bd1`, `a0fd5da6` | ADR-033 v.9, this document |
+| Joins in the record | `1fc4753c` | schema 8, the check of a record, the free flows of an older one; T-1 to T-10, T-14 to T-18, T-21 |
+| An endless activity | `dc8af28c` | the step of an activity with parallel iterations |
+| Compensation handlers | `e8d5483c` | `handler_record.go`, `SweepRecord.Calls`, the claim of the children; T-11 to T-13, T-19, T-20 |
+| External review | `bb1c344f`, `d203e2bc` | the calls of an inner sweep, incidents of an earlier run, sharper tests |
+
+### §8.2 Where the work differs from the first draft
+
+**A handler has no track.** The draft named a handler by the track of its caller. A handler that
+is a Call Activity itself is in no table, so the node of the running handler tells it.
+
+**A compensation handler may compensate.** Its own sweep is left out of the record with the
+rest, and the calls of that inner handler were lost with it. They go into the sweep around
+it.
+
+**An activity with parallel iterations never ended** if it had no outgoing flow. Every
+compensation handler with parallel iterations is such an activity, and a test of this change
+found it.
+
+### §8.3 Backlog
+
+A crash between the record of a caller and that of its called instance can still lose one of
+them. ADR-033 §2.10 has to decide what happens then. It gets an issue of its own.
 
 ---
 
