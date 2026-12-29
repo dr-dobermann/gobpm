@@ -233,8 +233,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A datum keeps the id of its item definition in the record of an instance.** After an
   instance had left memory and come back, an operation didn't find its input message, and
   `GetDataByID` found nothing. A property of the process lost its id as well.
-- **A canceled or completed instance takes no messages any more.** The subscription of a catch
-  event or a Receive Task stayed after the wait had ended, and it took the next message, which was
+- **An instance takes no messages for a wait that is over**, be it served, canceled or failed. The
+  subscription of a catch event or a Receive Task stayed after the wait had ended, and it took the next message, which was
   for another instance. That message was lost.
 - **A message End Event and a message Intermediate Throw Event can send a correlation key**,
   as a Send Task does: `events.WithCorrelationKey` is accepted by them. Their messages went

@@ -33,6 +33,8 @@ A probe with an engine without a repository lost the message in 5 runs of 5 afte
   found", which counts as "already gone", and the subscription stayed for the life of the engine.
 - A wait that a cancellation ends called `unregisterEvent` for no trigger. A signal or a timer that
   came later was dropped without harm, but its subscription stayed too.
+- A wait that never began left its subscriptions as well: the instance was canceled while the wait
+  was being armed, or one arm of an Event-Based Gateway couldn't be subscribed.
 - **Not caught:** the tests looked at the instance that waits, not at the one that comes after it.
 
 ---
@@ -53,7 +55,8 @@ A probe with an engine without a repository lost the message in 5 runs of 5 afte
 
 `messageWait` is the subscriber: it has the id of the track, and it passes the message and the
 question for the correlation keys to the instance. `unregisterEvent` withdraws the same subscriber.
-`withdrawWait` does it for a canceled wait. A wait of an instance that leaves memory isn't
+`withdrawWait` does it for a wait of a canceled or a failed track, at the one place where a track
+ends, and for a wait that can't be armed whole. A wait of an instance that leaves memory isn't
 withdrawn there, because the engine holds it.
 
 An iterated activity is subscribed by its decorator and withdraws by itself, as before.
@@ -67,7 +70,12 @@ the second copy isn't taken for a new message.
 
 `Discard` withdraws the waits of the tracks, and needs no second step for messages.
 
-#### §3.2.4 ADR-017 and CHANGELOG
+#### §3.2.4 `internal/eventproc/eventhub/waiters/message.go`
+
+The subscription of a served wait may be withdrawn before its waiter has reported the delivery. The
+hub doesn't know the waiter any more, and that isn't an error.
+
+#### §3.2.5 ADR-017 and CHANGELOG
 
 §2 says to whom the subscription belongs and when it ends.
 
@@ -85,9 +93,11 @@ the second copy isn't taken for a new message.
 | T-4 | an instance with a message boundary or a message Event Sub-Process is canceled | as T-1 |
 | T-5 | as T-1, with a repository | as T-1 |
 | T-6 | the subscriber of a message catch | it has the id of the track and speaks for the instance |
+| T-7 | an instance is canceled while its wait is being subscribed | as T-1 |
+| T-8 | an Event-Based Gateway of two messages, one of which can't be subscribed | an incident; the other message goes to the next instance, five times |
 
-T-1 to T-5 are in `pkg/thresher/ended_wait_test.go`, T-6 is `TestCheckNodeTypeRegistersPerTrigger` in
-`internal/instance/inbound_delivery_test.go`. T-1 and T-2 fail without the fix. T-3, T-4
+T-1 to T-5, T-7 and T-8 are in `pkg/thresher/ended_wait_test.go`, T-6 is `TestCheckNodeTypeRegistersPerTrigger` in
+`internal/instance/inbound_delivery_test.go`. T-1, T-2, T-7 and T-8 fail without the fix. T-3, T-4
 and T-5 pass without it too and guard the other ways to wait.
 
 ### §4.2 The gate
@@ -110,7 +120,8 @@ ADR-017 v.2 §2 gives one rule for all triggers: a subscription ends with its wa
 
 ## §6 Regressions and side effects
 
-- Several tokens of one instance at one catch event make several subscriptions where one was made.
+- Several tokens of one instance at one catch event are several subscribers of the engine where there
+  was one. The broker still sees one subscription.
 - Rollback: the format of the record doesn't change.
 
 ---
@@ -123,7 +134,16 @@ ADR-017 v.2 §2 gives one rule for all triggers: a subscription ends with its wa
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+| Commit | What |
+|---|---|
+| `175e052c` | the subscriber of a wait, its withdrawal after a cancellation, ADR-017 |
+| `0ba508e4` | the withdrawal at every end of a track and of a wait armed in part; the late report of a waiter |
+
+The second commit came from the review of the first one: a track that was canceled before it began to
+wait never reached the withdrawal.
+
+`make ci` passed on `0ba508e4`, 16 of 16 steps. The tests of `internal/instance`, `pkg/thresher` and
+`pkg/model/gateways` ran 15 times each with the race detector, 45 of 45 green.
 
 ---
 
