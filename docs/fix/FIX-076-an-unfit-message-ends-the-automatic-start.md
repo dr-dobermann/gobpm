@@ -87,7 +87,26 @@ ADR-015 v.2 §2.2 states it for every starter.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `6cc2639d` | the documents |
+| 2 | `9c26f98f` | T-1 and T-2 |
+| 3 | `38788228` | the findings of the review of the documents |
+| 4 | the commit of this section | this section |
+
+### §8.2 Empirical findings
+
+An internal agent that hadn't written the change reviewed the documents, and another one the code. No
+external reviewer was available. The repairs of stage 4 haven't been reviewed again.
+
+- A probe with the old code proved the defect before the repair.
+- A message without a value for the key isn't unfit: only an expression that fails is.
+
+### §8.3 Backlog
+
+None.
 
 ---
 

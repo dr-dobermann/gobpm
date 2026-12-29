@@ -132,7 +132,29 @@ One function undoes a start, whatever has failed. The order of `Run` is stated i
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `6cc2639d` | the documents |
+| 2 | `9c26f98f` | the start; T-1 to T-8 |
+| 3 | `38788228` | the findings of the review of the documents |
+| 4 | `e235f722` | the findings of the review of the code; T-9 |
+| 5 | the commit of this section | this section |
+
+### §8.2 Empirical findings
+
+An internal agent that hadn't written the change reviewed the documents, and another one the code. No
+external reviewer was available. The repairs of stage 4 haven't been reviewed again.
+
+- **A message that waited for the end of the start could start a removed version.** A waiting event
+  wasn't asked again after the wait. T-9 shows it.
+- A signal that an instance throws during its recovery hung in the first version, since a start event
+  waited for the end of the same recovery. The thrower doesn't wait any more.
+
+### §8.3 Backlog
+
+None.
 
 ---
 

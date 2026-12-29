@@ -99,7 +99,28 @@ ADR-019 v.2 §2.5 has the rule for a registration and for both removals.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `6cc2639d` | the documents |
+| 2 | `9c26f98f` | the removal; T-1 to T-4 |
+| 3 | `38788228` | the findings of the review of the documents |
+| 4 | the commit of this section | this section |
+
+### §8.2 Empirical findings
+
+An internal agent that hadn't written the change reviewed the documents, and another one the code. No
+external reviewer was available. The repairs of stage 4 haven't been reviewed again.
+
+- A failed registration uses up its version number, because the version is recorded first. The
+  documents say it now.
+- The lock of one process key is held while its start events are changed. ADR-002 v.5 §4.8 names it as an
+  exception.
+
+### §8.3 Backlog
+
+None.
 
 ---
 

@@ -96,7 +96,26 @@ T-4 holds for the brokers of the users too.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `e235f722` | the document, the broker and T-1 to T-4 |
+| 2 | the commit of this section | this section |
+
+### §8.2 Empirical findings
+
+An internal agent that hadn't written the change reviewed the documents, and another one the code. No
+external reviewer was available. The repairs of stage 4 haven't been reviewed again.
+
+- The defect was found by the review of FIX-073: with the default broker only 16 of the kept messages
+  were served.
+- Two tests had stated the old behaviour as intended. They are replaced.
+- The contract is new for the brokers of users, so the conformance suite may fail for one of them.
+
+### §8.3 Backlog
+
+None.
 
 ---
 
