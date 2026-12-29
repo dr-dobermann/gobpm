@@ -99,6 +99,10 @@ func TestStartEventTriggers(t *testing.T) {
 			def:  `<bpmn:errorEventDefinition id="d1" errorRef="err1"/>`,
 			want: flow.TriggerError,
 		},
+		"any error": {
+			def:  `<bpmn:errorEventDefinition id="d1"/>`,
+			want: flow.TriggerError,
+		},
 		"escalation": {
 			def:  `<bpmn:escalationEventDefinition id="d1" escalationRef="esc1"/>`,
 			want: flow.TriggerEscalation,
@@ -153,6 +157,14 @@ func TestEndEventTriggers(t *testing.T) {
 				t.Errorf("triggers = %v, want [%v]", got, tc.want)
 			}
 		})
+	}
+}
+
+// FIX-070 T-5: an End Event throws its error, so an errorRef must be there.
+func TestAnErrorEndNeedsAnError(t *testing.T) {
+	_, err := importEventDoc(t, eventDoc("", `<bpmn:errorEventDefinition id="d1"/>`))
+	if err == nil || !strings.Contains(err.Error(), "has no code") {
+		t.Fatalf("Import = %v, want a refusal of the missing code", err)
 	}
 }
 

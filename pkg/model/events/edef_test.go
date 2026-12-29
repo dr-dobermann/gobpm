@@ -322,3 +322,37 @@ func TestEventDefClonerSatisfied(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+// FIX-070 T-4: a definition that catches any error has no Error, and nothing asks it for one.
+func TestAnyErrorEventDefinition(t *testing.T) {
+	_, err := events.NewAnyErrorEventDefinition(options.WithName("invalid option"))
+	require.Error(t, err)
+
+	any, err := events.NewAnyErrorEventDefinition(foundation.WithID("any"))
+	require.NoError(t, err)
+	require.Nil(t, any.Error())
+	require.Empty(t, any.ErrorCode())
+	require.Equal(t, flow.TriggerError, any.Type())
+	require.False(t, any.CheckItemDefinition("x"))
+	require.Empty(t, any.GetItemsList())
+
+	cloned, err := any.CloneEventDefinition(nil)
+	require.NoError(t, err)
+	require.Equal(t, "any", cloned.ID())
+
+	noItem, err := bpmncommon.NewError("err", "", nil)
+	require.NoError(t, err)
+	named, err := events.NewErrorEventDefinition(noItem)
+	require.NoError(t, err)
+
+	payload := data.MustParameter("p", data.MustItemAwareElement(
+		data.MustItemDefinition(values.NewVariable(1)), nil))
+
+	for _, d := range []*events.ErrorEventDefinition{any, named} {
+		_, err = d.CloneEventDefinition([]data.Data{payload})
+		require.Error(t, err, "it has no place for an item")
+
+		_, err = events.NewEndEvent("end", events.WithErrorTrigger(d))
+		require.ErrorContains(t, err, "has no code")
+	}
+}

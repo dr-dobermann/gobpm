@@ -355,8 +355,18 @@ func buildSignalDef(asm *assembly, owner string, s defSpec) (builtDef, error) {
 	return builtDef{def: def, trigger: events.WithSignalTrigger(def)}, nil
 }
 
-// buildErrorDef builds an error definition.
+// buildErrorDef builds an error definition. One without an errorRef catches any error
+// (ADR-006, §2.6).
 func buildErrorDef(asm *assembly, owner string, s defSpec) (builtDef, error) {
+	if s.ref == "" {
+		def, err := events.NewAnyErrorEventDefinition(s.opts()...)
+		if err != nil {
+			return builtDef{}, err
+		}
+
+		return builtDef{def: def, trigger: events.WithErrorTrigger(def)}, nil
+	}
+
 	e, err := resolveCatalogRef(asm, asm.cat.errors, refSiteFor(owner, s), tagError)
 	if err != nil {
 		return builtDef{}, err

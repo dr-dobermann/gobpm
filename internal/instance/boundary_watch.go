@@ -874,11 +874,11 @@ func (ls *loopState) exitThrough(
 // matchErrorBoundary handles the Error-catch path on the loop goroutine
 // (ADR-018, §2.4): an Error boundary is not a waiting catch but a match against the
 // failing activity at the moment the track fails. If the track failed with a typed
-// BpmnError and the activity it failed on carries an Error boundary whose errorRef
-// code equals the BpmnError's Code, the loop routes to that boundary's outgoing
+// BpmnError and the activity it failed on carries an Error boundary that catches the
+// code (ADR-006, §2.6), the loop routes to that boundary's outgoing
 // (exception) flow — the failed track being the canceled guarded activity — and
 // returns true. A plain (untyped) error, a failing node that holds no boundaries
-// (e.g. an Error End Event), or no code match returns false: the caller goes on
+// (e.g. an Error End Event), or no match returns false: the caller goes on
 // up the scope chain, and what nobody catches ends as ADR-036, §2.1 says. Called
 // only from the loop goroutine.
 func (ls *loopState) matchErrorBoundary(ctx context.Context, t *track) bool {
@@ -887,34 +887,44 @@ func (ls *loopState) matchErrorBoundary(ctx context.Context, t *track) bool {
 		return false // no boundary catches an untyped failure.
 	}
 
-	// position holds the node the track failed on; a node that carries
-	// boundaries may catch, one that carries none (an end event, a gateway)
-	// cannot — the BpmnError then escapes as Uncaught below.
-	if host, ok := ls.position[t.ID()].(boundaryHoster); ok {
-		for _, bev := range host.BoundaryEvents() {
-			for _, d := range bev.Definitions() {
-				eed, ok := d.(*events.ErrorEventDefinition)
-				if !ok || eed.Error().ErrorCode() != be.Code {
-					continue
-				}
-
-				// The boundary caught the thrown fault.
-				ls.inst.report(observability.Fact{
-					Kind:     observability.KindFault,
-					Phase:    observability.PhaseCaught,
-					NodeID:   bev.ID(),
-					NodeName: bev.Name(),
-					Details:  map[string]string{observability.AttrError: be.Code},
-				})
-
-				ls.leaveBy(ctx, t, bev)
-
-				return true
-			}
-		}
+	// position holds the node the track failed on
+	bev := boundaryFor(ls.position[t.ID()], errorCodeOf, be.Code)
+	if bev == nil {
+		return false
 	}
 
-	return false
+	ls.reportCaught(bev, be)
+	ls.leaveBy(ctx, t, bev)
+
+	return true
+}
+
+// catchErrorHandler runs the Error Event Sub-Process of the scope that catches the error,
+// if there is one and nothing has interrupted the scope yet. Loop goroutine only.
+func (ls *loopState) catchErrorHandler(
+	ctx context.Context, path scope.DataPath, be *events.BpmnError,
+) bool {
+	w := handlerFor(ls.scopeHandlers[path], errorCodeOf, be.Code)
+	if w == nil || ls.scopeInterrupted[path] {
+		return false
+	}
+
+	ls.reportCaught(w.handler, be)
+	ls.reportHandler(w, observability.PhaseFired)
+	ls.runScopeHandler(ctx, w, nil)
+
+	return true
+}
+
+// reportCaught reports that an event has caught an error.
+func (ls *loopState) reportCaught(by flow.Node, be *events.BpmnError) {
+	ls.inst.report(observability.Fact{
+		Kind:     observability.KindFault,
+		Phase:    observability.PhaseCaught,
+		NodeID:   by.ID(),
+		NodeName: by.Name(),
+		Details:  map[string]string{observability.AttrError: be.Code},
+	})
 }
 
 // reportUncaught emits the Uncaught fault fact once the WHOLE catch chain —
@@ -952,39 +962,20 @@ func (ls *loopState) matchErrorScopeChain(ctx context.Context, t *track) bool {
 	}
 
 	for path := t.scopePath; ; {
-		entry, ok := ls.scopes[path]
-		if !ok {
-			return false // above every open scope — the root reached.
-		}
-
 		// an event-sub Error handler INSIDE this scope catches before the Error
 		// boundary ON the scope host (ADR-023, §2.10 — the inline handler is the
 		// more inner catcher): it absorbs the fault and the scope runs the handler.
-		// Skipped once the scope is already interrupted (its budget is spent).
-		if w := ls.errorHandlerAt(path, be.Code); w != nil &&
-			!ls.scopeInterrupted[path] {
-			ls.inst.report(observability.Fact{
-				Kind:     observability.KindFault,
-				Phase:    observability.PhaseCaught,
-				NodeID:   w.handler.ID(),
-				NodeName: w.handler.Name(),
-				Details:  map[string]string{observability.AttrError: be.Code},
-			})
-			ls.reportHandler(w, observability.PhaseFired)
-			ls.runScopeHandler(ctx, w, nil)
-
+		if ls.catchErrorHandler(ctx, path, be) {
 			return true
 		}
 
-		if bev := errorBoundaryOn(entry.node, be.Code); bev != nil {
-			ls.inst.report(observability.Fact{
-				Kind:     observability.KindFault,
-				Phase:    observability.PhaseCaught,
-				NodeID:   bev.ID(),
-				NodeName: bev.Name(),
-				Details:  map[string]string{observability.AttrError: be.Code},
-			})
+		entry, ok := ls.scopes[path]
+		if !ok {
+			return false // the Process is the last level, and it has no boundary
+		}
 
+		if bev := boundaryFor(entry.node, errorCodeOf, be.Code); bev != nil {
+			ls.reportCaught(bev, be)
 			ls.exitThrough(ctx, path, entry.host, bev)
 
 			return true
@@ -992,46 +983,6 @@ func (ls *loopState) matchErrorScopeChain(ctx context.Context, t *track) bool {
 
 		path = entry.parent
 	}
-}
-
-// errorHandlerAt returns the armed event-sub Error handler at path whose
-// triggered start's errorRef code matches, or nil — the scope-chain peer of
-// errorBoundaryOn (ADR-023, §2.10). An Error handler is armed with no hub
-// waiter (armScopeHandlers), so like the Error boundary it is resolved here,
-// at the throw site, not delivered.
-func (ls *loopState) errorHandlerAt(
-	path scope.DataPath,
-	code string,
-) *scopeHandlerWatch {
-	for _, w := range ls.scopeHandlers[path] {
-		if eed, ok := w.def.(*events.ErrorEventDefinition); ok &&
-			eed.Error().ErrorCode() == code {
-			return w
-		}
-	}
-
-	return nil
-}
-
-// errorBoundaryOn returns the node's Error boundary whose errorRef code
-// matches, or nil — the code-matching scan matchErrorBoundary uses, shared
-// with the scope-chain walk.
-func errorBoundaryOn(node flow.Node, code string) flow.BoundaryEvent {
-	host, ok := node.(boundaryHoster)
-	if !ok {
-		return nil
-	}
-
-	for _, bev := range host.BoundaryEvents() {
-		for _, d := range bev.Definitions() {
-			if eed, ok := d.(*events.ErrorEventDefinition); ok &&
-				eed.Error().ErrorCode() == code {
-				return bev
-			}
-		}
-	}
-
-	return nil
 }
 
 // armedFor reports whether node is still among the watches armed for a host —

@@ -183,7 +183,7 @@ func (ee *EndEvent) Exec(
 
 	for _, ed := range ee.definitions {
 		if eed, ok := ed.(*ErrorEventDefinition); ok {
-			errCode = eed.Error().ErrorCode()
+			errCode = eed.ErrorCode()
 
 			continue
 		}

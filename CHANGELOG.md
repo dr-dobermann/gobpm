@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: `events.NewEndEvent` refuses an error without a code** (#427). Such an End Event ended its
+  branch as if nothing had happened.
 - **Breaking: a wait for a message in the body of a parallel Multi-Instance needs an iteration
   correlation** (#416, ADR-006 v.8). A process with a message catch, a `ReceiveTask`, a message
   boundary or an Event Sub-Process that a message starts, without
@@ -220,6 +222,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An Error event without a code catches any BPMN error** (#427), as BPMN Table 10.90 says; it
+  caught nothing. `events.NewAnyErrorEventDefinition` builds one without an `Error`, and the
+  import takes an `errorEventDefinition` without an `errorRef`. On one level the matching code
+  wins. A technical failure still opens an incident.
+- **An Error or Escalation Event Sub-Process of the process itself starts** (#427). It was armed
+  and never asked.
 - **A message fires the boundary event of one iteration, not of all** (#416): that of its key. The
   same holds for an Event Sub-Process.
 - **A message boundary and an Event Sub-Process take part in the conversation of their instance**
