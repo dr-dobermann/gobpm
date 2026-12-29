@@ -1378,6 +1378,22 @@ func (t *track) holdSubscription(d flow.EventDefinition) (bool, error) {
 	return true, nil
 }
 
+// holdForIterations hands the one subscription of a parallel activity to the engine
+// holder, with the keys of all its iterations, and reports whether it took it. The loop
+// finds the iteration that a message is for.
+func (t *track) holdForIterations(d flow.EventDefinition, keys []string) bool {
+	inst := t.instance
+	if inst.waitHolders == nil || !holdableSubscriptions.Has(d.Type()) ||
+		inst.waitHolders.HoldSubscription(
+			inst.ID(), t.ID(), d, keys, exec.WaitNode, nil) != nil {
+		return false
+	}
+
+	t.holding.Store(true)
+
+	return true
+}
+
 // waitIteration names the iteration that waits for d, or gives nil if the catch
 // doesn't tell its iterations apart.
 func (t *track) waitIteration(d flow.EventDefinition) *exec.WaitIteration {

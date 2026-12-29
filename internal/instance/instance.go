@@ -174,6 +174,9 @@ type Instance struct {
 	// firedArm is the boundary that the wake came for. The arm fires it at once.
 	// Written by Restore, cleared by the loop when the initial arms are done.
 	firedArm *heldArm
+	// firedWait is the message that the wake came for, if an activity that repeats waits
+	// for it. Written by Restore alone.
+	firedWait *firedWait
 	foundation.BaseElement
 	observers  []obsReg
 	trackCount atomic.Int64

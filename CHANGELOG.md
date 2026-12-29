@@ -244,6 +244,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A message whose wake fails is kept** (#415, ADR-033, §2.8), for example because the store doesn't
   answer. It was lost. The engine wakes the instance again after the pause of
   `thresher.WithWakeRetryBackoff`, as it does for a timer.
+- **An instance that waits in a Receive Task leaves memory** (#412, ADR-007, §2.4), as one at a
+  message catch does. It held its goroutines until the message came. The same holds for a
+  Receive Task that repeats, in turn or in parallel.
 - **A compensation handler that fails doesn't end the compensation** (#434, ADR-026, §2.11). The
   other activities were never compensated, no fact named them, and a Transaction left through
   its Cancel boundary as if all were undone. The rest waits for the incident now; a retry has

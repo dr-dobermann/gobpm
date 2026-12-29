@@ -460,6 +460,8 @@ func (inst *Instance) restoreTracks(
 		return err
 	}
 
+	pending = inst.takeFiredWait(doc, pending)
+
 	legacy, ordinals := legacyLeafIterations(inst, doc)
 	inst.restoredLeafOrdinals = ordinals
 

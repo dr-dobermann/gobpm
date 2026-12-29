@@ -57,6 +57,29 @@ func WaitRecorded(
 	return false, nil
 }
 
+// WaitOfIterations reports whether a message has fired the wait of an activity that repeats.
+// The instance comes back without it then: only the activity knows which of its
+// iterations waits, once it runs again. s is the process version of the record.
+func WaitOfIterations(
+	doc *checkpoint.Document, s *snapshot.Snapshot, p *PendingTrigger,
+) bool {
+	if doc == nil || s == nil || p == nil || p.Boundary || !isMessage(p.EDef) {
+		return false
+	}
+
+	for i := range doc.Tracks {
+		if doc.Tracks[i].ID != p.TrackID {
+			continue
+		}
+
+		node, ok := s.NodeByID(doc.Tracks[i].NodeID)
+
+		return ok && drivesOwnIteration(node)
+	}
+
+	return false
+}
+
 // boundaryRecorded reports whether the boundary that fired is armed in the record.
 func boundaryRecorded(
 	doc *checkpoint.Document, s *snapshot.Snapshot, p *PendingTrigger,

@@ -447,7 +447,9 @@ with the Distribution & Scale ADR (§5). The model:
   reported, and the engine keeps the message and wakes the instance again after a
   pause, as it does for a timer (ADR-007, §2.4). It does so until the wake succeeds, the wait is
   over or the engine stops. Returning the message would only bring it back at once,
-  since the subscription is still the right one. Three consequences are accepted:
+  since the subscription is still the right one. If the record is older than the wait
+  that the message was for, because the last save has failed, the instance goes on from
+  the record, and the message goes back until it waits again. Three consequences are accepted:
   - the message may be received after one that was sent later;
   - it is lost if the engine crashes between taking and returning it, as any
     message is that an engine has taken and not yet recorded;

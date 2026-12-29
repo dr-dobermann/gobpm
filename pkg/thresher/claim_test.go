@@ -812,7 +812,7 @@ func TestTheCallerSeesHowARebuiltChildEnded(t *testing.T) {
 }
 
 // The record that is behind has the instance at an earlier wait. What came for the later
-// one doesn't fire the earlier one, and nothing is left of the later one.
+// one doesn't fire the earlier one. It waits for the later one.
 func TestATriggerOfAnUnsavedWaitFiresNoOther(t *testing.T) {
 	for name, inMemory := range map[string]bool{
 		"the same track": true, "a track of a later wake": false,
@@ -901,9 +901,8 @@ func TestATriggerOfAnUnsavedWaitFiresNoOther(t *testing.T) {
 
 			signal()
 			running(t, &first, 2)
-			out(h, left+3)
-			tell()
 
+			// FIX-077 T-11: the message that came too early is still there
 			st, err := h.WaitCompletion(shortCtx(t))
 			require.NoError(t, err)
 			require.Equal(t, thresher.StateCompleted, st)

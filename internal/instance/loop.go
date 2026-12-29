@@ -33,6 +33,9 @@ import (
 type loopState struct {
 	inst *Instance
 
+	// firedWait is inst.firedWait until the message in it is settled.
+	firedWait *firedWait
+
 	// renewC fires when the lease may have to be renewed; nil without checkpointing.
 	renewC <-chan time.Time
 
@@ -180,6 +183,7 @@ type loopState struct {
 func newLoopState(inst *Instance) *loopState {
 	return &loopState{
 		inst:             inst,
+		firedWait:        inst.firedWait,
 		waiting:          map[string]struct{}{},
 		msgIdx:           map[string][]msgSub{},
 		served:           map[string]flow.EventDefinition{},
@@ -817,6 +821,8 @@ func (ls *loopState) forget() {
 func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 	// what no branch has taken goes back to the broker (ADR-006, §2.4)
 	defer ev.reply(eventproc.ErrNotTaken)
+
+	ls.settleFiredWait(ctx, ev)
 
 	if trackEnds.Has(ev.kind) {
 		ev.track.running = false
@@ -1775,6 +1781,7 @@ func (ls *loopState) dehydrateTrack(t *track) {
 //
 // Any of these keeps the instance resident:
 //   - it has no checkpointing, or an interaction pins it;
+//   - the message that it was brought back for isn't delivered yet;
 //   - a wait or a boundary is un-held, or a wait is non-dehydratable;
 //   - a track executes, is parked at a join or has a trigger on its way, or an
 //     iteration is busy;
@@ -1784,7 +1791,7 @@ func (ls *loopState) dehydrateTrack(t *track) {
 func (ls *loopState) maybeDehydrate(ctx context.Context) {
 	inst := ls.inst
 	if inst.cpOwner == "" || ls.dehydrating || ls.stopping ||
-		len(ls.forking) > 0 || inst.pinnedResident() {
+		len(ls.forking) > 0 || inst.pinnedResident() || ls.firedWait != nil {
 		return
 	}
 

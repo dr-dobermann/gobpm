@@ -213,6 +213,12 @@ func (rt *ReceiveTask) EventClass() flow.EventClass {
 	return flow.IntermediateEventClass
 }
 
+// Dehydratable reports that a parked ReceiveTask releases the instance's goroutines
+// (ADR-007, §2.4): a message comes from outside, and it may take any time.
+func (rt *ReceiveTask) Dehydratable(context.Context, renv.RuntimeEnvironment) bool {
+	return true
+}
+
 // ProcessEvent is the node's delivery notification (implements
 // eventproc.EventProcessor). The payload does NOT land here: a node is a
 // runtime-immutable definition shared by every execution of its instance, so
@@ -278,4 +284,5 @@ var (
 	_ flow.EventNode           = (*ReceiveTask)(nil)
 	_ eventproc.EventProcessor = (*ReceiveTask)(nil)
 	_ msgflow.MessageConsumer  = (*ReceiveTask)(nil)
+	_ renv.Dehydratable        = (*ReceiveTask)(nil)
 )

@@ -282,7 +282,7 @@ from, so nothing ever releases). What releases today:
   checkpoint-and-rebuild round trip, so it keeps its in-memory waiter
   and the instance stays resident. A **repeating** timer also stays
   resident.
-- **A message or signal catch** — released. A receive is a pure wait,
+- **A message or signal catch, or a Receive Task** — released. A receive is a pure wait,
   arbitrarily long and entirely externally driven, so there is no
   threshold. The engine takes over the subscription, **keyed to the
   instance's conversation**: a message for a different conversation is

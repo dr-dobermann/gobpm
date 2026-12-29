@@ -201,12 +201,21 @@ func TestAMessageWakesAfterAFailedWake(t *testing.T) {
 	require.NoError(t, b.raised(t, c))
 	b.repo.broken.Store(false)
 
-	for range 3 { // the retry may not have begun its pause yet
-		b.clk.Advance(time.Hour)
-		time.Sleep(20 * time.Millisecond)
-	}
-
+	b.pauseIsOver(t)
 	b.done(t, "message")
+}
+
+// pauseIsOver lets the pause before the next wake pass, once a failed wake has begun it.
+func (b *claimBed) pauseIsOver(t *testing.T) {
+	t.Helper()
+
+	before := b.repo.reads.Load()
+
+	require.Eventually(t, func() bool {
+		b.clk.Advance(time.Hour)
+
+		return b.repo.reads.Load() > before
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 // FIX-077 T-10: the engine stops, or the wait is given up, before the next attempt.
@@ -223,8 +232,11 @@ func TestAMessageOfAFailedWakeIsReturned(t *testing.T) {
 				require.NoError(t, b.th.Shutdown(shortCtx(t)))
 			} else {
 				b.repo.broken.Store(false)
-				b.change(t, owned("engine-9"))
-				b.clk.Advance(time.Hour)
+				b.change(t, func(r *repository.InstanceRecord) {
+					r.Lease.Owner = "engine-9"
+					r.Lease.Expiry = dehydrationEpoch.Add(100000 * time.Hour)
+				})
+				b.pauseIsOver(t)
 			}
 
 			b.keptByBroker(t)

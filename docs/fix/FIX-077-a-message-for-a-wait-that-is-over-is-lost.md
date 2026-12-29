@@ -26,6 +26,8 @@
    boundary event whose activity has just completed, and to one for an instance that is being ended.
 3. An instance that is out of memory gets a message, and the store doesn't answer at that moment. The
    engine reports the failed wake, and the message is lost. A timer is tried again.
+4. The last save of an instance fails, and it leaves memory. A message for its present wait finds a
+   record that doesn't have this wait. The instance goes on from the record, and the message is lost.
 
 ---
 
@@ -36,6 +38,7 @@
 - The way back exists: `eventproc.ErrNotTaken` makes the waiter publish the message again (FIX-048).
   Only the holders of the engine use it.
 - `wakeFromSubscription` treats a failed wake as the end of the message.
+- `revive` drops the trigger if the record is behind the wait, and reports success.
 - **Not caught:** no test looked at the broker after a message had come too late.
 
 ---
@@ -72,12 +75,13 @@ waiter would end under it. The iterations of an activity need nothing of the kin
 registers its one subscription after all of them have declared their waits, and a sequential one ends
 each wait before the next.
 
-#### §3.2.4 `pkg/thresher/wake.go`, `subscription_holder.go`
+#### §3.2.4 `pkg/thresher/wake.go`, `subscription_holder.go`, `revive.go`
 
 An answer `ErrNotTaken` of an instance in memory is a refusal of the class `waitGone`: the hold is
 given up and the message goes back, unless the instance has taken the same hold again. A wake that
 fails is repeated after the pause of `WithWakeRetryBackoff`. The stop of the engine ends the
-repetition and returns the message, and so does the end of the hold.
+repetition and returns the message, and so does the end of the hold. A message for a wait that the
+record doesn't have is refused after the rebuild, by the same class.
 
 #### §3.2.5 ADR-006, ADR-017, ADR-033, the guides and CHANGELOG
 
@@ -99,6 +103,7 @@ repetition and returns the message, and so does the end of the hold.
 | T-8 | a holder brings a message to an instance in memory whose wait is over | the hold is given up, the message is with the broker |
 | T-9 | the store fails at the first wake | the message wakes the instance at the next attempt |
 | T-10 | the engine stops, or the hold is released, between two attempts | the message is with the broker |
+| T-11 | a message comes for a wait that the record doesn't have | the instance goes on from the record and gets the message at that wait |
 
 ### §4.2 The gate
 
