@@ -612,8 +612,10 @@ func (ls *loopState) spawn(ctx context.Context, t *track) {
 	ls.inst.addToSnap(t)
 
 	if ls.stopping || t.interrupted {
-		// no end will be reported, so the holds of a restored wait go here
+		// no end will be reported, so the holds of a restored wait go here, and the
+		// subscriptions of a wait that was armed with the track
 		t.releaseHolds()
+		t.withdrawWait(t.currentStep().node)
 		ls.withdrawRestoredTask(ctx, t)
 		t.stop()
 		t.updateState(TrackCanceled)

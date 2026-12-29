@@ -87,9 +87,11 @@ the hub boundary above the track, and in BPMN it is a **Message-only** condition
   Instance is the natural boundary: the subscription of a waiting track carries the keys of the
   Instance, and it hands the message to `ProcessEvent` of the Instance, which emits `evDeliver` to its
   own loop. The subscription itself belongs to the **wait**: it has the identity of the track, and it
-  ends when the wait ends, whether by a message or by a cancellation. A subscription of the whole
+  ends when the wait ends, whether by a message, by a cancellation or by a failure. A wait of several events that
+  can't subscribe one of them takes back the others. A subscription of the whole
   Instance would outlive its waits and take messages that are for others. If several tracks wait
-  for one message, each subscription brings it, and the loop takes it once. The **loop** then runs the fine correlation gate
+  for one message, each by its own iteration key (ADR-006, §2.9.3), each subscription brings it, and
+  the loop takes it once. The **loop** then runs the fine correlation gate
   (`validateAndAssociate`): a non-matching publication is **dropped with the track left parked** (the
   receiver keeps waiting — `event-handling.md:220`); a match flips the track and is dispatched. The
   loop resolves the target track through a **per-instance `eDef → track` index** it builds as tracks
@@ -149,7 +151,7 @@ their association. That is a Message-only condition. Signal broadcasts without c
 either evaluate against local data (Conditional) or route **structurally through the scope chain**,
 not by an external key (Error / Escalation: `event-handling.md:218` — "walk from the throwing scope
 outward … checking each for a catching Event with matching `errorRef`/`escalationRef`"). The rule is
-therefore **instance-as-processor iff the trigger correlates**, which today means **Message alone**;
+therefore **a wait subscribes in the name of the Instance iff the trigger correlates**, which today means **Message alone**;
 the boundary moves only if a future correlated trigger lands.
 
 ### Rule 2 — Outbound (track state → loop): the loop owns the shared view
@@ -302,9 +304,8 @@ instances), each emitting to its own loop.
   only residual cost is **broadcast head-of-line latency** — signal fan-out is sequential on the
   thrower's goroutine — bounded by the loop's drain rate, and the loop does no CPU-bound work (node
   execution stays on track goroutines); **message is unaffected** (the broker calls
-  `Instance.ProcessEvent` on a per-waiter goroutine, naturally parallel). Binding the hub to the
-  **long-lived Instance** for Message is in fact *more* stable than a per-track binding (the
-  reference lasts the instance's life, not each receive episode). Full decoupling — an async,
+  `Instance.ProcessEvent` on a per-waiter goroutine, naturally parallel). A subscription for a message lives as long as its wait and leads to
+  the Instance, which outlives all its waits, so a late delivery still finds a live receiver. Full decoupling — an async,
   buffered per-instance inbound queue the hub posts to without blocking — is the deferred
   buffered-intake / durability seam (§5), to be added **only on measured contention**, not
   speculatively.
@@ -412,8 +413,7 @@ The model lands as **two SRD slices on a single branch** (`feat/adr-017-eps-rewo
 and implemented under the project's SDD discipline (its own SRD, milestones, and tests):
 
 1. **Inbound slice (first).** Channel-park delivery: the per-track `t.evtCh`, the `evDeliver`
-   loop-dispatch path, the **per-trigger hub boundary** (the Instance as the registered processor for
-   Message, the track otherwise), the loop-side correlation gate (`validateAndAssociate`) with its
+   loop-dispatch path, the **per-trigger hub boundary** (the Instance for Message, the track otherwise), the loop-side correlation gate (`validateAndAssociate`) with its
    per-instance `eDef → track` index, the `signalName → subscribers` index, deferred-choice
    atomicity, and subscription teardown. Removes the busy-spin, the per-track event mutex, the
    track's correlation-keys exposure, and the synchronous signal foreign-goroutine path; makes

@@ -475,6 +475,8 @@ func TestSpawnSeedsMsgIdxForParkedMessageTrack(t *testing.T) {
 
 	ep := mockeventproc.NewMockEventProducer(t)
 	ep.EXPECT().RegisterEvent(mock.Anything, mock.Anything).Return(nil).Maybe()
+	// a canceled wait takes back its subscription
+	ep.EXPECT().UnregisterEvent(mock.Anything, mock.Anything).Return(nil)
 
 	inst, err := New(s, scope.EmptyDataPath, enginert.Default(), ep, nil)
 	require.NoError(t, err)

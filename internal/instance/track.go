@@ -848,9 +848,17 @@ func (t *track) iterationKey(
 // instance's own commits, so the subscription is loop-owned, carried on the
 // evWaiting emit (ADR-006, §2.7). A wait the ENGINE can hold is handed over
 // instead, so it survives dehydration (ADR-007, §2.4).
+//
+// A wait that can't be armed whole isn't a wait: what it has subscribed is withdrawn.
 func (t *track) armWaiters(
 	e *nodeExec, en flow.EventNode, defs []flow.EventDefinition,
-) error {
+) (err error) {
+	defer func() {
+		if err != nil {
+			t.withdrawWait(en)
+		}
+	}()
+
 	// A node may arm SEVERAL waits at once — an Event-Based Gateway races its
 	// arms, so Definitions() is their union. The track counts as held only if
 	// EVERY one of them found a holder: releasing the instance while a single arm
@@ -1941,7 +1949,6 @@ func (t *track) awaitTrigger(
 	select {
 	case <-ctx.Done():
 		t.updateState(TrackCanceled)
-		t.withdrawWait()
 
 		// lastErr IS THE TRACK GOROUTINE'S. A concurrent instance never waits here
 		// (parkForDelivery returns first); the guard only keeps the field's single
@@ -1966,7 +1973,6 @@ func (t *track) awaitTrigger(
 		if !ok {
 			// the loop closed evtCh on stop — terminate like a cancellation.
 			t.updateState(TrackCanceled)
-			t.withdrawWait()
 
 			return false
 		}
@@ -1979,7 +1985,6 @@ func (t *track) awaitTrigger(
 	case eDef, ok := <-t.evtCh:
 		if !ok {
 			t.updateState(TrackCanceled)
-			t.withdrawWait()
 
 			return false
 		}
@@ -1988,11 +1993,12 @@ func (t *track) awaitTrigger(
 	}
 }
 
-// withdrawWait takes back the subscriptions of a wait that nothing has ended: the track
-// was canceled. Nobody would take what comes later, and a message would be lost for the
-// others who wait for it (ADR-017, §2). A decorated activity does it itself (endWaits).
-func (t *track) withdrawWait() {
-	n, ok := t.currentStep().node.(flow.EventNode)
+// withdrawWait takes back the subscriptions of the wait at node if no event has ended it:
+// the track was canceled or has failed. Nobody would take what comes later, and a message
+// would be lost for the others who wait for it (ADR-017, §2). A decorated activity does it
+// itself (endWaits).
+func (t *track) withdrawWait(node flow.Node) {
+	n, ok := node.(flow.EventNode)
 	if !ok || t.activityOwner() != nil {
 		return
 	}
@@ -2028,6 +2034,14 @@ func (t *track) applyTrigger(
 func (t *track) run(
 	ctx context.Context,
 ) {
+	// the one place for every way out: a stop may come while the wait is being armed, and
+	// then nothing below ever waits for it
+	defer func() {
+		if t.inState(TrackCanceled, TrackFailed) {
+			t.withdrawWait(t.currentStep().node)
+		}
+	}()
+
 	// A stop that came before this goroutine started is seen below, as any other: the
 	// track must end canceled, or it would seem to wait for ever.
 	if !t.inState(TrackReady, TrackWaitForEvent) {
