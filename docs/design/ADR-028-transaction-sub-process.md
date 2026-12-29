@@ -157,6 +157,11 @@ Transaction does not leave through its Cancel boundary until every compensation
 handler has run (the sweep's completion barrier, ADR-026, §2.4). This preserves
 "compensate all completed **before** control leaves" — the ACID-like guarantee.
 
+**The abort waits for every sweep in its scope**, not only for its own. A throw that doesn't
+wait may have begun to undo activities before the Cancel; its entries aren't in the ledger any
+more, and the abort alone would find nothing to do. A second Cancel during the abort changes
+nothing.
+
 **A handler that fails keeps the abort from ending as a cancel.** The Cancel boundary says
 that everything is undone, and that would be false. What happens instead follows
 [ADR-026, §2.11](ADR-026-compensation-events.md):
@@ -168,7 +173,12 @@ that everything is undone, and that would be false. What happens instead follows
   hazard. The token goes on from there, and the abort is over;
 - an Error Event Sub-Process inside the Transaction catches the error: the abort is over too,
   the handler decides what becomes of the rest, and when it has ended the Transaction
-  completes by its normal flow.
+  completes by its normal flow. Every other interrupting Event Sub-Process of the Transaction
+  that starts during the abort does the same.
+
+A handler whose own boundary event catches its error counts as run (ADR-026, §2.11). The flow
+behind that boundary event is one of the running activities of step 2: the abort terminates it
+when the last handler is over.
 
 **A Cancel suppresses the other results of its End Event.** If the event has further
 definitions, none of them is thrown: the transaction is being undone, and a message or
@@ -425,4 +435,4 @@ attribute on Transaction alone.
 | v.2 | 2026-08-26 | Ruslan Gabitov | **The marker becomes transaction characteristics (§2.1), and the Transaction's own attributes get a home in it (§2.7).** A value object composed into the one Sub-Process type — the ADR-025 shape iteration already has — replaces the bare `isTransaction` boolean; the executing unit reads it when the scope opens and **binds** the execution to a coordinator by `method`, handing it `protocol`, and every inner node runs under that binding, its executing unit reporting start/completion/failure to the coordinator — the ADR-026 ledger generalized; today always the built-in compensate sequence, later a host-registered one — and "is a transaction" is derived. `method` is an **open identifier** (the schema's `tTransactionMethod` admits any URI): compensate is the built-in and default coordinator, read in both standard forms — the schema token `##Compensate` and the metamodel spelling `compensate` — and any other method is refused at **registration** as *no coordinator registered*, not by the model; owning the parse in the model is ADR-024, §2.16's rule and retires the converter's private value table, which read only the lowercase form and refused a schema-valid file. `protocol` — in the metamodel, absent from the schema — is **carried** as an opaque string for loading, round-trip and a future coordinator, never read by execution, refused without characteristics. §2.8 records the **coordination seam** (registry, session, enlistment) as designed-for and deferred to its own conception; §2.9 notes composition-not-subclass; §4 adds the rejected boolean, closed enum and wrapper node. Abort semantics unchanged. Closes the transaction half of the coverage question filed as #324. |
 | v.2 | 2026-08-27 | Ruslan Gabitov | **Accepted** — landed by SRD-095 across M1 (the characteristics object and options), M2 (the registration check), M3 (the scope binding and `transaction_method` on the abort's facts), M4 (the importer mapping both attributes verbatim), M6 (the example). On the way, FR-8 fixed a pre-existing checkpoint defect the restore test exposed: a document taken at a wait right after a compensable activity dropped its ledger entry. Export of a Sub-Process, and so re-emission of the two attributes, still waits on ADR-024's export slice. |
 | v.3 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.3: a Cancel suppresses the other results of its End Event.** **§2.6: a Cancel End Event stands directly in the transaction**, as the standard demands. |
-| v.4 | 2026-12-30 | Ruslan Gabitov | **Draft.** **§2.1 and §2.3: a compensation handler that fails keeps the abort from ending as a cancel.** v.3 promised that all handlers have run before control leaves and didn't say what a failure does. |
+| v.4 | 2026-12-30 | Ruslan Gabitov | **Draft.** **§2.1 and §2.3: a compensation handler that fails keeps the abort from ending as a cancel.** v.3 promised that all handlers have run before control leaves and didn't say what a failure does. **§2.3: the abort waits for every sweep in its scope.** |

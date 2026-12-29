@@ -40,6 +40,20 @@ type ledgerEntry struct {
 	handlerEventSub bool
 }
 
+// cloneLedger copies the entries with all that is folded into them. The snapshots are
+// shared, nothing changes them.
+func cloneLedger(book []*ledgerEntry) []*ledgerEntry {
+	out := make([]*ledgerEntry, 0, len(book))
+
+	for _, le := range book {
+		c := *le
+		c.folded = cloneLedger(le.folded)
+		out = append(out, &c)
+	}
+
+	return out
+}
+
 // compensationBoundaryHandlerOf returns the handler activity linked by the
 // node's Compensation boundary, or nil — the leaf compensable test.
 func compensationBoundaryHandlerOf(node flow.Node) flow.ActivityNode {
@@ -137,6 +151,14 @@ func (ls *loopState) recordScopeCompletion(
 
 	child := ls.ledgers[path]
 	delete(ls.ledgers, path)
+
+	// what a compensation handler has left of the Sub-Process that it undoes, or has done
+	// itself, isn't compensated any more
+	if entry.host != nil {
+		if _, undoes := ls.sweeps[entry.host.ID()]; undoes {
+			return
+		}
+	}
 
 	le := &ledgerEntry{
 		activityID:   entry.node.ID(),

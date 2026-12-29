@@ -32,6 +32,8 @@ ADR-033 v.9 §2.10.
 4. An instance is canceled while a handler runs. The activity is reported as `Compensated`.
 5. A compensation throw in an Event Sub-Process finds nothing to compensate, so an Event Sub-Process
    that catches the error of a handler couldn't compensate the rest.
+6. A throw that doesn't wait compensates in a Transaction, and a Cancel comes before it is over. The
+   Transaction leaves through its Cancel boundary at once.
 
 ---
 
@@ -46,6 +48,7 @@ ADR-033 v.9 §2.10.
   Event Sub-Process leaves them.
 - `applyCompensate` takes the ledger of the scope in which the throw stands. For a throw in an Event
   Sub-Process that is the scope of the handler, and not the one around it (ADR-026 v.2 §2.2).
+- `cancelTransaction` waits for its own sweep only, and that one is empty.
 - **Not caught:** `TestCompensateHandlerFailureFaults` had one entry only. No test cancels an instance
   while a handler runs and looks at the facts.
 
@@ -75,7 +78,9 @@ ADR-033 v.9 §2.10.
   the one whose error was caught), the rest back into the ledger, before the newer entries. A
   Transaction whose sweep is broken off isn't aborting any more.
 - `collectCompensation` leaves the entries without a handler in the ledger.
-- `compensatedScope` finds the scope that a throw in an Event Sub-Process means.
+- `compensatedScope` finds the scope that a throw in an Event Sub-Process means. The scope of a
+  compensation Event Sub-Process gets a copy of the entries of the Sub-Process that it undoes.
+- An abort whose own sweep is over waits while another one runs in its scope (`finishAborts`).
 
 #### §3.2.2 `internal/instance/incident.go`
 
@@ -90,7 +95,9 @@ ledgers of the nested scopes that it closes.
 
 #### §3.2.4 `internal/instance/checkpoint_capture.go`
 
-The incident of a handler and the watches over it are left out of the record. The restart runs the handler again.
+The incident of a handler and the watches over it are left out of the record. The restart runs the
+handler again. An entry is recorded with the entries folded into it, and an abort that waits is
+recorded as a sweep without entries.
 
 #### §3.2.5 `pkg/observability/echolevel.go`
 
@@ -117,8 +124,18 @@ The incident of a handler and the watches over it are left out of the record. Th
 | T-9 | a restart with an open incident of a handler | the handler runs again, once, and the sweep goes on |
 | T-10 | a scope-wide throw and a completed Sub-Process without a handler | the entry stays, and a targeted throw finds the inner one |
 | T-11 | the handler is an Event Sub-Process and a step in it fails; the scope around it catches the error of the step | the incident is at the step, and the sweep goes on after a retry; `Failed` |
+| T-12 | a Transaction is canceled while the handler of another sweep, of a throw or of a first Cancel, has an incident; with a restart | it waits for the retry; all is undone once, then the Cancel boundary |
+| T-13 | the last handler of an abort succeeds at the second attempt | its incident is resolved, not overtaken |
+| T-14 | a throw inside a compensation Event Sub-Process; with a restart | what the Sub-Process has completed is compensated |
+| T-15 | an interrupting boundary event of the handler fires while its incident is open | `Terminated`, and the sweep goes on |
+| T-16 | a broken sweep, with a newer entry in the ledger | the rest stands before the newer entry |
+| T-17 | a throw in an Event Sub-Process names an activity completed in it | it is compensated |
+| T-18 | an Error End Event in a handler, caught by nobody | the instance fails; `Failed` |
+| T-19 | an interrupting Event Sub-Process closes a Sub-Process with a ledger | `Discarded` before the handler goes on |
+| T-20 | two compensations of one activity at once, both handlers fail | an incident each; the instance stays in memory |
+| T-21 | an abort waits for a sweep, and an Event Sub-Process of the Transaction catches the error of its handler | the abort is over; the Transaction completes by its normal flow |
 
-T-1 to T-11 are in `internal/instance/compensation_failure_test.go`. They replace
+T-1 to T-21 are in `internal/instance/compensation_failure_test.go`. They replace
 `TestCompensateHandlerFailureFaults`.
 
 ### §4.2 The gate
@@ -138,14 +155,19 @@ ADR-026 v.2 §2.11 has a row for every end of a handler. One function ends a swe
   that the operator gave up runs again (ADR-033 v.9 §2.10).
 - Two sweeps of one scope that run at once and are broken off together may leave their rests in the
   ledger in either order.
+- The steps inside a boundary handler that is a Sub-Process read the present data, not the snapshot.
+- The flow behind a boundary event of the last handler is ended with the abort (ADR-028 v.4 §2.3).
 
 ---
 
 ## §6 Regressions and side effects
 
 - A process whose handler fails waits for the operator, where it went on before.
-- A compensation throw in an Event Sub-Process compensates activities, where it did nothing before.
-- Rollback: the format of the record doesn't change.
+- A compensation throw in an Event Sub-Process compensates the scope around it. A scope-wide throw
+  no longer compensates what was completed inside the Event Sub-Process; a targeted one still does.
+- The record keeps the nesting of the ledger. That is part of schema 8, which no release has yet; an
+  older record has the entries side by side and is read as before.
+- Rollback: a record with nested entries loses them in an engine without this change.
 
 ---
 
@@ -157,7 +179,32 @@ ADR-026 v.2 §2.11 has a row for every end of a handler. One function ends a swe
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `e572e932` | the documents |
+| 2 | `e1adf57b` | the sweep of a failing handler; T-1 to T-11 |
+| 3 | the commit of this section | the findings of the review; T-12 to T-21 |
+
+### §8.2 Empirical findings
+
+An internal agent that hadn't written the change reviewed the code and the documents. No external
+reviewer was available, and the repairs of stage 3 haven't been reviewed again.
+
+- **The abort didn't wait for a sweep that ran already** (symptom 6). The draft looked at the sweep of
+  the abort only.
+- **The incident of the last handler was closed as overtaken after a successful retry**, because the
+  end of the sweep closed the scope first.
+- **A throw in a compensation Event Sub-Process compensated nothing**, although ADR-026 promised it.
+- **An Error End Event in a handler was reported as `Terminated`.** The instance was stopped before the
+  handler was marked as failed; T-18 showed it.
+- Eleven of 26 deliberate defects had stayed without a failing test. T-16 to T-21 cover them, except one
+  that changes nothing that can be seen.
+
+### §8.3 Backlog
+
+None.
 
 ---
 

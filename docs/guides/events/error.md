@@ -8,7 +8,8 @@ description: Throw and catch a BPMN error; error boundary.
 A **BPMN error** is a modeled, named failure an activity raises to hand control
 to a handler instead of faulting the whole instance. Your Go code **throws** it
 as a typed `BpmnError` carrying a **code**; an **error boundary** attached to the
-activity — armed with an `Error` object of a matching `errorCode` — **catches**
+activity — armed with an `Error` object of a matching `errorCode`, or with none for any
+error — **catches**
 it and routes a token onto its exception flow. This is the structured way to
 model "payment declined", "gateway down", or any expected-but-exceptional
 outcome. This page is the developer reference — the trigger object, its
@@ -21,7 +22,7 @@ match behavior.
 |---|---|
 | BPMN category | Event → Error (`ErrorEventDefinition`, §10.5.6) |
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/events` |
-| Trigger type | `events.ErrorEventDefinition` (wraps a `bpmncommon.Error`) |
+| Trigger type | `events.ErrorEventDefinition` (wraps a `bpmncommon.Error`, or none to catch any error) |
 | Thrown value | `events.BpmnError` (a Go `error` with a `Code`) |
 | Trigger tag | `flow.TriggerError` (`ErrorEventDefinition.Type()`) |
 | Carried by | an **error boundary** (`events.BoundaryEvent`, always interrupting) |

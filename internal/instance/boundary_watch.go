@@ -873,6 +873,18 @@ func (ls *loopState) exitThrough(
 	ls.interrupt(host)
 }
 
+// modeledError returns the BPMN Error that a track has failed with. One without a code is a
+// technical failure, and nothing catches it (ADR-006, §2.6).
+func modeledError(err error) (*events.BpmnError, bool) {
+	var be *events.BpmnError
+
+	if !errors.As(err, &be) || be.Code == "" {
+		return nil, false
+	}
+
+	return be, true
+}
+
 // matchErrorBoundary handles the Error-catch path on the loop goroutine
 // (ADR-018, §2.4): an Error boundary is not a waiting catch but a match against the
 // failing activity at the moment the track fails. If the track failed with a typed
@@ -884,8 +896,8 @@ func (ls *loopState) exitThrough(
 // up the scope chain, and what nobody catches ends as ADR-036, §2.1 says. Called
 // only from the loop goroutine.
 func (ls *loopState) matchErrorBoundary(ctx context.Context, t *track) bool {
-	var be *events.BpmnError
-	if !errors.As(t.lastErr, &be) {
+	be, ok := modeledError(t.lastErr)
+	if !ok {
 		return false // no boundary catches an untyped failure.
 	}
 
@@ -958,8 +970,8 @@ func (ls *loopState) reportUncaught(t *track) {
 // so armedFor cannot guard it. Returns false when the chain misses up to the
 // root. Runs on the loop goroutine.
 func (ls *loopState) matchErrorScopeChain(ctx context.Context, t *track) bool {
-	var be *events.BpmnError
-	if !errors.As(t.lastErr, &be) {
+	be, ok := modeledError(t.lastErr)
+	if !ok {
 		return false
 	}
 

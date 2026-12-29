@@ -224,19 +224,25 @@ The handlers run one after another, and a failure of one doesn't lose the others
 
 | The error of the handler | What becomes of the rest |
 |---|---|
-| nobody catches it | an [incident](../operating/incidents.md) opens, and the rest waits. A retry runs the handler again with its snapshot; *resolve* counts it as done. The rest goes on after either. After *drop* it stays where it is |
-| a boundary event of the handler itself catches it | goes on |
+| nobody catches it | an [incident](../operating/incidents.md) opens, and the rest waits. A retry runs the failed step again: the handler with its snapshot, or the step inside it; *resolve* counts the step as done. The rest goes on after either. After *drop* it stays where it is |
+| a boundary event of the handler itself catches it | goes on, and doesn't wait for the flow behind the boundary event |
 | an Error Event Sub-Process in the scope catches it | goes back into the ledger. The Event Sub-Process can compensate it by a throw of its own |
-| a boundary event of the scope, or a scope around it, catches it | is discarded with the scope, one `Discarded` fact for each activity |
+| a boundary event of the scope, or a scope around it, catches it | is discarded with the scope, one `Discarded` fact for each activity. So does an Event Sub-Process of a scope further out |
+| nobody catches it in a called process, or an Error End Event has thrown it | the instance fails, and the rest is discarded |
 
 A throw that waits for its handlers, or a Transaction that is being canceled, waits for the
 incident too.
 
 The facts tell how each handler ended: `Compensated` if it is done, `Failed` if its error was
 caught or ended the instance, `Terminated` if it was canceled with its scope or with the
-instance. `Failed` is logged as a warning.
+instance, or interrupted by a boundary event of its own. `Failed` is logged as a warning.
 
-A throw in an Event Sub-Process compensates the activities of the scope around it.
+A throw in an Event Sub-Process compensates the activities of the scope around it. In a
+compensation handler that is the Sub-Process which it undoes: `NewCompensationEventDefinition(nil,
+true)` in it runs the handlers of the steps inside, in reverse order.
+
+> The steps inside a boundary handler that is a Sub-Process read the present data, not the
+> snapshot. An Event Sub-Process as the handler reads the snapshot in all its steps.
 
 ## Restarts
 
