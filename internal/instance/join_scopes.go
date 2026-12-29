@@ -27,6 +27,32 @@ func (ls *loopState) openScope(path scope.DataPath, entry *scopeEntry) {
 	ls.scopeRuns++
 	entry.runID = scopeRunID(path, ls.scopeRuns)
 	ls.scopes[path] = entry
+
+	if !isEventSubHandler(entry.node) {
+		return
+	}
+
+	// an Event Sub-Process works in the scope around it (ADR-023, §2.10)
+	if err := ls.inst.sc.plane.PassResults(path, ownNames(entry.node)...); err != nil {
+		ls.failInvariant("the scope of a handler isn't open: %v", err)
+	}
+}
+
+// ownNames are the names of the Data Objects that a Sub-Process declares.
+func ownNames(node flow.Node) []string {
+	h, ok := node.(dataObjectHost)
+	if !ok {
+		return nil
+	}
+
+	dobjs := h.DataObjects()
+	names := make([]string, 0, len(dobjs))
+
+	for _, do := range dobjs {
+		names = append(names, do.Name())
+	}
+
+	return names
 }
 
 // removeScope takes a scope out of the table, and the joins forget what arrived in it.

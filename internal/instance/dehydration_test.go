@@ -851,7 +851,17 @@ func TestWokenForkRunsThrough(t *testing.T) {
 		})
 	require.NoError(t, err)
 
-	// the prepared input landed in the woken track's scope before it fired.
+	runCtx, runCancel := context.WithCancel(context.Background())
+	defer runCancel()
+
+	require.NoError(t, restored.Run(runCtx))
+
+	require.Eventually(t, func() bool {
+		return restored.State() == Completed
+	}, 3*time.Second, 5*time.Millisecond,
+		"the continuation fork must fire through its wait node and finish")
+
+	// the prepared input landed in the woken track's scope.
 	own, err := restored.sc.plane.OwnData(restored.sc.root)
 	require.NoError(t, err)
 
@@ -864,16 +874,6 @@ func TestWokenForkRunsThrough(t *testing.T) {
 	}
 
 	require.True(t, seeded, "the trigger's prepared input is committed")
-
-	runCtx, runCancel := context.WithCancel(context.Background())
-	defer runCancel()
-
-	require.NoError(t, restored.Run(runCtx))
-
-	require.Eventually(t, func() bool {
-		return restored.State() == Completed
-	}, 3*time.Second, 5*time.Millisecond,
-		"the continuation fork must fire through its wait node and finish")
 }
 
 // TestContinuationTrackInputFailureIsLoud covers the wake's prepared-input
@@ -907,14 +907,15 @@ func TestContinuationTrackInputFailureIsLoud(t *testing.T) {
 	node, ok := s2.NodeByID(broken.Tracks[0].NodeID)
 	require.True(t, ok)
 
-	_, err = inst.continuationTrack(node, &broken.Tracks[0],
+	woken, err := inst.continuationTrack(node, &broken.Tracks[0],
 		&PendingTrigger{
 			TrackID: broken.Tracks[0].ID,
 			EDef:    trigger,
 			Data:    []data.Data{mustParam(t, "orphan", 1)},
 		})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "prepared input")
+	require.NoError(t, err)
+	require.ErrorContains(t, newLoopState(inst).commitWakeInputs([]*track{woken}),
+		"couldn't commit the input of a woken track")
 
 	// Restore refuses such a record before it comes to the input
 	_, err = Restore(&broken, s2, scope.EmptyDataPath, enginert.Default(), ep, nil,

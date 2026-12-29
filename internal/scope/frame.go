@@ -391,7 +391,7 @@ func (f *Frame) Commit() ([]data.Change, error) {
 		batch = append(batch, p)
 	}
 
-	changes, err := f.plane.Commit(f.at, batch...)
+	changes, err := f.plane.CommitResults(f.at, batch...)
 	if err != nil {
 		return nil, errs.New(
 			errs.M("Commit: frame of node %q on track %q failed to commit",

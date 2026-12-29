@@ -216,8 +216,8 @@ func (ls *loopState) runNextCompensation(ctx context.Context, sweep *compSweep) 
 		// reads).
 		ht.compScopeSeed = le.snapshot
 	} else {
-		// a boundary-handler activity reads the snapshot through its frame
-		// inputs; its writes commit to the live scope (ADR-026, §2.5).
+		// a boundary-handler activity reads the snapshot through its frame;
+		// its writes commit to the live scope (ADR-026, §2.5).
 		ht.compFrameSeed = le.snapshot
 	}
 
@@ -450,26 +450,26 @@ func (ls *loopState) reportUnresolvedCompensation(ev trackEvent) {
 	})
 }
 
-// seedFrameInputs loads a compensation snapshot into an execution frame's
-// INPUT side (ADR-026, §2.5): reads resolve frame-first, and Commit pushes
-// only outputs and puts — so the snapshot is a pure read surface. Runs on the
+// seedFrame gives a compensation handler the snapshot of its activity as the local data
+// of its frame (ADR-026, §2.5): reads resolve there first, and a commit doesn't touch
+// them. They are copies, so another run of the handler reads the same. Runs on the
 // handler track's goroutine.
-func seedFrameInputs(f *scope.Frame, seed []data.Data) error {
-	params := make([]*data.Parameter, 0, len(seed))
+func seedFrame(f *scope.Frame, seed []data.Data) error {
+	local := make([]data.Data, 0, len(seed))
 
 	for _, d := range seed {
-		p, ok := d.(*data.Parameter)
-		if !ok {
+		cp, err := cloneNamed(d.Name(), d)
+		if err != nil {
 			return errs.New(
-				errs.M("compensation snapshot datum %q isn't a parameter",
-					d.Name()),
-				errs.C(errorClass, errs.TypeCastingError))
+				errs.M("couldn't copy %q of the compensation snapshot", d.Name()),
+				errs.C(errorClass, errs.OperationFailed),
+				errs.E(err))
 		}
 
-		params = append(params, p)
+		local = append(local, cp)
 	}
 
-	return f.InstantiateInputs(params)
+	return f.BindLocal(local...)
 }
 
 // applyThrowPropagation routes the non-fault throw propagations — Escalation

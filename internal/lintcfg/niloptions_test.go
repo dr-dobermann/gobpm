@@ -439,6 +439,10 @@ func eventCases(t *testing.T) map[string]nilOptionCase {
 				return second(events.NewConditionalEventDefinition(
 					f.boolExpr, o...))
 			}),
+		p + "NewAnyErrorEventDefinition": generic(
+			func(o ...options.Option) error {
+				return second(events.NewAnyErrorEventDefinition(o...))
+			}),
 		p + "NewErrorEventDefinition": generic(
 			func(o ...options.Option) error {
 				return second(events.NewErrorEventDefinition(cErr, o...))

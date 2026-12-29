@@ -81,7 +81,8 @@ func TestDehydratedBoundaryEscalates(t *testing.T) {
 		5*time.Second, 10*time.Millisecond,
 		"the boundary deadline must wake the instance and escalate")
 
-	require.True(t, fw.saw(observability.KindInstanceState,
-		observability.PhaseHydrated),
-		"the escalation is an observable wake")
+	// the fact comes when the instance runs already
+	require.Eventually(t, func() bool {
+		return fw.saw(observability.KindInstanceState, observability.PhaseHydrated)
+	}, 3*time.Second, 10*time.Millisecond, "the escalation is an observable wake")
 }

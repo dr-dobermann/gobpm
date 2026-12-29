@@ -68,6 +68,8 @@ which is a part of the snapshot, is replaced there too, so that the next step re
 - `openScope` opens a scope and marks that of an Event Sub-Process; `own` are its Data Objects. The
   restore does the same, so the record needs nothing new.
 - The results of a Multi-Instance and of a Call Activity are results of a step too.
+- `commitWakeInputs` stores the outputs of a task that woke the instance. It runs in the loop, after
+  the scopes are restored, because they decide where a result goes. `Restore` did it before.
 - The snapshot goes to the local data of the frame (`BindLocal`), as copies: a second run of the
   handler reads the same values.
 
@@ -85,7 +87,7 @@ which is a part of the snapshot, is replaced there too, so that the next step re
 | T-2 | a compensation Event Sub-Process of two steps; the first writes a name of the snapshot | the second reads the written value, and the snapshot for the other names |
 | T-3 | an Event Sub-Process with a Data Object, and a Multi-Instance and a Call Activity in one | the Data Object and `loopCounter` stay inside, the collection and the outputs go out |
 | T-4 | an embedded Sub-Process inside a handler; a handler inside a handler | the first keeps its data, the second passes through both |
-| T-5 | a compensation handler at a boundary; the process has a property and a Data Object, the handler an input of the same name | it runs and reads the snapshot |
+| T-5 | a compensation handler at a boundary; the process has a property and a Data Object, the handler an input of the same name | it runs, and reads the snapshot and its own input |
 | T-6 | a restart while a handler waits | what it writes afterwards goes out too |
 | T-7 | `PassResults` and `CommitResults` with wrong parameters | an error; nothing is stored |
 

@@ -197,6 +197,29 @@ func newLoopState(inst *Instance) *loopState {
 	}
 }
 
+// commitWakeInputs stores what the triggers have brought for the woken tracks. It waits for
+// the scopes, because a scope decides where the results of its steps go.
+func (ls *loopState) commitWakeInputs(initial []*track) error {
+	for _, t := range initial {
+		if len(t.wakeInput) == 0 {
+			continue
+		}
+
+		if _, err := ls.inst.sc.plane.CommitResults(
+			t.scopePath, t.wakeInput...); err != nil {
+			return errs.New(
+				errs.M("couldn't commit the input of a woken track"),
+				errs.C(errorClass, errs.OperationFailed),
+				errs.D(observability.AttrTrackID, t.ID()),
+				errs.E(err))
+		}
+
+		t.wakeInput = nil
+	}
+
+	return nil
+}
+
 // adoptRestored applies the checkpoint-rebuilt state the loop adopts at start
 // (ADR-033, §2.10): the compensation ledger, the derived composite scope
 // entries (BEFORE the spawns count tracks into them), the routing states of the
@@ -211,6 +234,10 @@ func (inst *Instance) adoptRestored(
 	}
 
 	err := ls.adoptRestoredScopes(initial)
+	if err == nil {
+		err = ls.commitWakeInputs(initial)
+	}
+
 	if err == nil {
 		err = ls.adoptRestoredAdHoc(initial)
 	}

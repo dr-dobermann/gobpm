@@ -222,6 +222,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **What an Event Sub-Process writes stays** (#435, ADR-023, §2.10). Its results went into a scope of
+  its own and were dropped with it, compensation included. They go to the scope around it now. Its
+  own Data Objects and the data of its iterations end with it, as before.
+- **A compensation handler at a boundary works in a process with properties or Data Objects**
+  (#435). It failed with "compensation snapshot datum isn't a parameter", or, if it had an input
+  with a name of the snapshot, with "duplicate parameter name".
 - **An Error event without a code catches any BPMN error** (#427), as BPMN Table 10.90 says; it
   caught nothing. `events.NewAnyErrorEventDefinition` builds one without an `Error`, and the
   import takes an `errorEventDefinition` without an `errorRef`. On one level the matching code

@@ -188,9 +188,11 @@ func TestDehydrationEBGWakesWinningArm(t *testing.T) {
 	}, 3*time.Second, 10*time.Millisecond,
 		"the woken instance must finish down the winning arm")
 
-	// exactly one wake happened — the winning arm's.
-	require.Equal(t, 1, countFacts(fw, observability.KindInstanceState,
-		observability.PhaseHydrated))
+	// one wake happened — the winning arm's. The fact comes when the instance runs already.
+	require.Eventually(t, func() bool {
+		return countFacts(fw, observability.KindInstanceState,
+			observability.PhaseHydrated) == 1
+	}, 3*time.Second, 10*time.Millisecond)
 
 	// The LOSING timer arm must never take effect: pushing the clock far past
 	// its deadline fires nothing and wakes nothing. (That its HOLD is actually

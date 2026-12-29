@@ -13,7 +13,6 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
-	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
@@ -585,24 +584,6 @@ func TestCompensateForkBornThrow(t *testing.T) {
 		"the fork-born thrower resumed and continued")
 	require.Len(t, compFacts(rec, observability.PhaseCompensated), 1,
 		"the born throw's sweep ran the handler")
-}
-
-// TestSeedFrameInputsRejectsNonParameter (white-box): a snapshot datum that is
-// not a *data.Parameter is an invariant violation the seed surfaces.
-func TestSeedFrameInputsRejectsNonParameter(t *testing.T) {
-	require.NoError(t, data.CreateDefaultStates())
-
-	inst, _ := openInstance(t)
-
-	f, err := inst.sc.openFrameAt("t-x", "n-x", inst.sc.root)
-	require.NoError(t, err)
-
-	err = seedFrameInputs(f, []data.Data{
-		data.MustItemAwareElement(
-			data.MustItemDefinition(values.NewVariable(1)),
-			data.ReadyDataState),
-	})
-	require.Error(t, err)
 }
 
 // TestScopeOpenSeedCommitFailure (white-box): a compensation snapshot that

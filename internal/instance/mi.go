@@ -212,7 +212,7 @@ func (it miIterator) publishOutput(host *track) error {
 		return nil
 	}
 
-	return host.instance.sc.bindValueAt(
+	return host.instance.sc.bindResultAt(
 		host.scopePath, st.outputRef, st.staging)
 }
 

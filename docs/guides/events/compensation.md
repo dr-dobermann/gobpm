@@ -195,7 +195,8 @@ Behavior worth knowing:
   so the last thing done is the first undone: `undo-flight` before `undo-hotel`.
 - **Handlers read a snapshot.** Each handler sees the data its activity
   completed with — captured at completion, not the live scope at undo time. The
-  handler's own writes still go to the live scope.
+  handler's own writes still go to the live scope. In an Event Sub-Process a later step
+  sees what an earlier one has written.
 - **`waitForCompletion`.** With `true`, the throw blocks until every handler
   returns before the token moves on; the instance completes only after both
   undos finish.
