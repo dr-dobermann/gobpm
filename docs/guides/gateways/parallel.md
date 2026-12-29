@@ -172,6 +172,13 @@ Behavior worth knowing:
   completing arrival (once every incoming flow has delivered) returns
   `complete=true` with `merged` — the ids of every track absorbed into the join;
   the completing arrival itself is the survivor and continues onward.
+- **One token of each flow.** If two tokens come by one flow, the second one waits for the
+  next set.
+- **A join that can't fire fails the instance.** If a branch goes elsewhere, the token of the
+  other one waits. When nothing else runs in the scope, the instance ends as `Terminated`,
+  and the error names the join, the scope and the flow that has brought no token
+  ([ADR-005, §2.4.1](../../design/ADR-005-gateways-and-joins.md)). If a branch may stay
+  away, use an [Inclusive join](inclusive.md).
 - **Concurrency-safe.** Because the gateway owns its arrival state, separate for each execution scope,
   and serializes concurrent arrivals with its own lock, two branches finishing at
   the same moment are handled correctly — exactly one token leaves the join.

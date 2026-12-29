@@ -56,18 +56,6 @@ type SynchronizingJoin interface {
 	) (complete bool, merged []string, err error)
 }
 
-// FiringJoin is a join that fires once in a scope and consumes the tokens that come later,
-// so a restored instance has to know that it has fired. A Parallel join is empty after it
-// has fired and isn't one of them.
-type FiringJoin interface {
-	// HasFired reports whether the join has fired in the scope scopeID.
-	HasFired(scopeID string) bool
-
-	// RestoreFired puts the join into the state "has fired, nobody waits" in the scope
-	// scopeID. An empty scopeID is an error.
-	RestoreFired(scopeID string) error
-}
-
 // FlowChecker answers reachability for a synchronizing join. It is implemented
 // by the instance package over a snapshot of the live track positions and is
 // consulted only from the instance loop, so the live-token set it reads is
@@ -90,7 +78,6 @@ type FlowChecker interface {
 // (ADR-005, §2.10).
 type ReachabilityJoin interface {
 	SynchronizingJoin
-	FiringJoin
 
 	// Recheck re-prunes the join's now-unreachable incoming flows in the scope
 	// scopeID via fc and reports completion without a new arrival. On completion
@@ -99,12 +86,6 @@ type ReachabilityJoin interface {
 	Recheck(
 		scopeID string, fc FlowChecker,
 	) (complete bool, survivor string, merged []string)
-
-	// IsTrailing reports whether arrivingTrackID reached the join after it had
-	// already fired in the scope scopeID without being recorded — a late arrival (a reachability fire
-	// can precede a branch that was deemed unreachable) that must be consumed, not
-	// parked. Atomic, so the answer is consistent with this track's own Arrive.
-	IsTrailing(scopeID, arrivingTrackID string) bool
 }
 
 // GuardEval evaluates a Complex gateway's data guard against the data visible in the
@@ -121,8 +102,11 @@ type GuardEval func(cond data.FormalExpression) (bool, error)
 type Decision struct {
 	Survivor string
 	Merged   []string
-	Fired    bool
-	Aborted  bool
+	// Flows are the incoming flows that have brought a token to this firing. The instance
+	// finds the trailing tokens by them (ADR-005, §2.10.1).
+	Flows   []string
+	Fired   bool
+	Aborted bool
 }
 
 // ActivationJoin is a converging gateway whose completion is an activation rule over
@@ -138,16 +122,11 @@ type Decision struct {
 type ActivationJoin interface {
 	NodeExecutor
 	JoinScopes
-	FiringJoin
 
-	// Record registers arrivingTrackID's arrival on incomingFlowID in the scope
-	// scopeID and reports whether the gateway has already fired there — in which case the arrival is a trailing
-	// token to be consumed (a discriminator / partial join ignores the arrivals after
-	// the activating one). It makes no activation decision. The errors are those of
-	// SynchronizingJoin.Arrive.
-	Record(
-		scopeID, incomingFlowID, arrivingTrackID string,
-	) (firedAlready bool, err error)
+	// Record notes that arrivingTrackID has come by incomingFlowID in the scope scopeID.
+	// It decides nothing. The instance loop calls it, and never for a trailing token
+	// (ADR-005, §2.10.1). The errors are those of SynchronizingJoin.Arrive.
+	Record(scopeID, incomingFlowID, arrivingTrackID string) error
 
 	// Recheck decides the join's fate in the scope scopeID using eval for data guards and fc for
 	// reachability. Called only from the instance loop, so fc's live-token view is

@@ -297,7 +297,6 @@ func (ls *loopState) captureDocument(
 	doc.AdHoc = ls.adHocRecords()
 	doc.Boundaries = ls.boundaryRecords()
 	doc.Incidents = inst.incidentRecords()
-	doc.FiredJoins = ls.firedJoinRecords()
 
 	return withoutHandlers(doc), ""
 }
@@ -542,6 +541,7 @@ func trackRecord(
 		Prev:          append([]string{}, t.prev...),
 		MsgDefIDs:     append([]string{}, t.msgDefIDs...),
 		LoopCounter:   t.loopCounter,
+		Trailing:      t.trailing.ids(),
 	}
 
 	if step := t.steps[len(t.steps)-1]; isJoin(step.node) {

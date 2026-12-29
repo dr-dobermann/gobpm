@@ -235,7 +235,6 @@ func addScopeRecords(doc *checkpoint.Document, p, host string) {
 	doc.AdHoc = append(doc.AdHoc, checkpoint.AdHocRecord{ScopePath: p})
 	doc.Incidents = append(doc.Incidents,
 		checkpoint.IncidentRecord{TrackID: "i" + p, ScopePath: p})
-	doc.FiredJoins = append(doc.FiredJoins, checkpoint.JoinRecord{ScopePath: p})
 	doc.Boundaries = append(doc.Boundaries,
 		checkpoint.BoundaryRecord{HostTrack: p},
 		checkpoint.BoundaryRecord{HostTrack: "i" + p})

@@ -204,7 +204,7 @@ func TestConsumeTrailing(t *testing.T) {
 	split, err := gateways.NewParallelGateway(
 		gateways.WithDirection(gateways.Diverging))
 	require.NoError(t, err)
-	join, err := gateways.NewInclusiveGateway(
+	join, err := gateways.NewComplexGateway(gateways.WithActivationThreshold(1),
 		gateways.WithDirection(gateways.Converging))
 	require.NoError(t, err)
 	end, err := events.NewEndEvent("end")
@@ -221,25 +221,16 @@ func TestConsumeTrailing(t *testing.T) {
 
 	inst := newDiamondInstance(t, p)
 
-	// Fire the OR-join with one arrival, the other incoming flow unreachable (empty occupied).
-	inFlow := join.Incoming()[0]
-	complete, _, err := join.Arrive("s", inFlow.ID(), "winner")
-	require.NoError(t, err)
-	require.False(t, complete, "1 of 2 incoming → not complete on arrival")
-	fired, _, _ := join.Recheck("s", fixedFlowChecker{occupied: map[string]bool{}})
-	require.True(t, fired, "the join fires when the other branch is unreachable")
-
-	// A token now parks at the already-fired join — a trailing arrival.
 	tr, err := newTrack(join, inst, nil)
 	require.NoError(t, err)
 	tr.scopeID = "s"
-	require.True(t, join.IsTrailing(tr.scopeID, tr.ID()))
+	tr.trailing = newTrailingJoins([]string{join.ID()})
 
 	ls := newLoopState(inst)
 	ls.position[tr.ID()] = join
 	ls.parked[tr.ID()] = join
 
-	require.True(t, ls.consumeTrailing(tr, join))
+	require.False(t, ls.takeArrival(tr, join), "it doesn't wait")
 
 	require.True(t, tr.inState(TrackMerged), "a trailing token is consumed (Merged)")
 	require.NotContains(t, ls.position, tr.ID(), "dropped from the position view")

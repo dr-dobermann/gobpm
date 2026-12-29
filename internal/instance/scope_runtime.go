@@ -912,6 +912,16 @@ func (ls *loopState) completeScope(
 	// a completion condition that was met ends the iteration, also if nothing was left
 	// to cancel
 	early := entry.adHoc != nil && entry.adHoc.stopped
+
+	if !early && !ls.stopping {
+		if err := ls.leftAtJoins(path); err != nil {
+			ls.inst.fail(err)
+			ls.stopAll()
+
+			return
+		}
+	}
+
 	if !ls.takeIteration(ctx, entry, path, early) {
 		return
 	}

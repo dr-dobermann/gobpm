@@ -9,6 +9,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,7 +56,10 @@ func TestSpawnForks(t *testing.T) {
 		ls.stopping = true
 
 		before := trackIDSet(inst)
-		ls.spawnForks(t.Context(), trackEvent{succs: succsOf([]*flow.SequenceFlow{fValid})})
+		ls.spawnForks(t.Context(), trackEvent{
+			track: &track{BaseElement: *foundation.MustBaseElement()},
+			succs: succsOf([]*flow.SequenceFlow{fValid}),
+		})
 
 		forked := newTrackIDs(before, inst)
 		require.Len(t, forked, 1)

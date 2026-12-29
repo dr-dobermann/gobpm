@@ -229,7 +229,7 @@ func TestComplexAbortInstance(t *testing.T) {
 // TestComplexTrailingInstance: a threshold-1 join with an asymmetric diamond — A
 // reaches the join directly while B goes through an extra pass-through gateway — so A
 // fires the join and B arrives afterwards, deterministically exercising
-// synchronizeActivation's trailing-token consume (Record → firedAlready).
+// the consumption of a trailing token (takeArrival).
 func TestComplexTrailingInstance(t *testing.T) {
 	_ = data.CreateDefaultStates()
 

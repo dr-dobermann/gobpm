@@ -246,7 +246,9 @@ type track struct {
 	mergedInto atomic.Pointer[string]
 	// results are what the iterations of the current activity have given to its
 	// declared result; the loop records them.
-	results     atomic.Pointer[resultAssembly]
+	results atomic.Pointer[resultAssembly]
+	// trailing are the Complex joins that have fired without this token. Loop-owned.
+	trailing    trailingJoins
 	parkCh      chan struct{}
 	dehydrateCh chan struct{} // closed by the loop to release a parked wait's goroutine (ADR-007, §2.1)
 	evtCh       chan flow.EventDefinition
@@ -427,7 +429,7 @@ type track struct {
 
 // record appends a track-state transition to the history, copy-on-write, and
 // publishes it atomically. The goroutine of the track calls it, and the loop too when it
-// ends a merged track (applyMerged, consumeTrailing). The two may meet: a token that has
+// ends a merged track (applyMerged, takeArrival). The two may meet: a token that has
 // just arrived at a join may be absorbed before it has noted that it waits. So the history
 // is written under t.m, and readers load it without the lock.
 func (t *track) record(state trackState) {
@@ -2110,19 +2112,17 @@ func (t *track) discardOrFail(ctx context.Context, err error) {
 //
 // An error means that the engine has given the join wrong parameters.
 func (t *track) synchronize(step *stepInfo) (proceed bool, err error) {
-	if step.joined {
+	if step.joined || len(step.node.Incoming()) <= 1 {
 		return true, nil
 	}
 
-	// A converging Complex gateway (ADR-005, §2.11) is an ActivationJoin, not a
-	// SynchronizingJoin — handle it on its own path.
-	if aj, ok := step.node.(exec.ActivationJoin); ok &&
-		len(step.node.Incoming()) > 1 {
-		return t.synchronizeActivation(step, aj)
+	// at a Complex join the loop notes the arrival too (ADR-005, §2.11)
+	if _, ok := step.node.(exec.ActivationJoin); ok {
+		return t.awaitVerdict(step.node), nil
 	}
 
 	sj, ok := step.node.(exec.SynchronizingJoin)
-	if !ok || len(step.node.Incoming()) <= 1 {
+	if !ok {
 		return true, nil
 	}
 
@@ -2175,22 +2175,7 @@ func (t *track) synchronize(step *stepInfo) (proceed bool, err error) {
 	// until the loop signals its fate (ADR-005, §2.10). A plain join (Parallel)
 	// instead returns and lets the goroutine end (AwaitingMerge).
 	if _, isReach := step.node.(exec.ReachabilityJoin); isReach {
-		t.updateState(TrackAwaitSync)
-		// Carry the join node so the loop records the park from the event itself, never
-		// inferring it from its position view (ADR-017, §2).
-		t.instance.emit(trackEvent{kind: evParked, track: t, node: step.node})
-
-		select {
-		case <-t.parkCh:
-			// resumed: the survivor proceeds into the node; a track the loop
-			// merged away returns (its run() ends).
-			return !t.inState(TrackMerged), nil
-
-		case <-t.ctx.Done():
-			t.updateState(TrackCanceled)
-
-			return false, nil
-		}
+		return t.awaitVerdict(step.node), nil
 	}
 
 	t.updateState(TrackAwaitingMerge)
@@ -2234,57 +2219,23 @@ func (t *track) arrive(report func() error) (arrived bool, err error) {
 	return !canceled, err
 }
 
-// synchronizeActivation handles a converging Complex gateway (ADR-005, §2.11): it
-// records this arrival and — unless the gateway already fired (a trailing token, then
-// consumed) — parks, like the OR-join. The fire/abort decision is the loop's recheck,
-// which owns reachability + guard evaluation and instance failure (a guard error or an
-// unsatisfiable rule is surfaced there, the single writer of lastErr).
-func (t *track) synchronizeActivation(
-	step *stepInfo, aj exec.ActivationJoin,
-) (proceed bool, err error) {
-	var inFlowID string
-	if step.inFlow != nil {
-		inFlowID = step.inFlow.ID()
-	}
-
-	var firedAlready bool
-
-	arrived, err := t.arrive(func() (err error) {
-		firedAlready, err = aj.Record(t.scopeID, inFlowID, t.ID())
-
-		return err
-	})
-	if err != nil {
-		return false, arrivalRefused(step.node, err)
-	}
-
-	if !arrived {
-		return false, nil
-	}
-
-	if firedAlready {
-		// a trailing token after the gateway fired (a discriminator / partial join
-		// consumes the later arrivals): end this track, consumed at the join.
-		t.updateState(TrackMerged)
-
-		return false, nil
-	}
-
-	// Park and let the loop decide (it owns reachability + guard evaluation): on
-	// resume this goroutine proceeds as the survivor, or returns if it was merged
-	// away; ctx cancel (incl. the loop aborting an unsatisfiable rule) ends it.
+// awaitVerdict parks the track at a join that the loop decides about, until the loop
+// signals its fate (ADR-005, §2.10). It reports whether the track goes on as the survivor;
+// one that was merged away or canceled ends.
+func (t *track) awaitVerdict(join flow.Node) bool {
 	t.updateState(TrackAwaitSync)
-	// Carry the join node so the loop records the park from the event (ADR-017, §2).
-	t.instance.emit(trackEvent{kind: evParked, track: t, node: step.node})
+	// Carry the join node so the loop records the park from the event itself, never
+	// inferring it from its position view (ADR-017, §2).
+	t.instance.emit(trackEvent{kind: evParked, track: t, node: join})
 
 	select {
 	case <-t.parkCh:
-		return !t.inState(TrackMerged), nil
+		return !t.inState(TrackMerged)
 
 	case <-t.ctx.Done():
 		t.updateState(TrackCanceled)
 
-		return false, nil
+		return false
 	}
 }
 

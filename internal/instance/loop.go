@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -205,10 +206,6 @@ func (inst *Instance) adoptRestored(
 	}
 
 	err := ls.adoptRestoredScopes(initial)
-	if err == nil {
-		err = ls.adoptRestoredJoins()
-	}
-
 	if err == nil {
 		err = ls.adoptRestoredAdHoc(initial)
 	}
@@ -468,6 +465,13 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 // (ADR-033, §2.8).
 func (ls *loopState) finish(ctx context.Context) {
 	inst := ls.inst
+
+	if !ls.stopping {
+		if err := ls.leftAtJoins(inst.sc.root); err != nil {
+			inst.fail(err)
+			ls.stopping = true
+		}
+	}
 
 	// the main flow is done — disarm any still-armed Event Sub-Process handlers
 	// (ADR-023, §2.10): a normal completion never runs drop, so root-scope
@@ -1423,6 +1427,7 @@ func (ls *loopState) spawnForks(ctx context.Context, ev trackEvent) {
 		// synchronizing-join target knows the arriving incoming flow. A
 		// Router-chosen successor carries none and leaves it nil.
 		nt.steps[0].inFlow = s.inFlow
+		nt.trailing = maps.Clone(ev.track.trailing)
 
 		ls.inst.trackCount.Add(1)
 		ls.spawn(ctx, nt)
@@ -1459,7 +1464,7 @@ func (ls *loopState) applyParked(ev trackEvent) {
 
 	// the arrival may complete the join, or a never-taken branch may already be
 	// unreachable: the join decides after this event
-	if !ls.consumeTrailing(ev.track, ev.node) {
+	if ls.takeArrival(ev.track, ev.node) {
 		ls.joinsDue(ev.track.ID())
 	}
 }
@@ -1555,6 +1560,8 @@ func (ls *loopState) applyMerged(ev trackEvent) {
 			continue
 		}
 
+		ev.track.keepCommonTrailing(m)
+
 		m.mergedInto.Store(&survivor)
 		m.updateState(TrackMerged)
 
@@ -1606,23 +1613,6 @@ func (ls *loopState) recheckJoins(scopeIDs map[string]struct{}) {
 	}
 }
 
-// consumeTrailing ends a track that has parked at a reachability join which had already
-// fired without it (a late arrival deemed unreachable by an earlier fire): it is flipped
-// to Merged and woken, so its goroutine returns (ADR-005, §2.10). False if the track is
-// no trailing token.
-func (ls *loopState) consumeTrailing(t *track, node flow.Node) bool {
-	rj, ok := node.(exec.ReachabilityJoin)
-	if !ok || !rj.IsTrailing(t.scopeID, t.ID()) {
-		return false
-	}
-
-	t.updateState(TrackMerged)
-	ls.clearPosition(t)
-	t.parkCh <- struct{}{}
-
-	return true
-}
-
 // recheckJoin re-evaluates a reachability join (OR-join) at which t waits against the
 // live token positions of the scope of t (ADR-005, §2.4.1) and fires it when no un-marked
 // incoming flow can still receive a token (ADR-005, §2.10), or — for a complex
@@ -1639,7 +1629,7 @@ func (ls *loopState) recheckJoin(node flow.Node, t *track) {
 	// the backward reachability (it sits at the excluded join) and is not yet marked. Defer:
 	// its own evParked asks the join again once it parks.
 	occupied, inTransit := joinPositions(
-		node, ls.scopePositions(t.scopeID), ls.parked)
+		node, ls.expectedAt(node, t.scopeID), ls.parked)
 	if inTransit {
 		return
 	}
@@ -1669,6 +1659,7 @@ func (ls *loopState) recheckJoin(node flow.Node, t *track) {
 			ls.stopAll()
 
 		case dec.Fired:
+			ls.markTrailing(node, t.scopeID, dec)
 			ls.fireOrJoin(dec.Survivor, dec.Merged)
 		}
 

@@ -158,7 +158,7 @@ directly:
 
 | Method | Role |
 |---|---|
-| `Record(scopeID, incomingFlowID, arrivingTrackID) (bool, error)` | register an arrival; report whether the gateway already fired in this scope (so the arrival is a trailing token). Makes no decision. Atomic under the gateway's own mutex. |
+| `Record(scopeID, incomingFlowID, arrivingTrackID) error` | register an arrival. Makes no decision. The loop calls it when the token has parked, and not for a trailing token. Atomic under the gateway's own mutex. |
 | `Recheck(scopeID, eval, fc) (exec.Decision, error)` | the loop's activation decision — fire (survivor = last-in), abort (rule unsatisfiable), or wait. Runs after an arrival parks and whenever a token of the scope leaves a node. Atomic. |
 | `Withdraw(scopeID, trackID)` / `EndScope(scopeID)` | take back the arrival of a canceled token; forget the arrivals of a scope that is over. |
 | `Exec(ctx, re) ([]*flow.SequenceFlow, error)` | diverging: route through the inclusive split; converging: pass-through continuation of the survivor. The *join* decision is `Recheck`, not `Exec`. |
@@ -173,10 +173,12 @@ Behavior worth knowing:
   soon as *any* triple is satisfied. Guards and reachability are read only by
   the loop (`Recheck`), never off the arriving track's goroutine — the
   single-writer discipline that keeps per-instance state race-free.
-- **Fires once.** The gateway owns its per-instance arrival state under its own
-  mutex and flips to *fired* on the first satisfied triple. Later arrivals are
-  counted (the count is monotonic) but do not re-fire — they are trailing
-  tokens.
+- **Fires once in a round, then begins anew.** A firing takes one token of each flow
+  that has one. The tokens that can now come only by the other flows are *trailing*:
+  the join consumes them, however late they come, and what they fork too. A token that
+  comes by a cycle is no such token, so the join works in every round
+  ([ADR-005, §2.10.1](../../design/ADR-005-gateways-and-joins.md)). If two rounds are
+  behind the fork at the same time, the join can't tell their tokens apart.
 - **A lost token aborts.** Unlike the OR-join, if a branch goes elsewhere the
   complex join **aborts** rather than firing — that can only make a
   partial-arrival count unsatisfiable, never newly satisfy it.

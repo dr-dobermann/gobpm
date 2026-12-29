@@ -39,11 +39,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking: the contracts of a joining gateway in `pkg/exec` name the execution scope.**
-  `Arrive`, `Record`, `Recheck` and `IsTrailing` take the id of the scope first; `Arrive`
-  and `Record` also return an error for a wrong parameter. `SynchronizingJoin` and
+  `Arrive`, `Record` and `Recheck` take the id of the scope first; `Arrive` also returns an
+  error for a wrong parameter, and `Record` returns nothing else: it doesn't say any more
+  that the gateway has fired. `SynchronizingJoin` and
   `ActivationJoin` have two more methods, `Withdraw` and `EndScope`, from the new
-  `exec.JoinScopes`. It concerns only those who implement a join themselves or call these
-  methods. (#448)
+  `exec.JoinScopes`. `ReachabilityJoin` has no `IsTrailing` any more, and `Decision` names
+  the flows that have had a token. It concerns only those who implement a join themselves or
+  call these methods. (#448, #451)
+- **An instance fails if a token is left at a Parallel join** (#452), where it ended as
+  `Completed` and left out the steps behind the join. The error names the join and the flow
+  that has brought no token.
+- **A late token at an Inclusive join fires it once more** (#451), as BPMN §13.4.3 says. It
+  was consumed.
 - **Error texts name the document of a section** (#409). `UnsupportedElementError` prints
   `BPMN §13.3.4` where it printed `spec §13.3.4`, and other errors of the BPMN converter
   and of the model name BPMN or an ADR before the section. The sections of a lane, a
@@ -63,8 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tokens wait at a joining gateway is restored if their flows follow from the rest of it,
   and refused otherwise. A token in a scope that isn't open in the record is refused too,
   unless it was left at a Parallel join when that scope ended: it is dropped.
-- `exec.ReachabilityJoin` and `exec.ActivationJoin` have the new methods `HasFired` and
-  `RestoreFired`, and `ActivationJoin` has `RequiresFlows`. The arrival at a gateway
+- `exec.ActivationJoin` has the new method `RequiresFlows`. The arrival at a gateway
   refuses a flow that isn't one of its incoming flows. It concerns only those who
   implement or call these interfaces themselves. (#450)
 - `exec.WaitHolders.HoldSubscription` has a new parameter: the iteration that waits. It
@@ -215,8 +221,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waited there for ever. A given-up incident holds the join like an open one. (#448)
 - **A canceled Transaction no longer asks its joins** while it is compensated. An
   Inclusive join there fired, and a Complex one failed the instance. (#448)
-- **A joining gateway goes on after a restart.** The branches that had arrived, and the
-  fact that the gateway had fired, were lost: the instance hung, or the steps behind the
+- **A joining gateway goes on after a restart.** The branches that had arrived, and which
+  ones a Complex gateway had yet to consume, were lost: the instance hung, or the steps behind the
   gateway were left out or ran twice. (#450)
 - **A trigger reaches the Event Sub-Process of every scope that waits for it.** All
   instances of a process, and all parallel iterations of a Sub-Process, were one subscriber,
@@ -234,9 +240,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An activity with parallel iterations and no outgoing flow ends.** It ran again and
   again without an end: such an activity at the end of a process, and every compensation
   handler with parallel iterations.
-- **Two tokens that come to an Inclusive or a Complex join by one flow don't hang the
-  instance.** The second one was left waiting forever. A token that is absorbed in the
-  moment of its arrival can't go on beside the survivor any more. (#448)
+- **An Inclusive and a Complex join work in every round of a cycle** (#451). They worked in
+  the first one only: behind them the steps of the later rounds were left out without an
+  error, or the instance hung. A Complex join that fires before all branches have come still
+  consumes the late ones.
+- **Two tokens that come to a join by one flow both count** (#451, #452): a firing takes one of
+  each flow, and the other stays for the next firing. At an Inclusive or a Complex join the
+  second one was left waiting forever, and a Parallel join lost the first one. A token that is
+  absorbed in the moment of its arrival can't go on beside the survivor any more. (#448)
 - **An instance comes back when a compensation handler was running.** If the handler had
   opened a scope or called a process, the restart failed with "has no host track" or lost
   the instance. The handler now runs again from its beginning, and what it had called is

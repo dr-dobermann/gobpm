@@ -2,7 +2,6 @@ package gateways
 
 import (
 	"context"
-	"slices"
 
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
@@ -23,7 +22,7 @@ import (
 // or reachability-based on Recheck (no live token can still reach an un-marked
 // incoming flow).
 type InclusiveGateway struct {
-	firingScopes
+	joinScopes
 	Gateway
 }
 
@@ -103,30 +102,17 @@ func (ig *InclusiveGateway) Arrive(
 		return false, nil, err
 	}
 
-	ig.mu.Lock()
-	defer ig.mu.Unlock()
+	complete, merged = ig.arriveAndCount(
+		ig.Incoming(), scopeID, incomingFlowID, arrivingTrackID)
 
-	st := ig.of(scopeID)
-	if st.fired {
-		return false, nil, nil
-	}
-
-	st.mark(incomingFlowID, arrivingTrackID)
-
-	if len(st.arrived) < len(ig.Incoming()) {
-		return false, nil, nil
-	}
-
-	st.fired = true
-
-	return true, absorb(st.order, arrivingTrackID), nil
+	return complete, merged, nil
 }
 
 // Recheck re-evaluates a parked OR-join of the scope scopeID without a new arrival (the
 // loop calls it when a token parks at the join and whenever a token of its scope leaves
 // a node). It asks fc whether any un-marked incoming flow is still reachable; when none is — and at least one
 // token has arrived — the join fires with the earliest arrival as survivor
-// (first-in) and the rest merged. A reachability error is treated conservatively
+// (first-in) and one token of every other marked flow merged. A reachability error is treated conservatively
 // (not complete — wait). Atomic under the gateway's own mutex.
 func (ig *InclusiveGateway) Recheck(
 	scopeID string, fc exec.FlowChecker,
@@ -135,7 +121,7 @@ func (ig *InclusiveGateway) Recheck(
 	defer ig.mu.Unlock()
 
 	st := ig.states[scopeID]
-	if st == nil || st.fired || len(st.order) == 0 {
+	if st == nil || len(st.arrivals) == 0 {
 		return false, "", nil
 	}
 
@@ -146,36 +132,10 @@ func (ig *InclusiveGateway) Recheck(
 		}
 	}
 
-	st.fired = true
-	survivor = st.order[0]
+	taken := st.firing()
+	survivor = taken[0].trackID
 
-	return true, survivor, absorb(st.order, survivor)
-}
-
-// IsTrailing reports whether arrivingTrackID reached the join after it had already
-// fired in the scope scopeID without being recorded — a late arrival to be consumed, not parked. A
-// reachability fire can precede a branch that was deemed unreachable; that branch's
-// token then arrives but is not in the fired order. Atomic under the gateway's mutex.
-func (ig *InclusiveGateway) IsTrailing(scopeID, arrivingTrackID string) bool {
-	ig.mu.Lock()
-	defer ig.mu.Unlock()
-
-	st := ig.states[scopeID]
-
-	return st != nil && st.fired && !slices.Contains(st.order, arrivingTrackID)
-}
-
-// absorb returns every track id in order except the survivor.
-func absorb(order []string, survivor string) []string {
-	var merged []string
-
-	for _, id := range order {
-		if id != survivor {
-			merged = append(merged, id)
-		}
-	}
-
-	return merged
+	return true, survivor, absorbed(taken, survivor)
 }
 
 // ----------------------------------------------------------------------------

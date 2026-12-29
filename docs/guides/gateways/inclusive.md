@@ -22,7 +22,7 @@ option, the join contract it implements, and its runtime behavior.
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/gateways` |
 | Type | `gateways.InclusiveGateway` |
 | Embeds | `gateways.Gateway` (which embeds `flow.BaseNode`) — direction, default flow, flow-slot checks |
-| Implements | `flow.Node`; `exec.NodeExecutor` (`Exec`); when converging, `exec.ReachabilityJoin` (`Arrive`, `Recheck`, `IsTrailing`) |
+| Implements | `flow.Node`; `exec.NodeExecutor` (`Exec`); when converging, `exec.ReachabilityJoin` (`Arrive`, `Recheck`) |
 | The work | route a token by the *true subset* of outgoing conditions (split) or reachability-merge the active branches (join) |
 
 Where it sits in the gateway family: [Gateways taxonomy](index.md).
@@ -80,7 +80,6 @@ you never call these yourself:
 type ReachabilityJoin interface {
     SynchronizingJoin // Arrive(scopeID, incomingFlowID, arrivingTrackID) (complete bool, merged []string, err error)
     Recheck(scopeID string, fc FlowChecker) (complete bool, survivor string, merged []string)
-    IsTrailing(scopeID, arrivingTrackID string) bool
 }
 ```
 
@@ -88,7 +87,6 @@ type ReachabilityJoin interface {
 |---|---|
 | `Arrive(scopeID, flowID, trackID)` | record a token arriving on `flowID`; report count-only completion (every incoming flow marked) and the merged track ids. |
 | `Recheck(scopeID, fc)` | re-prune now-unreachable incoming flows via the loop's `exec.FlowChecker` and fire without a new arrival — this is what lets an OR-join stop waiting on a branch that was never taken. |
-| `IsTrailing(scopeID, trackID)` | report a late arrival that reached the join after a reachability fire, so the loop consumes rather than parks it. |
 | `Withdraw(scopeID, trackID)` | take back the arrival of a canceled token. |
 | `EndScope(scopeID)` | forget the arrivals of a scope that is over. |
 
@@ -182,7 +180,7 @@ The engine drives the gateway through these — you rarely call them directly:
 | Method | Role |
 |---|---|
 | `Exec(ctx, re) ([]*flow.SequenceFlow, error)` | diverging: return the true-subset of outgoing flows; converging: route the survivor's post-merge continuation. |
-| `Arrive` / `Recheck` / `IsTrailing` | the OR-join synchronization contract (above). |
+| `Arrive` / `Recheck` | the OR-join synchronization contract (above). |
 | `Direction()` / `DefaultFlow()` / `UpdateDefaultFlow(f)` | inspect the direction, read/register the default flow (via the embedded `Gateway`). |
 | `Node()` / `NodeType()` / `Clone()` | flow-node introspection and per-instance cloning. |
 
@@ -197,8 +195,10 @@ Behavior worth knowing:
   un-marked incoming flow. That is why a never-taken branch (`fast-track` here)
   does not stall it: the engine finds it unreachable and the join stops awaiting
   it, rather than blocking forever.
-- **Fire once.** However many branches merge, the join promotes one survivor
-  track and continues a single token downstream to `finalize`.
+- **Fire once in a round.** However many branches merge, the join promotes one survivor
+  track and continues a single token downstream to `finalize`. Then it begins anew: a token
+  that comes later, by a cycle or by a flow that has brought one before, belongs to the next
+  round and may fire the join once more.
 - **Pair the types.** The join derives which branches to await from the split's
   decision; pairing an OR-join with a different split type breaks that
   accounting. Keep the split/join both inclusive with matching direction.

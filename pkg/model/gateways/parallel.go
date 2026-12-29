@@ -60,8 +60,8 @@ func (pg *ParallelGateway) Clone() (flow.Node, error) {
 //
 // A non-completing arrival is recorded and returns false. The completing arrival
 // returns true and merged — the ids of every track absorbed into the
-// join (the completing arrival itself is the survivor and is omitted) — and
-// clears the arrival state of the scope for reuse. An empty scopeID or
+// join (the completing arrival itself is the survivor and is omitted). A further
+// token of a flow stays for the next firing. An empty scopeID or
 // arrivingTrackID is an error.
 func (pg *ParallelGateway) Arrive(
 	scopeID, incomingFlowID, arrivingTrackID string,
@@ -72,25 +72,10 @@ func (pg *ParallelGateway) Arrive(
 		return false, nil, err
 	}
 
-	pg.mu.Lock()
-	defer pg.mu.Unlock()
+	complete, merged = pg.arriveAndCount(
+		pg.Incoming(), scopeID, incomingFlowID, arrivingTrackID)
 
-	st := pg.of(scopeID)
-	st.arrived[incomingFlowID] = []string{arrivingTrackID}
-
-	if len(st.arrived) < len(pg.Incoming()) {
-		return false, nil, nil
-	}
-
-	for _, ids := range st.arrived {
-		if ids[0] != arrivingTrackID {
-			merged = append(merged, ids[0])
-		}
-	}
-
-	delete(pg.states, scopeID)
-
-	return true, merged, nil
+	return complete, merged, nil
 }
 
 // Node returns the gateway as its concrete flow node, so a track reaching it via

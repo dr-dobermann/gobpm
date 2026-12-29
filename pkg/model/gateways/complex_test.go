@@ -117,20 +117,25 @@ func TestComplexFiresAtThreshold(t *testing.T) {
 		gateways.WithActivationThreshold(2), "in0", "in1", "in2")
 	reachable := stubChecker{reachable: flows[2:]} // non-empty → "more can arrive"
 
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
+	record(t, cg, flows[0].ID(), "t1")
 	d, err := cg.Recheck("s", guardTrue, reachable)
 	require.NoError(t, err)
 	require.Equal(t, exec.Decision{}, d) // 1 of 2 → wait
 
-	require.False(t, record(t, cg, flows[1].ID(), "t2"))
+	record(t, cg, flows[1].ID(), "t2")
 	d, err = cg.Recheck("s", guardTrue, reachable)
 	require.NoError(t, err)
 	require.True(t, d.Fired)
 	require.Equal(t, "t2", d.Survivor) // last-in
 	require.Equal(t, []string{"t1"}, d.Merged)
 
-	// already fired → a further arrival is a trailing token.
-	require.True(t, record(t, cg, flows[2].ID(), "t3"))
+	require.Equal(t, []string{flows[0].ID(), flows[1].ID()}, d.Flows)
+
+	// a further arrival belongs to the next round.
+	record(t, cg, flows[2].ID(), "t3")
+	d, err = cg.Recheck("s", guardTrue, stubChecker{reachable: flows[:1]})
+	require.NoError(t, err)
+	require.Equal(t, exec.Decision{}, d)
 }
 
 func TestComplexGuardGatesFire(t *testing.T) {
@@ -142,8 +147,8 @@ func TestComplexGuardGatesFire(t *testing.T) {
 		"in0", "in1", "in2")
 	moreToCome := stubChecker{reachable: []*flow.SequenceFlow{flows[2]}}
 
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
-	require.False(t, record(t, cg, flows[1].ID(), "t2"))
+	record(t, cg, flows[0].ID(), "t1")
+	record(t, cg, flows[1].ID(), "t2")
 
 	// count met at 2 but guard false, third still reachable → wait.
 	d, err := cg.Recheck("s", guardFalse, moreToCome)
@@ -165,8 +170,8 @@ func TestComplexRequiredFires(t *testing.T) {
 		"in0", "in1", "in2")
 	all := stubChecker{reachable: nil}
 
-	require.False(t, record(t, cg, "in1", "t1"))
-	require.False(t, record(t, cg, "in2", "t2"))
+	record(t, cg, "in1", "t1")
+	record(t, cg, "in2", "t2")
 
 	// in1 + in2 reach count 2 but the required in0 is absent; in0 still reachable →
 	// wait.
@@ -176,7 +181,7 @@ func TestComplexRequiredFires(t *testing.T) {
 	require.Equal(t, exec.Decision{}, d)
 
 	// in0 arrives → required satisfied, count met → fire.
-	require.False(t, record(t, cg, "in0", "t3"))
+	record(t, cg, "in0", "t3")
 	d, err = cg.Recheck("s", guardTrue, all)
 	require.NoError(t, err)
 	require.True(t, d.Fired)
@@ -187,7 +192,7 @@ func TestComplexAbortCountUnreachable(t *testing.T) {
 	cg, flows := convergingComplex(t,
 		gateways.WithActivationThreshold(3), "in0", "in1", "in2")
 
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
+	record(t, cg, flows[0].ID(), "t1")
 
 	// one arrival, the rest still reachable → 1 of 3 → wait.
 	d, err := cg.Recheck("s", guardTrue, stubChecker{reachable: flows[1:]})
@@ -209,8 +214,8 @@ func TestComplexAbortRequiredUnreachable(t *testing.T) {
 		"in0", "in1", "in2")
 	in0Reachable := stubChecker{reachable: []*flow.SequenceFlow{flows[0]}}
 
-	require.False(t, record(t, cg, "in1", "t1"))
-	require.False(t, record(t, cg, "in2", "t2"))
+	record(t, cg, "in1", "t1")
+	record(t, cg, "in2", "t2")
 
 	// count 2 met but the required in0 is absent; in0 still reachable → wait.
 	d, err := cg.Recheck("s", guardTrue, in0Reachable)
@@ -230,7 +235,7 @@ func TestComplexExhaustionNoMatch(t *testing.T) {
 
 	cg, flows := convergingComplex(t, gateways.WithActivation(tr), "in0", "in1")
 
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
+	record(t, cg, flows[0].ID(), "t1")
 
 	// in0 in, in1 still reachable → wait.
 	d, err := cg.Recheck("s", guardFalse, stubChecker{reachable: flows[1:]})
@@ -239,7 +244,7 @@ func TestComplexExhaustionNoMatch(t *testing.T) {
 
 	// in1 arrives: count met but the guard is false and nothing more can arrive →
 	// exhaustion no-match → abort.
-	require.False(t, record(t, cg, flows[1].ID(), "t2"))
+	record(t, cg, flows[1].ID(), "t2")
 	d, err = cg.Recheck("s", guardFalse, stubChecker{reachable: nil})
 	require.NoError(t, err)
 	require.True(t, d.Aborted)
@@ -250,7 +255,7 @@ func TestComplexRecheckReachabilityError(t *testing.T) {
 	cg, flows := convergingComplex(t,
 		gateways.WithActivationThreshold(2), "in0", "in1")
 
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
+	record(t, cg, flows[0].ID(), "t1")
 
 	// a reachability error is treated conservatively: wait (no fire, no abort).
 	d, err := cg.Recheck("s", guardTrue, stubChecker{err: errStub})
@@ -265,7 +270,7 @@ func TestComplexGuardError(t *testing.T) {
 
 	cg, flows := convergingComplex(t, gateways.WithActivation(tr), "in0", "in1")
 
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
+	record(t, cg, flows[0].ID(), "t1")
 
 	// count met at 1, so the guard is evaluated — its error propagates.
 	_, err = cg.Recheck("s", func(_ data.FormalExpression) (bool, error) { return false, errStub },
@@ -340,4 +345,38 @@ func TestComplexSplitSubset(t *testing.T) {
 	flows, err := cg.Exec(context.Background(), re)
 	require.NoError(t, err)
 	require.Equal(t, []*flow.SequenceFlow{a}, flows) // only the true subset
+}
+
+// FIX-061 T-15: a guard isn't asked while its triple lacks a token.
+func TestAGuardIsAskedLast(t *testing.T) {
+	cond := boolCond(t, func(int) bool { return true })
+	two, err := gateways.NewTriple(2, gateways.WithGuard(cond))
+	require.NoError(t, err)
+	named, err := gateways.NewTriple(1,
+		gateways.WithRequired("in1"), gateways.WithGuard(cond))
+	require.NoError(t, err)
+	one, err := gateways.NewTriple(1)
+	require.NoError(t, err)
+
+	broken := func(data.FormalExpression) (bool, error) { return false, errStub }
+
+	cg, flows := convergingComplex(t,
+		gateways.WithActivation(two, named), "in0", "in1")
+	record(t, cg, "in0", "t1")
+
+	d, err := cg.Recheck("s", broken, stubChecker{reachable: flows[1:]})
+	require.NoError(t, err)
+	require.Equal(t, exec.Decision{}, d)
+
+	record(t, cg, "in1", "t2")
+	_, err = cg.Recheck("s", broken, stubChecker{})
+	require.ErrorIs(t, err, errStub)
+
+	cg, _ = convergingComplex(t,
+		gateways.WithActivation(two, one), "in0", "in1")
+	record(t, cg, "in0", "t1")
+
+	d, err = cg.Recheck("s", broken, stubChecker{})
+	require.NoError(t, err)
+	require.True(t, d.Fired)
 }

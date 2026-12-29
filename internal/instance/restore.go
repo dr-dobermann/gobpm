@@ -190,7 +190,7 @@ func (inst *Instance) restoreFrom(
 		return err
 	}
 
-	if err := inst.restoreFiredJoins(doc); err != nil {
+	if err := inst.checkTrailing(doc); err != nil {
 		return err
 	}
 
@@ -554,6 +554,7 @@ func (inst *Instance) continuationTrack(
 		// a woken track may be an ad-hoc-routed activity: keep the assignment, or
 		// its settle would skip the Router (ADR-035, §2.2).
 		adHocActivity: rec.AdHocActivity,
+		trailing:      newTrailingJoins(rec.Trailing),
 	}
 
 	if len(pending.Data) > 0 {
@@ -663,6 +664,7 @@ func restoredTrack(
 		// the recorded routed-activity assignment: the adoption rebuilds the
 		// container's running counts from it.
 		adHocActivity: rec.AdHocActivity,
+		trailing:      newTrailingJoins(rec.Trailing),
 	}
 
 	// The holds that let the instance leave memory outlive it, and this track

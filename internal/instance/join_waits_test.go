@@ -733,32 +733,6 @@ func TestADeadLetterHasNoBoundaries(t *testing.T) {
 	}
 }
 
-// A token that comes after the firing is consumed, and the join doesn't fire again.
-func TestATokenAfterTheFiringIsConsumed(t *testing.T) {
-	require.NoError(t, data.CreateDefaultStates())
-
-	b, after := holdCalls(1), holdCalls()
-	split, merge, join := fork(t), xorGate(t), newJoin(t, "inclusive")
-	ta, tb, tc := holdCalls().task(t, "a"), b.task(t, "b"), holdCalls().task(t, "c")
-	tAfter := after.task(t, "after")
-
-	inst, _ := startJoins(t, joinProcess(t,
-		[2]flow.Element{startEvent(t, "s"), split},
-		[2]flow.Element{split, ta}, [2]flow.Element{split, tb},
-		[2]flow.Element{split, tc},
-		// a and b come by the same flow
-		[2]flow.Element{ta, merge}, [2]flow.Element{tb, merge},
-		[2]flow.Element{merge, join}, [2]flow.Element{tc, join},
-		[2]flow.Element{join, tAfter},
-		[2]flow.Element{tAfter, endEvent(t, "e")}))
-	eventually(t, "the join has fired",
-		func() bool { return after.calls.Load() == 1 })
-
-	b.release(1)
-	requireJoinsCompleted(t, inst)
-	require.EqualValues(t, 1, after.calls.Load())
-}
-
 // FIX-059 T-16: between a move and its fork the joins of the scope aren't asked.
 func TestAnOwedForkHoldsTheJoinsBack(t *testing.T) {
 	ls, join, ff := joinLoop(t, "inclusive")

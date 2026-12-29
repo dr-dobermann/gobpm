@@ -113,6 +113,15 @@ func (l linkThrows) predecessors(n flow.Node) []flow.Node {
 func reachesOccupied(
 	start flow.Node, stopID string, occupied map[string]bool, links linkThrows,
 ) bool {
+	return walkBack(start, stopID, links,
+		func(id string) bool { return occupied[id] })
+}
+
+// walkBack shows found every node on a backward path from start until it says true, and
+// reports whether it did. The node stopID is never entered.
+func walkBack(
+	start flow.Node, stopID string, links linkThrows, found func(id string) bool,
+) bool {
 	visited := map[string]bool{stopID: true}
 	stack := []flow.Node{start}
 
@@ -127,7 +136,7 @@ func reachesOccupied(
 
 		visited[id] = true
 
-		if occupied[id] {
+		if found(id) {
 			return true
 		}
 
