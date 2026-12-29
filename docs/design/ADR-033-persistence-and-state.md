@@ -543,6 +543,11 @@ a refusal because nothing signals it. Hence the rule set:
 
   A compensation handler that runs when the record is written starts
   again from its beginning (§2.1, item 6), so its joins are empty then.
+  The record therefore leaves out the scopes that the handler has opened,
+  with their data, tokens and incidents. It names the child instances that
+  the handler has called, its own call included, and the restore cancels
+  them before the handler starts again: the handler calls anew, and no
+  child is left without a caller.
 
   **A record of an earlier engine** has none of this. A token at a join
   then takes a *free* incoming flow: one by which nothing else can still
@@ -552,7 +557,9 @@ a refusal because nothing signals it. Hence the rule set:
   more, because a branch that nobody takes doesn't change its decision.
   Otherwise the restore fails with an error that names the join. It fails
   too whenever a token stands at a Complex gateway with `requiredFlows`:
-  there the number may match and the flow still be the wrong one. Such a
+  there the number may match and the flow still be the wrong one. Only the
+  attempt of a retry can be told as a survivor: an open incident names it,
+  and it takes no flow. Such a
   record can't tell either that an Inclusive or a Complex join has fired:
   a branch that comes later counts there as a first one, as before.
 - **Child instances are durable, symmetrically linked.** Every

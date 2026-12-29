@@ -118,7 +118,10 @@ Consequences, stated as contract:
   slice, and either way there is never a goroutine per retry. Without a
   repository there is no record from which the instance could come back
   (ADR-033, §2.2). Then its loop stays, with the one goroutine it has, and the
-  operations of §2.6 and a cancel reach it there.
+  operations of §2.6 and a cancel reach it there. The loop also stays while an
+  incident inside a running compensation handler is open or dead-lettered: a
+  record doesn't keep the inside of a handler
+  ([ADR-033, §2.10](ADR-033-persistence-and-state.md)).
 - **Completion waits.** An instance cannot complete while an incident is
   open on it; resolution (§2.6) is what un-sticks it.
 

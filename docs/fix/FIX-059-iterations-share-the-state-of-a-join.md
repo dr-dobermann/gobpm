@@ -1,0 +1,287 @@
+# FIX-059 «Iterations share the state of a join»
+
+**Type:** FIX (one-shot; not rewritten after landing).
+**Status:** Draft.
+**Date:** 2026-12-29.
+**Author:** Ruslan Gabitov.
+**Branch:** `fix/joins-per-scope` (issues #448 and #450, each with its own FIX).
+**Paired doc:** FIX-060, which builds on this one.
+**Upstream:** ADR-005 v.7 §2.4.1, §2.10, §2.11; ADR-009 v.2 §2.2, §2.4; ADR-036 v.2 §2.3, §2.6.
+
+**Grounded in (internal artifacts):**
+- `pkg/exec/exec.go`: `SynchronizingJoin`, `ReachabilityJoin`, `ActivationJoin`.
+- `pkg/model/gateways`: `ParallelGateway.Arrive`; `InclusiveGateway.Arrive`, `Recheck`,
+  `IsTrailing`; `ComplexGateway.Record`, `Recheck`.
+- `internal/instance/track.go`: `synchronize`, `synchronizeActivation`; `loop.go`:
+  `spawn`, `interrupt`, `applyMerged`, `recheckAwaitingJoins`, `recheckJoin`;
+  `reachability.go`: `joinPositions`, `reachesOccupied`; `activation.go`: `guardEval`;
+  `incident.go`: `retryIncident`, `dropIncident`, `overtakeIncidents`.
+
+---
+
+## §1 Symptoms
+
+Each case was measured on master (`5ba7de92`).
+
+### §1.1 Steps behind a join are left out in the later iterations (#448)
+
+A Sub-Process of three iterations forks into two branches, joins them and runs one step.
+The step must run three times. Five runs for each cell:
+
+| Join | Standard Loop, sequential Multi-Instance | parallel Multi-Instance |
+|---|---|---|
+| parallel | 3 | 2 or 3 |
+| inclusive | **1** | **1**, sometimes a hang |
+| complex, threshold 1 or 2 | **1** | **1**, sometimes a hang |
+
+Where it doesn't hang the instance is `Completed`, and nothing is logged.
+
+### §1.2 An iteration waits for its neighbour
+
+Two parallel iterations with an inclusive split and join. Iteration 0 takes branch A only,
+iteration 1 takes A and B, and B waits for a condition. Iteration 0 doesn't pass its join
+until B of iteration 1 goes on (5 of 5 runs).
+
+### §1.3 A retry of a step that failed in the join never ends
+
+An Inclusive or a Complex join with two conditional outgoing flows, none of which is true.
+The gateway fails, an incident opens. The conditions become true and the operator retries:
+the retry waits at the join forever, and the incident stays open.
+
+### §1.4 A join doesn't see a branch that comes by a boundary event or a Link
+
+A branch reaches the join only from a boundary event of an activity that still runs, or
+from a Link catch whose throw has not been reached yet. The other branch arrives. An
+Inclusive join fires at once, and the late token is consumed as a trailing one. A Complex
+join with threshold 2 **fails the instance**: "activation rule is unsatisfiable".
+
+### §1.5 A guard doesn't see the data of the iteration
+
+A Complex join in a parallel iteration has a guard that reads `loopCounter`. The value is
+not found, no triple holds, and the instance fails. A condition of an outgoing flow of the
+same gateway reads the value.
+
+---
+
+## §2 Root Cause Analysis
+
+- **§2.1** All iterations run the nodes of one body (ADR-009 v.2 §2.2). The gateways hold
+  one set of `arrived`, `order` and `fired` for the node, so the second iteration finds a
+  join that has fired, and parallel iterations put their arrivals into one set.
+- **§2.2** `joinPositions` collects the nodes of all live tokens of the instance, whatever
+  their scope.
+- **§2.3** `retryIncident` starts a track at the failed node. The track runs `synchronize`
+  as any other, with no incoming flow, and so it arrives a second time.
+- **§2.4** `dropIncident` takes the failed token out of the positions, so a join stops
+  waiting for it. ADR-005 v.7 §2.10 wants it to count. `overtakeIncidents` does the same
+  rightly, but no join is asked after it. `retryIncident` leaves the position of the failed
+  track behind for good, so a join waits for a token that has gone elsewhere.
+- **§2.5** `reachesOccupied` walks from a node to the sources of its incoming flows. A
+  boundary event and a Link catch have none. The joins are asked again only when a track
+  ends, is merged or parks (`recheckAwaitingJoins`, `recheckParked`), and not when a token
+  moves on.
+- **§2.6** `guardEval` opens its frame at the root scope.
+- **§2.7** A token that waits at a Parallel join doesn't hold its scope (`evAwaiting` calls
+  `decScope`). If the other branch ends elsewhere, the scope completes, and the track stays
+  in the positions and in every later record, under the path of the next pass.
+- **Not caught:** no test has a joining gateway inside an iterated Sub-Process, and none
+  retries an incident of a gateway that joins.
+
+---
+
+## §3 Solution
+
+### §3.1 Alternatives considered
+
+ADR-005 v.7 §5 rejects a copy of the node for each iteration, the state on the loop, and
+clearing after the firing. What is left to decide here is how the node tells the scopes
+apart.
+
+| Alternative | Pros | Cons | Decision |
+|---|---|---|---|
+| A. By the path of the scope | the track has it already | passes in turn open their scopes under one path; a canceled track that is still on its way to the join would mark the join of the next pass | rejected |
+| B. By an id that the loop gives to every run of a scope | a late token of an ended run can only mark a state that nobody reads | one more field of a track | chosen |
+| C. The arrival is made by the loop and not by the track | no late arrival at all | every arrival at a Parallel join waits for the loop; ADR-005 v.7 §2.4 leaves it to the track | rejected |
+
+### §3.2 Changes by file
+
+#### §3.2.1 `pkg/exec/exec.go`
+
+A breaking change of the contracts of a join. `scopeID` names one run of an execution scope.
+It is opaque for the node.
+
+```go
+type JoinScopes interface {
+	// Withdraw takes back the arrival of a token that is canceled.
+	Withdraw(scopeID, trackID string)
+	// EndScope forgets the arrivals of a scope that is over.
+	EndScope(scopeID string)
+}
+
+// SynchronizingJoin: NodeExecutor, JoinScopes and
+Arrive(scopeID, incomingFlowID, arrivingTrackID string) (complete bool, merged []string, err error)
+
+// ReachabilityJoin: SynchronizingJoin and
+Recheck(scopeID string, fc FlowChecker) (complete bool, survivor string, merged []string)
+IsTrailing(scopeID, arrivingTrackID string) bool
+
+// ActivationJoin: NodeExecutor, JoinScopes and
+Record(scopeID, incomingFlowID, arrivingTrackID string) (firedAlready bool, err error)
+Recheck(scopeID string, eval GuardEval, fc FlowChecker) (Decision, error)
+```
+
+- `Arrive` and `Record` return an error for an empty `scopeID` or `arrivingTrackID` and for
+  a flow that doesn't come into the gateway. The error names the function and the
+  parameter. A host can cause none of them, so it is an invariant violation and fails the
+  instance. It opens no incident, because an arrival can't fail (ADR-033 v.9 §2.10).
+- `Recheck` and `IsTrailing` of a scope without a state answer "not complete" and "no".
+  `Withdraw` and `EndScope` of an unknown scope or track do nothing: a late call is usual.
+
+#### §3.2.2 `pkg/model/gateways`
+
+- New file `joinscopes.go`: the state of one scope (`arrived`, `order`, `fired`) and a table
+  of such states by `scopeID` under one mutex. The three gateways use it in place of their
+  own fields. `Withdraw` removes the track from `arrived` and `order`.
+- `ParallelGateway.Arrive` drops the state of the scope when it fires, so the join is empty
+  again. The other two keep it with `fired` set until `EndScope`.
+- `Clone` starts with an empty table.
+
+#### §3.2.3 `pkg/model/events`
+
+`IntermediateThrowEvent.LinkTarget()` returns the paired catch, which only the setter knew.
+
+#### §3.2.4 `internal/instance`
+
+- **The id of a scope.** The loop numbers the runs: a scope gets its number when its entry
+  is put into `ls.scopes` (`handleScopeOpen`, `adoptRestoredScopes`,
+  `adoptRestoredGroups`), and the id is the path and the number. The root scope has one id.
+  `spawn` puts the id into the track before its goroutine starts, so every kind of track
+  has it: a fork, a handler, a continuation, a retry and a restored one.
+  `adoptRestoredIncidents` does the same for the track of an incident, which isn't spawned.
+- **The end of a scope.** Every place that takes an entry out of `ls.scopes` calls
+  `EndScope` for all joins of the instance: `completeScope`, `cancelScope`,
+  `interruptScopeSiblings` and `forget`. They go through one function. When a track reports
+  its end by any event of `trackEnds`, `evAwaiting` included, and its id is no longer that of
+  an open scope, `EndScope` is called for the id once more, because the track may have
+  arrived in between.
+- **The leftover of a Parallel join.** When a scope completes, the tokens that still wait at
+  a Parallel join in it are over. `completeScope` cancels their tracks and takes them out
+  of `position`, so no record has them.
+- **The first tokens of an Event Sub-Process** get the flow of the start event that brought
+  them. `seedScope` gives them none today, and a start event may lead straight to a join.
+- **An interruption.** `interrupt` calls `Withdraw` at once and takes the track out of
+  `parked`, and the end of an interrupted track calls `Withdraw` again. Without the first a
+  recheck finds arrivals without a token that can still come, and a Complex join fails the
+  instance. The position of a running track stays until its end, because a move that is
+  still on its way needs it for the compensation ledger; `joinPositions` leaves out
+  interrupted tracks. The position of a track without a goroutine, which waits at a Parallel
+  join or has an incident, is removed at once.
+- **Reachability.** `joinPositions` takes the tokens of one scope id only, for the occupied
+  nodes and for the arrival in transit. `recheckAwaitingJoins` asks each pair of a join and
+  a scope once.
+- **The walk back** goes from a boundary event to the activity it is attached to, and from
+  a Link catch to all its throws in the same container. The visited set covers these steps
+  too.
+- **When a join is asked.** The loop asks the waiting joins of a scope once after each event
+  that takes a token of it off a node: an end, a merge, a move, a wait at a Parallel join, a
+  failure that is caught, *Resolve* and an overtaken incident. It does so after the whole
+  event is handled, so a token that the event has started is already there. While a track
+  of the scope owes its fork (`forking`), the joins of the scope aren't asked; `evFork`
+  asks them.
+- **The guard** is evaluated in a frame at the scope of the join.
+- **The survivor.** `retryIncident` marks the new track as past the join if the node is a
+  converging join, and `synchronize` lets it through. An incident there is always that of
+  a survivor. The mark belongs to the step (`stepInfo`) and not to the track: it stays until
+  the track leaves the node, and the next step has none. `retryIncident` also takes the
+  position of the failed track away when it spawns the new one.
+- **Dead letters.** `dropIncident` keeps the position of the failed token, and
+  `adoptRestoredIncidents` brings it back for a dead-lettered incident as well, without its
+  boundaries. A cancel of the scope takes the position away.
+
+#### §3.2.5 Guides and CHANGELOG
+
+`docs/guides/gateways/{parallel,inclusive,complex}.md` and
+`docs/guides/concepts/process-execution.md` show the signatures. `CHANGELOG.md`: the new
+contracts under *Changed* as **breaking**, the five symptoms under *Fixed*.
+
+---
+
+## §4 Verification
+
+### §4.1 Regression tests
+
+T-1 to T-17 in `internal/instance/join_scope_test.go`, T-18 to T-20 in `pkg/model/gateways`.
+
+| # | Test | Assertion |
+|---|---|---|
+| T-1 | three iterations, for each kind of iteration and each join: parallel, inclusive, complex with threshold 1 and 2 | the step behind the join runs three times, and the instance completes |
+| T-2 | two parallel iterations, one waits in its branch B (§1.2) | the other one passes its join before B goes on |
+| T-3 | a pass ends early by a Terminate End Event while one branch waits at the join, and by a completion condition | the next pass waits for both of its own branches |
+| T-4 | a branch arrives at the join after its scope was canceled, and the next pass runs under the same path | the next pass waits for both of its own branches |
+| T-5 | an interrupting Event Sub-Process starts while one branch waits at a Complex join with threshold 2, and at a Parallel one | the handler runs to its end, and the instance completes |
+| T-6 | a join in a non-interrupting Event Sub-Process that runs twice at once | each run passes its own join |
+| T-7 | a Sub-Process nested in a branch of an Inclusive join, with a token inside | the outer join waits until the nested Sub-Process ends |
+| T-8 | the retry of §1.3, for an Inclusive and a Complex join | one step behind the join, the incident is closed, the instance completes; an Inclusive join further down isn't held up |
+| T-9 | a branch of an Inclusive join has an incident: open, then given up; another run with a boundary event that overtakes it and leads elsewhere; another with a retry that succeeds, after which the token goes elsewhere; a first failure that an Error boundary event catches and leads elsewhere; *Resolve* of an activity that has no outgoing flow and has a boundary event to the join | the join waits in the first two cases; it fires in all others, and where there is an exception path, while that path still waits |
+| T-10 | the two models of §1.4, with an Inclusive and a Complex join; then the activity ends without its boundary event, and its token goes to an End Event or to a Parallel join that waits for the first one | the join waits; it fires with the late branch, or without it as soon as the activity has ended elsewhere |
+| T-11 | the guard of §1.5, in parallel iterations | it reads the value of its own iteration |
+| T-12 | parallel iterations execute one join node at the same time, under the race detector | no race |
+| T-13 | a pass leaves a token at a Parallel join, because its other branch ends elsewhere | the next pass waits for both of its own branches, and no record has the old token |
+| T-14 | a compensable activity has completed, and an interrupting Event Sub-Process starts before the loop hears of the move | the handler compensates the activity |
+| T-15 | the start event of an Event Sub-Process leads to a join directly and through an activity | the join waits for both, and the instance completes |
+| T-16 | a token has forked and the loop has the move but not the fork, when another track ends | the join doesn't fire before the new branches are there |
+| T-17 | two joins directly behind each other | the second one waits for its own branches |
+| T-18 | the three gateways with two scope ids: arrivals mixed, `EndScope` of one, `Withdraw` of a track | the other scope is untouched; an ended scope starts empty |
+| T-19 | `Arrive` and `Record` with an empty scope, an empty track and a foreign flow | an error that names the function and the parameter |
+| T-20 | an unknown scope in every other method | no effect and no panic |
+
+T-1, T-2, T-8, T-10 and T-11 fail on master.
+
+### §4.2 The gate
+
+`make ci` passes, judged by `.ci/last-run.json`. The tests of `internal/instance` and
+`pkg/model/gateways` run 15 times with the race detector.
+
+---
+
+## §5 Prevention
+
+T-1 walks the kinds of iteration and the kinds of join in one table, so a new kind is one
+more row. The compiler finds every join that doesn't know its scope.
+
+### Known limits
+
+- A cycle of sequence flows inside one scope still fires an Inclusive and a Complex join
+  once (ADR-005 v.7 §4). That is #451.
+- A scope completes although a token waits at a Parallel join in it (§2.7), as before.
+- Two tokens on one incoming flow of one join count as one, as before (ADR-005 v.7 §4).
+
+---
+
+## §6 Regressions and side effects
+
+- A process that has relied on steps left out now runs them.
+- An Inclusive join waits longer where a boundary event or a Link can still bring a token,
+  and where a branch has a dead-lettered incident. Such an instance needs the operator: it
+  waits until its scope is canceled.
+- A host that implements a join of its own, or calls these methods, has to change its code.
+- Rollback: revert the commit.
+
+---
+
+## §7 Related
+
+- FIX-060 keeps the state of a join in the record.
+- FIX-057 §8.3 named this defect as its backlog.
+
+---
+
+## §8 Implementation summary
+
+To be filled after the landing.
+
+---
+
+## §9 Open questions
+
+None.
