@@ -140,9 +140,29 @@ func TestAnEndIsSavedOverAnOwedMove(t *testing.T) {
 		tr.movesOwed.Add(1)
 	}
 
-	require.True(t, ls.moveOwed())
+	require.True(t, ls.eventOwed())
 	require.Equal(t, saveUndecided, ls.writeCheckpoint(t.Context(), Active))
 	require.Equal(t, saveDone, ls.writeCheckpoint(t.Context(), Completed))
+}
+
+// FIX-057 T-13: a track that has ended is missing in a record. Until the loop has heard
+// of the end, its scope would stay open there with nothing in it.
+func TestARecordWaitsForTheEndOfATrack(t *testing.T) {
+	inst, ls, _ := newArmedInstance(t)
+	inst.EngineRuntime = scriptedRuntime{inst.EngineRuntime,
+		&scriptedStore{saves: []error{nil, nil}}}
+
+	ended := inst.tracks[firstTrackID(inst)]
+	ended.running = true
+	require.Equal(t, saveDone, ls.writeCheckpoint(t.Context(), Active))
+
+	ended.updateState(TrackEnded)
+	require.Equal(t, saveUndecided, ls.writeCheckpoint(t.Context(), Active))
+	require.True(t, ls.saveDue, "the next event brings the save")
+
+	ls.active = 1
+	ls.apply(t.Context(), trackEvent{kind: evEnded, track: ended})
+	require.Equal(t, saveDone, ls.writeCheckpoint(t.Context(), Active))
 }
 
 // pauseClock passes every pause at once and records it.

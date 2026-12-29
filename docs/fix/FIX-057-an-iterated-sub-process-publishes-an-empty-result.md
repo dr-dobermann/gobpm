@@ -87,8 +87,17 @@ reads what an iteration leaves in its scope. The document is a Draft, so the ver
   An output that isn't there is a gap, also if the condition was met when nothing else ran:
   the iteration ended by `completeScope` then, and the missing item ended the instance.
 - New `endScopeEarly` for both paths. The host of a restored scope may not have attached to
-  it yet. The work is stopped then, and the attach ends the scope (`endPending`); before,
-  the host opened the scope anew and the pass ran twice.
+  it yet. Everything in the scope ends then, and the attach ends the scope itself
+  (`endPending`); before, the host opened the scope anew and the pass ran twice.
+- New `recordHeld`: no record is written while a restored scope is over and its host hasn't
+  attached. Such a record shows an open scope with nothing in it, and an instance restored
+  from it would wait forever. That could happen to a scope that drained too
+  (`drainPending`). The attach writes the record. `completeRestoredAdHoc` leaves the end to
+  the attach as well.
+- `eventOwed`, before `moveOwed`: a record also waits for the end of a track that the loop
+  hasn't heard of yet. The track is missing in the record, and its scope would stay open
+  there with nothing in it. This one doesn't need a restart before: any save of another
+  branch could hit the moment.
 - New mark `scopeGone` of a track whose scope was canceled with it. Passes in turn open
   their scopes under one path, and the late end of a branch of the last pass was counted in
   the scope of the next one, which was closed before its work was done. `decScope`,
@@ -130,6 +139,9 @@ from the number of its iteration.
 | T-8 | every iteration ends by a Terminate End Event, or by the completion condition of an Ad-Hoc Sub-Process while another activity runs | the result and the output collection have the values; a pass that didn't write one is a gap, also when the condition is met and nothing else runs |
 | T-9 | a record with an empty array and two completed passes | the third pass gets its slot, the first two are empty |
 | T-10 | a restored pass ends by a Terminate End Event before its host has attached | the pass isn't run again, and its output is there |
+| T-11 | a restored scope ends or drains before its host has attached | no record shows an open scope without a track |
+| T-12 | the same with a running compensation, an armed Event Sub-Process and an open incident in the scope | no further handler starts, the event is disarmed, the incident is overtaken, and the scopes under it are closed |
+| T-13 | a track has ended and the loop hasn't heard of it | no record is written until it has |
 
 T-1 to T-3, T-5 and T-6 fail on master with an empty result.
 

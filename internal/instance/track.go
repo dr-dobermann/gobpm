@@ -396,6 +396,9 @@ type track struct {
 	// iteration may have opened one under the same path, and what this track still
 	// reports doesn't concern that one. Loop-owned.
 	scopeGone bool
+	// running says that the goroutine of this track was started and that the loop has not
+	// heard of its end. The loop alone reads and writes it.
+	running bool
 	// woken marks a continuation-fork track spawned to WAKE a dehydrated wait
 	// (ADR-007, §2.3): it re-enters the wait node with the trigger already
 	// present in evtCh and fires through it, so it must NOT be re-armed as a

@@ -106,8 +106,7 @@ func (ls *loopState) checkpointNow(ctx context.Context) {
 		return
 	}
 
-	// a record between a move and its fork would know one branch of them
-	ls.saveDue = len(ls.forking) > 0
+	ls.saveDue = ls.recordHeld()
 	if ls.saveDue {
 		return
 	}
@@ -117,11 +116,33 @@ func (ls *loopState) checkpointNow(ctx context.Context) {
 	}
 }
 
-// moveOwed reports whether a track has made a move that the loop has yet to hear of and
-// that a record must not show alone. Its event is on the way, and the save follows it.
-func (ls *loopState) moveOwed() bool {
+// recordHeld reports whether a record would show the instance in the middle of a change
+// that an event on its way completes. Between a move and its fork it would know one
+// branch of them. A restored scope that is over before its host has re-attached would be
+// recorded as open with nothing in it, and an instance restored from that record would
+// wait for its end forever.
+func (ls *loopState) recordHeld() bool {
+	if len(ls.forking) > 0 {
+		return true
+	}
+
+	for _, entry := range ls.scopes {
+		if entry.awaitAttach && (entry.drainPending || entry.endPending != "") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// eventOwed reports whether a track has done something that the loop has yet to hear of
+// and that a record must not show alone: a move that owes more (track.movesOwed), or its
+// end. Without the track the record would show its scope as open with nothing in it, or
+// a failure without its incident. The event is on the way, and the save follows it.
+func (ls *loopState) eventOwed() bool {
 	for _, t := range ls.inst.tracks {
-		if t.movesOwed.Load() > 0 {
+		if t.movesOwed.Load() > 0 ||
+			t.running && !t.interrupted && !liveTrackStates[t.currentState()] {
 			return true
 		}
 	}
@@ -144,9 +165,9 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 		return saveImpossible
 	}
 
-	// asked after the capture: a track may have moved while it was read. After the
+	// asked after the capture: a track may have moved or ended while it was read. After the
 	// last step no event follows, and the record of an end shows no move.
-	if !persistedStatusOf(inst, st).IsTerminal() && ls.moveOwed() {
+	if !persistedStatusOf(inst, st).IsTerminal() && ls.eventOwed() {
 		ls.saveDue = true
 
 		return saveUndecided

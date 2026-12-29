@@ -980,20 +980,7 @@ func (ls *loopState) cancelScope(
 		return // already closed/canceled — a late signal is benign.
 	}
 
-	// a canceled scope's eligibility window closes with it: its completion
-	// ledger (and every ledger under it) discards — the canceled work's
-	// completed activities are no longer compensable (ADR-028, §2.3).
-	ls.discardLedgers(path)
-
-	// a compensation running there is abandoned too: the end of its handler must
-	// not start the next one in a closed scope.
-	for id, run := range ls.sweeps {
-		if underScope(run.sweep.path, path) {
-			delete(ls.sweeps, id)
-		}
-	}
-
-	ls.stopScopeTracks(path)
+	ls.stopScopeWork(path)
 
 	// close deepest-first: collect the subtree entries, longest path first.
 	sub := []scope.DataPath{}
@@ -1031,8 +1018,12 @@ func (ls *loopState) cancelScope(
 		ls.reportAdHocSettled(entry, observability.PhaseCanceled)
 	}
 
-	// the failed steps of the scope are canceled with it, and nobody is asked about
-	// them any more (ADR-036, §2.4). Their pins went with the scope.
+	ls.overtakeScopeIncidents(ctx, path)
+}
+
+// overtakeScopeIncidents closes the incidents of a scope that is canceled: its failed
+// steps are canceled with it, and nobody is asked about them any more (ADR-036, §2.4).
+func (ls *loopState) overtakeScopeIncidents(ctx context.Context, path scope.DataPath) {
 	ls.overtakeIncidents(ctx, func(inc *incident) bool {
 		return underScope(inc.scopePath, path)
 	})
@@ -1056,15 +1047,24 @@ func (ls *loopState) terminateScope(ctx context.Context, path scope.DataPath) {
 // Terminate End Event, or the completion condition of an Ad-Hoc Sub-Process.
 //
 // The host of a restored scope may not have re-attached yet. Its state can't be read
-// then, and it would open the scope anew and run the body a second time. So the work is
-// stopped at once, and the re-attach ends the scope.
+// then, and it would open the scope anew and run the body a second time. So everything in
+// the scope ends at once, and the re-attach ends the scope itself.
 func (ls *loopState) endScopeEarly(
 	ctx context.Context, path scope.DataPath, entry *scopeEntry,
 	phase observability.Phase,
 ) {
 	if entry.awaitAttach {
 		entry.endPending = phase
-		ls.stopScopeTracks(path)
+
+		for p := range ls.scopes {
+			if p != path && underScope(p, path) {
+				ls.cancelScope(ctx, p, phase)
+			}
+		}
+
+		ls.stopScopeWork(path)
+		ls.disarmScopeHandlers(path)
+		ls.overtakeScopeIncidents(ctx, path)
 
 		return
 	}
@@ -1077,9 +1077,22 @@ func (ls *loopState) endScopeEarly(
 	ls.releaseScopeHost(ctx, path, entry)
 }
 
-// stopScopeTracks stops the tracks of a scope and of those under it, and clears their
-// loop state.
-func (ls *loopState) stopScopeTracks(path scope.DataPath) {
+// stopScopeWork ends the work of a scope and of those under it: its ledgers, its
+// compensations and its tracks with their loop state.
+func (ls *loopState) stopScopeWork(path scope.DataPath) {
+	// a canceled scope's eligibility window closes with it: its completion
+	// ledger (and every ledger under it) discards — the canceled work's
+	// completed activities are no longer compensable (ADR-028, §2.3).
+	ls.discardLedgers(path)
+
+	// a compensation running there is abandoned too: the end of its handler must
+	// not start the next one in a closed scope.
+	for id, run := range ls.sweeps {
+		if underScope(run.sweep.path, path) {
+			delete(ls.sweeps, id)
+		}
+	}
+
 	for _, t := range ls.inst.tracks {
 		if !underScope(t.scopePath, path) {
 			continue

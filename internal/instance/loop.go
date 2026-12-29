@@ -254,7 +254,7 @@ func (inst *Instance) spawnInitial(
 	// a stopped ad-hoc container with nothing live completes here — the spawns
 	// above have counted every restored track into its scope, so the drain check
 	// is over the real accounting.
-	ls.completeRestoredAdHoc(ctx)
+	ls.completeRestoredAdHoc()
 
 	return true
 }
@@ -592,6 +592,7 @@ func (ls *loopState) spawn(ctx context.Context, t *track) {
 	}
 
 	ls.active++
+	t.running = true
 	ls.incScope(t)
 
 	// Seed the track's initial position on the loop goroutine, BEFORE its run goroutine starts
@@ -745,6 +746,10 @@ func (ls *loopState) forget() {
 // apply applies one track→loop event to the loop-owned state on the loop
 // goroutine. Called only by loop().
 func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
+	if trackEnds.Has(ev.kind) {
+		ev.track.running = false
+	}
+
 	if ls.detached {
 		ls.applyDetached(ev)
 
@@ -1675,7 +1680,7 @@ func (ls *loopState) dehydrateTrack(t *track) {
 func (ls *loopState) maybeDehydrate(ctx context.Context) {
 	inst := ls.inst
 	if inst.cpOwner == "" || ls.dehydrating || ls.stopping ||
-		len(ls.forking) > 0 || inst.pinnedResident() {
+		ls.recordHeld() || inst.pinnedResident() {
 		return
 	}
 

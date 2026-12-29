@@ -310,6 +310,9 @@ func (ls *loopState) reattachScope(
 		entry.drainPending = false
 		ls.completeScope(ctx, child, entry)
 	}
+
+	// the save that waited for the end of the scope (recordHeld)
+	ls.saveIfDue(ctx)
 }
 
 // seedOpenedScope publishes into a freshly-opened child scope everything the
