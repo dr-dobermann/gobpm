@@ -37,7 +37,7 @@ classDiagram
 
 `LoopCharacteristics` is a **sealed** marker — its only method is unexported, so
 just these two concrete kinds implement it, and the concrete kind selects the
-execution mechanism (ADR-025 §2.1–§2.2). An activity carries **at most one**.
+execution mechanism (ADR-025, §2.1 and §2.2). An activity carries **at most one**.
 
 ## Members
 

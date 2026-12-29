@@ -6,7 +6,7 @@ environment, a **throw event's input associations** fill what it throws
 (§10.4.2). The engine wires them the way it wires a task's — through
 `DataObject.AssociateSource/Target` — and, for the process's own **Start and
 End Events**, into the **declared process contract**
-([ADR-040 v.2 §2.7](../../docs/design/ADR-040-process-io-contract.md)): a
+([ADR-040, §2.7](../../docs/design/ADR-040-process-io-contract.md)): a
 Start Event's output association may target a declared **input**, an End
 Event's input association may source a declared **output**. That is the
 Start/End special case the standard names so that a process can be entered

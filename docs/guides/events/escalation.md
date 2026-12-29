@@ -189,7 +189,7 @@ Behavior a developer must know:
 
 - **Non-critical throw.** An Escalation End ends its path and an Escalation
   Intermediate Throw **returns its outgoing flows** and continues — the throw is
-  *not* a fault, no error propagates, the instance stays healthy (ADR-006 §2.6).
+  *not* a fault, no error propagates, the instance stays healthy (ADR-006, §2.6).
 - **Climbs the scope chain.** From the throwing scope the engine walks outward,
   innermost scope first, checking each open scope for an armed event-sub
   Escalation handler then an Escalation boundary on the composite host. The
@@ -203,11 +203,11 @@ Behavior a developer must know:
 - **Unresolved = logged, never faulted.** An escalation that reaches the root
   with no reachable catcher is **logged** (name + code + throwing node) — never
   silently dropped, never an instance fault (the non-critical contract,
-  ADR-006 §2.2/§2.6).
+  ADR-006, §2.2 and §2.6).
 - **Escalation vs Error.** Reach for an escalation when the condition is
   business-level and the instance should stay healthy; reach for a BPMN
-  **error** when the step has genuinely faulted (a fault suspends execution and,
-  unresolved, aborts the instance). See [Error](error.md).
+  **error** when the step has genuinely faulted (a fault stops the activity and,
+  uncaught, opens an incident). See [Error](error.md).
 
 ## See also
 

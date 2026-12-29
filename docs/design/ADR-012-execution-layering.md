@@ -6,7 +6,7 @@
 | Version | v.1 |
 | Date | 2026-06-14 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-002 v.1 Extension Architecture](ADR-002-extension-architecture.md) |
+| Refines | [ADR-002 Extension Architecture](ADR-002-extension-architecture.md) |
 
 > **Accepted — implemented via SRD-012 v.1.** Fixes the audit's finding 2.1: `pkg/model`
 > (the public modeling API) imports `internal/*` and exposes internal,
@@ -72,7 +72,7 @@ implement public contracts from the start.
 ### 1.4 What this is *not*
 
 gobpm provides a **closed, standard-defined set of BPMN node types**
-(SAD-001 §14, Process Execution Conformance). There is **no goal** to let users
+(SAD-001, §14, Process Execution Conformance). There is **no goal** to let users
 add their own node kinds. So this ADR deliberately does **not** introduce an
 executor registry, a visitor, or any extensibility machinery — the dispatch
 stays exactly as it is (the track runs a node through the executor interface it
@@ -99,7 +99,7 @@ keeps only the **implementations** that satisfy them:
 - **The per-execution environment** the executor receives — a public interface
   (the runtime-facing peer of SRD-011's read-only `service.DataReader`). This is
   the "placement of the public service reader and node-executor contracts"
-  ADR-011 v.5 left to the layering ADR. `internal` keeps the implementation
+  ADR-011 left to the layering ADR. `internal` keeps the implementation
   (the instance's per-execution environment); what is public is the interface,
   free of internal types.
 - **The data-binding surface** — the consumer/producer interfaces and the
@@ -124,7 +124,7 @@ nodes are dispatched* or *who may add a node*.
 ### 2.4 The boundary is enforced in CI by depguard
 
 A depguard rule forbids `pkg/model/**` from importing `internal/**` — the rule
-ADR-003 §4.4 (import-direction rules) called for and that is missing. Once the
+ADR-003, §4.4 (import-direction rules) called for and that is missing. Once the
 contracts are public and the model is clean, the rule makes the regression that
 accreted silently impossible to repeat: a model file reaching for an internal
 type fails `make ci`.
@@ -150,7 +150,7 @@ type fails `make ci`.
   machinery, and it compiles without the runtime loaded.
 - **Internal machinery is free to change again.** With the model behind public
   contracts, refactoring the instance / data plane / event hub no longer risks
-  the public model's compilation or signatures (ADR-002 §4.7 stability).
+  the public model's compilation or signatures (ADR-002, §4.7 stability).
 - **The boundary is permanent.** depguard fails any future model→internal edge.
 - **ADR-014 and ADR-013 land cleanly.** New executors implement public contracts
   from the start; the observability ADR has a clean surface to extend.
@@ -158,7 +158,7 @@ type fails `make ci`.
   and ~six element types + the task base re-point at them; no behaviour changes,
   no registry to design. The SRD stages it green.
 - **A new public surface to keep stable.** The executor / environment /
-  data-binding contracts join the public API under ADR-002 §4.7 versioning — a
+  data-binding contracts join the public API under ADR-002, §4.7 versioning — a
   deliberate, documented commitment. Kept narrow because the node set is closed
   (no third-party implementors to support, only gobpm's own).
 
@@ -166,7 +166,7 @@ type fails `make ci`.
 
 - **Full inversion with an executor registry (model = pure data, executors
   registered by kind).** The heavier "visitor/registry" the audit floated. Its
-  payoff is **user-defined node kinds** — which SAD-001 §14 rules out (closed,
+  payoff is **user-defined node kinds** — which SAD-001, §14 rules out (closed,
   standard-defined set). Rejected as over-engineering: it would move all
   behaviour out of the model and build a registration mechanism for an
   extensibility that is not a goal. The cheaper contract-relocation removes the
@@ -196,7 +196,7 @@ Advisory, not gating — for the implementing SRD(s):
   boundary is enforced the moment it's correct and every staged step is checked.
 - **Keep the public contracts minimal.** Since there are no third-party
   implementors (closed node set), expose exactly what gobpm's own executors
-  need — a narrow surface is easier to keep stable (ADR-002 §4.7).
+  need — a narrow surface is easier to keep stable (ADR-002, §4.7).
 - **Add a model-only build/test** that imports `pkg/model` without the runtime,
   as living proof the inversion holds beyond the depguard rule.
 - **Prefer one per-execution contract over many** if the environment and the
@@ -214,22 +214,22 @@ Advisory, not gating — for the implementing SRD(s):
 
 ## 7. References
 
-- [SAD-001 v.1 Vision & Architecture](SAD-001-vision-and-architecture.md) — §14
+- [SAD-001](SAD-001-vision-and-architecture.md), §14
   Conformance & Compliance Scope (the closed, standard-defined node set this ADR
   assumes); the library-not-framework, model-as-public-surface goals it serves.
-- [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) — the track /
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — the track /
   node-execution lifecycle whose dispatch is left unchanged (§2.3).
-- [ADR-002 v.1 Extension Architecture](ADR-002-extension-architecture.md) — the
+- [ADR-002 Extension Architecture](ADR-002-extension-architecture.md) — the
   public/internal split (§3.3), the per-execution `RuntimeEnvironment` (§4.3),
   and the §4.7 versioning discipline this ADR refines and completes for the
   execution contracts.
-- [ADR-003 Module Layout](ADR-003-module-layout.md) — §4.4 (import-direction
+- [ADR-003](ADR-003-module-layout.md), §4.4 (import-direction
   rules) prescribed the depguard checks; this ADR adds the missing
   `pkg/model ↛ internal` rule.
-- [ADR-011 v.5 Process Data Flow](ADR-011-process-data-flow.md) — §2.6 deferred
+- [ADR-011](ADR-011-process-data-flow.md), §2.6 deferred
   "placement of the public service reader and node-executor contracts" to the
   layering ADR — placed here (§2.2).
-- [ADR-014 v.1 Message Handling](ADR-014-message-handling.md) — its SendTask/
+- [ADR-014 Message Handling](ADR-014-message-handling.md) — its SendTask/
   ReceiveTask executors implement the public contracts this ADR defines.
 - Architecture audit 2026-06-11 (`docs/audit/architecture-audit-2026-06-11.md`)
   — finding 2.1 (layering) this ADR remediates; re-graded from CRITICAL to an
@@ -239,5 +239,5 @@ Advisory, not gating — for the implementing SRD(s):
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.1 | 2026-06-14 | Ruslan Gabitov | Draft. Fixes audit 2.1 as an **encapsulation** fix (not extensibility): `pkg/model` keeps its execution methods and the closed node set, but the contracts it implements/consumes — the node-executor interface (+ synchronizing-join marker), the per-execution environment, the data-binding consumer/producer + frame operations, the interaction registrator, the event producer — move to **public** packages; `internal/*` keeps the implementations; `pkg/model` imports zero `internal/*`. A CI depguard `pkg/model ↛ internal` rule (ADR-003 §4.4) makes it permanent. **No registry / visitor / user-defined nodes** (SAD-001 §14 closed node set) — dispatch is unchanged (§2.3). Placement of the public reader/node-executor contracts that ADR-011 v.5 §2.6 deferred here is decided (§2.2). Out of scope: data-flow/eventing/lifecycle redesign, the Instance god-object split (2.3), exact package layout. Refines ADR-002 v.1; siblings ADR-001 v.5, ADR-003, ADR-011 v.5, ADR-014 v.1. |
+| v.1 | 2026-06-14 | Ruslan Gabitov | Draft. Fixes audit 2.1 as an **encapsulation** fix (not extensibility): `pkg/model` keeps its execution methods and the closed node set, but the contracts it implements/consumes — the node-executor interface (+ synchronizing-join marker), the per-execution environment, the data-binding consumer/producer + frame operations, the interaction registrator, the event producer — move to **public** packages; `internal/*` keeps the implementations; `pkg/model` imports zero `internal/*`. A CI depguard `pkg/model ↛ internal` rule (ADR-003, §4.4) makes it permanent. **No registry / visitor / user-defined nodes** (SAD-001, §14 closed node set) — dispatch is unchanged (§2.3). Placement of the public reader/node-executor contracts that ADR-011, §2.6 first deferred here is decided (§2.2). Out of scope: data-flow/eventing/lifecycle redesign, the Instance god-object split (2.3), exact package layout. Refines ADR-002; siblings ADR-001, ADR-003, ADR-011, ADR-014. |
 | v.1 | 2026-06-15 | Ruslan Gabitov | **Accepted** — implemented via SRD-012 v.1 (5 milestones; the five contracts relocated to `pkg/exec`/`pkg/renv`/`pkg/eventproc`/`pkg/interactor`; `internal/exec`+`internal/renv` retired; `pkg/model` imports zero `internal/*`; `model-no-internal` depguard rule live; no behaviour change; `make ci` green, 5 examples exit 0). No content change from the Draft conception. |

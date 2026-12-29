@@ -6,7 +6,7 @@
 | Version | v.1 |
 | Date | 2026-07-22 |
 | Owner | Ruslan Gabitov |
-| Refines | [SAD-001 v.1](SAD-001-vision-and-architecture.md) §11 (extension architecture) and non-goal **N2** ("no DMN engine; may integrate via `BusinessRuleTask` calling an external DMN engine"), [ADR-002 v.2](ADR-002-extension-architecture.md) §4.1/§4.2 (the engine-level extension pattern this ADR instantiates: interface + in-core default + injection), [ADR-012 v.1](ADR-012-execution-layering.md) (the `exec.NodeExecutor` contract the task implements) |
+| Refines | [SAD-001](SAD-001-vision-and-architecture.md), §11 (extension architecture) and non-goal **N2** ("no DMN engine; may integrate via `BusinessRuleTask` calling an external DMN engine"), [ADR-002](ADR-002-extension-architecture.md), §4.1 and §4.2 (the engine-level extension pattern this ADR instantiates: interface + in-core default + injection), [ADR-012](ADR-012-execution-layering.md) (the `exec.NodeExecutor` contract the task implements) |
 
 The Business Rule Task is the last conformance-scope task type with no
 execution semantics. This ADR decides how it executes: a **pluggable Business
@@ -37,7 +37,7 @@ Two prior decisions frame the answer:
 - **SAD-001 N2** (permanent non-goal): gobpm will never embed a DMN engine.
   Decisions are evaluated by an **external** (or embedder-supplied) engine;
   the Business Rule Task is the integration point.
-- **ADR-002 §4.1/§4.2**: an engine service is an **interface with a bundled
+- **ADR-002, §4.1 and §4.2**: an engine service is an **interface with a bundled
   in-core default**, registered once at engine construction via a functional
   option, reached by nodes through the runtime environment. Its
   interface-design principle: "stick as tightly as possible to the
@@ -155,7 +155,7 @@ freely, while the table that holds them stays declarative data. The seam
 already accommodates that tier: its result shape is rows, and the component
 contract (deploy + evaluate) names the ingestion half.
 
-### 2.5 Script Task — the Script Engine will be pluggable too; conception deferred
+### 2.5 Script Task — the Script Engine is pluggable too
 
 The Script Task (the stub's sibling under the same epic) follows the same
 *conceptual* shape — "invoke the associated script, complete on return", the
@@ -165,7 +165,7 @@ interface-plus-default shape as this ADR's rule engine** — script
 interpreters are swappable engine services, never baked in. Everything else
 about it — the interface's exact surface, its relationship to the
 expression-layer engine, the batteries-included default (if any) — is
-**deferred to its own conception** on the script/expression workstream; this
+decided by [ADR-031](ADR-031-script-task-and-script-engine-seam.md); this
 seam is its template.
 
 ### 2.6 Engine notes (deviations & choices)
@@ -189,9 +189,9 @@ seam is its template.
 | `implementation` is the element's only own attribute; no decisionRef in the base metamodel | [activities.md §BusinessRuleTask](../bpmn-spec/elements/activities.md) (§10.2.5 model) |
 | `##`-string convention for `implementation` | [tasks.md §ServiceTask — engine notes](../bpmn-spec/semantics/tasks.md); the engine's own `##GoOper` precedent |
 | BRT in the executable conformance scope | [conformance.md](../bpmn-spec/conformance.md) Activities table |
-| No DMN engine, external integration via BRT | [SAD-001 v.1](SAD-001-vision-and-architecture.md) non-goal N2 |
-| Extension shape: interface + bundled default + injection; industry-tight interfaces; bounded defaults | [ADR-002 v.2](ADR-002-extension-architecture.md) §4.1/§4.2 |
-| Task failure → the fault machinery | [tasks.md §Faults](../bpmn-spec/semantics/tasks.md); ADR-006 v.4 §2.6 lineage |
+| No DMN engine, external integration via BRT | [SAD-001](SAD-001-vision-and-architecture.md) non-goal N2 |
+| Extension shape: interface + bundled default + injection; industry-tight interfaces; bounded defaults | [ADR-002](ADR-002-extension-architecture.md), §4.1 and §4.2 |
+| Task failure → the fault machinery | [tasks.md §Faults](../bpmn-spec/semantics/tasks.md); ADR-006, §2.6 lineage |
 
 ## 4. Alternatives considered
 

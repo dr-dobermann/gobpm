@@ -136,18 +136,20 @@ dependency that reddens the gate for unrelated reasons.
 External URLs are therefore out of scope, and so are fenced and inline code spans —
 a Go generic like `values.NewArray[T](vals…)` is indistinguishable from a link.
 
-The **reference check** (`make ref-check`, FIX-044) fails when code refers to a
-section of a SAD or an ADR that does not exist, or in a form that cannot be read
-(*Design docs — references from code* below). It is
+The **reference check** (`make ref-check`, FIX-044 and FIX-053) fails when code or a
+living document refers to a section of a SAD or an ADR that does not exist, or in a
+form that cannot be read (*Design docs — references* below). It is
 [`dr-dobermann/refcheck`](https://github.com/dr-dobermann/refcheck), pinned by
 `REFCHECK_VERSION` and installed by `make tools`. When a section has changed since
 `origin/master`, the step prints its old and new text and the places that refer to
-it, and passes: **read those places and correct the code or the reference before
-the PR**, because nothing else will. `scripts/refcheck.sh` is the script of the
-same release with the differences its header names; the weekly pin bump does not
-touch it, so `TestRefcheckScriptMatchesPin` fails that PR until the script is
-taken over too. `TestRefcheckScriptIsTheRelease` fails on any other difference from
-the release in the module cache, and is skipped if the release is not there.
+it, in code, in other documents and in their twins, and passes: **read those places
+and correct what no longer holds**, because nothing else will. The documents come
+first, before the changed text is approved; the code follows them, before the PR.
+`scripts/refcheck.sh` is the script of the same release with the differences its
+header names; the weekly pin bump does not touch it, so
+`TestRefcheckScriptMatchesPin` fails that PR until the script is taken over too.
+`TestRefcheckScriptIsTheRelease` fails on any other difference from the release in
+the module cache, and is skipped if the release is not there.
 
 The **example-module check** (`make examples-module-check`) fails when a directory
 under `examples/` has no `go.mod`. `EXAMPLE_MODULES` is derived from
@@ -405,8 +407,8 @@ standard-grounded" project rules. `/doc-review` flags an un-pinned standard-clai
   versioned: `v.1`, `v.2`, … A version bump is what records a **change of
   contract** on an already-`Accepted` document, and the `Document History` row
   explains what changed and why. A change of one updates what refers to it in the
-  same PR, so a SAD, an ADR, a guide and code name no version: `ADR-020 §2.4`. Only
-  code puts a comma before the section (*references from code* below).
+  same PR, so a reference in a SAD, an ADR, a guide or code names no version:
+  `ADR-020, §2.4` (*references* below).
 
 - **SRD / FIX — one-shot documents.** They describe a single landing: what is
   built now, how it is tested, when it is done. They are **not** versioned and
@@ -478,12 +480,20 @@ Two carve-outs, because the rot argument does not apply to them:
 - **A commit SHA plus a path** in an implementation summary — that names an
   immutable object, so `git show <sha>:path` always resolves.
 
-## Design docs — references from code
+## Design docs — references
 
-Code names a SAD or an ADR as `ADR-006, §2.9.3`: the identifier, a comma, the
-place. `make ref-check` reads these references in every text file outside
-`docs/design` that is not Markdown: in the tracked ones, and in the new ones that
-git does not ignore.
+Code and living documents name a SAD or an ADR as `ADR-006, §2.9.3`: the
+identifier, a comma, the place. `make ref-check` reads these references in the
+tracked files, and in the new ones that git does not ignore:
+
+- in every text file outside `docs/design` that is not Markdown;
+- in the **living** documents, which are edited after their landing: the SAD, the
+  ADRs and their twins, `docs/design/index.md`, `docs/design/conformance-status.md`,
+  the guides, `docs/index.md`, the READMEs of the repository root, of the examples
+  and under `internal`, `SECURITY.md` and `CONTRIBUTING.md`. An SRD, a FIX, the
+  changelog and other records of their time are not checked.
+
+For code only:
 
 - **Name the reason, not the landing.** A comment says why the code is as it is and
   refers to the SAD or the ADR that decides it. An SRD or a FIX tells how one change
@@ -492,20 +502,32 @@ git does not ignore.
   first, or the reason is local and the comment states it in words.
 - **Tests are the exception:** a test may name the requirement or the defect it
   proves, `SRD-090.D T-13`.
-- **No version.** The code follows the document as it is now.
+
+For code and documents:
+
+- **No version**, in the rows of *Document History* too: a reference means the
+  current text, and git keeps the old one. A sentence about an earlier text says so
+  in words: "as ADR-002 first defined it". A row whose point has moved names its
+  present section; if the point is gone, the row keeps the identifier and describes
+  the point in words.
+- **In a link** the place follows the identifier or the link:
+  `[ADR-006, §2.6](…)` or `[ADR-006](…), §2.6`. A link with a title,
+  `[ADR-006 Events](…)`, has no place after it, because the check does not read it.
 - **An item of a numbered list** is named after its section:
   `ADR-033, §2.1, item 3`. The list stands directly in the section; an item inside
   an item cannot be named.
 - **Several places** are separated by a comma or `and`: `ADR-026, §2.2 and §2.4`.
-  No slash and no range: name every place.
+  No slash and no range: name every place. `and` stays English in a twin.
 - **A section of another source** always names the source, because a bare `§`
   belongs to the document before it: `ADR-006, §2.1, BPMN §10.5.1`.
 - **The document's side:** the title is `# ADR-NNN: Title`, in the Russian twin
-  too, and a point that code refers to is a heading that starts with its number,
-  without `§`. A number stands in one document once.
+  too, and a point that something refers to is a heading that starts with its number,
+  without `§`. A number stands in one document once. A section has one numbered
+  list, and the names of the rows of its tables do not repeat, if something refers
+  to an item or a row.
 
 References to BPMN, an SRD or a FIX are not checked. What the check cannot see is
-listed in FIX-044 §5: a place that follows other words, for example.
+listed in FIX-044 §5 and FIX-053 §5: a place that follows other words, for example.
 
 ## Design docs — an open case is settled in the document
 
@@ -531,3 +553,5 @@ re-reads rots the moment it lands (the 38 stale SRD/FIX twins deleted by
 SRD-081 are the precedent). When adding or refreshing an ADR twin, put it in
 `docs/design/ru/` — its relative links out of the group need one extra `../`
 level — and the site's "Russian" nav group picks it up automatically.
+No tool compares the two languages, so the check of a translation compares the
+structure too: headings, tables, lists, links and code.

@@ -196,7 +196,7 @@ The engine drives the task through these — you rarely call them directly:
 Behavior worth knowing:
 
 - **Call, complete, commit.** `Exec` calls the engine with the decision
-  reference, then commits the returned rows and completes on return (ADR-027
+  reference, then commits the returned rows and completes on return (ADR-027,
   §2.3). An **empty result commits nothing** — the task still completes.
 - **1-row / 1-output fold.** A decision that yields exactly one row with one
   output commits it as a **scalar** process variable named by that output key —

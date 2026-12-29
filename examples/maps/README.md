@@ -1,7 +1,7 @@
 # maps
 
 The **map value kind** — a data-keyed dictionary beside record and list
-(ADR-011 v.7 §2.9.7 / SRD-047, the S5 slice).
+(ADR-011, §2.9.7 / SRD-047, the S5 slice).
 
 A **map**'s keys are *data* (arbitrary run-time strings), where a **record**'s
 keys are its *schema*. Maps are homogeneous, enumerate in **sorted key order**

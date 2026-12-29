@@ -68,7 +68,7 @@ One method is **engine-facing** and the rest are **worker-facing**:
 | `ReportStatus` | a worker | a self-classified Business Status `value` — written to the task's `WithStatus` variable. |
 | `Fail` | a worker | a raw `Fault` the engine's `ErrorMapper` classifies (empty `Fault` → default technical outcome). |
 
-The four terminal reports mirror the four worker-outcome kinds (ADR-021 §2.6):
+The four terminal reports mirror the four worker-outcome kinds (ADR-021, §2.6):
 a worker either **self-classifies** (`ReportBpmnError` / `ReportStatus`) or hands
 back a raw `Fault` for the engine to classify. Every report routes back to the
 owning instance and resumes the parked track.

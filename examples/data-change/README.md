@@ -1,6 +1,6 @@
 # data-change
 
-Observing **which data changed** — commit-diff change detection (ADR-011 v.6
+Observing **which data changed** — commit-diff change detection (ADR-011,
 §2.9.4 / SRD-044, the S3 slice).
 
 Every node's frame commit is **diffed** against the prior committed value, and

@@ -16,7 +16,7 @@ registration call, a minimal implementation, and how the engine drives it.
 > The distributor does **not** execute the task. It only surfaces availability.
 > The human acts back through the engine's own `Take` / `Claim` / `Complete` entry points,
 > which the engine authorizes — instance data never reaches the distributor
-> before an authorized `Take` (ADR-020 §2.8).
+> before an authorized `Take` (ADR-020, §2.8).
 
 ## The TaskDistributor contract
 

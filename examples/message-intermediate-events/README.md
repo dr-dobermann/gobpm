@@ -1,6 +1,6 @@
 # message-intermediate-events
 
-**Throw / catch intermediate message events** (SRD-014 / ADR-014 v.1) —
+**Throw / catch intermediate message events** (SRD-014 / ADR-014) —
 the event-shaped peers of the SendTask/ReceiveTask.
 
 - the IntermediateThrowEvent `throw-order` reads the `order_out` property

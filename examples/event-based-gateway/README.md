@@ -1,7 +1,7 @@
 # event-based-gateway
 
 **Mid-flow deferred choice — the first of several events to fire wins; the
-rest are dropped** (ADR-005 §2.12).
+rest are dropped** (ADR-005, §2.12).
 
 - the Event-Based gateway subscribes to **both** arms — an `approval`
   message catch and a 10s `timeout` timer catch — and routes the token down

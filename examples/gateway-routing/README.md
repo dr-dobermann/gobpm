@@ -1,7 +1,7 @@
 # gateway-routing
 
 **Exclusive (XOR) data-based routing — first-true condition, else the
-default flow** (ADR-005 §2.8).
+default flow** (ADR-005, §2.8).
 
 - the order's `amount` property decides which **single** branch the token
   takes;

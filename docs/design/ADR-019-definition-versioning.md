@@ -6,7 +6,7 @@
 | Version | v.1 |
 | Date | 2026-06-28 |
 | Owner | Ruslan Gabitov |
-| Refines | [SAD-001 v.1 Vision & Architecture](SAD-001-vision-and-architecture.md) |
+| Refines | [SAD-001 Vision & Architecture](SAD-001-vision-and-architecture.md) |
 
 > **Accepted** — landed by its implementing SRDs (SRD-031.A versioning,
 > SRD-031.B registry concurrency).
@@ -25,7 +25,7 @@
 
 ## 1. Context & problem
 
-[SAD-001 v.1](SAD-001-vision-and-architecture.md) states the engine's input
+[SAD-001](SAD-001-vision-and-architecture.md) states the engine's input
 contract plainly: the **Snapshot** is an *"immutable, validated representation of
 a Process definition. Engine accepts a Snapshot, not a mutable model."* Today the
 engine honours the *immutable* half only by convention, and the *identity* of a
@@ -195,7 +195,7 @@ discovery, the registration-side analogue of the SRD-019 instance/starter views.
 ### 2.5 Auto-start follows the latest version — supersede on register, promote on remove
 
 For a process registered in auto-instantiation mode (a message/signal start
-trigger spawns instances — [ADR-015 v.1](ADR-015-event-triggered-instantiation.md)),
+trigger spawns instances — [ADR-015](ADR-015-event-triggered-instantiation.md)),
 registering a **newer version of the same key** transfers auto-start to it: the
 previous version's instance-starters are torn down from the engine event bus and
 the new version's are registered in their place. Only the **latest** version
@@ -228,8 +228,7 @@ untouched (they own their snapshots); only the live latest's starters are ever
 torn down. Whole-process removal also retires the key's version counter, so a
 later registration of that id restarts at v1.
 
-Correlation/dedup of an in-flight conversation ([ADR-016
-v.1](ADR-016-message-correlation.md)) remains keyed within the spawning version's
+Correlation/dedup of an in-flight conversation ([ADR-016](ADR-016-message-correlation.md)) remains keyed within the spawning version's
 lineage; because only the latest version auto-starts, create-or-join stays
 coherent. Cross-version correlation (a conversation begun under v1 routed into a
 v2 instance) is **not** a goal here — §2.8.
@@ -265,8 +264,8 @@ the *how* of the registry's internals and retires audit §2.6 there.
 
 - **Durable / persistent versioning and migration.** Versions here live in the
   running engine's memory only. Persisting deployments, rehydrating instances onto
-  a stored version, and migrating live instances across versions remain the
-  deferred platform epics (SAD-001) — a future Persistence & State decision.
+  a stored version, and migrating live instances across versions are
+  outside this ADR; [ADR-033](ADR-033-persistence-and-state.md) decides persistence.
 - **The model-editing API.** `Unlink` / `Remove` / `Clear` and their semantics —
   the sibling rich-editing ADR (§2.6).
 - **The registry concurrency rewrite's mechanics.** The dedicated concurrency SRD
@@ -367,23 +366,23 @@ gain.
 
 ## 6. References
 
-- [SAD-001 v.1 Vision & Architecture](SAD-001-vision-and-architecture.md) — the
+- [SAD-001 Vision & Architecture](SAD-001-vision-and-architecture.md) — the
   parent: the **Snapshot** as the engine's immutable input contract ("Engine
   accepts a Snapshot, not a mutable model"), and the tracked **versioning**
   platform epic this lays the in-memory foundation for.
-- [ADR-009 v.1 Per-instance node graph](ADR-009-per-instance-node-graph.md) — the
+- [ADR-009 Per-instance node graph](ADR-009-per-instance-node-graph.md) — the
   snapshot→per-instance clone model this extends; §2.3's registration-time graph
   copy is the missing first hop of that same isolation story.
-- [ADR-015 v.1 Event-triggered instantiation](ADR-015-event-triggered-instantiation.md)
+- [ADR-015 Event-triggered instantiation](ADR-015-event-triggered-instantiation.md)
   — the definition-level **instance-starters** whose latest-supersedes transfer
   (§2.5) is decided here; the manual-start mode that registers none.
-- [ADR-016 v.1 Message correlation](ADR-016-message-correlation.md) — the
+- [ADR-016 Message correlation](ADR-016-message-correlation.md) — the
   create-or-join resolution that stays coherent under versioning because only the
   latest version auto-starts (§2.5).
-- [ADR-001 v.6 Execution model](ADR-001-execution-model.md) — instances, tracks,
+- [ADR-001 Execution model](ADR-001-execution-model.md) — instances, tracks,
   and the per-instance lifecycle that older versions keep running after they are
   superseded.
-- [ADR-013 v.1 Instance observability](ADR-013-instance-observability.md) — the
+- [ADR-013 Instance observability](ADR-013-instance-observability.md) — the
   read-only handle/discovery surface the versioning observability (§5) extends.
 - Architecture audit 2026-06-11 — **§3.3** (model mutability after snapshot; this
   ADR resolves it via isolation rather than freeze) and **§2.6** (fragile Thresher
@@ -413,4 +412,4 @@ deferrals (§2.8).
 | Version | Date | Author | Change |
 |---|---|---|---|
 | v.1 (Accepted) | 2026-06-29 | Ruslan Gabitov | **Accepted** — conception realized; landed by its implementing SRDs: **SRD-031.A** (versioning — registration handle, monotonic per-key versions, latest-supersedes + promote-on-removal, gapped versions, `UnregisterVersion` vs `UnregisterProcess`, `Registrations(key)`) and **SRD-031.B** (registry concurrency — atomic engine `state` with transitional `Starting`/`Stopping`, lock-free `State`/`UpdateState`/`ensureStarted`, registry critical sections confined to `…Locked` helpers; retires audit §2.6). `make ci` green, `-race` clean, diff-coverage 100% on touched files, 18 examples run. The model-editing API (rich-editing ADR) and durable versioning/migration remain deferred. |
-| v.1 (Draft) | 2026-06-28 | Ruslan Gabitov | Draft. **Definition versioning**: `RegisterProcess` returns a **registration handle** naming a `(key, version)`; the versioning **key is the process id** (BPMN identity, not the display name), anonymous processes are singleton v1; the snapshot **deep-copies the graph at registration** so each version is frozen and the model stays **mutable** without a freeze (closing audit §3.3's leak/race by isolation); start **by handle** (exact), **by key+version** (specific), or **by key** (latest); **latest-supersedes** auto-start keeps the latest version as the sole live auto-starter — registering a newer version transfers the instance-starters to it, and unregistering the latest promotes the now-newest remaining version back to live (Camunda-grounded, symmetric in both directions). Refines SAD-001 v.1; siblings ADR-009 v.1, ADR-015 v.1, ADR-016 v.1, ADR-001 v.6, ADR-013 v.1. The **model-editing API** is carved out to a sibling rich-editing ADR; the **registry concurrency discipline** (audit §2.6) to a dedicated SRD; durable versioning/migration/cross-version correlation/version tags deferred. |
+| v.1 (Draft) | 2026-06-28 | Ruslan Gabitov | Draft. **Definition versioning**: `RegisterProcess` returns a **registration handle** naming a `(key, version)`; the versioning **key is the process id** (BPMN identity, not the display name), anonymous processes are singleton v1; the snapshot **deep-copies the graph at registration** so each version is frozen and the model stays **mutable** without a freeze (closing audit §3.3's leak/race by isolation); start **by handle** (exact), **by key+version** (specific), or **by key** (latest); **latest-supersedes** auto-start keeps the latest version as the sole live auto-starter — registering a newer version transfers the instance-starters to it, and unregistering the latest promotes the now-newest remaining version back to live (Camunda-grounded, symmetric in both directions). Refines SAD-001; siblings ADR-009, ADR-015, ADR-016, ADR-001, ADR-013. The **model-editing API** is carved out to a sibling rich-editing ADR; the **registry concurrency discipline** (audit §2.6) to a dedicated SRD; durable versioning/migration/cross-version correlation/version tags deferred. |

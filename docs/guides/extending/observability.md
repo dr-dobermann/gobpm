@@ -15,7 +15,7 @@ behind both halves; a host never constructs it. This page shows each interface,
 how you plug your implementation in, a minimal real observer, and when to reach
 for which.
 
-> The engine is **visible by default** (ADR-022 §2.6): the log sink is a real
+> The engine is **visible by default** (ADR-022, §2.6): the log sink is a real
 > echo reporter over `slog.Default()`, never a silent no-op. You opt *out* of
 > noise, not into it.
 
@@ -72,7 +72,7 @@ type Tracer interface {
 The default is the no-op tracer (`noop.NewTracer`). For a development ring of
 recent spans, use `memtrace.New(capacity)`; for production, the
 `adapters/otel` module bridges to real OpenTelemetry — core never imports OTel
-directly (ADR-002 §4.2).
+directly (ADR-002, §4.2).
 
 ```go
 engine, _ := thresher.New("engine", thresher.WithTracer(memtrace.New(128)))
@@ -218,7 +218,7 @@ Two optional visibility capabilities hang off an `AuthorizationProvider` (not
 the observer): `LogRedactor` (`RedactLog`) transforms or suppresses the log
 echo, and `ObservationFilter` (`FilterObservation`) gates per-recipient
 delivery on the observer stream. Both are asserted once at start/registration —
-absent means pass-through (ADR-013 §2.11).
+absent means pass-through (ADR-013, §2.11).
 
 Reach for each seam by intent:
 

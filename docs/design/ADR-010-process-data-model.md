@@ -6,13 +6,13 @@
 | Version | v.2 |
 | Date | 2026-06-12 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) |
+| Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
 > **Scope.** This decides the engine's **runtime data model**: where process
 > data lives (container scopes), who may read and write it (the data plane and
 > its concurrency discipline), and what carries the data of *one node
 > execution* (the execution frame). It is the sibling of
-> [ADR-009 v.1](ADR-009-per-instance-node-graph.md): ADR-009 owns node
+> [ADR-009](ADR-009-per-instance-node-graph.md): ADR-009 owns node
 > **lifetime** state (join arrivals, timer position, subscriptions — one per
 > node per instance); this ADR owns **per-execution** data (the inputs,
 > outputs, and working set of one node execution by one track). The *model
@@ -80,7 +80,7 @@ afterwards. Three structural problems follow:
    engine's critical defects. The piecemeal `RWMutex` discipline failed
    because the *operations* are compound while the *locking* is per-access.
 
-ADR-001 §4.1 makes the instance event loop the single writer of instance
+ADR-001, §4.1 makes the instance event loop the single writer of instance
 *lifecycle* state. Data was never given an equivalent discipline: tracks
 read and write scope storage directly, from their own goroutines, with
 locking that does not match the operations. The data plane needs its own
@@ -172,7 +172,7 @@ of exactly one execution of one node by one track:
   commit); a carrier confined to one stage is per-execution by construction
   as a local. Two tracks crossing one node
   get two frames; loop iterations get one frame each; multi-instance branches
-  (future) get one frame per branch.
+  get one frame per branch.
 - **Identified by (track, node).** A track executes sequentially, so at most
   one live frame exists per (track, node) pair at any moment — the pair is a
   sufficient frame key. A loop revisiting a node reuses the key only after
@@ -256,11 +256,10 @@ accident.
   association evaluation order, availability ("unavailable") gating,
   `DataState` — the separate data-flow ADR. This ADR fixes *where* evaluation
   reads and writes; that one fixes *what* is evaluated.
-- **`DataStore`** — storage that outlives the instance is a persistence-layer
-  concern (the future Persistence & State ADR), reachable through the same
-  data-plane interface when it lands.
-- **Durable persistence / rehydration** of scopes and frames — the future
-  Persistence & State ADR; this ADR only shapes the in-memory units that
+- **`DataStore`** — storage that outlives the instance is a port of the
+  engine, decided by [ADR-030](ADR-030-data-objects-and-store.md), §2.5.
+- **Durable persistence / rehydration** of scopes and frames —
+  [ADR-033](ADR-033-persistence-and-state.md); this ADR only shapes the in-memory units that
   will be serialized (container scopes; frames of in-flight executions).
 - **Scope-change subscriptions** (conditional events, listeners) — future
   work; §2.2's single data authority is deliberately the place such hooks
@@ -314,7 +313,7 @@ any data.
   leaves no compound operation to interleave. The unlocked-read hazard goes
   with it.
 - **Same-node concurrent executions become safe**: frames are keyed by
-  execution, so the Parallel-gateway fork, loops, and (future) multi-instance
+  execution, so the Parallel-gateway fork, loops, and multi-instance
   branches stop sharing working sets. The duplicate-name scope collision
   disappears with the name-keyed registration pattern.
 - **Instance sheds its scope role** — the data plane is its own component
@@ -409,13 +408,13 @@ should follow:
 
 ## 7. References
 
-- [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) — two-layer
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — two-layer
   runtime, event-loop ownership of lifecycle state, token-as-projection;
   §4.7/§6 the flagged shared-state hazards this ADR's data side resolves.
-- [ADR-009 v.1 Per-instance node graph](ADR-009-per-instance-node-graph.md) —
+- [ADR-009 Per-instance node graph](ADR-009-per-instance-node-graph.md) —
   node **lifetime** state ownership; the sibling boundary this ADR completes
   (per-execution data off the node).
-- [ADR-005 v.2 Gateways & Joins](ADR-005-gateways-and-joins.md) — the
+- [ADR-005 Gateways & Joins](ADR-005-gateways-and-joins.md) — the
   Parallel fork/join that makes concurrent same-node executions routine;
   precedent for component-owned serialization.
 - BPMN 2.0 §10.4 (Items and Data), §10.4.2 (Execution Semantics for Data),
@@ -426,9 +425,10 @@ should follow:
 - Architecture audit 2026-06-11 (`docs/audit/architecture-audit-2026-06-11.md`)
   — the confirmed data-race findings (§1.2) and Instance-decomposition
   finding (§2.3) this ADR remediates structurally.
-- Persistence & State ADR *(future)* — durable serialization of container
-  scopes and in-flight frames; `DataStore`.
-- Data-flow ADR *(planned)* — model-layer review of `ItemDefinition` /
+- [ADR-033](ADR-033-persistence-and-state.md) — durable serialization of container
+  scopes and in-flight frames.
+- [ADR-030](ADR-030-data-objects-and-store.md) — `DataObject` and `DataStore`.
+- [ADR-011](ADR-011-process-data-flow.md) — model-layer review of `ItemDefinition` /
   `IoSpec` / `InputSet` / `OutputSet` / `DataAssociation` semantics against
   the standard.
 

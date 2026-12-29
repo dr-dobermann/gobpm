@@ -125,7 +125,7 @@ Three outcomes:
   artifact to a `Dropped` report — the file imports, and the host is told.
 - **Refused** — a BPMN-namespace element the converter recognizes and does
   not map (each refusal names why: waiting on a capability, or expressible
-  only programmatically, ADR-024 §2.13) yields a
+  only programmatically, ADR-024, §2.13) yields a
   `*convert.UnsupportedElementError` naming the tag, its id, and the spec
   section, so a modeler learns exactly what the engine will not run — the
   refused constructs, by kind, are listed in

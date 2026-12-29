@@ -1,6 +1,6 @@
 # multi-instance-behavior
 
-Demonstrates a BPMN Multi-Instance **`behavior`** (§13.3.7, ADR-025 §2.8, SRD-056.B):
+Demonstrates a BPMN Multi-Instance **`behavior`** (§13.3.7, ADR-025, §2.8, SRD-056.B):
 an activity throws a **boundary-catchable event** as its instances complete, so a
 model can react to progress.
 
@@ -37,7 +37,7 @@ runs a notification side-flow — the board keeps running:
   completed — the board finished; the quorum notification fired as votes crossed the threshold.
 ```
 
-The throw runs on the activity's **own off-loop runner** (ADR-025 v.2 §2.12): it is
+The throw runs on the activity's **own off-loop runner** (ADR-025, §2.12): it is
 an ordinary event emit, caught on the still-armed boundary before the activity
 completes — deterministically, without the loop-goroutine self-deadlock the earlier
 design hit.

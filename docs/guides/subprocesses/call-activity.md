@@ -40,7 +40,7 @@ func NewCallActivity(
 | Parameter | Meaning |
 |---|---|
 | `name` | the activity's diagram name (and default id source). |
-| `calledKey` | the registry key of the process to invoke. The registry is **not** consulted here — resolution happens at call time (ADR-023 §2.7), so the callable may be registered later or re-versioned. |
+| `calledKey` | the registry key of the process to invoke. The registry is **not** consulted here — resolution happens at call time (ADR-023, §2.7), so the callable may be registered later or re-versioned. |
 | `opts` | zero or more options (below): activity options plus the Call-Activity-specific `WithCalledVersion`. |
 
 It returns an error — never panics — on an invalid combination (e.g. a bad
@@ -146,7 +146,7 @@ Behavior worth knowing — what happens when the caller's token reaches the node
   from the child's root and **committed back** into the caller's scope, and the
   caller resumes onto its outgoing flows;
 - a child `BpmnError` faults the caller *at the Call Activity node* (the
-  scope-chain error rules); uncaught, the instance faults. The child
+  scope-chain error rules); uncaught, it opens an incident at the Call Activity. The child
   **terminates with the caller** — the cancel cascade fires when the caller
   track ends, its scope is canceled, or the instance terminates;
 - `Call` facts carry `Started` / `Completed` / `Failed` / `Terminated` phases

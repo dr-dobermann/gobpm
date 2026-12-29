@@ -1,6 +1,6 @@
 # link-events
 
-**Link events** — an intra-process GOTO (ADR-006 v.4 §2.8 / SRD-057).
+**Link events** — an intra-process GOTO (ADR-006, §2.8 / SRD-057).
 
 A Link is a **static, name-paired connector**: a source **Intermediate Throw**
 hands the token to the same-name target **Intermediate Catch** within one

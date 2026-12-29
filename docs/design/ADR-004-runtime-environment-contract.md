@@ -7,13 +7,13 @@
 | Date | 2026-05-31 |
 | Owner | Ruslan Gabitov |
 | Supersedes | — |
-| Refines | [SAD-001 v.1 §12 Runtime Environment](SAD-001-vision-and-architecture.md) |
+| Refines | [SAD-001, §12 Runtime Environment](SAD-001-vision-and-architecture.md) |
 
 ## 1. Context
 
 `gobpm` core is an embeddable Go library. Some users will embed it directly in their applications and never need a "server" wrapper. Other users need a standalone process they can deploy, point clients at over HTTP/gRPC, integrate with corporate identity providers, surface observability through their existing OTel stack, and operate via diagnostic endpoints.
 
-The `runtime/` submodule (scaffolded per [SAD-001 §9.2](SAD-001-vision-and-architecture.md) and [ADR-003 §4.6](ADR-003-module-layout.md)) is where that "standalone server" wrapper lives. SAD-001 §12 listed the runtime's responsibilities at a conceptual level; this ADR locks the concrete contract:
+The `runtime/` submodule (scaffolded per [SAD-001, §9.2](SAD-001-vision-and-architecture.md) and [ADR-003, §4.6](ADR-003-module-layout.md)) is where that "standalone server" wrapper lives. SAD-001, §12 listed the runtime's responsibilities at a conceptual level; this ADR locks the concrete contract:
 
 - What the runtime layer is responsible for, and what it explicitly is NOT responsible for (those concerns stay in core).
 - The lifecycle: startup wiring, shutdown ordering, graceful drain.
@@ -22,12 +22,12 @@ The `runtime/` submodule (scaffolded per [SAD-001 §9.2](SAD-001-vision-and-arch
 - AuthN and AuthZ integration patterns.
 - Observability stack wiring: OTel adapters configured by runtime, consumed by core via ADR-002 interfaces.
 - Diagnostic and operational endpoints.
-- Health-check endpoints and the [ADR-002 §8.3](ADR-002-extension-architecture.md) `Starter` / `Stopper` / `HealthChecker` integration.
+- Health-check endpoints and the [ADR-002, §8.3](ADR-002-extension-architecture.md) `Starter` / `Stopper` / `HealthChecker` integration.
 - Configuration model.
 
-Out of scope for v.1 of this ADR: multi-node distribution (deferred to a future Distribution & Scale ADR, per [SAD-001 §13](SAD-001-vision-and-architecture.md) preliminary section).
+Out of scope for v.1 of this ADR: multi-node distribution (deferred to a future Distribution & Scale ADR, per [SAD-001, §13](SAD-001-vision-and-architecture.md) preliminary section).
 
-Current code state: `runtime/` does not exist yet. Per ADR-003, it is scaffolded as the first migration step (empty `go.mod` + `doc.go` + stub `cmd/gobpm-server/main.go`). This ADR defines what fills the scaffold.
+Current code state: `runtime/` is the scaffold of ADR-003 (`go.mod` + `doc.go` + stub `cmd/gobpm-server/main.go`). This ADR defines what fills the scaffold.
 
 ## 2. Decision
 
@@ -44,7 +44,7 @@ Summary table:
 | AuthZ                             | Delegated to core  | Runtime supplies actor + action + resource; core's `pkg/auth.AuthorizationProvider` makes the decision (per ADR-002) |
 | Observability adapter wiring      | YES                | Runtime constructs Tracer / MetricsRecorder via adapter modules; passes to core via `thresher.WithXxx(...)` options  |
 | Diagnostic API                    | YES                | Diagnostic service group: instance state inspection, token positions, history queries, manual intervention — §4.10  |
-| Health checks                     | YES                | Liveness + readiness; readiness consults adapter `HealthChecker`s per ADR-002 §8.3                                   |
+| Health checks                     | YES                | Liveness + readiness; readiness consults adapter `HealthChecker`s per ADR-002, §8.3                                   |
 | Engine lifecycle                  | YES                | `Starter` adapters run on startup; `Stopper` adapters run on shutdown; graceful drain on SIGTERM                     |
 | Engine semantics (BPMN execution) | NO — stays in core | Runtime hosts but does not replicate                                                                                 |
 | Persistence                       | NO — adapter       | `pkg/repository.Repository` impl wired by user / runtime config                                                      |
@@ -176,10 +176,10 @@ gobpm-server main()
   │    Construct Clock adapter
   │    Construct ExpressionEngine adapter
   │    Construct AuthorizationProvider adapter
-  │    Run adapter.Start() for each that implements Starter (per ADR-002 §8.3)
+  │    Run adapter.Start() for each that implements Starter (per ADR-002, §8.3)
   │
   ├─ Phase 4 — Task plane adapters
-  │    Construct WorkerDispatcher adapter (per SAD-001 §13.2)
+  │    Construct WorkerDispatcher adapter (per SAD-001, §13.2)
   │    Construct TaskDistributor adapter
   │    Run their Start() methods
   │
@@ -209,13 +209,13 @@ On SIGTERM / SIGINT:
 2. Stop accepting new HTTP / gRPC connections (graceful close)
 3. Wait for in-flight requests to drain (configurable timeout, default 30s)
 4. Call thresher.Thresher's Stop / cancel — engine drains in-flight Instances
-   per ADR-001 v.3 §4.6 context cancellation cascade
+   per ADR-001, §4.6 context cancellation cascade
 5. Run adapter.Stop() for each Stopper adapter in REVERSE startup order
 6. Close Logger / Tracer / MetricsRecorder (final flush)
 7. Exit 0
 ```
 
-If the drain timeout exceeds, runtime force-cancels remaining work (cascade through ctx). Outstanding state is in `Repository`; on restart, rehydration (the Persistence & State ADR; runtime invariants in ADR-001 v.3 §4.7) picks up where things left off.
+If the drain timeout exceeds, runtime force-cancels remaining work (cascade through ctx). Outstanding state is in `Repository`; on restart, rehydration (the Persistence & State ADR; runtime invariants in ADR-001, §4.7) picks up where things left off.
 
 ### 4.5 API surface — service groups
 
@@ -228,7 +228,7 @@ The API surface is organized into logical **service groups** rather than a flat 
 | **User task** | Claim / complete / delegate UserTasks; list tasks visible to the actor | REST (likely); gRPC parity TBD |
 | **Diagnostic** | Instance state inspection, token positions, history queries, manual intervention (move-token, retry, force-terminate) | REST + gRPC both — diagnostics serve operators (REST) and automated tooling (gRPC) |
 | **Event streaming** | Server-streaming TokenEvents from instances; audit-class event feed for compliance pipelines | gRPC primary (server-streaming RPCs); REST via Server-Sent-Events as a fallback if needed |
-| **Worker dispatch** | Worker registration + task-execution dispatch per SAD-001 §13.2 | gRPC primary (bidirectional streaming, mTLS); REST fallback may be added |
+| **Worker dispatch** | Worker registration + task-execution dispatch per SAD-001, §13.2 | gRPC primary (bidirectional streaming, mTLS); REST fallback may be added |
 | **Health & ops** | Liveness, readiness, profiling, metrics scrape | HTTP only (standard endpoints expected by load balancers, Prometheus, k8s probes) |
 
 Illustrative examples (not prescriptive):
@@ -285,9 +285,9 @@ Three properties of the AuthN architecture:
    - Health & ops are typically unauthenticated (probes from load balancers / k8s).
    The mapping is configurable per deployment; the table above is a default.
 
-3. **Module-registered providers.** Adapter modules MAY register their own AuthN providers via a runtime registration interface (similar in shape to `Starter` / `Stopper` per ADR-002 §8.3 — type assertion + registry call during Phase 2 startup). Examples a future adapter could supply: `vault-token`, `corp-sso`, `hmac-signed-request`, `nonce-replay-protection`. Deployments configure which registered providers apply to which service group.
+3. **Module-registered providers.** Adapter modules MAY register their own AuthN providers via a runtime registration interface (similar in shape to `Starter` / `Stopper` per ADR-002, §8.3 — type assertion + registry call during Phase 2 startup). Examples a future adapter could supply: `vault-token`, `corp-sso`, `hmac-signed-request`, `nonce-replay-protection`. Deployments configure which registered providers apply to which service group.
 
-Provider categories likely shipped with runtime (each its own adapter module per ADR-003 §4.6):
+Provider categories likely shipped with runtime (each its own adapter module per ADR-003, §4.6):
 
 - OIDC / OAuth2 (authorization-code flow + id-token validation)
 - JWT bearer (validation against a JWKS endpoint)
@@ -297,18 +297,18 @@ Provider categories likely shipped with runtime (each its own adapter module per
 
 Identity payload carries actor ID, groups (for routing UserTasks per BPMN spec), tenant ID (when the provider also conveys tenancy), and a pass-through attribute map for AuthZ context.
 
-The extracted identity flows into `context.Context`. Engine sees it via `pkg/auth.AuthorizationProvider.Authorize(ctx, action, resource)` per ADR-002 §4.2. Concrete interface shapes, identity struct field names, and registration API are SRD-level per the AuthN-implementation SRD.
+The extracted identity flows into `context.Context`. Engine sees it via `pkg/auth.AuthorizationProvider.Authorize(ctx, action, resource)` per ADR-002, §4.2. Concrete interface shapes, identity struct field names, and registration API are SRD-level per the AuthN-implementation SRD.
 
 ### 4.8 AuthZ context propagation
 
-Per ADR-002 §4.2, `AuthorizationProvider` is the extension point at the core level. Runtime ensures the context handed to core operations carries:
+Per ADR-002, §4.2, `AuthorizationProvider` is the extension point at the core level. Runtime ensures the context handed to core operations carries:
 - The actor's Identity (per §4.7)
 - The tenant ID (per §4.6)
 - Trace span (for audit linkage)
 
 Engine calls AuthZ at sensitive points (start Process, claim UserTask, cancel Instance, manual move-token, etc.). The AuthorizationProvider receives the full ctx + action description + resource description and returns allow/deny + decision reason (logged for audit).
 
-Decision caching, fail-closed semantics, and decision metrics per ADR-002 §8.2 are responsibilities of the `AuthorizationProvider` adapter implementation.
+Decision caching, fail-closed semantics, and decision metrics per ADR-002, §8.2 are responsibilities of the `AuthorizationProvider` adapter implementation.
 
 ### 4.9 Observability stack wiring
 
@@ -323,7 +323,7 @@ Runtime selects and constructs adapter implementations of core's observability i
 
 Runtime additionally configures the OTel exporter targets (collector endpoint, sampling rate, resource attributes per OTel resource semantic conventions: `service.name=gobpm-server`, `service.version=v0.x.y`, `service.instance.id=<pod-id>`).
 
-Per ADR-002 §8.1, runtime sets engine-level attributes (`gobpm.engine_id`) once at startup; engine adds per-instance/per-track attributes during execution.
+Per ADR-002, §8.1, runtime sets engine-level attributes (`gobpm.engine_id`) once at startup; engine adds per-instance/per-track attributes during execution.
 
 ### 4.10 Diagnostic and operational endpoints
 
@@ -342,7 +342,7 @@ These operations route through `pkg/thresher` methods (where they exist) or via 
 Two probes, mirroring the Kubernetes-standard liveness/readiness distinction:
 
 - **Liveness** — the runtime process is alive and the engine event loop hasn't died. Cheap (atomic-flag check). Used by orchestrators to decide whether to restart the container.
-- **Readiness** — engine AND all adapters' `HealthChecker`s (per ADR-002 §8.3) pass. Sub-second to evaluate (iterates adapters). Used by load balancers to decide whether to route requests.
+- **Readiness** — engine AND all adapters' `HealthChecker`s (per ADR-002, §8.3) pass. Sub-second to evaluate (iterates adapters). Used by load balancers to decide whether to route requests.
 
 Readiness flips to "not ready" immediately on shutdown signal — before the actual drain begins — so load balancers stop sending new requests within their probe interval.
 
@@ -362,13 +362,13 @@ Secrets MUST NOT live in the config file itself — only env-var references. The
 
 | Topic | Current code | This ADR | Required change |
 |---|---|---|---|
-| Runtime layer | Doesn't exist | A full `runtime/` submodule per §4.1 | Per ADR-003 §4.6 step 1 (`runtime/` scaffold) + the substantial implementation work this ADR describes (multi-SRD scope; runtime is its own product). |
+| Runtime layer | Doesn't exist | A full `runtime/` submodule per §4.1 | Per ADR-003, §4.6 step 1 (`runtime/` scaffold) + the substantial implementation work this ADR describes (multi-SRD scope; runtime is its own product). |
 | Multi-tenancy | Not modeled in core | Tenant ID via `context.Context`; Repository enforces query-level scoping; runtime extracts and propagates | New `runtime/tenancy/` package; Repository adapter updates to honor tenant from ctx. |
-| AuthN | Not present | `runtime/auth/` AuthN interface + adapter modules (oidc, jwt, mtls, basic) | All net-new. Each adapter is its own module per ADR-003 §4.6. |
+| AuthN | Not present | `runtime/auth/` AuthN interface + adapter modules (oidc, jwt, mtls, basic) | All net-new. Each adapter is its own module per ADR-003, §4.6. |
 | API surface | None | REST endpoints + gRPC services per §4.5 | All net-new. Protobuf schemas under `runtime/proto/`. |
-| Health checks | None | `/healthz`, `/readyz` integrated with adapter `HealthChecker` | All net-new. ADR-002 §8.3 already defined the `HealthChecker` extension interface. |
+| Health checks | None | `/healthz`, `/readyz` integrated with adapter `HealthChecker` | All net-new. ADR-002, §8.3 already defined the `HealthChecker` extension interface. |
 | Configuration | Not formalized | YAML config with env-var expansion per §4.12 | All net-new. Suggested library: `koanf` or `viper` (decision per implementation SRD). |
-| Lifecycle ordering | Not formalized | 7-phase startup + reverse shutdown per §4.3-4.4 | All net-new. Maps to ADR-002 §8.3 `Starter` / `Stopper` interfaces. |
+| Lifecycle ordering | Not formalized | 7-phase startup + reverse shutdown per §4.3-4.4 | All net-new. Maps to ADR-002, §8.3 `Starter` / `Stopper` interfaces. |
 
 Each row is its own SRD-class implementation. The runtime is substantial — likely 6–10 distinct SRDs to build out.
 
@@ -437,7 +437,7 @@ Default limits should be conservative; ops adjusts per deployment. Limits preven
 
 The AuditStreamService (per §4.5) gRPC stream is the primary audit feed. Operations SHOULD configure an external audit-pipeline consumer (Kafka, Elastic, Splunk) subscribing to this stream and writing to durable storage outside the gobpm deployment.
 
-Per ADR-002 §8.5, audit events MUST be durable; runtime SHOULD log a metric (`gobpm_audit_stream_lag_seconds`) reflecting time between event generation and consumer ack so ops can detect slow / failed consumers.
+Per ADR-002, §8.5, audit events MUST be durable; runtime SHOULD log a metric (`gobpm_audit_stream_lag_seconds`) reflecting time between event generation and consumer ack so ops can detect slow / failed consumers.
 
 ### 8.4 Secret handling
 
@@ -465,7 +465,7 @@ Cardinality risk: in deployments with thousands of tenants, per-tenant labels ex
 
 The `WorkerDispatchService` is a streaming bidirectional protocol. Runtime MUST apply backpressure when a worker can't keep up — pause dispatch to that worker, optionally re-dispatch the in-flight work to another available worker.
 
-Heartbeat protocol per ADR-002 §8.2: worker sends heartbeat every N seconds; runtime cancels in-flight work and removes worker from dispatch pool if heartbeat is missed beyond threshold.
+Heartbeat protocol per ADR-002, §8.2: worker sends heartbeat every N seconds; runtime cancels in-flight work and removes worker from dispatch pool if heartbeat is missed beyond threshold.
 
 ### 8.8 Observability completeness
 
@@ -478,12 +478,12 @@ Skipping this for "simple" endpoints in early development creates the painful "w
 
 ## 9. References
 
-- [SAD-001 Vision & Architecture](SAD-001-vision-and-architecture.md) — §12 Runtime Environment (this ADR refines); §13 Distribution & Scale (preliminary — its future ADR will extend §4.5 worker-dispatch); §9 Module Layout (defines `runtime/` submodule)
+- [SAD-001](SAD-001-vision-and-architecture.md), §12 Runtime Environment (this ADR refines); §13 Distribution & Scale (preliminary — its future ADR will extend §4.5 worker-dispatch); §9 Module Layout (defines `runtime/` submodule)
 - [ADR-001 Execution Model](ADR-001-execution-model.md) — `context.Context` cancellation cascade that this ADR's §4.4 graceful shutdown uses
 - [ADR-002 Extension Architecture](ADR-002-extension-architecture.md) — extension interfaces this ADR wires; §8.3 `Starter` / `Stopper` / `HealthChecker` first-class consumers; §8.1 observability attribute conventions
 - [ADR-003 Module Layout](ADR-003-module-layout.md) — `runtime/` submodule placement, adapter module conventions, import-direction rules
 - [docs/bpmn-spec/semantics/correlation.md](../bpmn-spec/semantics/correlation.md) — message correlation; tenancy-bounded
-- AuthN/Z model — the IAM concern is covered by §4.7 (AuthN provider model) here plus the `AuthorizationProvider` extension in [ADR-002 v.1](ADR-002-extension-architecture.md); a dedicated AuthN/Z ADR will be authored as part of that work. (Supersedes the earlier standalone IAM ADR, removed in `8855f1d` with its content absorbed into the design docs.)
+- AuthN/Z model — the IAM concern is covered by §4.7 (AuthN provider model) here plus the `AuthorizationProvider` extension in [ADR-002](ADR-002-extension-architecture.md); a dedicated AuthN/Z ADR will be authored as part of that work. (Supersedes the earlier standalone IAM ADR, removed in `8855f1d` with its content absorbed into the design docs.)
 
 ## Document History
 

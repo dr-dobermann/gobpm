@@ -7,7 +7,7 @@
 | Date | 2026-08-11 |
 | Owner | Ruslan Gabitov |
 | Supersedes | — |
-| Refines | [ADR-033 §2.7, §2.8](ADR-033-persistence-and-state.md) · [ADR-002 §4.2, §8.3](ADR-002-extension-architecture.md) |
+| Refines | [ADR-033, §2.7, §2.8](ADR-033-persistence-and-state.md) · [ADR-002, §4.2, §8.3](ADR-002-extension-architecture.md) |
 
 ---
 
@@ -112,10 +112,10 @@ operator can act on:
 
 ```go
 // postgres
-return true, "shared PostgreSQL store; CAS+lease fencing per ADR-033 §2.8"
+return true, "shared PostgreSQL store; CAS+lease fencing per ADR-033, §2.8"
 
 // sqlite
-return false, "embedded single-writer SQLite database; ADR-033 §2.8 " +
+return false, "embedded single-writer SQLite database; ADR-033, §2.8 " +
     "cluster semantics need a shared store — use adapters/postgres"
 ```
 
@@ -142,7 +142,7 @@ and it was wrong in the SQLite adapter until an external review caught it.
 
 | Option | Verdict |
 |---|---|
-| **A shared `adapters/sqlcommon` package** | Rejected. Adapters may not import each other (ADR-003 §4.4), so the shared code would have to live in core — putting SQL scaffolding in a module that holds to stdlib + `uuid`, for the benefit of code outside it. |
+| **A shared `adapters/sqlcommon` package** | Rejected. Adapters may not import each other (ADR-003, §4.4), so the shared code would have to live in core — putting SQL scaffolding in a module that holds to stdlib + `uuid`, for the benefit of code outside it. |
 | **Generate adapters from one template** | Rejected. The differences that matter are exactly the ones a template hides: dialect, locking, and which settings are correctness-critical. |
 | **Leave it to each SRD** | Rejected — this is what happened, and it is why the rule was written into a one-shot landing record that the next adapter's author would not read. |
 | **Document the convention, contract nothing** — chosen | An ADR is where a repeated decision belongs. It binds new SQL adapters and leaves the two existing ones conformant as written. |

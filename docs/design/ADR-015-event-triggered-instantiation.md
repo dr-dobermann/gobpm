@@ -6,29 +6,29 @@
 | Version | v.1 |
 | Date | 2026-06-16 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) |
+| Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
 > **Accepted** — landed by its implementing SRD.
 > Decides **event-triggered instantiation**: the engine creating a
 > process instance when a *start trigger* fires — a **message start event** or an
 > unbounded (`instantiate=true`) `ReceiveTask` — via a definition-level
 > instance-starter, born-from-event seeding, and an opt-out **manual-start** mode.
-> It completes the instantiation half of [ADR-014 v.1 §2.7](ADR-014-message-handling.md).
+> It completes the instantiation half of [ADR-014, §2.7](ADR-014-message-handling.md).
 > The companion **correlation** conception — *which* instance a message belongs
 > to, including the message-to-instance resolution model this ADR's starter
 > consumes — lives in its sibling
-> [ADR-016 v.1 Message correlation](ADR-016-message-correlation.md). The
+> [ADR-016 Message correlation](ADR-016-message-correlation.md). The
 > implementing SRDs do the file-level, code-grounded work.
 
 ## 1. Context & problem
 
-[ADR-014 v.1](ADR-014-message-handling.md) landed message handling for the
+[ADR-014](ADR-014-message-handling.md) landed message handling for the
 common case: a `SendTask` / throw message event publishes to the `MessageBroker`;
 a `ReceiveTask` / intermediate catch message event subscribes and binds the
 payload. Routing is **phase-1 name-match** — a message
 reaches a waiter subscribed to the same message name — and every receiver runs
 **inside an already-started instance**. Two capabilities the standard requires
-are still missing, and ADR-014 §2.6/§2.7 deferred them here:
+are still missing, and ADR-014, §2.6 and §2.7 deferred them here:
 
 1. **Event-triggered instantiation.** BPMN creates a process instance when a
    *start trigger* occurs — a **message start event**, or an unbounded
@@ -46,7 +46,7 @@ instance is created. This ADR owns **the act of creating** that instance; the
 resolution decision itself (route to existing vs instantiate vs hold) and the
 **correlation** that drives it — *which* instance a message belongs to, using
 values extracted from the payload — are the companion
-[ADR-016 v.1 §2.3](ADR-016-message-correlation.md). The instance-starter here
+[ADR-016, §2.3](ADR-016-message-correlation.md). The instance-starter here
 **consumes** that decision: it instantiates on the "no existing match, but
 instantiable" branch.
 
@@ -68,7 +68,7 @@ parked receiver *or* spawn a fresh instance, decided by correlation.
 The single resolution model (route to an existing instance vs instantiate vs
 hold; **create-or-route atomic per key**, §13.5.1; specificity of a keyed
 receiver over the wildcard starter) is the **correlation** decision and lives in
-[ADR-016 v.1 §2.3](ADR-016-message-correlation.md). This ADR's instance-starter
+[ADR-016, §2.3](ADR-016-message-correlation.md). This ADR's instance-starter
 (§2.2) **consumes** that decision: it instantiates on the "no existing match,
 but instantiable" branch and joins/skips when an instance already exists for the
 key.
@@ -113,7 +113,7 @@ Decided properties:
   EventHub.** The starter reuses the **existing** message waiter with a
   **single-shot vs persistent flag** — not a new waiter type. The waiter
   **never removes itself**; the **EventHub is the sole remover**
-  ([ADR-006 v.1 §2.5](ADR-006-events-and-subscriptions.md)). A **single-shot**
+  ([ADR-006, §2.5](ADR-006-events-and-subscriptions.md)). A **single-shot**
   waiter (the in-instance receiver) is removed by the hub after it fires once; a
   **persistent** waiter (the instance-starter) fires for *every* matching message
   and is retained until `UnregisterProcess` (→ the hub unregisters it). This both
@@ -154,7 +154,7 @@ Decided properties:
 
 Correlation (key-based now; conversation-token threading and context-based
 later), its phasing, and the Conversation-less process-level key declaration are
-owned by [ADR-016 v.1 §2.2/§2.4/§2.5/§2.6/§2.8](ADR-016-message-correlation.md).
+owned by [ADR-016, §2.2, §2.4, §2.5, §2.6, §2.8](ADR-016-message-correlation.md).
 The instance-starter derives the incoming message's key and resolves
 create-or-route-or-join per that model.
 
@@ -176,8 +176,8 @@ gateways workstream).
 When resolution yields **no target** (nothing waits and the message can't
 instantiate), the disposition (hold / drop / TTL, bounded buffer,
 pull-on-subscribe delivery) is a **broker** concern owned by
-[ADR-016 v.1 §2.7](ADR-016-message-correlation.md) (with
-[ADR-002 v.1](ADR-002-extension-architecture.md) / the Distribution & Scale ADR). The
+[ADR-016, §2.7](ADR-016-message-correlation.md) (with
+[ADR-002](ADR-002-extension-architecture.md) / the Distribution & Scale ADR). The
 bounded-count floor (no-OOM) is non-negotiable; the starter raises no error to
 the publisher (fire-and-forget at this layer).
 
@@ -185,13 +185,13 @@ the publisher (fire-and-forget at this layer).
 
 - **Correlation conception** (object model, key-based / context-based mechanisms,
   conversation-token threading, the Conversation-less key declaration) — the
-  sibling [ADR-016 v.1](ADR-016-message-correlation.md).
+  sibling [ADR-016](ADR-016-message-correlation.md).
 - **Event-based-gateway instantiation** — landed in the gateways workstream
-  ([ADR-005 v.4](ADR-005-gateways-and-joins.md) §2.12: the gate node plus the
+  ([ADR-005](ADR-005-gateways-and-joins.md), §2.12: the gate node plus the
   Exclusive-start and Parallel-start instantiators). *(A separate
   gateway-implementation milestone at v.1.)*
 - **Durable subscriptions / persistence** of starters and pending receivers
-  across a restart — the Persistence ADR.
+  across a restart — [ADR-033](ADR-033-persistence-and-state.md).
 - **Cross-instance delivery guarantees, ordering, dead-letter** — broker-quality
   concerns of the broker implementation and the future Distribution & Scale
   ADR.
@@ -208,7 +208,7 @@ the publisher (fire-and-forget at this layer).
 - Correlation makes "many parallel instances, message routed by payload key" work
   — the core of long-running business processes.
 - The waiter lifecycle becomes two-mode (one-shot vs persistent); the waiter
-  contract (ADR-006 §2.5) must accommodate a non-self-removing subscription.
+  contract (ADR-006, §2.5) must accommodate a non-self-removing subscription.
 
 ## 4. Alternatives considered
 
@@ -226,17 +226,17 @@ the publisher (fire-and-forget at this layer).
 - **Per-message new instance always** (rejected). Ignore correlation and spawn an
   instance per message. Trivial but wrong for follow-up messages that must reach
   the originating instance — the create-or-route decision is owned by
-  [ADR-016 v.1 §2.3](ADR-016-message-correlation.md).
+  [ADR-016, §2.3](ADR-016-message-correlation.md).
 - **A separate persistent-waiter type vs a flag** (chose the flag). The starter
   could be a new waiter type parallel to the in-instance waiter. Rejected as
   duplication: the existing message waiter already does the broker subscription
   and payload reconstruction; a **single-shot/persistent flag** plus
-  **EventHub-owned removal** (ADR-006 §2.5) covers both with one type and no
+  **EventHub-owned removal** (ADR-006, §2.5) covers both with one type and no
   parallel lifecycle path.
 
 (Correlation-specific alternatives — technical sticky tokens, correlation-in-broker,
 keys on a `Conversation` vs the process — are weighed in
-[ADR-016 v.1 §4](ADR-016-message-correlation.md).)
+[ADR-016, §4](ADR-016-message-correlation.md).)
 
 ## 5. Enterprise-readiness recommendations
 
@@ -256,23 +256,23 @@ Advisory, for operators embedding gobpm; not all are phase-1 deliverables.
 
 (Correlation-side operational recommendations — no-target observability,
 idempotency, sensitive-key masking — are in
-[ADR-016 v.1 §5](ADR-016-message-correlation.md).)
+[ADR-016, §5](ADR-016-message-correlation.md).)
 
 ## 6. References
 
-- [ADR-016 v.1 Message correlation](ADR-016-message-correlation.md) — sibling;
+- [ADR-016 Message correlation](ADR-016-message-correlation.md) — sibling;
   owns *which* instance a message belongs to and the message-to-instance
   resolution model (§2.3) this ADR's instance-starter consumes.
-- [ADR-014 v.1 Message Handling](ADR-014-message-handling.md) — the message
+- [ADR-014 Message Handling](ADR-014-message-handling.md) — the message
   send/receive model this completes; §2.7 (instantiation deferred) points here;
   the `MessageProducer`/`MessageConsumer` seam and the node-agnostic
   `MessageWaiter` this ADR reuses.
-- [ADR-006 v.1 Events & Subscriptions](ADR-006-events-and-subscriptions.md) —
+- [ADR-006](ADR-006-events-and-subscriptions.md),
   §2.4 delivery and §2.5 waiter lifecycle; the instance-starter is a new,
   persistent (non-self-removing) subscriber on the same EventHub.
-- [ADR-002 v.1 Extension Architecture](ADR-002-extension-architecture.md) — the
+- [ADR-002 Extension Architecture](ADR-002-extension-architecture.md) — the
   `MessageBroker` is the pluggable boundary the starter subscribes on.
-- [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) — instances, tracks,
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — instances, tracks,
   and the lifecycle this instantiation path feeds.
 - BPMN 2.0 **§8.4.2** (Correlation), **§13.2 / §13.5.1** (instantiating start
   events), **§13.3.3** (Receive Task), **§13.4.4 / §10.6.6** (Event-Based Gateway
@@ -283,9 +283,9 @@ idempotency, sensitive-key masking — are in
 None. Scope: **event-triggered instantiation** only — the instance-starter
 (message start event, instantiate `ReceiveTask`), born-from-event seeding, and
 manual-start. Correlation (which instance a message belongs to, the resolution
-model) is the sibling [ADR-016 v.1](ADR-016-message-correlation.md);
+model) is the sibling [ADR-016](ADR-016-message-correlation.md);
 event-based-gateway start has since landed in the gateways workstream
-([ADR-005 v.4](ADR-005-gateways-and-joins.md) §2.12), while durability and
+([ADR-005](ADR-005-gateways-and-joins.md), §2.12), while durability and
 broker-quality guarantees remain deferred to named follow-ups.
 
 ## Document History
@@ -293,4 +293,4 @@ broker-quality guarantees remain deferred to named follow-ups.
 | Version | Date | Author | Change |
 |---|---|---|---|
 | v.1 (Accepted) | 2026-06-16 | Ruslan Gabitov | **Accepted** — landed by its implementing SRD: the instance-starter (message start event + instantiate ReceiveTask), born-from-event seeding, and the manual-start opt-out, each milestone `make ci` green. |
-| v.1 | 2026-06-16 | Ruslan Gabitov | Draft. **Event-triggered instantiation**: a definition-level **instance-starter** registered at `RegisterProcess` as an engine-level event processor reusing the node-agnostic `MessageWaiter` as a **persistent** subscription; on a matching message it creates a new instance with the start node **born from the event** (pre-fired, payload bound). Owned by a **Thresher-hosted collaborator** (never on `Instance`); `createTracks` stops eagerly seeding instantiating start events. Entry points: message start event + instantiate `ReceiveTask` (event-based-gateway start deferred). Adds a **manual-start** registration mode (opt out of auto-instantiation; start-as-catch). The **correlation** conception (object model, key-based / context-based mechanisms, the message-to-instance resolution model, conversation-token threading, Conversation-less key declaration, no-target/bounded-buffer) was **carved out to the sibling [ADR-016 v.1](ADR-016-message-correlation.md)** while this ADR was still Draft; this ADR's starter consumes ADR-016's resolution decision. Refines ADR-001 v.5; siblings ADR-016 v.1, ADR-006 v.1, ADR-014 v.1; grounded in BPMN §13.2 / §13.3.3 / §13.5.1. |
+| v.1 | 2026-06-16 | Ruslan Gabitov | Draft. **Event-triggered instantiation**: a definition-level **instance-starter** registered at `RegisterProcess` as an engine-level event processor reusing the node-agnostic `MessageWaiter` as a **persistent** subscription; on a matching message it creates a new instance with the start node **born from the event** (pre-fired, payload bound). Owned by a **Thresher-hosted collaborator** (never on `Instance`); `createTracks` stops eagerly seeding instantiating start events. Entry points: message start event + instantiate `ReceiveTask` (event-based-gateway start deferred). Adds a **manual-start** registration mode (opt out of auto-instantiation; start-as-catch). The **correlation** conception (object model, key-based / context-based mechanisms, the message-to-instance resolution model, conversation-token threading, Conversation-less key declaration, no-target/bounded-buffer) was **carved out to the sibling [ADR-016](ADR-016-message-correlation.md)** while this ADR was still Draft; this ADR's starter consumes ADR-016's resolution decision. Refines ADR-001; siblings ADR-016, ADR-006, ADR-014; grounded in BPMN §13.2 / §13.3.3 / §13.5.1. |

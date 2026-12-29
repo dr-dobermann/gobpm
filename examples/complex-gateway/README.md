@@ -1,7 +1,7 @@
 # complex-gateway
 
 **Complex gateway: an activation-threshold join — fire once N of M arrive**
-(ADR-005 §2.11).
+(ADR-005, §2.11).
 
 Three approvers run in parallel; the Complex join fires on the data-aware
 activation rule `[(amount<1000, 2), (amount>=1000, 3)]`:

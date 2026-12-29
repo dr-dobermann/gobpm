@@ -40,7 +40,7 @@ const (
 
 // Phase names the transition within a Kind (ADR-013, §2.6). Open and
 // additive, per-kind; a named type for the same reasons as Kind. The ⏳
-// reserved slots (Paused/Resumed, Incident) are declared where the ADR reserves
+// reserved slots (Paused/Resumed) are declared where the ADR reserves
 // them, so listeners see stable names when the subsystems land.
 type Phase string
 
@@ -93,7 +93,7 @@ const (
 	PhaseRetryScheduled   Phase = "RetryScheduled"
 	PhaseRetriesExhausted Phase = "RetriesExhausted"
 	PhaseLockReclaimed    Phase = "LockReclaimed"
-	PhaseIncident         Phase = "Incident" // ⏳
+	PhaseIncident         Phase = "Incident" // Fault (ADR-036, §2.7) / NodeProgress
 
 	PhaseAnnounced Phase = "Announced" // TaskState
 	PhaseTaken     Phase = "Taken"

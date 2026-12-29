@@ -6,7 +6,7 @@
 | Version | v.1 |
 | Date | 2026-06-25 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) |
+| Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
 > **Accepted (conception decided; both slices landed by the accompanying SRDs — SRD-027 inbound,
 > SRD-028 outbound).** Reworks the
@@ -14,7 +14,7 @@
 > waiting track receives events by **parking on a channel** fed **only by the per-instance loop**
 > (a producer *emits* the fired event to the loop, it never calls into the track), and a track
 > **never exposes its mutable state for others to read** — the **loop is the single owner** of the
-> shared view (token positions, join state). This extends ADR-001 v.5's single-writer principle to
+> shared view (token positions, join state). This extends ADR-001's single-writer principle to
 > **both** event delivery and cross-goroutine state reads, eliminating — by construction — the race
 > class that has been patched site by site. Because the loop is *already* the single writer of
 > lifecycle state, making it the single **dispatcher** of inbound events too means teardown,
@@ -25,7 +25,7 @@
 
 ## 1. Context & problem
 
-ADR-001 v.5 makes the per-instance **loop** the single owner of an instance's lifecycle state:
+ADR-001 makes the per-instance **loop** the single owner of an instance's lifecycle state:
 tracks never mutate that state directly — they **emit** events to the loop (`inst.events`), which
 applies them in order on one goroutine, so no lock guards lifecycle state. That single-writer
 discipline is what makes the engine's concurrency tractable.
@@ -44,7 +44,7 @@ discipline is what makes the engine's concurrency tractable.
   half-settled state.
 
 This is not the Go way — *"don't communicate by sharing memory; share memory by communicating"* —
-and it violates ADR-001 v.5's model. The cost is a **recurring race class**, not isolated bugs:
+and it violates ADR-001's model. The cost is a **recurring race class**, not isolated bugs:
 
 - A **waiter goroutine mutating a track while its own run loop reads it** — the concurrent-fire /
   deferred-choice double-win at the Event-Based gateway (two events both pass the "still waiting?"
@@ -83,7 +83,7 @@ the hub boundary above the track, and in BPMN it is a **Message-only** condition
   by a key derived from the event payload (`docs/bpmn-spec/semantics/event-handling.md:220`: a
   subscriber "doesn't see a published Message unless the Message's correlation matches the
   subscriber's Conversation correlation"). That matching state — the conversation keys, their lazy
-  association (ADR-016 v.1), and the keyed broker subscription — is **instance-owned**, so the
+  association (ADR-016), and the keyed broker subscription — is **instance-owned**, so the
   Instance is the natural boundary: it subscribes once carrying its keys, and its `ProcessEvent`
   emits `evDeliver` to its own loop. The **loop** then runs the fine correlation gate
   (`validateAndAssociate`): a non-matching publication is **dropped with the track left parked** (the
@@ -167,7 +167,7 @@ enforcement, a deliberate non-goal for no practical gain (the lock is uncontende
 Together, **a live track's state is touched by exactly one goroutine**, and everything else
 cross-goroutine is a channel send into the loop. Rule 1 and Rule 2 are not two mechanisms but one: the loop the
 engine already runs becomes the single point that both *applies* track-emitted changes and
-*dispatches* inbound events — the same move ADR-001 v.5 made for lifecycle state, now covering the
+*dispatches* inbound events — the same move ADR-001 made for lifecycle state, now covering the
 two EPS paths that still bypassed it.
 
 ### Rule 2 mechanics — building the loop-owned view
@@ -280,8 +280,7 @@ instances), each emitting to its own loop.
 - **The loop hop is not net overhead — it substitutes for a lock.** A single delivery costs **two
   goroutine handoffs** — producer → loop (`emit(evDeliver)`) and loop → track (`t.evtCh`) — plus the
   track's ordinary post-delivery `emit` reporting its advance back to the loop. That **outbound
-  notify is unavoidable in any design**: the loop is the single owner of lifecycle state (ADR-001
-  v.5), so the track must report its state change however the event reached it. Model Y's inbound
+  notify is unavoidable in any design**: the loop is the single owner of lifecycle state (ADR-001), so the track must report its state change however the event reached it. Model Y's inbound
   `emit(evDeliver)` is the *same channel-send machinery* as that mandatory notify, and it earns the
   loop the lock-free deferred-choice flip and teardown above. Alternative D (direct producer →
   `t.evtCh`) drops the inbound `emit` but must reintroduce a lock to make the flip atomic and to dodge
@@ -323,7 +322,7 @@ instances), each emitting to its own loop.
     Signal. Engines need a Signal-name → set-of-subscribers index"
     (`docs/bpmn-spec/semantics/event-handling.md:221`; publication is "broadcast within and across
     Pools, Processes, and diagrams", ibid. :15). The Level-1 index is exactly that.
-  - **A no-catcher broadcast stays a benign no-op** (ADR-006 v.1 §2.4: "No waiter ⇒ no-op, not an
+  - **A no-catcher broadcast stays a benign no-op** (ADR-006, §2.4: "No waiter ⇒ no-op, not an
     error"): an empty subscriber set emits nothing.
   - **Message correlation rejection still leaves the receiver waiting** — the fine
     `validateAndAssociate` runs **in the loop** when the Instance emits an inbound message; a
@@ -352,7 +351,7 @@ instances), each emitting to its own loop.
 - **C — One coarse instance-wide lock around all delivery and run.** Serialize delivery and the run
   loop under a single instance lock. *Rejected:* serializes far more than necessary (kills track
   concurrency) and holding a lock across node execution invites deadlock — the same reasons
-  ADR-001 v.5 chose emit-to-loop over a big lock.
+  ADR-001 chose emit-to-loop over a big lock.
 - **D — Direct per-track channel (producer sends straight to `t.evtCh`).** The most literal "the
   channel is the parking primitive and the handoff" framing; lowest latency, no loop hop.
   *Rejected in favour of A:* it makes the producer the sender, so teardown returns as the producer's
@@ -386,13 +385,13 @@ instances), each emitting to its own loop.
 
 ## 6. References
 
-- [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) — the single-writer principle (the loop
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — the single-writer principle (the loop
   owns shared state; tracks emit, the loop applies) that this ADR extends to event delivery **and**
   cross-goroutine state reads.
-- [ADR-006 v.1 Events & subscriptions](ADR-006-events-and-subscriptions.md) — the event-delivery
+- [ADR-006 Events & subscriptions](ADR-006-events-and-subscriptions.md) — the event-delivery
   contract (broadcast, no-catcher no-op §2.4, waiter lifecycle) whose *semantics* are preserved
   across the new async boundary.
-- [ADR-014 v.1 Message handling](ADR-014-message-handling.md) / [ADR-016 v.1 Message correlation](ADR-016-message-correlation.md)
+- [ADR-014 Message handling](ADR-014-message-handling.md) / [ADR-016 Message correlation](ADR-016-message-correlation.md)
   — the message broker stays the message backend; its two-tier correlation match (broker name+key,
   then the fine `validateAndAssociate`) is unchanged in *what* it matches. This rework relocates the
   fine step from the track goroutine to the **loop**, and makes the **Instance** the hub-facing
@@ -426,4 +425,4 @@ decided above (§2–§3); the SRD slices fix the concrete signatures and tests,
 | Version | Date | Author | Change |
 |---|---|---|---|
 | v.1 (Accepted) | 2026-06-26 | Ruslan Gabitov | **Accepted** — conception decided and fully realized; both slices landed on `feat/adr-017-eps-rework`. **Rule 1 (inbound)** via SRD-027: a waiting track parks on `t.evtCh`, producers emit to the loop (`evDeliver`), the loop is the sole dispatcher; the busy-spin and the per-track event mutex are gone; an O(1) `signalName → subscribers` index replaces the broadcast scan; the Instance is the hub `EventProcessor` for Message (instance-owned correlation), the track for Signal/Timer. **Rule 2 (outbound)** via SRD-028: the loop owns the `position`/`parked` view, fed by `evMoved` + a node-carrying `evParked`; `joinPositions` is pure over those maps; the dead live `FlowChecker` is removed; `t.m` is retained for the quiescent merged-track finalization seam (full removal a deliberate non-goal — `track` is unexported within the instance package). The race-freedom gate is exercised: `make ci` green, `pkg/thresher` under `-race` ×40 clean, diff-coverage 99.7%. |
-| v.1 (Draft) | 2026-06-25 | Ruslan Gabitov | Draft conception of the EPS concurrency model: a waiting track **parks on a channel** fed **only by the per-instance loop** (producers emit to the loop, never send to the track directly) and **never exposes mutable state for others to read** (the loop owns the shared view of positions/joins). Extends ADR-001 v.5's single-writer principle to both event delivery and cross-goroutine state reads, making the loop the single **dispatcher** of inbound events so teardown, broadcast fan-out, and deferred-choice atomicity fall out of one mechanism; eliminates the foreign-goroutine / cross-read race class by construction; preserves ADR-006 v.1 / ADR-014 / ADR-016 delivery semantics. The hub-facing `EventProcessor` is **per-trigger**: the **Instance** for Message (correlation — conversation keys, lazy association, keyed subscription — is instance-owned, so the fine `validateAndAssociate` runs **in the loop**, which resolves the target track via a per-instance `eDef → track` index) and the **track** for Signal/Timer (no correlation; broadcast/clock address the track directly). Signal matching becomes a `signalName → subscribers` index (the O(n) scan dropped); a general polymorphic match key, and the instance-vs-track boundary, are deferred until more event kinds land. Lands as two SRD slices (inbound, then outbound) on one branch. |
+| v.1 (Draft) | 2026-06-25 | Ruslan Gabitov | Draft conception of the EPS concurrency model: a waiting track **parks on a channel** fed **only by the per-instance loop** (producers emit to the loop, never send to the track directly) and **never exposes mutable state for others to read** (the loop owns the shared view of positions/joins). Extends ADR-001's single-writer principle to both event delivery and cross-goroutine state reads, making the loop the single **dispatcher** of inbound events so teardown, broadcast fan-out, and deferred-choice atomicity fall out of one mechanism; eliminates the foreign-goroutine / cross-read race class by construction; preserves ADR-006 / ADR-014 / ADR-016 delivery semantics. The hub-facing `EventProcessor` is **per-trigger**: the **Instance** for Message (correlation — conversation keys, lazy association, keyed subscription — is instance-owned, so the fine `validateAndAssociate` runs **in the loop**, which resolves the target track via a per-instance `eDef → track` index) and the **track** for Signal/Timer (no correlation; broadcast/clock address the track directly). Signal matching becomes a `signalName → subscribers` index (the O(n) scan dropped); a general polymorphic match key, and the instance-vs-track boundary, are deferred until more event kinds land. Lands as two SRD slices (inbound, then outbound) on one branch. |

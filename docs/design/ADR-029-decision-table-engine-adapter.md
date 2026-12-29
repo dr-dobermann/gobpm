@@ -6,7 +6,7 @@
 | Version | v.1 |
 | Date | 2026-07-24 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-027 v.1](ADR-027-business-rule-task-and-rule-engine-seam.md) §2.4 (the named follow-up: the table-shaped tier — hit policies, output names, rules; and its two pre-made decisions: a rule is a **behavior contract** — match + yield — under a **data-declared table**; the seam's rows result and the deploy+evaluate component split already accommodate this tier), [ADR-002 v.2](ADR-002-extension-architecture.md) §4.1/§4.2 (the interface-with-default extension shape; the adapter tier), [ADR-003](ADR-003-module-layout.md) §4.4 (adapters as separate modules the core never imports), [SAD-001 v.1](SAD-001-vision-and-architecture.md) N2 (no DMN engine in core; decision evaluation is external/embedder-supplied) |
+| Refines | [ADR-027](ADR-027-business-rule-task-and-rule-engine-seam.md), §2.4 (the named follow-up: the table-shaped tier — hit policies, output names, rules; and its two pre-made decisions: a rule is a **behavior contract** — match + yield — under a **data-declared table**; the seam's rows result and the deploy+evaluate component split already accommodate this tier), [ADR-002](ADR-002-extension-architecture.md), §4.1 and §4.2 (the interface-with-default extension shape; the adapter tier), [ADR-003](ADR-003-module-layout.md), §4.4 (adapters as separate modules the core never imports), [SAD-001](SAD-001-vision-and-architecture.md) N2 (no DMN engine in core; decision evaluation is external/embedder-supplied) |
 
 The Business Rule Engine seam landed with a function registry as its in-core
 default. This ADR decides the **table tier**: a minimal Decision Table engine
@@ -24,7 +24,7 @@ one Go function per decision, a single implicit hit. That covers arbitrary
 decision logic but models nothing: a registry function is opaque — no rule
 structure, no declarative review surface, no multi-hit semantics.
 
-The DMN-minimal component contract (recorded in ADR-027 §2.1/§2.4 at the
+The DMN-minimal component contract (recorded in ADR-027, §2.1 and §2.4 at the
 seam's landing) names what the table tier adds:
 
 - an **executable decision table**: a **Hit Policy** (Unique, First, Any,
@@ -39,7 +39,7 @@ seam's landing) names what the table tier adds:
 
 Two prior decisions bind this ADR: a **rule is a behavior contract** (an
 interface — *match against the input context, yield outputs*), and the
-**table stays data** (ADR-027 §2.4). What remains open — and is decided here
+**table stays data** (ADR-027, §2.4). What remains open — and is decided here
 — is placement, the rule-expression language, the hit-policy semantics, and
 the deploy question.
 
@@ -48,7 +48,7 @@ the deploy question.
 ### 2.1 Placement — a pluggable adapter module, not core
 
 The engine ships as **`adapters/dtable`** — its own Go module in the
-adapters tier (the ADR-003 §4.4 layout: adapters import the core, the core
+adapters tier (the ADR-003, §4.4 layout: adapters import the core, the core
 never imports adapters). Consequences, deliberately accepted:
 
 - The core's wired-by-default battery **remains `gorules`** — a zero-option
@@ -63,7 +63,7 @@ never imports adapters). Consequences, deliberately accepted:
 *Why not in-core (a `pkg/rules/dtable` sibling):* every in-core package is
 weight every embedder carries; the seam exists precisely so decision
 machinery beyond the minimal default lives outside. The adapter tier is the
-architecture's designated home for exactly this (ADR-002 §4.2, roadmap
+architecture's designated home for exactly this (ADR-002, §4.2, roadmap
 WS-E).
 
 ### 2.2 Rule expressions — Go functors, the house language
@@ -89,7 +89,7 @@ to a functor underneath.
 
 ### 2.3 The table — data; the rule — behavior
 
-Exactly the ADR-027 §2.4 split:
+Exactly the ADR-027, §2.4 split:
 
 - **The table is a data declaration**: a name (the decision reference it
   answers to), a hit policy, and an ordered rule list. It carries no
@@ -117,7 +117,7 @@ the matched rows into the seam's `[]rules.Row`:
 No match under any policy yields an **empty result** (the seam's "nothing
 committed" case — the task proceeds; whether that is an error is the
 model's business, not the engine's). Single-row results fold to scalars on
-the task side exactly as with `gorules` (ADR-027 §2.3) — a table with a
+the task side exactly as with `gorules` (ADR-027, §2.3) — a table with a
 single-output Unique/First policy drives a gateway condition with zero
 ceremony.
 
@@ -188,19 +188,19 @@ contract.
 | Collect aggregations | C+, C<, C>, C# operators | deferred; bare Collect only (§2.4) |
 | Missing input | FEEL: absent → null → the test doesn't match (silent fall-through); `-` matches anything | **fail loud by default** — an absent datum is a classified evaluation error; DMN tolerance is per-condition opt-in via `IfPresent` (§2.5) — a deliberate deviation per the fail-loud house rule |
 | Placement | an embeddable component | an adapter module — the core's default battery stays `gorules` (§2.1) |
-| Kind string | — | the adapter mints its own `##`-kind in the ADR-027 §2.2 convention |
+| Kind string | — | the adapter mints its own `##`-kind in the ADR-027, §2.2 convention |
 
 ## 3. Grounding
 
 | Claim | Source |
 |---|---|
-| The seam contract: `Evaluate(ref, reader) → []Row`; the engine names its `##`-kind | ADR-027 v.1 §2.1/§2.2 (landed: `pkg/rules`) |
-| Rule = behavior contract (match + yield) under a data table; the table tier named as the follow-up | ADR-027 v.1 §2.4 |
-| Deploy split onto the `Deployer` capability; the task never deploys | ADR-027 v.1 §2.1 (landed: `pkg/rules`) |
-| Hit policy set (Unique, First, Any, Rule Order, Collect); result = list of records | the DMN-minimal component contract recorded at the seam's landing (ADR-027 v.1 §1/§2.6) |
-| Adapters are separate modules; core never imports them | ADR-003 §4.4 (enforced: the `.golangci.yml` depguard rules) |
-| The functor precedent — in-process Go bodies over the read surface | ADR-011's `gooper` operations; `gorules` decisions (ADR-027 §2.4) |
-| No DMN engine in core | SAD-001 v.1 N2 |
+| The seam contract: `Evaluate(ref, reader) → []Row`; the engine names its `##`-kind | ADR-027, §2.1 and §2.2 (landed: `pkg/rules`) |
+| Rule = behavior contract (match + yield) under a data table; the table tier named as the follow-up | ADR-027, §2.4 |
+| Deploy split onto the `Deployer` capability; the task never deploys | ADR-027, §2.1 (landed: `pkg/rules`) |
+| Hit policy set (Unique, First, Any, Rule Order, Collect); result = list of records | the DMN-minimal component contract recorded at the seam's landing (ADR-027, §1 and §2.6) |
+| Adapters are separate modules; core never imports them | ADR-003, §4.4 (enforced: the `.golangci.yml` depguard rules) |
+| The functor precedent — in-process Go bodies over the read surface | ADR-011's `gooper` operations; `gorules` decisions (ADR-027, §2.4) |
+| No DMN engine in core | SAD-001 N2 |
 
 ## 4. Alternatives considered
 

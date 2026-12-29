@@ -228,7 +228,7 @@ For escalation events (a **non-critical** signal up the scope chain), see
 [`examples/escalation-events/`](examples/escalation-events/) — a sub-process
 raises an `OVER_BUDGET` escalation that an **interrupting Escalation boundary**
 catches by code and routes to a manager. Unlike an Error, an escalation does not
-fault the instance: it climbs to the innermost matching catcher (boundary or
+by itself stop the work: it climbs to the innermost matching catcher (boundary or
 event-sub-process start, interrupting or non-interrupting), and an **unresolved**
 one is logged, never silently dropped.
 
@@ -440,7 +440,7 @@ with its own performer, identity and result
 Throughout the documentation an **instance** is the *process* instance and
 nothing else; one pass of an iterating activity is an **iteration**, and the node
 that owns them is their **host**
-([SAD-001 §10.1](docs/design/SAD-001-vision-and-architecture.md)).
+([SAD-001, §10.1](docs/design/SAD-001-vision-and-architecture.md)).
 
 For conditional events (**data-driven waiting** — a wait released by the
 process's own committed data, no polling), see

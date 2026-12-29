@@ -788,20 +788,20 @@ func (ls *loopState) exitThrough(
 	ls.interrupt(host)
 }
 
-// matchErrorBoundary handles the Error-catch path on the loop goroutine (SRD-029
-// FR-9 / §4.4): an Error boundary is not a waiting catch but a match against the
+// matchErrorBoundary handles the Error-catch path on the loop goroutine
+// (ADR-018, §2.4): an Error boundary is not a waiting catch but a match against the
 // failing activity at the moment the track fails. If the track failed with a typed
 // BpmnError and the activity it failed on carries an Error boundary whose errorRef
 // code equals the BpmnError's Code, the loop routes to that boundary's outgoing
 // (exception) flow — the failed track being the canceled guarded activity — and
-// returns true so the caller does NOT fault the instance. A plain (untyped) error,
-// a failing node that holds no boundaries (e.g. an Error End Event), or no code
-// match returns false: the instance-fault path (§1.3) is unchanged. Called only
-// from the loop goroutine.
+// returns true. A plain (untyped) error, a failing node that holds no boundaries
+// (e.g. an Error End Event), or no code match returns false: the caller goes on
+// up the scope chain, and what nobody catches ends as ADR-036, §2.1 says. Called
+// only from the loop goroutine.
 func (ls *loopState) matchErrorBoundary(ctx context.Context, t *track) bool {
 	var be *events.BpmnError
 	if !errors.As(t.lastErr, &be) {
-		return false // an untyped failure → fault, as before.
+		return false // no boundary catches an untyped failure.
 	}
 
 	// position holds the node the track failed on; a node that carries
@@ -837,9 +837,8 @@ func (ls *loopState) matchErrorBoundary(ctx context.Context, t *track) bool {
 
 // reportUncaught emits the Uncaught fault fact once the WHOLE catch chain —
 // the failing activity's own boundary and every enclosing composite's
-// (SRD-049 FR-12) — missed; the caller faults the instance, whose separate
-// InstanceState/Failed record carries the operator-facing Error echo. An
-// untyped failure carries no code detail.
+// (ADR-023, §2.6) — missed. The caller then opens an incident or faults the
+// instance (ADR-036, §2.1). An untyped failure carries no code detail.
 func (ls *loopState) reportUncaught(t *track) {
 	details := map[string]string{}
 

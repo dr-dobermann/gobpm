@@ -34,7 +34,7 @@ reads and writes in isolation. Reads resolve *frame-first*, then walk up the
 instance's container scopes; writes go to the frame and reach the shared scope
 **only at commit**. This is what gives each node execution a clean, isolated view
 and makes the commit atomic — the rationale lives in
-[ADR-010 — Process data model](../../design/ADR-010-process-data-model.md) §2.1–2.3
+[ADR-010](../../design/ADR-010-process-data-model.md), §2.1, §2.2 and §2.3
 and the layering in [ADR-012 — Execution layering](../../design/ADR-012-execution-layering.md).
 
 ```mermaid
@@ -44,7 +44,7 @@ flowchart LR
 
 > A node that fails — returns an error from any phase — commits **nothing**. Its
 > Frame is discarded, so the container scope never observes a partial output.
-> Atomicity is per-node-execution, not something you arrange (ADR-010 §2.3).
+> Atomicity is per-node-execution, not something you arrange (ADR-010, §2.3).
 
 ## The contracts a node implements
 
@@ -118,7 +118,7 @@ are catalogued in `go doc`.
 
 > The reads resolve frame-first and walk the instance's container scopes; writes
 > via `Put` reach the container scope only at the frame commit. Same rule as the
-> Frame — the environment is just the node-facing peer of it (ADR-012 §2.3).
+> Frame — the environment is just the node-facing peer of it (ADR-012, §2.3).
 
 ## The Frame surface
 

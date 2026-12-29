@@ -171,7 +171,7 @@ call them directly:
 | `Direction()` | the gateway's `GDirection`. |
 | `Clone()` | per-instance copy — direction and default flow are shared by reference as immutable configuration. |
 
-How `Exec` decides (ADR-005 §2.8):
+How `Exec` decides (ADR-005, §2.8):
 
 - With **one or zero** outgoing flows the gateway is a pass-through — the
   incoming token flows straight on; no conditions are evaluated.

@@ -20,7 +20,7 @@ minimal real implementation, and when to reach past `gooper`.
 
 ## The seam interface
 
-An Operation is polymorphic (ADR-011 §2.6): the same interface backs the
+An Operation is polymorphic (ADR-011, §2.6): the same interface backs the
 gobpm-native Go operation (`gooper`) and the canonical BPMN message operation.
 You implement all of it:
 

@@ -6,7 +6,7 @@
 | Version | v.2 |
 | Date | 2026-06-14 (v.2 2026-08-08) |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) |
+| Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
 > **Accepted — implemented** by its accompanying implementing SRDs (the task
 > half: `SendTask`/`ReceiveTask` + the `MessageWaiter`; the event half: the
@@ -16,7 +16,7 @@
 > gobpm sends and receives BPMN messages: the `SendTask` and `ReceiveTask`
 > executors, the message
 > throw/catch events, their shared **producer/consumer** seam (deferred here
-> from [ADR-011 v.5 §2.6](ADR-011-process-data-flow.md)), and how both ride the
+> from [ADR-011, §2.6](ADR-011-process-data-flow.md)), and how both ride the
 > message broker and the event-wait machinery. Scope is **phased**: this ADR
 > decides the core send/receive model; correlation-key derivation and
 > message-triggered instantiation are deferred to named follow-ups (§2.8). The
@@ -78,7 +78,7 @@ The pieces exist but the message path is not connected:
 
 ### 1.3 Why now
 
-ADR-011 v.5 §2.6 settled the `ServiceTask` `Operation` and explicitly **deferred
+ADR-011, §2.6 settled the `ServiceTask` `Operation` and explicitly **deferred
 the node-level message-handling seam** (`MessageProducer` / `MessageConsumer`)
 to "the executor SRD, where there are several implementors to force its shape."
 That moment is here: `SendTask`, `ReceiveTask`, and the throw/catch message
@@ -116,7 +116,7 @@ waiter, not the node, owns the broker subscription and adapts it to the EventHub
 ### 2.2 A producer/consumer seam, shared by tasks and message events
 
 Message handling splits by **direction**, as two narrow contracts (the seam
-ADR-011 v.5 deferred):
+ADR-011 deferred):
 
 - **`MessageProducer`** — binds its `Message` from process scope and **publishes**
   it to the broker. Implemented by `SendTask` and the **throw** message event.
@@ -163,7 +163,7 @@ matching `Envelope` calls the event-processing path that resumes the registered
 track(s). The waiter carries the arrived payload with the fired definition to
 the DELIVERY: the receiving execution captures it and binds it from its own
 execution context — never from node state, which N concurrent executions of one
-shared node would corrupt (ADR-006 v.5 §2.9.1 decides this; v.2 syncs the
+shared node would corrupt (ADR-006, §2.9.1 decides this; v.2 syncs the
 wording). This makes message waiting a peer of timer waiting — one waiter
 abstraction, many trigger kinds — rather than a special path.
 
@@ -206,7 +206,7 @@ instance.
   handling** — broker-quality concerns owned by the broker implementation and the
   future Distribution & Scale ADR, not the model layer.
 - **Durable subscriptions / persistence** of a pending `ReceiveTask` across a
-  restart — the Persistence ADR.
+  restart — [ADR-033](ADR-033-persistence-and-state.md).
 
 ## 3. Consequences
 
@@ -221,7 +221,7 @@ instance.
   through the `MessageWaiter`; the track lifecycle, history, and resume path are
   unchanged — no second wait mechanism.
 - **No hidden waits.** A `ReceiveTask` waits visibly (it is a node on the
-  diagram); a deadline is a boundary timer, consistent with ADR-011 §2.3. The
+  diagram); a deadline is a boundary timer, consistent with ADR-011, §2.3. The
   engine never blocks on an invisible condition.
 - **Correlation is honest about its phase.** Name-match now is documented as a
   limitation; the seam carries a key so derivation lands later without a
@@ -291,17 +291,17 @@ Advisory, not gating — for the implementing SRD(s) and later work:
 
 ## 7. References
 
-- [SAD-001 v.1 Vision & Architecture](SAD-001-vision-and-architecture.md) — §14
+- [SAD-001](SAD-001-vision-and-architecture.md), §14
   Conformance & Compliance Scope; the BPMN Process Execution Conformance target
   this messaging serves.
-- [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) — the two-layer
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — the two-layer
   runtime, the track lifecycle, and the node-executor contract this messaging
   plugs into.
-- [ADR-006 v.1 Events & Subscriptions](ADR-006-events-and-subscriptions.md) — the
+- [ADR-006 Events & Subscriptions](ADR-006-events-and-subscriptions.md) — the
   event-delivery and wait-node conception; message events are the message-typed
   case of its catch/throw model. Sibling — this ADR decides the message specifics
   it leaves open.
-- [ADR-011 v.5 Process Data Flow](ADR-011-process-data-flow.md) — §2.6 deferred
+- [ADR-011](ADR-011-process-data-flow.md), §2.6 deferred
   the node-level `MessageProducer`/`MessageConsumer` seam to here; the data
   associations that bind a message to/from scope are its §2.4.
 - BPMN 2.0 §8.3.2 (Correlation), §8.4 (Messages & Operations), §10.3 (Tasks —
@@ -313,6 +313,6 @@ Advisory, not gating — for the implementing SRD(s) and later work:
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.2 | 2026-08-08 | Ruslan Gabitov | **Wording sync with ADR-006 v.5 §2.9.1** — §2.5's "the waiter carries the arrived payload to the node" described the retired node-resident capture: since SRD-085 the payload is a property of the DELIVERY, captured by the receiving execution and bound from its own execution context (N concurrent executions of one shared node made a node slot corrupt by construction — the parallel-MI case). No mechanism owned by THIS ADR changes; the delivery contract lives in ADR-006 v.5 §2.9. |
-| v.1 | 2026-06-14 | Ruslan Gabitov | Draft. Decides message handling: messages travel the `MessageBroker` (external channel) while the EventHub stays the internal wait machine, bridged by a new `MessageWaiter` (peer of the timer waiter); a directional **producer/consumer seam** (`MessageProducer` = `SendTask` + throw message event; `MessageConsumer` = `ReceiveTask` + catch message event) carries one bind→publish / subscribe→bind choreography per direction (the seam deferred from ADR-011 v.5 §2.6). `SendTask` publishes and completes; `ReceiveTask` waits via the `MessageWaiter`, then binds the payload to scope. **Phased core**: correlation routes by message name now (key-derivation deferred), and message-triggered instantiation is deferred (§2.8); the vestigial `Operation` field on the tasks is removed (service-operation-backed send is a deferred alternative). Refines ADR-001 v.5; sibling to ADR-006 v.1 and ADR-011 v.5. |
+| v.2 | 2026-08-08 | Ruslan Gabitov | **Wording sync with ADR-006, §2.9.1** — the words "the waiter carries the arrived payload to the node" in §2.5 described the retired node-resident capture: since SRD-085 the payload is a property of the DELIVERY, captured by the receiving execution and bound from its own execution context (N concurrent executions of one shared node made a node slot corrupt by construction — the parallel-MI case). No mechanism owned by THIS ADR changes; the delivery contract lives in ADR-006, §2.9. |
+| v.1 | 2026-06-14 | Ruslan Gabitov | Draft. Decides message handling: messages travel the `MessageBroker` (external channel) while the EventHub stays the internal wait machine, bridged by a new `MessageWaiter` (peer of the timer waiter); a directional **producer/consumer seam** (`MessageProducer` = `SendTask` + throw message event; `MessageConsumer` = `ReceiveTask` + catch message event) carries one bind→publish / subscribe→bind choreography per direction (the seam first deferred from ADR-011, §2.6). `SendTask` publishes and completes; `ReceiveTask` waits via the `MessageWaiter`, then binds the payload to scope. **Phased core**: correlation routes by message name now (key-derivation deferred), and message-triggered instantiation is deferred (§2.8); the vestigial `Operation` field on the tasks is removed (service-operation-backed send is a deferred alternative). Refines ADR-001; sibling to ADR-006 and ADR-011. |
 | v.1 | 2026-06-16 | Ruslan Gabitov | Status Draft → **Accepted**: the decided scope is fully implemented by the task-half SRD (`SendTask`/`ReceiveTask` + `MessageWaiter`) and the event-half SRD (intermediate throw/catch message events + the `MessageProducer`/`MessageConsumer` seam in `pkg/model/msgflow`). No content change; the §2.8 deferrals (correlation-key derivation, message-triggered instantiation, boundary message events, service-operation-backed messaging) remain open for their named follow-ups. RU twin added. |

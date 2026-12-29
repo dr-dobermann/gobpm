@@ -6,18 +6,18 @@
 | Version | v.1 |
 | Date | 2026-07-30 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-023 v.3 Sub-Process and Call Activity](ADR-023-sub-process-and-call-activity.md) |
+| Refines | [ADR-023 Sub-Process and Call Activity](ADR-023-sub-process-and-call-activity.md) |
 
 > **Scope.** This decides how gobpm executes the **Ad-Hoc Sub-Process**
 > (BPMN §13.3.5): what "enabled", "selected" and "completed" mean for a
 > container whose contents are *not* ordered by sequence flows, who decides
 > what runs next, and how the human stays in the loop without stalling the
-> engine. It refines [ADR-023 v.3](ADR-023-sub-process-and-call-activity.md)
+> engine. It refines [ADR-023](ADR-023-sub-process-and-call-activity.md)
 > (the embedded Sub-Process as a nested token scope), reuses the wait-node
-> park decided in [ADR-020 v.1](ADR-020-human-interaction-execution-model.md),
+> park decided in [ADR-020](ADR-020-human-interaction-execution-model.md),
 > and touches neither data-flow semantics
-> ([ADR-011 v.7](ADR-011-process-data-flow.md)) nor the iteration model
-> ([ADR-025 v.2](ADR-025-activity-iteration-loop-and-multi-instance.md)).
+> ([ADR-011](ADR-011-process-data-flow.md)) nor the iteration model
+> ([ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md)).
 
 ## 1. Context
 
@@ -83,7 +83,7 @@ parks, an expression seam, and the observability fact stream.
 ### 2.1 An Ad-Hoc Sub-Process is a Sub-Process variant on the existing nested scope
 
 It is a variant of the embedded Sub-Process — the same **child scope plus
-tracks inside the same instance** decided by ADR-023 v.3 — and **not** a child
+tracks inside the same instance** decided by ADR-023 — and **not** a child
 instance. Two reasons, both structural:
 
 - **Data visibility.** §10.5.7 gives inner activities visibility of the
@@ -183,7 +183,7 @@ With no default in the metamodel (§1.2), gobpm defaults `ordering` to
 **`parallel`**: it is the less restrictive mode, it is the one §13.3.5
 describes most fully (including concurrent instances of one activity), and
 `sequential` is then an explicit narrowing a modeller opts into. Registered in
-SAD-001 §14.1 as an engine choice, not presented as a standard requirement.
+SAD-001, §14.1 as an engine choice, not presented as a standard requirement.
 
 The two modes map onto existing mechanics rather than new ones:
 
@@ -200,7 +200,7 @@ The two modes map onto existing mechanics rather than new ones:
 
 The spec puts the selector outside the implementation, which in gobpm means the
 Router is host code — and host code must never block the engine. A Router that
-waited for a person would stall the instance, the precise failure ADR-020 v.1
+waited for a person would stall the instance, the precise failure ADR-020
 removed from human tasks. Therefore:
 
 - **The Router decides, it does not wait.** It answers from state it already
@@ -288,7 +288,7 @@ Routers so common shapes need no host code: a **standard/BPMN-shaped** one (the
 flow-less activities, each once — the conformance shape), an **expression** one
 (a `FormalExpression` naming the successors, evaluated through the
 language-routed expression seam of
-[ADR-032 v.1](ADR-032-language-routed-expression-engines.md)), and a **fixed
+[ADR-032](ADR-032-language-routed-expression-engines.md)), and a **fixed
 sequence** one — the crystallized end state where an ad-hoc container has
 hardened into a deterministic order.
 
@@ -379,7 +379,7 @@ artifact of construction order.
    closed policy set cannot express a host's real selection rules, and every
    new rule would become an engine change.
 4. **A blocking Router that waits for a human choice.** Rejected: it stalls the
-   instance's single-writer loop — the failure mode ADR-020 v.1 already
+   instance's single-writer loop — the failure mode ADR-020 already
    eliminated for User Tasks.
 5. **Synthesizing sequence flows for Router answers**, so the existing
    succession code is reused verbatim. Rejected: phantom flows that exist in no
@@ -433,18 +433,18 @@ None.
 - `docs/bpmn-spec/elements/activities.md` — the `AdHocSubProcess` metamodel:
   `completionCondition` 0..1, `ordering` 0..1 (no default),
   `cancelRemainingInstances` 0..1 default `true`.
-- [ADR-023 v.3 Sub-Process and Call Activity](ADR-023-sub-process-and-call-activity.md)
+- [ADR-023 Sub-Process and Call Activity](ADR-023-sub-process-and-call-activity.md)
   — the nested-scope container this refines.
-- [ADR-020 v.1 Human Interaction Execution Model](ADR-020-human-interaction-execution-model.md)
+- [ADR-020 Human Interaction Execution Model](ADR-020-human-interaction-execution-model.md)
   — the cooperative wait-node park and the no-blocking-interactor rule.
-- [ADR-025 v.2 Activity Iteration](ADR-025-activity-iteration-loop-and-multi-instance.md)
+- [ADR-025 Activity Iteration](ADR-025-activity-iteration-loop-and-multi-instance.md)
   — the off-loop decorator precedent for driving iteration without touching the
   single-writer loop.
-- [ADR-011 v.7 Process Data Flow](ADR-011-process-data-flow.md) — the data the
+- [ADR-011 Process Data Flow](ADR-011-process-data-flow.md) — the data the
   Router reads.
-- [ADR-032 v.1 Language-Routed Expression Engines](ADR-032-language-routed-expression-engines.md)
+- [ADR-032 Language-Routed Expression Engines](ADR-032-language-routed-expression-engines.md)
   — the seam the expression Router and the completion condition evaluate through.
-- [ADR-013 v.2 Instance Observability](ADR-013-instance-observability.md) — the
+- [ADR-013 Instance Observability](ADR-013-instance-observability.md) — the
   fact stream the §5 recommendation extends.
 
 ## Document History

@@ -60,7 +60,7 @@ Both return an error, never panic, on an invalid combination.
 
 Your activity **raises** an error by returning a `BpmnError`. Only a `BpmnError`
 whose `Code` matches an error boundary routes to it; any other (untyped) error
-faults the instance.
+opens an [incident](../operating/incidents.md).
 
 ```go
 func events.NewBpmnError(code string, cause error) (*events.BpmnError, error)
@@ -160,9 +160,15 @@ Behavior worth knowing:
 - On a raised `BpmnError`, the engine **compares its `Code`** to each error
   boundary's `errorCode`. A match cancels the guarded activity, discards its
   result at the interruption checkpoint, and routes a token onto the boundary's
-  exception flow. **No match faults the instance.**
-- A plain (untyped) `error` never routes — it always faults the instance. Use it
+  exception flow. **No match** up the enclosing scopes opens an
+  [incident](../operating/incidents.md): the instance stays alive, and an operator can retry it.
+- A plain (untyped) `error` never routes — it opens an incident. Use it
   for genuinely unexpected bugs, and a `BpmnError` for modeled outcomes.
+- In a called process nothing opens an incident: the child fails, and the failure
+  goes to the Call Activity of the caller. An error boundary there can catch a `BpmnError`;
+  what nothing catches opens an incident at the Call Activity of the top-level instance.
+- An **Error End Event** that nothing catches ends the instance in error: that is the
+  outcome the model asks for, so there is no incident.
 - An error boundary is **always interrupting**; a non-interrupting error boundary
   is rejected at construction.
 

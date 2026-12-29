@@ -6,7 +6,7 @@
 | Version | v.1 |
 | Date | 2026-07-25 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-002 v.2](ADR-002-extension-architecture.md) §4.1/§4.2 (the extension pattern; `ExpressionEngine` is one of its named seams), [ADR-031 v.1](ADR-031-script-task-and-script-engine-seam.md) (the multi-engine registry conception this transplants: enumerable claims, core routing, loud conflicts — proven for `scriptFormat`, applied here to the spec's `language`), [ADR-011 v.7](ADR-011-process-data-flow.md) (the data-flow layer expressions evaluate within), [SAD-001 v.1](SAD-001-vision-and-architecture.md) §11 |
+| Refines | [ADR-002](ADR-002-extension-architecture.md), §4.1 and §4.2 (the extension pattern; `ExpressionEngine` is one of its named seams), [ADR-031](ADR-031-script-task-and-script-engine-seam.md) (the multi-engine registry conception this transplants: enumerable claims, core routing, loud conflicts — proven for `scriptFormat`, applied here to the spec's `language`), [ADR-011](ADR-011-process-data-flow.md) (the data-flow layer expressions evaluate within), [SAD-001](SAD-001-vision-and-architecture.md), §11 |
 
 Expressions run everywhere — conditional flows, gateways, timers,
 Multi-Instance cardinality and completion, Standard Loop conditions,
@@ -202,7 +202,7 @@ error paths, which already carry node/instance context.
 | The current seam: one method, pass-through default, replace-wholesale option | `pkg/model/expression/expression.go`, `pkg/model/expression/goexpr` (landed) |
 | The functor kind + its language | `pkg/model/data/goexpr` (`gobpm:goexpr`, landed) |
 | Ten-plus runtime consumers over the scope surface | conditions/timers/MI/loops/correlation/conditional (landed; grep `ExpressionEngine()`) |
-| The registry conception: enumerable claims, loud conflicts, core routing | ADR-031 v.1 §2.1 (landed: `pkg/script`) |
+| The registry conception: enumerable claims, loud conflicts, core routing | ADR-031, §2.1 (landed: `pkg/script`) |
 | The structural-path machinery the lite language reuses | SRD-042 lineage (`data.ResolvePath`, landed) |
 | FEEL reserved as an adapter | the roadmap, WS-E |
 
@@ -226,7 +226,7 @@ error paths, which already carry node/instance context.
 - **Extracting `GExpression`/`goexpr` into an adapter module.** Rejected —
   stdlib-only code with zero dependency weight (dead-code elimination
   already handles binaries); core tests, examples and model fixtures
-  build functor conditions and cannot import adapters (ADR-003 §4.4
+  build functor conditions and cannot import adapters (ADR-003, §4.4
   direction). The legitimate removability lives at the registry:
   `WithoutDefaultExpressionEngines()` (§2.1).
 

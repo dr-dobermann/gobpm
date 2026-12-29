@@ -82,7 +82,7 @@ The full family, from `MultiInstanceOption`:
 | `WithOneBehaviorEvent(def flow.EventDefinition)` | the event thrown by `BehaviorOne`. |
 
 `MultiInstanceBehavior` governs whether an event is thrown as iterations complete
-(§13.3.7, [ADR-025](../../design/ADR-025-activity-iteration-loop-and-multi-instance.md) §2.8):
+(§13.3.7, [ADR-025](../../design/ADR-025-activity-iteration-loop-and-multi-instance.md), §2.8):
 
 | Constant | Throws |
 |---|---|
@@ -304,8 +304,8 @@ external — N people acting at the same time — and the iterations are state t
 host owns rather than parallel executions of the node they share. You do not
 see this from a model; it is why two approvers' outputs cannot cross.
 
-[ADR-025](../../design/ADR-025-activity-iteration-loop-and-multi-instance.md)
-§2.15/§2.15a and [ADR-020](../../design/ADR-020-human-interaction-execution-model.md)
+[ADR-025](../../design/ADR-025-activity-iteration-loop-and-multi-instance.md),
+§2.15 and §2.15a and [ADR-020](../../design/ADR-020-human-interaction-execution-model.md),
 §2.12 decide what the construct means.
 
 ## What the iterations produce
@@ -402,7 +402,7 @@ Worked end-to-end: [`examples/multi-instance-human/`](../../../examples/multi-in
 
 Parallel iterations execute over ONE shared node graph, so a catch
 inside the body is the SAME node for every iteration. Two rules keep
-that sharing safe (ADR-006 §2.9):
+that sharing safe (ADR-006, §2.9):
 
 - **The payload binds per delivery.** Each iteration captures the item
   of the delivery IT received and binds it in its own execution frame
@@ -421,7 +421,7 @@ that sharing safe (ADR-006 §2.9):
 
 ## Restarts
 
-The iteration position is part of the instance checkpoint (ADR-033
+The iteration position is part of the instance checkpoint (ADR-033,
 §2.10), and so is a declared result map: a **sequential** MI restored mid-flight resumes at its
 recorded pass with the outputs collected so far — completed passes
 never re-run, and a fired `completionCondition` is honored; a

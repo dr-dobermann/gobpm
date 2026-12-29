@@ -90,7 +90,7 @@ type ReachabilityJoin interface {
 | `Recheck(fc)` | re-prune now-unreachable incoming flows via the loop's `exec.FlowChecker` and fire without a new arrival — this is what lets an OR-join stop waiting on a branch that was never taken. |
 | `IsTrailing(trackID)` | report a late arrival that reached the join after a reachability fire, so the loop consumes rather than parks it. |
 
-The join owns its per-instance arrival state under its own mutex (ADR-005
+The join owns its per-instance arrival state under its own mutex (ADR-005,
 §2.4 / ADR-009); the instance loop supplies reachability and re-checks the join
 when a token parks at it and on every token death.
 

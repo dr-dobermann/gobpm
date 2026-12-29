@@ -6,7 +6,7 @@
 | Version | v.7 |
 | Date | 2026-08-28 |
 | Owner | Ruslan Gabitov |
-| Refines | [SAD-001 v.1.3](SAD-001-vision-and-architecture.md) §4 N7 / §5 / §9 / §14, [ADR-002 v.2](ADR-002-extension-architecture.md), [ADR-019 v.1](ADR-019-definition-versioning.md), [ADR-003 v.2](ADR-003-module-layout.md) |
+| Refines | [SAD-001](SAD-001-vision-and-architecture.md), §4 N7 / §5 / §9 / §14, [ADR-002](ADR-002-extension-architecture.md), [ADR-019](ADR-019-definition-versioning.md), [ADR-003](ADR-003-module-layout.md) |
 
 This ADR decides how a process definition crosses the boundary between an
 **external interchange format** and gobpm's **in-memory model**, in both
@@ -28,7 +28,7 @@ and what those tools produce is a `.bpmn` file.
 
 The governing SAD names the gap in three places:
 
-- **[SAD-001 v.1.3](SAD-001-vision-and-architecture.md) §4 N7:** *"BPMN XML
+- **[SAD-001](SAD-001-vision-and-architecture.md), §4 N7:** *"BPMN XML
   parser … The parser will exist (it has to, for adoption), but it is a
   **separate concern** that constructs the in-memory model the engine consumes.
   Core library accepts pre-built models."*
@@ -44,7 +44,7 @@ symmetric where N7 speaks only of a parser. And it must be **pluggable across
 formats**: BPMN 2.0 XML is what ships, but a host or a third party must be able
 to put XPDL, a JSON process DSL or a vendor dialect behind the same contract,
 which is the engine's extension philosophy throughout
-([ADR-002 v.2](ADR-002-extension-architecture.md)).
+([ADR-002](ADR-002-extension-architecture.md)).
 
 The harder half of the problem is the **fence**. A converter that reads part of
 what the engine runs is worth much less than the fraction suggests, because a
@@ -60,7 +60,7 @@ time.
 
 The seam is two interfaces and a registry, in the core package `pkg/convert`.
 No XML, no format specifics, stdlib-only — so core keeps its "stdlib + uuid
-only" dependency budget ([SAD-001 v.1.3](SAD-001-vision-and-architecture.md) §9.1).
+only" dependency budget ([SAD-001](SAD-001-vision-and-architecture.md), §9.1).
 
 ```go
 // package convert
@@ -155,7 +155,7 @@ place that genuinely wants it is a product concern with its own workstream.
 
 The BPMN `id` of `<bpmn:process>` and of every flow element is **preserved** as
 the model's foundation identity. This is load-bearing:
-[ADR-019 v.1](ADR-019-definition-versioning.md) makes the **version key the
+[ADR-019](ADR-019-definition-versioning.md) makes the **version key the
 process id** — *"Two registrations carrying the same id are two versions of one
 logical definition"* — so an importer that minted fresh auto-ids would make every
 import a singleton first version and silently defeat versioning. Export writes the
@@ -200,7 +200,7 @@ string: a file may bind the BPMN model namespace to any prefix it likes, and a
 converter keyed on `bpmn:` reads only the files its author happened to see. An
 element in the BPMN namespace that the converter does not map is refused with
 the three facts the modeller needs — the **tag**, the element's **id**, and the
-**spec section** that defines it — which is the SAD-001 §5 feedback requirement
+**spec section** that defines it — which is the SAD-001, §5 feedback requirement
 in concrete form. Foreign namespaces outside execution scope are the subject of
 §2.14.
 
@@ -229,13 +229,13 @@ mapped" and "not present" must not look alike:
 | Family | Disposition on import | Why |
 |---|---|---|
 | Lane / LaneSet | **parse and preserve**, attach no behaviour | model-only per [conformance.md](../bpmn-spec/conformance.md); §2.3.1 lets execution ignore lanes, §2.3.2 obliges an importer to keep them |
-| Artifacts — `textAnnotation`, `group`, the plain `association` | **parse and preserve** into the model-only artifact tier, attach no behaviour | [ADR-039 v.1](ADR-039-standard-artifacts.md): the same two-obligation reading as lanes — §2.3.2 loading and §2.8's round-trip need the model to hold what a diagram states, while execution ignores it. A reference the model cannot resolve degrades that one artifact to the §2.14 report — the file survives |
-| `category` / `categoryValue` | **consume** as load-time resolution input — the value a group embeds; no model element is created | [ADR-039 v.1](ADR-039-standard-artifacts.md) §2.3 |
-| `association` (compensation shape) | **map** — resolved into the boundary event's handler wiring, not duplicated as an artifact | execution semantics (§8.4.1); one document fact, one model representation ([ADR-039 v.1](ADR-039-standard-artifacts.md) §2.4) |
+| Artifacts — `textAnnotation`, `group`, the plain `association` | **parse and preserve** into the model-only artifact tier, attach no behaviour | [ADR-039](ADR-039-standard-artifacts.md): the same two-obligation reading as lanes — §2.3.2 loading and §2.8's round-trip need the model to hold what a diagram states, while execution ignores it. A reference the model cannot resolve degrades that one artifact to the §2.14 report — the file survives |
+| `category` / `categoryValue` | **consume** as load-time resolution input — the value a group embeds; no model element is created | [ADR-039](ADR-039-standard-artifacts.md), §2.3 |
+| `association` (compensation shape) | **map** — resolved into the boundary event's handler wiring, not duplicated as an artifact | execution semantics (§8.4.1); one document fact, one model representation ([ADR-039](ADR-039-standard-artifacts.md), §2.4) |
 | Diagram interchange (`bpmndi:` / `dc:` / `di:`) | skip silently | not part of execution conformance |
 | `relationship` | skip silently | not execution-related |
 | `import` | **map** — collected by namespace and bound to the `<itemDefinition>` whose `structureRef` prefix resolves to it; one nothing refers to is reported | an import declares where a referenced type lives, which is meaningful exactly once item definitions carry a type reference |
-| The `GlobalTask` family | **map** — each becomes a process in the document's set (§2.13) | reuse by reference, served by the registry as a process ([ADR-023 v.5](ADR-023-sub-process-and-call-activity.md) §2.7) |
+| The `GlobalTask` family | **map** — each becomes a process in the document's set (§2.13) | reuse by reference, served by the registry as a process ([ADR-023](ADR-023-sub-process-and-call-activity.md), §2.7) |
 | Choreography / Conversation families | **refuse** | separate conformance sub-classes — a Choreography is not a Process, and silently dropping one would import a different diagram than the modeller drew |
 | Collaboration family | **definitional only** — see §2.15 | §2.3.2 names the "definitional Collaboration" as part of the import obligation |
 
@@ -337,7 +337,7 @@ registers an engine claiming that format, which is what the seam exists for.
 `BusinessRuleTask` in the standard carries **only** `implementation` — there is
 no `decisionRef` attribute, and the spec mandates no rule-engine binding, noting
 only that the typical wiring is DMN. gobpm's permanent non-goal is that it will
-never embed a DMN engine ([SAD-001 v.1.3](SAD-001-vision-and-architecture.md) N2);
+never embed a DMN engine ([SAD-001](SAD-001-vision-and-architecture.md) N2);
 its business-rule task holds an **opaque reference** that the host's configured
 rule engine resolves.
 
@@ -358,14 +358,14 @@ The `GlobalTask` family (`globalTask`, `globalUserTask`, `globalManualTask`,
 `globalScriptTask`, `globalBusinessRuleTask`) is reuse **by reference**: a task
 defined once at `definitions` level and invoked through `CallActivity`. The
 engine serves that reference through the same registry that serves a called
-process — [ADR-023 v.5](ADR-023-sub-process-and-call-activity.md) §2.7 decides
+process — [ADR-023](ADR-023-sub-process-and-call-activity.md), §2.7 decides
 that a global task **is** a callable process whose body is the one task — so the
 converter's obligation is to produce that process, not to resolve anything.
 
 **Each global task imports as one more process in the document's set** (§2.15):
 its id and name are the global task's, its declared contract is the global task's
 `ioSpecification` (the process-level carrier of
-[ADR-040 v.2](ADR-040-process-io-contract.md)), and its body is a None Start
+[ADR-040](ADR-040-process-io-contract.md)), and its body is a None Start
 Event, the task, and a None End Event joined by two sequence flows. The task is
 built by **the same reading as its in-process counterpart**, so the family adds no
 second mapping of any construct and inherits unchanged whatever that counterpart
@@ -389,7 +389,7 @@ its `calledElement` is the process key the registry serves.
 
 **A `calledElement` is read as a QName — an engine choice.** The standard types
 it a plain `String` and says nothing about a prefix
-([ADR-023 v.5](ADR-023-sub-process-and-call-activity.md) §2.7 carries the
+([ADR-023](ADR-023-sub-process-and-call-activity.md), §2.7 carries the
 grounding), so reading one is the converter's decision — taken because a prefix is
 what modellers write when the callable lives in another document, and because the
 alternative, treating `ns:P` as a key containing a colon, can only call the wrong
@@ -424,7 +424,7 @@ that has a home in the engine's model. Three rules bound it:
    receive it.
 2. **Never silently drop a recognized construct.** Anything in a recognized
    namespace that is not mapped is **reported** (§2.15) — the vendor-namespace
-   half of the SAD-001 §5 feedback requirement, which the flow-element error has
+   half of the SAD-001, §5 feedback requirement, which the flow-element error has
    always served and extension content never did. Constructs whose meaning is the
    *host engine's* rather than the process's — job-executor and
    transaction-boundary hints, listener classes, history controls — are by rule 1
@@ -496,7 +496,7 @@ one of its attribute values does not.
 A standing boundary is either a constructor taking a Go value no document can
 carry — a complex gateway's per-flow token counts against an `activationCondition`
 expression, an ad-hoc container's host-supplied `Router`
-([ADR-035 v.1](ADR-035-adhoc-sub-process.md) §2.2) — or a **decided non-goal**,
+([ADR-035](ADR-035-adhoc-sub-process.md), §2.2) — or a **decided non-goal**,
 such as a second input/output set per direction. It is not a defect and is never
 re-filed as one.
 
@@ -518,13 +518,13 @@ Two rules bound the classes:
    ISO 8601 constructors; a transaction's `method` is read and carried by the
    model itself, with registration — not the converter — deciding whether the
    engine has a coordinator for it
-   ([ADR-028 v.2](ADR-028-transaction-sub-process.md) §2.7). A capability that
+   ([ADR-028](ADR-028-transaction-sub-process.md), §2.7). A capability that
    cannot be named precisely is usually one that has not been looked for.
 2. **A capability lands before the row that consumes it.** An extension point is a
    model change with a model change's obligations — its own decision record where
    it alters a contract, its own landing document — and the converter row
    consuming it is a one-line follow-up, never the vehicle for the capability.
-   [ADR-039 v.1](ADR-039-standard-artifacts.md) is the pattern: the artifact tier
+   [ADR-039](ADR-039-standard-artifacts.md) is the pattern: the artifact tier
    landed first, the `<association>` rows followed.
 
 A reader who cannot tell "not yet" from "not ever" either waits for something that
@@ -542,7 +542,7 @@ carries the OMG §-refs.
   type MUST support import of BPMN Process diagram types including its definitional
   Collaboration."* That second requirement is **this ADR's reason to exist**
   ([conformance.md](../bpmn-spec/conformance.md),
-  [SAD-001 v.1.3](SAD-001-vision-and-architecture.md) §14).
+  [SAD-001](SAD-001-vision-and-architecture.md), §14).
 - **Element scope of the import.** The set §2.3.2 applies to is
   [conformance.md](../bpmn-spec/conformance.md)'s in-scope list — Clause 13's
   operational elements plus the supporting classes they consume. §2.9 adopts that
@@ -637,7 +637,7 @@ and assigns its content no meaning.
 | J | Expression language when the declaration and the body disagree | (a) honour the declaration, including the XPath schema default; (b) let the `${…}` delimiters decide, whatever is declared | **(b)** — (a) is the literal reading and rejects nearly every real document: modellers either omit `expressionLanguage` and write `${…}`, or their tool writes the XPath default out explicitly and then emits JUEL under it. Both shapes are the same file, and refusing either on its own mislabelling gains nothing a correct import does not. A declaration still decides every body the delimiters do not touch. Recorded as a deliberate divergence rather than taken quietly (§2.10, §3). |
 | K | Unroutable script format | (a) refuse; (b) default to a shipped engine | **(a)** — (b) runs another language's syntax through the wrong interpreter and reports the parse error from inside the engine at execution time, blaming the script rather than the missing format (§2.11). |
 | L | DMN | (a) parse DMN XML in the converter; (b) carry an opaque decision reference | **(b)** — (a) contradicts the never-embed-a-DMN-engine non-goal and puts a second standard's parser inside a BPMN converter. The rule-engine seam resolves references; the converter's job ends at carrying one (§2.12). |
-| M | Global tasks | (a) inline a copy of the task at every call site; (b) refuse the family; (c) import each as a **process** registered under its id | **(c)** — (a) converts reuse-by-reference into duplication: one global task called from three places imports as three unrelated tasks, and edits to the original stop propagating. (b) is honest only while nothing can serve a callable, and something can: a global task **is** a callable process (ADR-023 v.5 §2.7), so the reference stays a reference — one registration, any number of callers, versioned like a process — and the converter's part is to produce the process (§2.13). |
+| M | Global tasks | (a) inline a copy of the task at every call site; (b) refuse the family; (c) import each as a **process** registered under its id | **(c)** — (a) converts reuse-by-reference into duplication: one global task called from three places imports as three unrelated tasks, and edits to the original stop propagating. (b) is honest only while nothing can serve a callable, and something can: a global task **is** a callable process (ADR-023, §2.7), so the reference stays a reference — one registration, any number of callers, versioned like a process — and the converter's part is to produce the process (§2.13). |
 | N | Vendor extensions | (a) skip silently; (b) recognize Camunda 7 and map what has a home; (c) generic passthrough into a model carrier | **(b)** — (a) loses the executable content of every migrated file and cannot deliver §2.12's decision reference at all. (c) needs a new model type to hold arbitrary foreign XML and re-raises "what does it mean at execution?", which is the question (b) answers by mapping only what the model already understands (§2.14). |
 | O | Multi-process documents | (a) refuse collaboration; (b) import the first process and drop the rest; (c) an optional document-level capability | **(c)** — (a) contradicts §2.3.2's explicit words; (b) drops definitions **silently**, the exact failure the feedback requirement exists to prevent. (c) is additive, leaves `Import` and every existing caller untouched, and needs no Collaboration model type (§2.15). |
 | P | Reporting dropped constructs | (a) a second return value on `Import`; (b) a logger on the seam; (c) fold into the document-level `Result` | **(c)** — (a) breaks every existing caller; (b) makes the report a side effect a library consumer cannot inspect, only observe. One capability covering both multi-process and diagnostics keeps the seam at two interfaces plus one optional third (§2.15). |
@@ -653,7 +653,7 @@ and assigns its content no meaning.
 - `convert` works with no engine — offline validation, tooling, tests.
 - Imported definitions version correctly (§2.5), so import composes with the call
   activity and registry line (ADR-019, ADR-023).
-- Unsupported-element errors give the modeller the SAD-001 §5 feedback loop, and
+- Unsupported-element errors give the modeller the SAD-001, §5 feedback loop, and
   §2.16 makes the *kind* of refusal readable rather than only its existence.
 
 **Negative / costs**
@@ -718,37 +718,37 @@ classification every refusal outside coverage carries (§2.16).
 
 **Design (up / sideways, versioned):**
 
-- [SAD-001 v.1.3](SAD-001-vision-and-architecture.md) §4 N5/N7, §5, §9/§9.1/§9.2,
+- [SAD-001](SAD-001-vision-and-architecture.md), §4 N5/N7, §5, §9/§9.1/§9.2,
   §14 — the parser gap, modeller feedback, module layout, conformance scope.
-- [ADR-002 v.2](ADR-002-extension-architecture.md) — interfaces plus compile-time
+- [ADR-002](ADR-002-extension-architecture.md) — interfaces plus compile-time
   wiring; the extension idiom the seam follows and deviates from once (§2.2).
-- [ADR-019 v.1](ADR-019-definition-versioning.md) — version key = process id; the
+- [ADR-019](ADR-019-definition-versioning.md) — version key = process id; the
   identity-preservation constraint (§2.5).
-- [ADR-003 v.2](ADR-003-module-layout.md) — module boundaries and import-direction
+- [ADR-003](ADR-003-module-layout.md) — module boundaries and import-direction
   rules; the converter stays inside the root module (row A).
-- [ADR-032 v.1](ADR-032-language-routed-expression-engines.md) — expressions are
+- [ADR-032](ADR-032-language-routed-expression-engines.md) — expressions are
   routed by language claim; §2.10's translation target and refusals are stated in
   that vocabulary.
-- [ADR-031 v.1](ADR-031-script-task-and-script-engine-seam.md) — scripts are routed
+- [ADR-031](ADR-031-script-task-and-script-engine-seam.md) — scripts are routed
   by `scriptFormat` through a registry of engines; §2.11 is a statement about what
   a document can carry, not about the seam.
-- [ADR-027 v.1](ADR-027-business-rule-task-and-rule-engine-seam.md) — the
+- [ADR-027](ADR-027-business-rule-task-and-rule-engine-seam.md) — the
   rule-engine seam and the opaque decision reference §2.12 carries.
-- [ADR-020 v.4](ADR-020-human-interaction-execution-model.md) — the
+- [ADR-020](ADR-020-human-interaction-execution-model.md) — the
   human-interaction model whose assignee / candidate-user / candidate-group
   vocabulary §2.14 maps the dialect onto.
-- [ADR-023 v.5](ADR-023-sub-process-and-call-activity.md) §2.7 — the callable
+- [ADR-023](ADR-023-sub-process-and-call-activity.md), §2.7 — the callable
   reference, the resolver seam and the global-task-as-process decision §2.13
   serves.
-- [ADR-030 v.1](ADR-030-data-objects-and-store.md) — the data elements the import
+- [ADR-030](ADR-030-data-objects-and-store.md) — the data elements the import
   dispositions and the `<import>` row land in.
-- [ADR-028 v.2](ADR-028-transaction-sub-process.md) §2.7 — the transaction
+- [ADR-028](ADR-028-transaction-sub-process.md), §2.7 — the transaction
   characteristics the model carries, cited by §2.16's never-compensate rule.
-- [ADR-035 v.1](ADR-035-adhoc-sub-process.md) §2.2 — the host-supplied Router that
+- [ADR-035](ADR-035-adhoc-sub-process.md), §2.2 — the host-supplied Router that
   makes ad-hoc a standing boundary (§2.16).
-- [ADR-039 v.1](ADR-039-standard-artifacts.md) — the artifact tier §2.9 preserves
+- [ADR-039](ADR-039-standard-artifacts.md) — the artifact tier §2.9 preserves
   into, and the capability-lands-first pattern (§2.16).
-- [ADR-040 v.2](ADR-040-process-io-contract.md) — the process-level I/O contract a
+- [ADR-040](ADR-040-process-io-contract.md) — the process-level I/O contract a
   global task's `ioSpecification` becomes (§2.13).
 
 SAD-001 is itself **Draft**, so the pins above track a moving baseline until it is
@@ -776,5 +776,5 @@ None.
 | v.3 | 2026-08-02 | Accepted. Correction only: the fence had been defined by reference to the Common Executable Subclass, which is a **Modeling** sub-class and never applied. It is re-based on the elements Clause 13 animates, and §2.3.2 is recognized as making the converter the second of Process Execution Conformance's two requirements. The element set itself is unchanged. |
 | v.4 | 2026-08-10 | **The import fence moves.** Import takes the whole execution-conformance element set, with an explicit disposition for every family outside it (§2.9), because a partial importer imports nothing from any file containing the one kind it lacks (row H). Adds the three language policies — JUEL translated source-to-source and untranslatable constructs refused by name, the XPath schema default deliberately not honoured (§2.10); self-contained script source only (§2.11); an opaque decision reference, never a DMN parser (§2.12) — the recognized Camunda 7 dialect (§2.14) and the optional `DocumentImporter` capability carrying a document's process set plus a report of dropped constructs (§2.15). Export stays on §2.6's subset, narrowing §2.8's guarantee to it. |
 | v.5 | 2026-08-17 | `<import>` is mapped rather than skipped: collected by namespace and bound to the `<itemDefinition>` whose `structureRef` prefix resolves to it, with an unreferenced one reported. A disposition-row correction; no contract change. |
-| v.6 | 2026-08-26 | The standard's three artifacts are **parsed and preserved** into the model-only artifact tier and `category`/`categoryValue` consumed as resolution input ([ADR-039 v.1](ADR-039-standard-artifacts.md)), on the same two-obligation reading as lanes. §2.16 absorbs the boundary rule the retired ADR-038 carried: the three classes, the never-compensate and capability-lands-first rules, and what each refusal owes its reader. |
-| v.7 | 2026-08-28 | **Global tasks import as callable processes, a qualified `calledElement` carries its namespace, and §2.10 records the delimiter override.** Each global task becomes a process in the document's set — its id, its `ioSpecification` as the [ADR-040 v.2](ADR-040-process-io-contract.md) contract, its task built by the same reading as the in-process form — because [ADR-023 v.5](ADR-023-sub-process-and-call-activity.md) §2.7 decides a global task is a callable process the registry serves; row M records the reversal of v.4's refusal. A `calledElement` is read as a QName: an own-namespace prefix collapses to the key, an imported namespace rides with the call activity for the engine's resolver, an undeclared one is refused. §2.10 is corrected: the `${…}` delimiters decide the language whatever a document declares, which is what the converter has done since the JUEL translator landed while this ADR described the opposite order — a declaration now decides only the bodies the delimiters do not touch (row J restated). The document is also **rewritten for currency** — the version blockquotes, the superseded-fence notes, the "added in v.N" splitters and the resolved-questions ledger are gone, and the standard pins are re-verified. |
+| v.6 | 2026-08-26 | The standard's three artifacts are **parsed and preserved** into the model-only artifact tier and `category`/`categoryValue` consumed as resolution input ([ADR-039](ADR-039-standard-artifacts.md)), on the same two-obligation reading as lanes. §2.16 absorbs the boundary rule that a separate, now retired ADR carried: the three classes, the never-compensate and capability-lands-first rules, and what each refusal owes its reader. |
+| v.7 | 2026-08-28 | **Global tasks import as callable processes, a qualified `calledElement` carries its namespace, and §2.10 records the delimiter override.** Each global task becomes a process in the document's set — its id, its `ioSpecification` as the contract of [ADR-040](ADR-040-process-io-contract.md), its task built by the same reading as the in-process form — because [ADR-023](ADR-023-sub-process-and-call-activity.md), §2.7 decides a global task is a callable process the registry serves; row M records the reversal of v.4's refusal. A `calledElement` is read as a QName: an own-namespace prefix collapses to the key, an imported namespace rides with the call activity for the engine's resolver, an undeclared one is refused. §2.10 is corrected: the `${…}` delimiters decide the language whatever a document declares, which is what the converter has done since the JUEL translator landed while this ADR described the opposite order — a declaration now decides only the bodies the delimiters do not touch (row J restated). The document is also **rewritten for currency** — the version blockquotes, the superseded-fence notes, the "added in v.N" splitters and the resolved-questions ledger are gone, and the standard pins are re-verified. |

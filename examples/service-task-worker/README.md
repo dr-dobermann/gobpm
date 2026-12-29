@@ -12,13 +12,13 @@ outcome and the "the Instance takes only final results" principle.
 | Dispatch a `ServiceTask` to an external worker | `WithWorker("reserve")` / `("authorize")` | SRD-036 |
 | **`WorkerTrusted`** default — the worker runs its policy in-process and reports a verdict | no `WithWorkerTrust` set → resolves to `WorkerTrusted` | SRD-039 M9/M10 |
 | **In-process retry** of a transient technical fault (backoff, holding the lock, no re-enqueue) | `reserve` worker fails twice then succeeds; `WithRetryPolicy(FixedDelay(3, 300ms))` | SRD-038 / SRD-039 M10 |
-| **Structural output mapping** — extract **nested** fields from the worker's structured body by path, off the track | `reserve` worker returns `{reservationId, warehouse:{id, zone}}`; `WithOutputMapping` reads `body.reservationId` → `reservationId` and `body.warehouse.zone` → `warehouseZone` | SRD-037 / SRD-039 M8 · ADR-011 v.6 §2.9 / SRD-042 |
+| **Structural output mapping** — extract **nested** fields from the worker's structured body by path, off the track | `reserve` worker returns `{reservationId, warehouse:{id, zone}}`; `WithOutputMapping` reads `body.reservationId` → `reservationId` and `body.warehouse.zone` → `warehouseZone` | SRD-037 / SRD-039 M8 · ADR-011, §2.9 / SRD-042 |
 | **State, not errors** — a Business **Status** the worker reports instead of throwing | `authorize` worker returns `WorkerError{Status: "AUTHORIZED"/"DECLINED"}`; `WithStatus("paymentStatus")` | SRD-037 §2.6 |
 | Route on the status (non-interrupting) | exclusive gateway on `paymentStatus` | — |
 | **Business Error** — an interrupting fault caught by an Error boundary | `authorize` worker returns `WorkerError{BpmnErrorCode: "PaymentGatewayDown"}` | SRD-037 FR-4 / ADR-018 |
 | **Technical fault** — a raw error the worker's fallback `ErrorMapper` classifies / retries | a plain `error` from a handler | SRD-038 |
 
-The four worker outcomes (ADR-021 §2.6) — **Complete** (+ mapping), **Business
+The four worker outcomes (ADR-021, §2.6) — **Complete** (+ mapping), **Business
 Status**, **Business Error**, **Technical fault** — all appear, and in every case
 the Instance/track see only the *final* verdict; the retries and classification
 happen in the worker, off the track.
@@ -42,7 +42,7 @@ flowchart LR
   `WorkerTrusted` the pool worker **retries in-process** (300 ms backoff, holding
   its lock) and then the output mapping **reaches into the structured body by
   path** — `body.reservationId` → `reservationId` and `body.warehouse.zone` →
-  `warehouseZone` (ADR-011 v.6 §2.9) — so the Instance receives the successful,
+  `warehouseZone` (ADR-011, §2.9) — so the Instance receives the successful,
   already-shaped completion.
 - **authorize-payment** (`WithWorker`, `WithStatus`, Error boundary): the worker
   inspects the order amount and reports a **verdict**:

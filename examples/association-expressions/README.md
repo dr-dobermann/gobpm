@@ -1,7 +1,7 @@
 # association-expressions
 
 Demonstrates the two **expression shapes** BPMN gives a data association
-(§10.4.2 rules 1 and 2, [ADR-011 §2.4](../../docs/design/ADR-011-process-data-flow.md),
+(§10.4.2 rules 1 and 2, [ADR-011, §2.4](../../docs/design/ADR-011-process-data-flow.md),
 [SRD-097](../../docs/srd/SRD-097-association-expressions.md)) — a
 **transformation**, whose result replaces the target, and an **assignment**,
 which writes at a path *inside* it.

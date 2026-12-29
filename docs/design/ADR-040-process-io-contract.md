@@ -6,7 +6,7 @@
 | Version | v.2 |
 | Date | 2026-08-27 (v.1 accepted 2026-08-26; v.2 accepted 2026-08-27) |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-011 v.9](ADR-011-process-data-flow.md) §2.5 (the scheduled process-level Start/End data path — this record delivers its carrier half), [ADR-023 v.4](ADR-023-sub-process-and-call-activity.md) (the Call Activity's direct I/O mapping — this record supplies the callee side it names), [SAD-001 v.1.2](SAD-001-vision-and-architecture.md) §14.1 (the single-set deviation and the identity `ioBinding`, both of which extend here) |
+| Refines | [ADR-011](ADR-011-process-data-flow.md), §2.5 (the scheduled process-level Start/End data path — this record delivers its carrier half), [ADR-023](ADR-023-sub-process-and-call-activity.md) (the Call Activity's direct I/O mapping — this record supplies the callee side it names), [SAD-001](SAD-001-vision-and-architecture.md), §14.1 (the single-set deviation and the identity `ioBinding`, both of which extend here) |
 
 > **Scope.** A BPMN `Process` is a `CallableElement` and may declare an
 > `InputOutputSpecification` — process-level data inputs and outputs, the
@@ -14,7 +14,8 @@
 > that contract is to this engine: the model carrier, when and how inputs
 > bind and outputs are read, what the call boundary validates, and what a
 > process without a contract means. It is the model capability
-> [ADR-024 v.6](ADR-024-process-interchange-converters.md) §2.16 registers for
+> the import register of
+> [ADR-024](ADR-024-process-interchange-converters.md), §2.16 held for
 > `<ioSpecification>` on a `<process>` (#330), delivered per its second
 > rule — a capability lands before the row that consumes it — as the
 > capability's own decision record; the accompanying SRD lands it. v.2
@@ -46,11 +47,11 @@ DataAssociation**"* (§10.4.1 p216).
 
 ### 1.2 Where the engine stands
 
-[ADR-011 v.9](ADR-011-process-data-flow.md) §2.5 scheduled exactly this:
+[ADR-011](ADR-011-process-data-flow.md), §2.5 scheduled exactly this:
 the process-level Start/End special case is *"part of the conception and
 lands with the messaging/call-activity work that needs it."* The
 call-activity work has since landed — and its decision record already
-speaks the standard's language: [ADR-023 v.4](ADR-023-sub-process-and-call-activity.md)
+speaks the standard's language: [ADR-023](ADR-023-sub-process-and-call-activity.md)
 prescribes that a Call Activity's inputs *"map to the callable's
 InputOutputSpecification"*, inputs bound into the child's root scope at
 launch, outputs bound back at completion.
@@ -62,8 +63,8 @@ and nothing validates the boundary — a misnamed or missing input surfaces
 as a data-resolution failure deep inside the running child, far from the
 call site. A host launching a process directly has the same gap in both
 directions: no declared launch payload, no declared result. And the
-importer refuses a legal `<ioSpecification>` on a `<process>`, registered
-capability-blocked ([ADR-024 v.6](ADR-024-process-interchange-converters.md)
+importer then refused a legal `<ioSpecification>` on a `<process>`, registered
+capability-blocked ([ADR-024](ADR-024-process-interchange-converters.md),
 §2.16, #330).
 
 ## 2. Decision
@@ -73,7 +74,7 @@ capability-blocked ([ADR-024 v.6](ADR-024-process-interchange-converters.md)
 The model's `Process` gains an optional I/O specification: **one input
 set and one output set** of named, typed, required-or-optional
 parameters — the same parameter concept its activities already use. The
-single-set shape is [SAD-001 v.1.2](SAD-001-vision-and-architecture.md)
+single-set shape is [SAD-001](SAD-001-vision-and-architecture.md),
 §14.1's standing deviation (multiple sets with data-driven selection are
 a decided non-implementation) extended to the callable, where it binds
 with *more* force, not less: the standard demands at least one InputSet
@@ -94,7 +95,7 @@ launch**, whatever the entry:
 
 A **required input unbound at launch refuses the launch**, naming the
 input — never a wait. This extends the engine's registered no-data-wait
-deviation ([SAD-001 v.1.2](SAD-001-vision-and-architecture.md) §14.1) to
+deviation ([SAD-001](SAD-001-vision-and-architecture.md), §14.1) to
 instantiation: a launch that would sit until data appears is hidden
 synchronization, and the caller who cannot supply a required input has a
 diagram problem the engine should say out loud at the boundary, not a
@@ -123,7 +124,7 @@ no result surface.
 
 A declared parameter is a named, typed item-aware element, so anything
 the model's value family expresses can cross the boundary: a scalar, a
-record, a list, a map ([ADR-011 v.9](ADR-011-process-data-flow.md)'s
+record, a list, a map ([ADR-011](ADR-011-process-data-flow.md)'s
 structural data), including values lifted from host-native structs
 through the adapter tier.
 
@@ -143,7 +144,7 @@ root-scope data is what the existing data associations already target:
 **The engine's runtime variables publish by mapping, never by
 declaration.** `STARTED_AT`, `STATE`, `TRACKS_CNT`, `COMPLETED_BY` live
 under the reserved, read-only `RUNTIME` named source
-([ADR-010 v.2](ADR-010-process-data-model.md) §2.7): they are
+([ADR-010](ADR-010-process-data-model.md), §2.7): they are
 path-addressed reads (`RUNTIME/STARTED_AT`), not scope data, so they can
 never *be* an output — an output is scope data the instance owns. They
 reach the result surface the same two ways they reach anything else:
@@ -153,7 +154,7 @@ reach the result surface the same two ways they reach anything else:
   and the task's output association commits the value onward, into a
   data object or straight into a process output;
 - an **in-process Go operation** reads them through its read-only data
-  reader ([SAD-001 v.1.2](SAD-001-vision-and-architecture.md) §14.2) and
+  reader ([SAD-001](SAD-001-vision-and-architecture.md), §14.2) and
   returns them as its declared output.
 
 Either way the published value is a **copy committed at a stated moment
@@ -163,7 +164,7 @@ source does not propagate), so the result surface holds committed
 values, not live views.
 
 **Excluded from publishing, each for a stated reason:** a **data
-store** — the engine-global port ([ADR-030 v.1](ADR-030-data-objects-and-store.md)),
+store** — the engine-global port ([ADR-030](ADR-030-data-objects-and-store.md)),
 shared across instances, not an instance's result; a **child scope's
 locals** — a sub-process's data dies with its scope, so a value meant to
 outlive it is copied out before the scope closes (the existing scope
@@ -184,11 +185,11 @@ data everywhere — properties, parameters, scope lookups — while a
 positional correspondence ties the meaning of a call to declaration order
 on both sides, so an innocent reorder silently rewires data: exactly the
 class of quiet breakage a declared contract exists to end.
-[ADR-023 v.4](ADR-023-sub-process-and-call-activity.md) already stated
+[ADR-023](ADR-023-sub-process-and-call-activity.md) had stated
 the binding as "positional/by-name"; this record settles it on the name.
 
 Validation happens **at launch, not at registration**, because it cannot
-happen earlier: [ADR-019 v.1](ADR-019-definition-versioning.md) binds a
+happen earlier: [ADR-019](ADR-019-definition-versioning.md) binds a
 call to the callable's **latest version at launch** (unless pinned), so
 the callee's contract is not fixed until the moment of the call. At
 launch, before the child runs: every **required callee input** must be
@@ -198,7 +199,7 @@ Activity — a fault at the call site, catchable there — rather than a
 resolution failure deep in the child.
 
 With exactly one set on each side, the `ioBinding` identity of
-[SAD-001 v.1.2](SAD-001-vision-and-architecture.md) §14.1 carries over
+[SAD-001](SAD-001-vision-and-architecture.md), §14.1 carries over
 unchanged: there is nothing to select, so the binding *is* the name
 correspondence.
 
@@ -231,11 +232,12 @@ invoking a Process from both a Call Activity and via Message Flow"*: a
 Start Event's output associations may target the **enclosing process's
 `DataInput`s**, an End Event's input associations may source its
 **`DataOutput`s**. It flows through event data associations, which
-[ADR-011 v.9](ADR-011-process-data-flow.md) §2.5 already gives their
+[ADR-011](ADR-011-process-data-flow.md), §2.5 already gives their
 semantics — a throw's input associations fill its inputs when it fires,
 a catch's output associations push the triggering element's data out,
 never waiting — and which the attachment capability
-([ADR-024 v.6](ADR-024-process-interchange-converters.md) §2.16's row)
+(a row of the import register,
+[ADR-024](ADR-024-process-interchange-converters.md), §2.16)
 makes reachable: a catch event is an association **source** over its data
 outputs, a throw event an association **target** over its data inputs,
 each data output/input declared one per item-bearing definition, in
@@ -257,7 +259,7 @@ the process's side of that wiring:
   inputs are checked. A required input the message filled binds like one
   a host supplied; one still unbound refuses the launch as §2.2 says, with
   no capability to wait for.
-- **The copy path is the scope-routed one** ([ADR-030 v.1](ADR-030-data-objects-and-store.md)
+- **The copy path is the scope-routed one** ([ADR-030](ADR-030-data-objects-and-store.md),
   §2.3): an association is routing, read by the running instance to find
   the per-instance datum by name; no model object changes at run time.
   The same rule every task already obeys, now an engine invariant for
@@ -280,10 +282,10 @@ route now reaches the same contract through the wiring above.
 Once the carrier exists, `<ioSpecification>` on a `<process>` (and its
 bare data inputs/outputs) is **mapped** — parsed into the process
 contract — consuming the #330 register row per
-[ADR-024 v.6](ADR-024-process-interchange-converters.md) §2.16. The
+[ADR-024](ADR-024-process-interchange-converters.md), §2.16. The
 importer keeps refusing what this record does not give a home: multiple
 input or output sets remain the standing multi-set boundary
-([SAD-001 v.1.2](SAD-001-vision-and-architecture.md) §14.1), stated as a
+([SAD-001](SAD-001-vision-and-architecture.md), §14.1), stated as a
 choice, not a schedule.
 
 ### 2.9 The run, moment by moment
@@ -359,7 +361,7 @@ keeps `Property` and `DataInput`/`DataOutput` as distinct element kinds
 with distinct containment (§10.4.1).
 
 **Registration-time validation of the call boundary.** Rejected — it
-cannot be done honestly: [ADR-019 v.1](ADR-019-definition-versioning.md)
+cannot be done honestly: [ADR-019](ADR-019-definition-versioning.md)
 resolves the callee at launch (latest-at-launch unless pinned), so a
 registration-time check either forces early version binding or validates
 against a version the call may not use. Launch-time is when the contract
@@ -373,7 +375,7 @@ data. Names are the model's addressing scheme everywhere else.
 
 **Waiting for a late input at launch** (the data-availability wait,
 process edition). Rejected — the same hidden-synchronization argument as
-[SAD-001 v.1.2](SAD-001-vision-and-architecture.md) §14.1's registered
+[SAD-001](SAD-001-vision-and-architecture.md), §14.1's registered
 deviation; a process that must pause for data models that with a catch
 event, visibly.
 
@@ -389,22 +391,22 @@ None. v.1's one deferral — the event-association wiring — is decided in
 
 ## 6. References
 
-- [ADR-011 v.9](ADR-011-process-data-flow.md) §2.5 — the scheduled
+- [ADR-011](ADR-011-process-data-flow.md), §2.5 — the scheduled
   conception this delivers the carrier for.
-- [ADR-023 v.4](ADR-023-sub-process-and-call-activity.md) — the call
+- [ADR-023](ADR-023-sub-process-and-call-activity.md) — the call
   contract whose callee side this supplies.
-- [ADR-019 v.1](ADR-019-definition-versioning.md) — latest-at-launch,
+- [ADR-019](ADR-019-definition-versioning.md) — latest-at-launch,
   which fixes the validation moment (§2.4).
-- [ADR-024 v.6](ADR-024-process-interchange-converters.md) §2.16 — the #330
-  register row this consumes, and the attachment-API row §2.7's wiring
-  reaches the contract through.
-- [ADR-030 v.1](ADR-030-data-objects-and-store.md) §2.3 — the scope-routed
+- [ADR-024](ADR-024-process-interchange-converters.md), §2.16 — the rule for
+  the import register, whose #330 row this consumes and whose attachment-API
+  row §2.7's wiring reaches the contract through.
+- [ADR-030](ADR-030-data-objects-and-store.md), §2.3 — the scope-routed
   copy path §2.7 makes an invariant for events.
-- [SAD-001 v.1.2](SAD-001-vision-and-architecture.md) §14.1 — the
+- [SAD-001](SAD-001-vision-and-architecture.md), §14.1 — the
   single-set and no-data-wait deviations this extends.
-- [ADR-010 v.2](ADR-010-process-data-model.md) §2.7 — the `RUNTIME` named
+- [ADR-010](ADR-010-process-data-model.md), §2.7 — the `RUNTIME` named
   source whose path-addressed reads §2.3a's mappings publish through.
-- [ADR-030 v.1](ADR-030-data-objects-and-store.md) — the engine-global
+- [ADR-030](ADR-030-data-objects-and-store.md) — the engine-global
   data store §2.3a excludes from the result surface.
 - [semantics/data.md](../bpmn-spec/semantics/data.md) — the vendored
   extract carrying every §10.4.1/§10.4.2 clause cited above (containment
@@ -415,5 +417,5 @@ None. v.1's one deferral — the event-association wiring — is decided in
 
 | Version | Date | Author | Changes |
 |---|---|---|---|
-| v.1 | 2026-08-26 | Ruslan Gabitov | Initial decision. The Process gains a **single-set I/O contract** (SAD-001 §14.1's deviation extended to the callable): named, typed, required-or-optional parameters. **Inputs bind into the root scope at launch** — from the Call Activity's declared inputs (§10.4.1 p216 direct mapping, at last with a callee side) or from the host's start request; a required input unbound at launch refuses the launch, never waits. **Outputs are read from the root scope at normal completion** — committed to the caller or handed to the host; a required output unavailable at completion faults the instance; abnormal ends have no result surface. **Correspondence at the call boundary is by name** (engine note — the standard states no rule) and **validates at launch** (ADR-019's latest-at-launch makes earlier impossible). A process declaring **no contract keeps the permissive meaning** — strictness is the callee's opt-in. Properties stay distinct (one namespace, no implicit bridging; a name clash refuses at registration). §2.3a inventories the **publishing routes** — the ordinary copy machinery (activity output associations; data-object/property values via copies; the End-Event gathering once the attachment capability lands), the **runtime variables** published only by mapping the read-only `RUNTIME/…` reads (ADR-010 v.2 §2.7) through a task's associations or a Go operation's reader (never declared as outputs — they are not scope data), and the exclusions: data stores (engine-global), child-scope locals (copied out before the scope closes), and **aliasing** (an output is a committed copy, never a live view — the standard's own copy semantics). The **event-association wiring is deferred** to the attachment capability (§2.7); the converter maps `<ioSpecification>` on `<process>` once the carrier lands, consuming the #330 register row. §2.9 fixes the run's shape: the contract touches an instance at **exactly two moments** — launch (before any token) and normal completion (after the last) — and is invisible to every engine decision in between; refusal at launch leaves no instance behind, and an abnormal end never reaches the result step. **Accepted 2026-08-26** — landed whole via SRD-093 (the carrier, the launch binding, the completion reading, the call-boundary check, the importer row, `examples/process-io/`); the landing audit and an independent review folded into it (an unproduced optional output does not flow to the caller; outputs are bound through their declaration, so a type mismatch faults; an explicit empty `<ioSpecification/>` is a strict empty contract). Status flip; the register reference moved with ADR-038's retirement to ADR-024 v.6 §2.16. RU twin created. |
-| v.2 | 2026-08-26 | Ruslan Gabitov | **Draft** — §2.7 decided instead of deferred: the standard's Start/End special case reaches the contract through event data associations — a declared process input is a target of the process's Start Event's output associations, a declared output a source of its End Event's input associations; an event-born launch fills the contract through the born start's associations at the seed, before the inputs are checked (§2.9 item 2 re-tensed); the event copy path is the scope-routed one (ADR-030 §2.3) as an invariant; a data output/input pairing with no definition is refused (engine note). The Message-Flow route now reaches the same contract the call route binds directly. No change to §2.1–§2.6, §2.8. **Accepted 2026-08-27** — landed whole via SRD-094 (events as association ends, `WithDataOutputs`/`WithDataInputs`, the shared scope-routed copy path, `Process.AssociateInput`/`AssociateOutput`, the seed-time run of a born start's associations with Data Store writes deferred past the contract, the importer, `examples/event-data/`); the independent review folded in (process ends address the event's parameter by id; the importer checks the file's `itemSubjectRef`s against each other). ADR-011 re-pinned at v.9 (its §2.5 now points here). RU twin updated. |
+| v.1 | 2026-08-26 | Ruslan Gabitov | Initial decision. The Process gains a **single-set I/O contract** (SAD-001, §14.1's deviation extended to the callable): named, typed, required-or-optional parameters. **Inputs bind into the root scope at launch** — from the Call Activity's declared inputs (§10.4.1 p216 direct mapping, at last with a callee side) or from the host's start request; a required input unbound at launch refuses the launch, never waits. **Outputs are read from the root scope at normal completion** — committed to the caller or handed to the host; a required output unavailable at completion faults the instance; abnormal ends have no result surface. **Correspondence at the call boundary is by name** (engine note — the standard states no rule) and **validates at launch** (ADR-019's latest-at-launch makes earlier impossible). A process declaring **no contract keeps the permissive meaning** — strictness is the callee's opt-in. Properties stay distinct (one namespace, no implicit bridging; a name clash refuses at registration). §2.3a inventories the **publishing routes** — the ordinary copy machinery (activity output associations; data-object/property values via copies; the End-Event gathering once the attachment capability lands), the **runtime variables** published only by mapping the read-only `RUNTIME/…` reads (ADR-010, §2.7) through a task's associations or a Go operation's reader (never declared as outputs — they are not scope data), and the exclusions: data stores (engine-global), child-scope locals (copied out before the scope closes), and **aliasing** (an output is a committed copy, never a live view — the standard's own copy semantics). The **event-association wiring is deferred** to the attachment capability (§2.7); the converter maps `<ioSpecification>` on `<process>` once the carrier lands, consuming the #330 register row. §2.9 fixes the run's shape: the contract touches an instance at **exactly two moments** — launch (before any token) and normal completion (after the last) — and is invisible to every engine decision in between; refusal at launch leaves no instance behind, and an abnormal end never reaches the result step. **Accepted 2026-08-26** — landed whole via SRD-093 (the carrier, the launch binding, the completion reading, the call-boundary check, the importer row, `examples/process-io/`); the landing audit and an independent review folded into it (an unproduced optional output does not flow to the caller; outputs are bound through their declaration, so a type mismatch faults; an explicit empty `<ioSpecification/>` is a strict empty contract). Status flip; the register reference moved to ADR-024, §2.16 when the ADR on converter coverage boundaries was retired. RU twin created. |
+| v.2 | 2026-08-26 | Ruslan Gabitov | **Draft** — §2.7 decided instead of deferred: the standard's Start/End special case reaches the contract through event data associations — a declared process input is a target of the process's Start Event's output associations, a declared output a source of its End Event's input associations; an event-born launch fills the contract through the born start's associations at the seed, before the inputs are checked (§2.9 item 2 re-tensed); the event copy path is the scope-routed one (ADR-030, §2.3) as an invariant; a data output/input pairing with no definition is refused (engine note). The Message-Flow route now reaches the same contract the call route binds directly. No change to §2.1–§2.6, §2.8. **Accepted 2026-08-27** — landed whole via SRD-094 (events as association ends, `WithDataOutputs`/`WithDataInputs`, the shared scope-routed copy path, `Process.AssociateInput`/`AssociateOutput`, the seed-time run of a born start's associations with Data Store writes deferred past the contract, the importer, `examples/event-data/`); the independent review folded in (process ends address the event's parameter by id; the importer checks the file's `itemSubjectRef`s against each other). The reference to ADR-011 updated (its §2.5 now points here). RU twin updated. |

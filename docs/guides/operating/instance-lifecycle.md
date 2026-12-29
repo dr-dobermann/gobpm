@@ -105,7 +105,7 @@ func (h *InstanceHandle) WaitCompletion(
 ```
 
 It is backed by the instance's terminal done-channel close — a **guaranteed,
-never-dropped signal** (ADR-013 §2.2), unlike the lossy observation stream. So
+never-dropped signal** (ADR-013, §2.2), unlike the lossy observation stream. So
 even if you attach no observer, `WaitCompletion` will always see the end.
 
 With a repository, the end is saved first. If the store doesn't take it before the
@@ -161,7 +161,7 @@ state or `ctx` is done, returning the observed state (`+ ctx.Err()` on timeout):
 func (h *InstanceHandle) Cancel(ctx context.Context) (InstanceState, error)
 ```
 
-It is **coarse, engine-mediated** control (ADR-013 §2.3): it drives the
+It is **coarse, engine-mediated** control (ADR-013, §2.3): it drives the
 instance's ctx-cancel cascade — in-flight work sees a cancelled context and
 unwinds — never a back door into the instance's internals. `Cancel` is
 **idempotent**: a second call, or a `Cancel` of an already-terminal instance,

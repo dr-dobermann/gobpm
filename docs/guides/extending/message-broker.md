@@ -47,7 +47,7 @@ Delivery must be **most-specific**: a keyed subscription (one whose key-set
 contains the message's `CorrelationKey`) is preferred over a wildcard
 subscription for the same name. That is how a follow-up message routes to the
 conversation that owns it rather than to the engine-level instance-starter
-(SRD-017, [ADR-016](../../design/ADR-016-message-correlation.md) §2.3). A broker
+(SRD-017, [ADR-016](../../design/ADR-016-message-correlation.md), §2.3). A broker
 that ignores this still runs, but breaks multi-instance correlation.
 
 A message goes to **one** subscription, also if several match equally: two engines of
@@ -164,7 +164,7 @@ func (s *chanSub) Unsubscribe() error { /* remove s from broker.subs[s.name] */ 
   router.
 - Undelivered envelopes buffer in a **bounded** inbox (`DefaultMaxInbox = 1024`)
   that drops the oldest and warns once past the cap, so uncorrelated messages
-  can't grow unbounded (ADR-002 §4.2). Tune with `WithMaxInbox(n)` (`n <= 0`
+  can't grow unbounded (ADR-002, §4.2). Tune with `WithMaxInbox(n)` (`n <= 0`
   disables the cap); silence its logger with `WithLogger(l)`.
 - Delivery is most-specific, and `AddKey` grows a subscription's key-set at
   runtime for lazy secondary-key association.

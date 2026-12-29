@@ -18,7 +18,7 @@ that can back a record.
 ## The four kinds
 
 A value's kind is the capability interface it implements — a value implements
-**at most one** structural capability (ADR-011 §2.9.1 and §2.9.7):
+**at most one** structural capability (ADR-011, §2.9.1 and §2.9.7):
 
 | Kind | Interface | Package | What it is | Path step |
 |---|---|---|---|---|
@@ -97,7 +97,7 @@ of field payloads. When you already hold a *concrete* generic value
 |---|---|
 | `Count() int` | length. |
 | `GetAt(ctx, index) (any, error)` | read element at index; an error if there is no such index. A nil element comes back as nil from an `Array`, and as an error of class `errs.EmptyNotAllowed` from a wrapped slice; `data.IsAbsent` tells this class from a failed read. |
-| `SetAt(ctx, index, value) error` | write at index: `[0,len)` replaces, `len` appends, `>len` errors (ADR-011 §2.9.3). |
+| `SetAt(ctx, index, value) error` | write at index: `[0,len)` replaces, `len` appends, `>len` errors (ADR-011, §2.9.3). |
 | `Add(ctx, value) error` | append to the end. |
 | `GetAll(ctx) []any` | every element. |
 
@@ -129,7 +129,7 @@ native struct rejects an unknown name (see [the three tiers](#the-three-tiers)).
 
 ## Map — the data-keyed capability
 
-`Map` is the dictionary capability (ADR-011 §2.9.7): homogeneous values
+`Map` is the dictionary capability (ADR-011, §2.9.7): homogeneous values
 under arbitrary run-time keys, navigable by `["key"]`, with **deterministic
 sorted enumeration** over Go's randomized map iteration and first-class
 deletion:
@@ -226,7 +226,7 @@ order.total = 150
 The *kind* is what a value can do; the *tier* is how a record answers those
 capabilities. All three are freely mixed and nested (a reflection-backed record
 may contain a dynamic one), and the resolver only ever sees the capability
-interfaces — it never knows which tier answers (ADR-011 §2.9.5):
+interfaces — it never knows which tier answers (ADR-011, §2.9.5):
 
 | Tier | How you get it | When | Reflection |
 |---|---|---|---|

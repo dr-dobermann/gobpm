@@ -17,7 +17,9 @@ The mechanism by which a thrown trigger reaches its catching handler depends on 
 | **Propagation** | Error, Escalation | Trigger forwarded from the throw location **upward to the innermost enclosing scope instance** that has an attached catching Event for it. Errors are **critical** — suspend execution at throw location. Escalations are **non-critical** — execution continues at throw location. |
 | **Implicit throw** | Timer, Conditional | Triggers thrown automatically when their condition (time / Boolean state) is satisfied. |
 
-**Unresolved trigger:** if no catching Event is found anywhere in the scope chain for an Error or Escalation, the trigger is **unresolved**. The spec does not mandate a specific engine reaction — implementations typically log + abort the Process instance for an unresolved Error, and ignore an unresolved Escalation.
+**Unresolved trigger:** if no catching Event is found anywhere in the scope chain for an Error or Escalation, the trigger is **unresolved**. §10.5.1 (p234) names no reaction. For an Error End Event Table 10.88 (§10.5.3, p246) says: "The behavior of the Process is unspecified if no Activity in the hierarchy has such an Error Intermediate Event. The system executing the process can define additional Error handling in this case, a common one being termination of the Process instance."
+
+**An Error boundary without a name:** an Error Event on the boundary of an Activity "reacts to (catches) a named Error, or to any Error if a name is not specified" (Table 10.90, §10.5.4, p254); Table 10.88 says the same of the code: "the same errorCode or no errorCode".
 
 **Conversation grouping for Publication:** Events whose strategy is publication (Messages, Signals) are grouped into **Conversations**. A published Event MAY participate in several Conversations. For Messages, **correlation** (see [correlation.md](correlation.md)) identifies which Process instance the Message reaches.
 
@@ -216,7 +218,7 @@ The Data Objects, Events, and `correlationKeys` described by a scope can be:
 
 ## 11. Engine implementation notes
 
-- **Scope chain walk for Error / Escalation propagation:** when a throw Error / Escalation occurs, the engine MUST walk from the throwing scope outward to enclosing scopes, checking each for a catching Event with matching `errorRef` / `escalationRef`. First match consumes the trigger. No match → unresolved (Error → critical, typically aborts; Escalation → silent).
+- **Scope chain walk for Error / Escalation propagation:** when a throw Error / Escalation occurs, the engine MUST walk from the throwing scope outward to enclosing scopes, checking each for a catching Event with matching `errorRef` / `escalationRef`. First match consumes the trigger. No match → unresolved, and the reaction is the choice of the engine (§1).
 - **Conversation-bound Message publication:** Messages MUST be matched not only by Message ref but also by correlation (see [correlation.md](correlation.md)). A subscriber in a scope doesn't see a published Message unless the Message's correlation matches the subscriber's Conversation correlation.
 - **Signal publication is unscoped within reach:** Signals do NOT use correlation. Every catching Signal handler in reach (within the Process, within the same Pool depending on engine architecture) receives the Signal. Engines need a Signal-name → set-of-subscribers index.
 - **Interrupting handler exclusion is per Event Declaration:** an interrupting handler for ErrorEventDefinition with `errorRef=X` does NOT exclude an interrupting handler for `errorRef=Y` on the same parent. Engines need to track multiplicity per (parent Activity, EventDefinition reference) pair.

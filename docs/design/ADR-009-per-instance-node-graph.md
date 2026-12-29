@@ -6,10 +6,10 @@
 | Version | v.1 |
 | Date | 2026-06-10 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) |
+| Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
 > **Scope.** This decides **where per-node runtime state lives** — the question
-> ADR-001 §4.7 deferred. It is the foundation the synchronizing-gateway work
+> ADR-001, §4.7 deferred. It is the foundation the synchronizing-gateway work
 > (ADR-005) builds on, and it removes the shared-node data race. It covers
 > *in-memory* runtime-state ownership only; durable persistence / rehydration of
 > that state stays a separate future concern.
@@ -19,14 +19,14 @@
 [ADR-001](ADR-001-execution-model.md) defines the two-layer runtime: an Instance
 owns tracks; nodes carry the per-element behaviour a track executes; and all
 instance-scoped lifecycle state is mutated by a single event-loop goroutine.
-ADR-001 §4.7 holds node **definitions** immutable and **shared** across instances
+ADR-001, §4.7 holds node **definitions** immutable and **shared** across instances
 and tracks, and explicitly **defers** per-node mutable runtime state to a future
 "Persistence & State ADR" — it never actually decides where that state lives.
 
 That question is now on the critical path. Several elements need **per-instance,
 per-node** runtime state *while the instance runs*:
 
-- a **synchronizing gateway** (ADR-005 v.2) must accumulate which incoming flows
+- a **synchronizing gateway** (ADR-005) must accumulate which incoming flows
   have delivered a token, **per join node, per instance**;
 - a **timer** node must hold its position/next-fire;
 - a **catch/receive** node must hold its message/signal subscription.
@@ -35,7 +35,7 @@ There is nowhere clean to put any of it. A **shared** node cannot hold
 per-instance state: two concurrent instances of the same process — and even two
 tracks of one instance converging on the same node — would corrupt each other.
 The same sharing already produces a **latent data race**: runtime data-loading
-mutates the shared node definition (the End-event data-path case), which ADR-001
+mutates the shared node definition (the End-event data-path case), which ADR-001,
 §4.7's own immutability invariant forbids.
 
 Per our standing principle — *an earlier document supports the work, it does not
@@ -109,17 +109,17 @@ node kind (and what the clone copies vs. allocates).
 - **The shared-node data race is eliminated.** Runtime mutation (data loading,
   data-path, timer/subscription state) now targets per-instance nodes, so
   concurrent instances and tracks can't corrupt a shared definition. This closes
-  the hazard ADR-001 §4.7 flagged and ADR-005 had to route around — the
+  the hazard ADR-001, §4.7 flagged and ADR-005 had to route around — the
   race-detector should be clean for concurrent same-process instances.
 - **Cost:** each Instance allocates its node graph at start (clone nodes + relink
   flows) — bounded, config shared.
 - **Maintenance rule:** each node kind implements a shallow clone and declares its
   config/state split; a new node kind must do so or it silently shares state
   again.
-- **Refines ADR-001 §4.7:** runtime-state *ownership* is now decided (per-instance,
+- **Refines ADR-001, §4.7:** runtime-state *ownership* is now decided (per-instance,
   node-owned). **Durable** persistence — serializing that state and rehydrating it
-  across a restart — remains the separate future Persistence & State ADR; this ADR
-  is in-memory ownership only. ADR-001 §4.7 is updated accordingly when this lands.
+  across a restart — is decided by [ADR-033](ADR-033-persistence-and-state.md); this ADR
+  is in-memory ownership only.
 
 ## 4. Alternatives considered
 
@@ -141,13 +141,13 @@ node kind (and what the clone copies vs. allocates).
 
 ## 5. References
 
-- [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) — the two-layer
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — the two-layer
   runtime, the single event-loop writer, and §4.7 (node-immutability invariant +
-  the per-node-state deferral this ADR decides; updated when this lands).
+  the per-node-state ownership, decided by this ADR).
 - BPMN 2.0 object model — node *configuration* (events, activities, gateways and
   their definitions) is the immutable template; per-instance runtime state is the
   engine's own concern.
-- Persistence & State ADR *(future)* — durable serialization / rehydration of the
+- [ADR-033](ADR-033-persistence-and-state.md) — durable serialization / rehydration of the
   per-instance node state this ADR establishes.
 
 ## 6. Open questions
@@ -159,4 +159,4 @@ node kind (and what the clone copies vs. allocates).
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.1 | 2026-06-10 | Ruslan Gabitov | Initial. Decides per-node runtime-state ownership (the ADR-001 §4.7 deferral): each Instance clones the immutable process template into its **own** node graph; a node is one per-instance stateful object holding config (shared by reference) + fresh runtime state, with behaviour and state on the same type (no separate state object, no wrapper); cloning is shallow-over-config + fresh-over-state with topology relinked via existing sequence-flow linking; the event-loop stays the single writer (lock-free). Eliminates the shared-node data race. Refines ADR-001 v.5 §4.7 (runtime-state ownership decided here; durable persistence stays the future Persistence & State ADR). Rejected: separate state object, embedding wrapper (type doubling), instance-held generic maps, no-per-node-state. |
+| v.1 | 2026-06-10 | Ruslan Gabitov | Initial. Decides per-node runtime-state ownership (the ADR-001, §4.7 deferral): each Instance clones the immutable process template into its **own** node graph; a node is one per-instance stateful object holding config (shared by reference) + fresh runtime state, with behaviour and state on the same type (no separate state object, no wrapper); cloning is shallow-over-config + fresh-over-state with topology relinked via existing sequence-flow linking; the event-loop stays the single writer (lock-free). Eliminates the shared-node data race. Refines ADR-001, §4.7 (runtime-state ownership decided here; durable persistence stays the future Persistence & State ADR). Rejected: separate state object, embedding wrapper (type doubling), instance-held generic maps, no-per-node-state. |

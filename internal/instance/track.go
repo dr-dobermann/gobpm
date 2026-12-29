@@ -2050,7 +2050,7 @@ func (t *track) discardOrFail(ctx context.Context, err error) {
 	// A typed BpmnError is a thrown BPMN fault (SRD-041 §3.4): announce Thrown
 	// before the track flips to Failed, so the stream carries the fault triple
 	// Thrown → (Caught | Uncaught). An untyped error is a technical failure, not
-	// a BPMN fault, and only surfaces as the instance's Failed state.
+	// a BPMN fault, and has no Thrown fact.
 	var be *events.BpmnError
 	if errors.As(err, &be) {
 		node := t.currentStep().node

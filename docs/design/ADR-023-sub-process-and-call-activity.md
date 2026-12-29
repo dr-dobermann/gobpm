@@ -6,7 +6,7 @@
 | Version | v.5 |
 | Date | 2026-08-28 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-001 v.6](ADR-001-execution-model.md), [ADR-010 v.2](ADR-010-process-data-model.md) §2.2, [ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md) §2.2/§2.6, [ADR-006 v.6](ADR-006-events-and-subscriptions.md) §2.6/§2.7, [ADR-019 v.1](ADR-019-definition-versioning.md), [SAD-001 v.1.3](SAD-001-vision-and-architecture.md) §15.3 |
+| Refines | [ADR-001](ADR-001-execution-model.md), [ADR-010](ADR-010-process-data-model.md), §2.2, [ADR-018](ADR-018-boundary-events-and-activity-interruption.md), §2.2 and §2.6, [ADR-006](ADR-006-events-and-subscriptions.md), §2.6 and §2.7, [ADR-019](ADR-019-definition-versioning.md), [SAD-001](SAD-001-vision-and-architecture.md), §15.3 |
 
 This ADR decides how a gobpm process **composes**, on one concept: the
 **execution scope** — the joint token, data and event context of §10.5.7 — as a
@@ -34,7 +34,7 @@ when the activity contains a graph.
 The risk in answering them separately is a per-construct engine — one rule for
 sub-process completion, another for handler lifetime, a third for what a
 Terminate terminates. This ADR answers them once, and the constraint it must
-respect is that gobpm's loop is a **single writer** ([ADR-001 v.6](ADR-001-execution-model.md)):
+respect is that gobpm's loop is a **single writer** ([ADR-001](ADR-001-execution-model.md)):
 composition must extend the loop's accounting rather than add a second
 synchronization domain.
 
@@ -125,7 +125,7 @@ registration error rather than a runtime surprise:
 The generic activity rules are untouched: multiple incoming flows on the composite
 are the implicit exclusive merge, each arriving token an independent
 instantiation (§13.3.1). `startQuantity`/`completionQuantity` ≠ 1 are a
-**deliberate non-goal** ([SAD-001 v.1.3](SAD-001-vision-and-architecture.md) §4
+**deliberate non-goal** ([SAD-001](SAD-001-vision-and-architecture.md), §4
 N8); the runtime honours the default 1.
 
 ### 2.4 Scope lifecycle — open, seed, drain, close
@@ -143,8 +143,8 @@ When execution enters the Sub-Process node:
    accounting rather than an external completion. (Parking proper — a track
    suspended awaiting an external event — is the Call Activity's shape, §2.7. How
    a composite's execution is driven, and by what, is
-   [ADR-025 v.5.1](ADR-025-activity-iteration-loop-and-multi-instance.md)
-   §2.12/§2.13's decision, not this one's.)
+   [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md),
+   §2.12 and §2.13's decision, not this one's.)
 4. **Drain-completion** (§13.3.4): the scope completes when **no tokens remain
    inside it** — every inner track has ended and no inner activity is still
    active. The loop's per-track accounting extends per scope.
@@ -159,7 +159,7 @@ Event** and **Terminate End Event** get scope-aware semantics (§2.5, §2.6).
 
 ### 2.5 Interruption — the scope cancels as a unit
 
-Everything [ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md)
+Everything [ADR-018](ADR-018-boundary-events-and-activity-interruption.md)
 decided for a single activity extends to the composite by replacing "cancel the
 track" with "**cancel the scope**": stop every track whose path is inside the
 scope by the same cooperative cancellation, close the scope, and continue per the
@@ -178,8 +178,8 @@ interrupting construct.
   the composite abnormally but locally; the parent continues. A top-level
   Terminate keeps whole-instance semantics, because the instance is simply the
   root scope. Terminate runs no compensation
-  ([ADR-006 v.6](ADR-006-events-and-subscriptions.md) §2.2; the opt-in override is
-  [ADR-026 v.1](ADR-026-compensation-events.md) §2.8, off by default).
+  ([ADR-006](ADR-006-events-and-subscriptions.md), §2.2; the opt-in override is
+  [ADR-026](ADR-026-compensation-events.md), §2.8, off by default).
 - **Instance terminate or shutdown** cancels the root scope, which cascades to
   every nested scope by the tree.
 
@@ -195,8 +195,8 @@ every scope level:
    declared in that scope (§2.10) — the innermost enclosing catcher,
    §10.5.1/§10.5.7. A match cancels that scope (Error is always interrupting) and
    routes its exception flow.
-3. No match anywhere up the chain → **instance fault**, the unmatched-error engine
-   choice [ADR-006 v.6](ADR-006-events-and-subscriptions.md) §2.6 records.
+3. No match anywhere up the chain → an **incident** at the throwing activity, the
+   unmatched-error engine choice of [ADR-006](ADR-006-events-and-subscriptions.md), §2.6.
 4. An **Error End Event** inside a sub-process throws at its scope's boundary: the
    walk starts at the enclosing composite, so an error end in a nested scope is
    catchable by the parent, and only an uncaught one faults the instance.
@@ -213,7 +213,7 @@ composition is by **reference**, not containment, so the execution unit is a
 - **Resolution & version binding.** The `calledElement` is a **callable
   reference**: a key, optionally qualified by the **namespace** of the definitions
   document the callable was declared in. An unqualified reference names a registry
-  key directly ([ADR-019 v.1](ADR-019-definition-versioning.md)). Default binding
+  key directly ([ADR-019](ADR-019-definition-versioning.md)). Default binding
   is **latest-at-launch** — the registry's "just run the current one" semantics —
   and a **pinned version** is an explicit option on the Call Activity. Resolution
   happens at **call time**, so a callable may be registered later or re-versioned;
@@ -237,7 +237,7 @@ composition is by **reference**, not containment, so the execution unit is a
   None Start, the task, a None End — which the host registers under the global
   task's id like any other process, with the callable's `ioSpecification` as the
   process's declared contract
-  ([ADR-040 v.2](ADR-040-process-io-contract.md)). Reuse stays **by reference**:
+  ([ADR-040](ADR-040-process-io-contract.md)). Reuse stays **by reference**:
   one registration, any number of callers, and re-registration mints a version
   like any process. Nothing on the call path distinguishes a called global task
   from a called process, which is what §13.3.4 says a call is.
@@ -262,7 +262,7 @@ composition is by **reference**, not containment, so the execution unit is a
   The callee's side of the mapping — the process's own declared inputs and
   outputs, what binds at its launch, what is read at its completion, and the
   by-name check of the caller's parameters against the resolved callable at launch
-  — is [ADR-040 v.2](ADR-040-process-io-contract.md).
+  — is [ADR-040](ADR-040-process-io-contract.md).
 - **Cancel cascade — engine choice** (the standard is silent on caller-initiated
   termination): cancelling the caller's Call Activity — an interrupting boundary
   on it, a scoped Terminate of its scope, or instance terminate — **cascades a
@@ -273,7 +273,7 @@ composition is by **reference**, not containment, so the execution unit is a
   across the boundary.
 - **Restart contract — the call survives a restart whole** (the standard is silent
   on engine restarts; engine choice, governed by
-  [ADR-033 v.5](ADR-033-persistence-and-state.md) §2.10): the child instance is
+  [ADR-033](ADR-033-persistence-and-state.md), §2.10): the child instance is
   **durable in its own right**, checkpointing under the same repository and
   discipline as any instance and carrying the parent linkage, while the caller's
   checkpoint records the in-flight call — the awaited child instance id and the
@@ -293,17 +293,17 @@ the scope's data lifecycle, drain-completion and cancel unchanged:
 
 - **Transaction** — a sub-process variant whose Cancel End and Cancel boundary
   ride scope-cancel plus compensation
-  ([ADR-028 v.2](ADR-028-transaction-sub-process.md)).
+  ([ADR-028](ADR-028-transaction-sub-process.md)).
 - **Ad-Hoc** — a container whose inner enablement is selection-driven rather than
   flow-driven: it reuses the scope and replaces only the token-seeding rule
-  ([ADR-035 v.1](ADR-035-adhoc-sub-process.md)).
+  ([ADR-035](ADR-035-adhoc-sub-process.md)).
 - **Iteration** — Standard Loop and Multi-Instance over an activity, including a
   composite one. Which activities get a child scope per iteration, and which
   iterate in place, is
-  [ADR-025 v.5.1](ADR-025-activity-iteration-loop-and-multi-instance.md)'s
+  [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md)'s
   decision, not this ADR's.
 - **Compensation** — the completion ledger the scope tree carries, and the
-  handlers it invokes ([ADR-026 v.1](ADR-026-compensation-events.md)).
+  handlers it invokes ([ADR-026](ADR-026-compensation-events.md)).
 
 ### 2.9 Recursion & depth
 
@@ -348,7 +348,7 @@ a boundary event uses:
 | Message | a hub waiter keyed by the message, delivered as a loop event |
 | Signal | a hub waiter on the signal name (broadcast-safe) |
 | Timer | the timer subsystem, firing into the loop |
-| Conditional | a loop-local conditional subscription on the false→true edge ([ADR-006 v.6](ADR-006-events-and-subscriptions.md) §2.7) — this is where the conditional start lands, and it legally reads the enclosing scope |
+| Conditional | a loop-local conditional subscription on the false→true edge ([ADR-006](ADR-006-events-and-subscriptions.md), §2.7) — this is where the conditional start lands, and it legally reads the enclosing scope |
 | Error | the §2.6 scope-chain walk at the throw site — no armed waiter; the walk finds the innermost enclosing scope whose handler catches the code |
 
 A handler is armed for the **lifetime of its scope** — disarmed when the scope
@@ -428,8 +428,8 @@ metamodel is transcribed from bpmn-moddle and carries no OMG § of its own.
 
 **Standard silences resolved as engine choices:** the boundary-crossing start
 paragraph (§2.2); the caller-cancel cascade to the called instance and the
-callable-resolution seam (§2.7); the unresolved-error instance fault (inherited
-from [ADR-006 v.6](ADR-006-events-and-subscriptions.md) §2.6); the
+callable-resolution seam (§2.7); the outcome of an unresolved error (inherited
+from [ADR-006](ADR-006-events-and-subscriptions.md), §2.6); the
 Failing/Terminating parent lifecycle realized by the cancellation path plus
 observability rather than a distinct token state (§2.10); and concurrent
 non-interrupting handlers running in the loop's non-deterministic track order,
@@ -455,14 +455,14 @@ honoured by making no ordering guarantee.
   existing registries — a track knows its scope path, completion and cancel
   account per subtree — rather than a second synchronization domain.
 - **The data plane needs no new concept**: the container-scope tree already built
-  by [ADR-010 v.2](ADR-010-process-data-model.md) §2.2 exercises its child scopes,
+  by [ADR-010](ADR-010-process-data-model.md), §2.2 exercises its child scopes,
   and visibility and disposal come from the existing walk-up and close.
 - **The boundary mechanism is unchanged**: boundary-on-composite is the same
   interface with a composite host and scope-cancel behind it, which is what
-  [ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md) §2.6
+  [ADR-018](ADR-018-boundary-events-and-activity-interruption.md), §2.6
   anticipated.
 - **The Error End Event stops always-faulting the instance** — it becomes
-  catchable by enclosing scopes, and only an uncaught error reaches the instance.
+  catchable by enclosing scopes, and only an uncaught one ends the instance in error.
 - **A Terminate End Event inside a sub-process means "terminate the scope"**, not
   "terminate the instance". Semantically new rather than a break, since a
   Terminate could not previously sit inside a composite at all.
@@ -480,7 +480,7 @@ honoured by making no ordering guarantee.
   which registration actually ran rather than which one the file named. Where
   that key is not yet knowable — a re-attached child before it is resident —
   the attribute is absent rather than approximated by the reference, which
-  would name a different registration; [ADR-022 v.3](ADR-022-error-propagation-and-logging-policy.md) §2.5.)
+  would name a different registration; [ADR-022](ADR-022-error-propagation-and-logging-policy.md), §2.5.)
 - **Operational depth guard.** Expose an engine option for maximum scope-tree and
   call-chain depth (generous by default), failing the instance with a classified
   error naming the chain — turning runaway recursion from resource exhaustion into
@@ -490,7 +490,7 @@ honoured by making no ordering guarantee.
   wants a documented deprecation path: register the new version, migrate callers,
   retire the old.
 - **Contract testing.** A called process is an interface — its declared I/O is the
-  contract the caller binds against ([ADR-040 v.2](ADR-040-process-io-contract.md)
+  contract the caller binds against ([ADR-040](ADR-040-process-io-contract.md),
   §2.4 validates the pair at launch, since latest-at-launch means the pair is only
   known then).
 
@@ -506,12 +506,12 @@ scope-armed handler with its shared interrupting budget and absorb-vs-re-throw
 precedence (§2.10).
 
 **Decided elsewhere — pointers, not deferrals** (§2.8): transaction semantics
-[ADR-028 v.2](ADR-028-transaction-sub-process.md); ad-hoc selection
-[ADR-035 v.1](ADR-035-adhoc-sub-process.md); iteration over an activity and what
+[ADR-028](ADR-028-transaction-sub-process.md); ad-hoc selection
+[ADR-035](ADR-035-adhoc-sub-process.md); iteration over an activity and what
 drives a composite's execution
-[ADR-025 v.5.1](ADR-025-activity-iteration-loop-and-multi-instance.md)
-§2.12/§2.13; compensation [ADR-026 v.1](ADR-026-compensation-events.md); the
-callee's own I/O contract [ADR-040 v.2](ADR-040-process-io-contract.md).
+[ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md),
+§2.12 and §2.13; compensation [ADR-026](ADR-026-compensation-events.md); the
+callee's own I/O contract [ADR-040](ADR-040-process-io-contract.md).
 
 **Non-goals:**
 
@@ -527,29 +527,29 @@ callee's own I/O contract [ADR-040 v.2](ADR-040-process-io-contract.md).
 
 **Design (up / sideways, versioned):**
 
-- [ADR-001 v.6](ADR-001-execution-model.md) — the track/loop single-writer core
+- [ADR-001](ADR-001-execution-model.md) — the track/loop single-writer core
   this extends.
-- [ADR-010 v.2](ADR-010-process-data-model.md) §2.2 — the container-scope tree
+- [ADR-010](ADR-010-process-data-model.md), §2.2 — the container-scope tree
   this activates.
-- [ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md) — the
+- [ADR-018](ADR-018-boundary-events-and-activity-interruption.md) — the
   interruption mechanism applied to composites.
-- [ADR-006 v.6](ADR-006-events-and-subscriptions.md) §2.2/§2.6/§2.7 — terminate
+- [ADR-006](ADR-006-events-and-subscriptions.md), §2.2, §2.6, §2.7 — terminate
   and compensation, the error propagation model realized here, and the conditional
   start hosted by §2.10.
-- [ADR-019 v.1](ADR-019-definition-versioning.md) — the registry the Call Activity
+- [ADR-019](ADR-019-definition-versioning.md) — the registry the Call Activity
   resolves against.
-- [ADR-033 v.5](ADR-033-persistence-and-state.md) §2.10 — the composite-fidelity
+- [ADR-033](ADR-033-persistence-and-state.md), §2.10 — the composite-fidelity
   rule governing §2.7's restart contract.
-- [ADR-025 v.5.1](ADR-025-activity-iteration-loop-and-multi-instance.md) — the
+- [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md) — the
   iteration model riding this scope, and the execution unit that drives a
   composite.
-- [ADR-026 v.1](ADR-026-compensation-events.md) — the compensation ledger the
+- [ADR-026](ADR-026-compensation-events.md) — the compensation ledger the
   scope tree carries.
-- [ADR-028 v.2](ADR-028-transaction-sub-process.md) — the transaction variant.
-- [ADR-035 v.1](ADR-035-adhoc-sub-process.md) — the ad-hoc variant.
-- [ADR-040 v.2](ADR-040-process-io-contract.md) — the callee's declared I/O
+- [ADR-028](ADR-028-transaction-sub-process.md) — the transaction variant.
+- [ADR-035](ADR-035-adhoc-sub-process.md) — the ad-hoc variant.
+- [ADR-040](ADR-040-process-io-contract.md) — the callee's declared I/O
   contract and its launch-time validation.
-- [SAD-001 v.1.3](SAD-001-vision-and-architecture.md) §15.3, §4 N8.
+- [SAD-001](SAD-001-vision-and-architecture.md), §15.3, §4 N8.
 
 **Standard (BPMN 2.0 KB):** §7.6.1, Table 7.2, §10.4.1, §10.5.1, §10.5.2
 (Table 10.85), §10.5.4, §10.5.6, §10.5.7, §13.3.1, §13.3.4, §13.5.4, §13.5.6 —
@@ -569,5 +569,5 @@ None.
 | v.1 | 2026-07-16 | Initial conception, accepted on its landing. Composition decided on ONE concept — the **execution scope** as a tree inside the instance: the embedded Sub-Process as a container node opening a child scope in the same instance (one loop, single writer preserved, tracks carrying scope paths), with validated instantiation shapes, drain-completion, scope-cancel as the unit of interruption including the scoped Terminate, and the Error scope-chain walk. The **Call Activity** is the reuse boundary: a child instance of a registry-resolved callable, latest-at-launch by default, async wait for the caller, the standard's direct I/O mapping, an isolated child data plane and a terminate cascade on caller cancel. The §13.3.4 boundary-crossing-start paragraph is rejected as self-contradictory with §7.6.1 and Table 7.2. |
 | v.2 | 2026-07-17 | **The Event Sub-Process** (§2.10), accepted once the interrupting slice landed: a `triggeredByEvent` handler armed while its enclosing scope is open — the boundary-watch pattern lifted from an activity's window to a scope's — reusing the per-kind trigger machinery and hosting the conditional start. An interrupting start cancels its scope's sibling tracks and runs the handler in the parent's data context; the interrupting budget is one per Event Declaration and **shared with boundary events**; absorb vs. re-throw gives terminal-versus-decorator control. Non-interrupting handlers spawn concurrently in fresh child scopes. |
 | v.3 | 2026-07-22 | Accepted 2026-08-08. `startQuantity`/`completionQuantity` ≠ 1 recharacterized from a deferral into a **deliberate non-goal**, and §2.7 gains the **restart contract**: the child instance is durable in its own right, the caller's checkpoint records the in-flight call, recovery restores both ends and re-links them, and a missing counterpart record fails the restore loudly rather than duplicating or orphaning a child. |
-| v.4 | 2026-08-26 | The callee's side of the I/O mapping moves to [ADR-040 v.2](ADR-040-process-io-contract.md) and is pointed at rather than restated: the process's own declared inputs and outputs, launch binding, completion reading, and the launch-time by-name validation of the caller's parameters against the resolved callable. Pointers only; no execution semantics change. |
-| v.5 | 2026-08-28 | **The callable reference and its resolver seam** (§2.7): a `calledElement` may be qualified by the namespace of the document that declared the callable; a host-supplied resolver turns a reference into a registry key at call time, outside every engine lock; the default resolver keeps the unqualified case exact and refuses a qualified one by name. §2.7 also decides the **GlobalTask family** — a global task is a callable process whose body is that one task, registered under its id with the callable's `ioSpecification` as the process contract, so reuse stays by reference. Both are engine choices on ground the standard leaves to the tool. The document is also **rewritten for currency**: the version blockquote, the landed-slice rollout plan and the "when it lands" forward references are gone, §2.8 becomes the register of composites decided by their own ADRs, §2.4 stops prescribing who drives a composite's execution ([ADR-025 v.5.1](ADR-025-activity-iteration-loop-and-multi-instance.md) §2.12 owns that), and the cross-doc pins are re-verified. |
+| v.4 | 2026-08-26 | The callee's side of the I/O mapping moves to [ADR-040](ADR-040-process-io-contract.md) and is pointed at rather than restated: the process's own declared inputs and outputs, launch binding, completion reading, and the launch-time by-name validation of the caller's parameters against the resolved callable. Pointers only; no execution semantics change. |
+| v.5 | 2026-08-28 | **The callable reference and its resolver seam** (§2.7): a `calledElement` may be qualified by the namespace of the document that declared the callable; a host-supplied resolver turns a reference into a registry key at call time, outside every engine lock; the default resolver keeps the unqualified case exact and refuses a qualified one by name. §2.7 also decides the **GlobalTask family** — a global task is a callable process whose body is that one task, registered under its id with the callable's `ioSpecification` as the process contract, so reuse stays by reference. Both are engine choices on ground the standard leaves to the tool. The document is also **rewritten for currency**: the version blockquote, the landed-slice rollout plan and the "when it lands" forward references are gone, §2.8 becomes the register of composites decided by their own ADRs, §2.4 stops prescribing who drives a composite's execution ([ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md), §2.12 owns that), and the cross-doc pins are re-verified. |

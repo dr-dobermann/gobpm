@@ -6,7 +6,7 @@
 | Version | v.6 |
 | Date | 2026-12-28 (v.4 accepted 2026-07-20; v.5 accepted 2026-08-08) |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-001 v.6 Execution Model](ADR-001-execution-model.md) |
+| Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
 > Home for the event-delivery and event-triggered-cancellation conception
 > relocated out of ADR-001 (which scopes itself to the built runtime core). This
@@ -35,7 +35,7 @@ to `TrackWaitForEvent` and registered an event-node's definitions, but the
 **cancellation-trigger nodes** (Terminate End Event, interrupting boundary
 event), and the **wait-release** shape are this ADR's scope. §2.1–§2.3 decide
 them at the conception level; ADR-007 owns the in-memory release mechanics and
-the persistence ADR owns durable rehydration.
+[ADR-033](ADR-033-persistence-and-state.md) owns durable rehydration.
 
 ### 1.2 Two delivery/lifecycle defects the audit flagged
 
@@ -127,7 +127,7 @@ affected**. Realization: the instance cancels its own context → every track
 observes `Done()` → each exits as canceled → the instance reaches `Terminated` —
 the exact generic cascade ADR-001 already verifies. ADR-006 adds only the
 *trigger*: the Terminate node asks the instance to cancel. At Sub-Process scope
-(future work) Terminate ends **only that scope instance** (for a multi-instance
+Terminate ends **only that scope instance** (for a multi-instance
 body, only the affected instance — §13.5.6), leaving the enclosing process
 running.
 
@@ -148,12 +148,13 @@ track runs on (§10.5.6).
 **Engine notes.**
 - *Error is always interrupting* (§10.5.6): there is no non-interrupting Error
   boundary. Error/Escalation use the **propagation** strategy — climb the scope
-  chain to the innermost enclosing catcher (§10.5.1, §10.5.7); unresolved Error is
-  critical (abort the instance), unresolved Escalation is silent. **The Error
+  chain to the innermost enclosing catcher (§10.5.1, §10.5.7); an unresolved Error
+  opens an incident or faults the instance (§2.6), an unresolved Escalation is logged and the instance
+  goes on. **The Error
   *event* model — throw points, `errorRef` matching, scope-chain propagation,
-  catch, and the unmatched→fault outcome — is detailed in §2.6.** Scope-chain
+  catch, and the unmatched outcome — is detailed in §2.6.** Scope-chain
   propagation was landed by the sub-process/boundary workstream and is decided
-  by [ADR-023 v.3](ADR-023-sub-process-and-call-activity.md) §2.6 (refreshed at
+  by [ADR-023](ADR-023-sub-process-and-call-activity.md), §2.6 (refreshed at
   v.6 — v.1 wrote this as future work); ADR-006 fixes the *delivery* and
   *interruption* model it uses.
 - *Handler multiplicity* (§10.5.6 p278): at most **one interrupting handler per
@@ -169,7 +170,7 @@ track runs on (§10.5.6).
   (running the triggerable compensations of already-completed activities before
   the instance dies) is a deliberate, **off-by-default** extension; both its
   **activation scope** (process- / instance-wide — *not* a blunt engine-wide
-  switch) **and** its mechanism are decided in the **Compensation ADR**, since the
+  switch) **and** its mechanism are decided in [ADR-026](ADR-026-compensation-events.md), since the
   firing itself needs the compensation machinery. ADR-006 fixes only the default.
 
 ```mermaid
@@ -201,8 +202,7 @@ the standard prescribes three distinct lifecycles:
   owns this **eligibility window** (the subscription-layer fact); the **handling**
   — `CompensateEventDefinition` throw resolution, reverse-order invocation,
   snapshot restore, the presumed-abort rule (§13.5.5 / §10.7) — is delegated to a
-  dedicated **Compensation ADR** (to be authored with the compensation
-  workstream).
+  dedicated decision, [ADR-026](ADR-026-compensation-events.md).
 - **The release mechanics are ADR-007's.** Whether the waiting goroutine parks or
   ends and a fresh track is spawned on the trigger (in-memory long-wait model) is
   decided in [ADR-007](ADR-007-in-memory-long-waits.md), which builds on §2.1
@@ -243,7 +243,7 @@ contract, replacing the accidental at-most-once behaviour:
   message that was given to an instance in memory does not go back, whatever the
   instance does with it.
 - **Not a durable bus.** The hub does not persist or replay events; durability
-  and replay across restart are the persistence ADR's concern. In-memory delivery
+  and replay across restart are the concern of ADR-033. In-memory delivery
   is the conformance target's model (single-process).
 
 This makes the previously-accidental behaviour a **stated contract**: guaranteed
@@ -260,7 +260,7 @@ One owner, one shutdown path:
   does the removal. This eliminates the double-removal race (self-delete vs
   hub-delete).
 - **Shutdown is synchronized.** The hub tracks waiter goroutines with a
-  `sync.WaitGroup`; `Shutdown(ctx)` (the public contract in ADR-013 §2.5) stops
+  `sync.WaitGroup`; `Shutdown(ctx)` (the public contract in ADR-013, §2.5) stops
   every waiter and **waits for their goroutines to exit**, bounded by `ctx`. No
   waiter goroutine outlives the hub.
 - **A failed `Stop()` still cleans up.** If a waiter's `Stop()` errors, the hub
@@ -296,7 +296,7 @@ optional `structureRef` (the error payload's `ItemDefinition`). An Error event
 definition is valid at **three positions only** (`conformance.md`): an **End
 Event** (throw), a **Boundary Event** (catch — always interrupting), and an
 **Event Sub-Process Start Event** (catch — landed with the interrupting Event
-Sub-Process, ADR-023 v.2 §2.10).
+Sub-Process, ADR-023, §2.10).
 
 **Throw — two sources.**
 - An **Error End Event** ends its path by throwing its associated `Error`
@@ -319,7 +319,7 @@ engine walks from the throwing scope outward to enclosing scopes, and the **firs
 matching catcher consumes the trigger (`event-handling.md`, scope-chain walk). A
 *scope* (§10.5.7) is the execution context of an activity — its data objects, its
 events available for catch/throw, its conversations; the **Process is the
-outermost scope**, and each Sub-Process / Call Activity (future) introduces a
+outermost scope**, and each Sub-Process / Call Activity introduces a
 nested one. Matching is **per Event Declaration**: a catcher for `errorRef=X` does
 not consume `errorRef=Y` (multiplicity is tracked per `(activity, EventDefinition)`
 pair — §2.2).
@@ -332,27 +332,25 @@ interrupting-handler runtime order). *How* the running activity is interrupted i
 fixed by the boundary workstream that refines §2.2 — ADR-006 owns only the event
 model. The second standard catch path — an **Error Event Sub-Process** start
 (`conformance.md`: event-sub-process only) — landed with the Event
-Sub-Process (ADR-023 v.2 §2.10): the scope-chain walk considers a scope's
+Sub-Process (ADR-023, §2.10): the scope-chain walk considers a scope's
 event-sub Error handler alongside the composite's Error boundary.
 
-**Unmatched — the instance faults (engine choice).** If no catcher matches anywhere
-in the scope chain, the Error is **unresolved** (§10.5.1). The standard does **not**
-mandate a reaction; gobpm takes the typical one named in the spec — **log and fault
-the instance** (an unresolved Error is critical). This is the engine choice that
-turns a failed track into an instance failure.
+**Unmatched — an incident or an instance fault (engine choice).** If no catcher matches
+anywhere in the scope chain, the Error is **unresolved** (§10.5.1). The standard names
+no reaction. Only for an Error End Event does it say that the behavior of the Process
+is unspecified and that the engine can define additional Error handling, with the
+termination of the instance as a common one (§10.5.3, Table 10.88). In gobpm the
+reaction depends on the source of the throw and is decided by [ADR-036](ADR-036-incidents-and-fault-tolerance.md), §2.1:
+an Error raised by an **activity** opens an **incident** at the throwing node, and
+the instance stays alive; an **Error End Event** ends the instance in error. Both
+are logged. In a child instance either one fails the child, and the failure goes to
+the Call Activity of the caller.
 
-**Engine note — the single-scope reality before Sub-Processes.** Until nested
-scopes exist (Sub-Process / Call Activity are post-0.1.0; [SAD-001 v.1 §15.3](SAD-001-vision-and-architecture.md)),
-the scope chain has exactly **one** level — the Process. Two consequences follow
-with no loss of standard fidelity:
-- an Error raised by an activity is catchable only by an Error Boundary **on that
-  same activity** — there is no outer scope to climb to;
-- an **Error End Event**, throwing at Process scope, has no enclosing in-process
-  catcher, so it always resolves to an **instance fault** (the end-in-error case).
-
-Cross-scope climbing and the Error-Event-Sub-Process catch path become live the
-moment a nested scope is introduced; the propagation model above already describes
-them, so no rework is needed then.
+**Engine note — the Process is the last level.** An Error that finds no catcher
+at the level of the Process, an Error Event Sub-Process of the Process included,
+has no outer scope to climb to and is unresolved. How an Error
+climbs through nested scopes is decided by
+[ADR-023](ADR-023-sub-process-and-call-activity.md), §2.6.
 
 ```mermaid
 flowchart TD
@@ -360,7 +358,7 @@ flowchart TD
   T2[activity raises an error E: Active to Failing] --> P
   P --> M{innermost enclosing catcher with errorRef = E?}
   M -->|Error Boundary matches| C[interrupting catch: activity Failing; token on exception flow]
-  M -->|no match in any scope| F[unresolved Error: log + instance faults]
+  M -->|no match in any scope| F[unresolved Error, logged: incident for an activity, instance fault for an Error End Event]
 ```
 
 ### 2.7 Conditional events: status-based triggering by commit-diff
@@ -379,9 +377,9 @@ condition becomes true. A condition is a type of Expression" (Tables
 |---|---|
 | **Intermediate Catch** (in-flow wait) | **In scope.** The catch parks like any wait node (§2.3 in-flow row: subscribe on arrival, consume on fire). |
 | **Boundary** — interrupting and non-interrupting (Table 10.90; non-interrupting explicitly permitted for Conditional, `events.md`) | **In scope.** Arm on the guarded activity's entry, disarm on its exit (§2.3 boundary row — Conditional was already listed there); interrupting fires cancel the activity per §2.2, non-interrupting fires fork per §2.2 and may **re-fire** on a fresh false→true edge (the Table 10.84 edge rule, below). |
-| **Event-Based Gateway arm** | **In scope.** The gateway's deferred choice ([ADR-005 v.4 §2.12](ADR-005-gateways-and-joins.md)) admits Conditional arms — "the 'Events following' are intermediate catching events: Message, Timer, Signal, Conditional" (`gateways.md`). A conditional arm is armed like a catch when the token reaches the gateway; the first fire among all arms wins the race and disarms the rest. This closes the arms deferral ADR-005 v.4 §2.12 recorded. |
+| **Event-Based Gateway arm** | **In scope.** The gateway's deferred choice ([ADR-005, §2.12](ADR-005-gateways-and-joins.md)) admits Conditional arms — "the 'Events following' are intermediate catching events: Message, Timer, Signal, Conditional" (`gateways.md`). A conditional arm is armed like a catch when the token reaches the gateway; the first fire among all arms wins the race and disarms the rest. This closes the arms deferral ADR-005, §2.12 recorded. |
 | **Start Event (top-level)** | **Not supported — an engine choice, indefinitely.** Table 10.84 (§10.5.2): the condition "**MUST NOT refer to the data context or instance attribute of the Process** (as the Process instance has not yet been created). Instead, it MAY refer to **static Process attributes and states of entities in the environment**. The specification of mechanisms to access such states is **out of scope of the standard**." The engine has **no** static-process-attribute or environment-entity surface — a conformant top-level start condition would have nothing legal to reference; reference engines reduce it to an explicit evaluate-API with caller-supplied data (Camunda 7's condition evaluation; Camunda 8's staged gRPC evaluation). A Conditional trigger on a **top-level** Start Event is therefore **rejected at model validation** (the process-level placement check, run at registration before any instance) — fail-fast, not the silent never-fires the permissive allow-list would produce; the event's *construction* surface stays legal, since the same Start Event serves the event-sub-process home below. Should a real host need appear, the evaluate-API is the named shape; nothing here precludes it. |
-| **Event Sub-Process start** | **The home for a Conditional start — landed** (ADR-023 v.2 §2.10; `sub-processes.md` lists Conditional among event-sub-process start types). Unlike the top-level case, an event sub-process runs **inside a live instance**: its start condition legally references the **enclosing scope's data** (§10.4.3), evaluated by the same commit-diff re-evaluation this section decides — no new data surface needed. The conditional start is armed loop-local as the scope's own subscription and fires on the false→true edge (or at arm time). |
+| **Event Sub-Process start** | **The home for a Conditional start — landed** (ADR-023, §2.10; `sub-processes.md` lists Conditional among event-sub-process start types). Unlike the top-level case, an event sub-process runs **inside a live instance**: its start condition legally references the **enclosing scope's data** (§10.4.3), evaluated by the same commit-diff re-evaluation this section decides — no new data surface needed. The conditional start is armed loop-local as the scope's own subscription and fires on the false→true edge (or at arm time). |
 
 An End Event (or any throw position) cannot carry a Conditional trigger —
 catch-only by the standard's tables; already rejected at configuration.
@@ -398,7 +396,7 @@ catch-only by the standard's tables; already rejected at configuration.
   at subscription is the reference-engine behavior and avoids a wait that can
   never end) — and thereafter **re-evaluated when the instance's committed
   data changes**. The change signal is the **commit-diff seam**
-  (ADR-011 v.6 §2.9.4): a frame commit at the activity boundary produces the
+  (ADR-011, §2.9.4): a frame commit at the activity boundary produces the
   committed changed-path set; a non-empty set triggers re-evaluation. This is
   the visibility rule already decided for data: a mid-activity write is not a
   committed change and MUST NOT fire a conditional.
@@ -461,7 +459,7 @@ external or engine-wide trigger to route, so a hub registration would add a
 cross-component round-trip for a purely loop-internal signal. The loop keeps
 the armed set (catch parks, boundary watches, gateway arms), re-evaluates on
 the commit signal, and delivers a fire through the §2.1 inbound edge exactly
-like any other event — the single-writer discipline ([ADR-001 v.6 §4](ADR-001-execution-model.md)) holds
+like any other event — the single-writer discipline ([ADR-001, §4](ADR-001-execution-model.md)) holds
 throughout. Timer stays hub-owned (the clock is an engine-wide source);
 Conditional is loop-owned (the data plane is instance-scoped). The §2.4
 delivery contract is unchanged: subscribe-before-publish holds by
@@ -498,7 +496,7 @@ flow. This makes it the simplest event kind here: not even loop-local
 | **Intermediate Catch** (target) | **In scope.** The redirect destination; has outgoing flow, no incoming flow — a flow entry point, not a §2.3 waiter. |
 | **Boundary** | **Rejected — invalid by the standard.** "Link | NO (only in normal flow)" (`semantics/event-handling.md`; also ADR-018 "None and Link are invalid on a boundary"). A Link trigger on a boundary is refused at model validation. |
 | **Start / End** | **Rejected.** Link is catch/throw **intermediate only** ("only in normal flow", above; `conformance.md` lists it solely as IntermediateCatch/IntermediateThrow). A Link trigger on a Start or End event is refused at model validation. |
-| **Event-Based Gateway arm** | **Rejected.** A gateway arm is a *catching event that waits for a trigger* ([ADR-005 v.4 §2.12](ADR-005-gateways-and-joins.md) admits Message/Timer/Signal/Conditional); a Link catch does not wait, so it cannot be an arm — already excluded there. |
+| **Event-Based Gateway arm** | **Rejected.** A gateway arm is a *catching event that waits for a trigger* ([ADR-005, §2.12](ADR-005-gateways-and-joins.md) admits Message/Timer/Signal/Conditional); a Link catch does not wait, so it cannot be an arm — already excluded there. |
 
 #### Pairing & scope — static, per-container, validated at registration
 
@@ -528,7 +526,7 @@ Reaching a Link **source** (throw) on a track resolves to its statically-paired
 flow(s)** — a single hand-off on the instance's own event loop, synchronous,
 within the same instance and container. It does **not** propagate through the
 `EventHub` (§2.4) — there is no external delivery to route — and it registers no
-waiter (§2.5). The single-writer discipline ([ADR-001 v.6 §4](ADR-001-execution-model.md))
+waiter (§2.5). The single-writer discipline ([ADR-001, §4](ADR-001-execution-model.md))
 holds: the redirect is applied by the one loop goroutine, exactly like following
 any sequence flow. Link's canonical use is **on-page loops**, so the redirect is
 **re-entrant** by construction — a target reached, flowed, and re-thrown resumes
@@ -557,7 +555,7 @@ One instance can hold **several concurrent executions waiting on the same
 event definition at the same catch node** — the canonical producer is a
 parallel Multi-Instance activity whose iterations each wait at their catch
 (every iteration is its own execution over the one node graph the instance
-runs, ADR-009 v.1; per-iteration execution contexts per ADR-025 v.3 §2.2 — a
+runs, ADR-009; per-iteration execution contexts per ADR-025, §2.2 — a
 frame each, and a scope only where the activity is itself a scope host). This
 subsection decides how a delivery reaches the right waiter and carries its
 payload there intact.
@@ -571,8 +569,8 @@ catch node binds outputs from that frame. A node is a *definition*,
 immutable at runtime — no mutable payload slot lives on a node, shared or
 otherwise. N concurrent deliveries into N executions stage N items in N
 frames; there is no window in which one execution can observe a sibling's
-payload. (This sharpens ADR-014 v.1 §2.5's "the waiter carries the arrived
-payload to the node": the payload's destination is the **delivery**; the
+payload. (This sharpens "the waiter carries the arrived payload to the
+node" of the first edition of ADR-014, §2.5: the payload's destination is the **delivery**; the
 node only declares which outputs exist.)
 
 #### 2.9.2 Multiplicity per kind.
@@ -599,10 +597,10 @@ publication semantics quoted above.
 
 Each concurrently-waiting
 execution's subscription carries a **correlation key derived from its
-iteration's split input item** (the datum ADR-025 v.3 §2.6 binds per
-instance); the message waiter matches an envelope to **exactly one**
-subscription over the per-subscription key machinery (ADR-016 v.1;
-ADR-014 v.1 §2.6's key seam). A parallel-MI message catch that declares
+iteration's split input item** (the datum ADR-025, §2.6 binds per
+iteration); the message waiter matches an envelope to **exactly one**
+subscription over the per-subscription key machinery (ADR-016;
+ADR-014, §2.6's key seam). A parallel-MI message catch that declares
 **no** iteration correlation is **refused at registration**: with N
 identical subscriptions delivery is genuinely ambiguous, and a loud
 modeling error beats an arbitrary pick (the uncaught-events posture —
@@ -621,7 +619,7 @@ refusal: the model cannot prevent equal data.
 the hub knows as the **subscriber**, and the answer had been "whichever runtime
 object happened to be executing" — an execution, or the instance itself. For an
 activity carrying loop characteristics it is now the **decorator**
-(ADR-025 v.3 §2.13): one processor identity per iterated activity.
+(ADR-025, §2.13): one processor identity per iterated activity.
 
 Nothing about matching changes. The hub still resolves an envelope to exactly
 one subscription by its correlation key (§2.9.3) and still serves a signal to
@@ -633,7 +631,7 @@ payload binding are all as decided; only the registered identity moves.
 **Why the identity matters at all.** A set of subscriptions with no owner is a
 set nobody can re-arm. A sequential iteration must re-arm its wait on every
 pass, and after a restart every waiting iteration must be re-armed **before any
-delivery is accepted** (ADR-025 v.3 §2.13) — not because an unmatched envelope
+delivery is accepted** (ADR-025, §2.13) — not because an unmatched envelope
 would be lost, since the broker buffers one until a matching subscription
 appears, but because a partially armed set can match it into the wrong
 iteration. With each execution registering as itself
@@ -650,7 +648,7 @@ The reason is the same one that made the decorator the subscriber at all:
 **the hub must not learn that an activity iterates.** Giving the hub's entry an iteration-ordinal
 **discriminator** — the alternative, and the one this section first reached
 for — would put the iteration vocabulary into registration, matching and
-unregistration, which is iteration knowledge in a driver: the thing ADR-025
+unregistration, which is iteration knowledge in a driver: the thing ADR-025,
 §2.13a removes everywhere else. Under one subscription the hub sees exactly
 what it sees for a plain node: one processor, one definition, one entry, and
 §2.9.4's pair identity needs no amendment at all.
@@ -741,7 +739,7 @@ subscriptions.)
   ownership and rides §2.4's contract, with pre-subscribe messages covered by the
   broker — no special path.
 - **No durable delivery (by design).** A process waiting on an event across an
-  engine restart is not resumed until the persistence ADR; documented as a
+  engine restart is resumed by the persistence of ADR-033, not by the hub; a
   deliberate boundary, not a silent gap.
 - **Conception ahead of code, explicitly.** Boundary interruption and
   Error/Escalation propagation (§2.2 engine notes) are decided here but land with
@@ -777,7 +775,7 @@ subscriptions.)
   the event loop (§2.1) keeps the single-mutator invariant — the loop cancels the
   instance context (Terminate) or the one track's sub-context (boundary).
 - **A durable/persistent event bus now.** Rejected for this phase: durability is
-  the persistence ADR's; the conformance target is single-process in-memory.
+  the concern of ADR-033; the conformance target is single-process in-memory.
 
 ## 5. Enterprise-readiness recommendations
 
@@ -804,38 +802,38 @@ boundary), the wait-node subscription model (§2.3), Conditional events (§2.7),
 and Link events (§2.8 — static intra-container pairing, loop-local redirect, not
 a subscription) are decided as conception.
 The in-memory wait-release mechanics are delegated to
-[ADR-007 v.2.1](ADR-007-in-memory-long-waits.md), durable rehydration to
-[ADR-033 v.5](ADR-033-persistence-and-state.md), and scope-chain
+[ADR-007](ADR-007-in-memory-long-waits.md), durable rehydration to
+[ADR-033](ADR-033-persistence-and-state.md), and scope-chain
 Error/Escalation propagation to
-[ADR-023 v.3](ADR-023-sub-process-and-call-activity.md) §2.6, which has since
+[ADR-023](ADR-023-sub-process-and-call-activity.md), §2.6, which has since
 landed it — these are delegations, not open questions.
 
 ## 7. References
 
-- [ADR-001 v.6 Execution Model](ADR-001-execution-model.md) — the runtime core,
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — the runtime core,
   the single-mutator event loop, and the generic cancellation cascade this refines
   (event triggers feed it).
-- [ADR-002 v.2 Extension Architecture](ADR-002-extension-architecture.md) — the
+- [ADR-002 Extension Architecture](ADR-002-extension-architecture.md) — the
   Logger/Metrics extensions used to log/observe delivery (§5).
-- [ADR-007 v.1 In-Memory Long Waits](ADR-007-in-memory-long-waits.md) —
+- [ADR-007 In-Memory Long Waits](ADR-007-in-memory-long-waits.md) —
   wait-release built on §2.1 delivery and §2.5 waiter lifecycle.
-- [ADR-009 v.1 Per-Instance Node Graph](ADR-009-per-instance-node-graph.md) — the
+- [ADR-009 Per-Instance Node Graph](ADR-009-per-instance-node-graph.md) — the
   per-instance clone that gives each catch its own subscription identity (§2.1).
-- [ADR-013 v.2 Instance Observability & Control](ADR-013-instance-observability.md)
+- [ADR-013 Instance Observability & Control](ADR-013-instance-observability.md)
   — its `Thresher.Shutdown(ctx)` consumes §2.5's waiter shutdown; its lifecycle
   channel can observe waiters (§5).
-- [ADR-014 v.1 Message Handling](ADR-014-message-handling.md) — its `MessageWaiter`
+- [ADR-014 Message Handling](ADR-014-message-handling.md) — its `MessageWaiter`
   obeys §2.4/§2.5; the broker owns the pre-subscribe message buffering §2.4 defers
   to it.
-- **(v.3)** [ADR-011 v.6 Process Data Flow](ADR-011-process-data-flow.md) — its
+- **(v.3)** [ADR-011 Process Data Flow](ADR-011-process-data-flow.md) — its
   §2.9.4 commit-diff (the committed changed-path set) is §2.7's re-evaluation
   signal; ADR-011 anticipated conditional events as that seam's future consumer.
-- **(v.3)** [ADR-005 v.4 Gateways & Joins](ADR-005-gateways-and-joins.md) — its
+- **(v.3)** [ADR-005 Gateways & Joins](ADR-005-gateways-and-joins.md) — its
   §2.12 Event-Based Gateway whose deferred Conditional arms §2.7 opens.
-- **(v.3)** [ADR-018 v.1 Boundary Events](ADR-018-boundary-events-and-activity-interruption.md) — the
+- **(v.3)** [ADR-018 Boundary Events](ADR-018-boundary-events-and-activity-interruption.md) — the
   boundary arm/disarm machinery §2.7's conditional boundary rides; its §2.7
   deferred list names Conditional — at this amendment's landing that row gains
-  a "decided in ADR-006 v.3" annotation (a sync note, not an ADR-018 re-decision).
+  a "decided in ADR-006" annotation (a sync note, not an ADR-018 re-decision).
 - [docs/bpmn-spec/semantics/event-handling.md](../bpmn-spec/semantics/event-handling.md)
   — §10.5.1 resolution strategies, §10.5.6 boundary/handler rules, §10.5.7 scopes:
   grounds §2.1/§2.2.
@@ -847,11 +845,9 @@ landed it — these are delegations, not open questions.
   — §13.5.5 / §10.7 compensation eligibility (armed on `Completed`, triggered only
   by a throw, no compensation on terminate): grounds the compensation rows of §2.2
   and §2.3.
-- **Compensation ADR** (to be authored with the compensation workstream) —
-  decides compensation *handling* (throw resolution, reverse-order invocation,
-  snapshot restore, presumed-abort) and the optional `compensate-on-terminate`
-  extension whose default §2.2 fixes. Unpinned forward-reference (not yet
-  authored), like the persistence ADR referenced above.
+- [ADR-026](ADR-026-compensation-events.md) — decides compensation *handling*
+  (throw resolution, reverse-order invocation, snapshot restore, presumed-abort)
+  and the optional `compensate-on-terminate` extension whose default §2.2 fixes.
 - Architecture audit 2026-06-11 (`docs/audit/architecture-audit-2026-06-11.md`) —
   findings 2.4 (delivery semantics) and 2.5 (waiter lifecycle) decided here.
 
@@ -859,9 +855,9 @@ landed it — these are delegations, not open questions.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.5 | 2026-08-08 | Ruslan Gabitov | **Accepted** (landed via SRD-085: the frame-carried payload, msgSub routing, WithIterationCorrelation, the queue-owned waiter lifecycle; make ci green, diff-coverage 95.9%). Added **§2.9 "In-instance delivery: the payload binds per delivery; multiplicity per kind"**, deciding how a delivery reaches the right one of an instance's several concurrent waiters (parallel MI iterations, ADR-025 v.2 §2.2/§2.5) and carries its payload intact: **per-delivery payload binding** (the receiving execution captures the fired definition's item into its own frame; a node is a runtime-immutable definition — the node-resident payload slot is designed out; sharpens ADR-014 v.1 §2.5), the **per-kind multiplicity table** (message → exactly one, the correlated waiter; signal → every waiter per publication semantics; timer → per-registration; conditional → §2.7), **iteration-granular message correlation** (per-subscription keys derived from the iteration's split input item over ADR-016 v.1's machinery; a parallel-MI message catch declaring no iteration correlation refuses at registration — ambiguous delivery is a loud modeling error), and **queue-owned waiter lifecycle** (teardown on empty queue, never on first fire; sharpens §2.5). Standard-grounded: §8.4.2 correlates to the instance (extract quoted); intra-instance token selection is standard-silent — engine choices called out as such; signal fan-out quotes `event-handling.md` publication. Motivated by #305 (the #277 review's C1/A1 finding: the shared `received` slot on MI-shared catch nodes). Implementation by the accompanying SRDs. |
-| v.4 | 2026-07-20 | Ruslan Gabitov | **Accepted** (landed via the accompanying SRD — three milestones, make ci green, diff-coverage 100%). Added **§2.8 "Link events: intra-process GOTO by static name-pairing"** — the Link conception the taxonomy rows named but never decided. **Key decision: Link is not a wait node.** Unlike every other catch in this ADR (Message/Timer/Signal/Conditional §2.7), a Link catch does not subscribe or park — it is a flow **entry point** (no incoming sequence flow, activated only by its paired throw), and a Link throw is a flow **exit** (no outgoing sequence flow) that **redirects** the token. **Positions:** Intermediate Throw (source) + Intermediate Catch (target) only; Boundary **rejected** (`event-handling.md` "Link | NO (only in normal flow)"; ADR-018), Start/End **rejected** (intermediate-only, `conformance.md`), Event-Based-Gateway arm **rejected** (an arm waits; Link does not — already excluded by ADR-005 v.4 §2.12). **Pairing:** by `name` within **one flow-elements container** (Process / Sub-Process level — "cannot link a parent Process with a Sub-Process", §10.5.1); **many sources → one target** (metamodel `source [0..*]` / `target [0..1]`, `event-definitions.md`); validated **at registration** fail-fast (no-target-with-sources, ≥2-targets, and cross-level pairing all errors); resolution is a **snapshot artifact** (computed once at definition→snapshot conversion, the runtime carries a resolved edge, not a name lookup). **Execution:** reaching the source redirects to the target's outgoing flow(s) — one synchronous hand-off on the instance loop, no `EventHub` propagation (§2.4), no waiter (§2.5), single-writer preserved (ADR-001 v.6 §4); re-entrant for on-page loops. **Engine notes:** Link **retires the `SubscriptionKey()` generalization premise** (the signal conception parked it "until Link — the second name-keyed event"; Link is a static redirect, not a name-matched subscription, so Signal stays the only one — `docs/backlog.md` re-scoped); the Link throw **diverges from the generic throw path** (no outgoing flow, no hub emit — its own redirect handling, not `PropagateEvent`). Added the §3 GOTO-without-subscription consequence; §2.8 listed in the scope blurb + §6. Standard-grounded against `docs/bpmn-spec/` (§10.5.1, `event-definitions.md` LinkEventDefinition cardinality, `semantics/event-handling.md` boundary-invalid, `conformance.md` positions). Conception; the accompanying landing SRD implements. |
-| v.3 | 2026-07-15 | Ruslan Gabitov | Added **§2.7 "Conditional events: status-based triggering by commit-diff"** — the Conditional conception the taxonomy rows named but never decided. **Positions:** Intermediate Catch + Boundary (interrupting/non-interrupting, Tables 10.89/10.90) + **Event-Based Gateway arms** (closing the ADR-005 §2.12 arms deferral; `gateways.md` lists Conditional among the gateway's catching events) in scope; **top-level Conditional Start not supported indefinitely** — an engine choice grounded in Table 10.84's verbatim prohibition ("MUST NOT refer to the data context or instance attribute of the Process … MAY refer to static Process attributes and states of entities in the environment", access mechanisms "out of scope of the standard") + the engine having no such surface (reference engines reduce it to an explicit evaluate-API); **Event Sub-Process start is the planned Conditional-start home** (inside a live instance the condition legally reads the enclosing scope per §10.4.3) — decided now, lands with Sub-Processes. **Evaluation:** instance-scope data context (§10.4.3); evaluated at arm (an arm-time true fires — reference-engine behavior) then re-evaluated on **committed** data change only — the ADR-011 v.6 §2.9.4 commit-diff seam is the change signal (mid-activity writes never fire a conditional); the normative **false→true edge rule** (Table 10.84: "MUST become false and then true before the Event can be triggered again") realized as per-subscription edge state, governing non-interrupting boundary re-fires; opaque-expression granularity = re-evaluate all armed conditionals per non-empty commit by default, with an OPT-IN declared watched-paths filter settled as ONE uniform per-subscription rule with NO processing modes at any level: the expression carries an optional `Dependencies() []string` capability (`data.DependencyLister`; goexpr authors declare via `WithDependencies`, declarative expressions implement it structurally, a conservative codegen source analyzer may derive it) — absent/nil → the CE re-evaluates on every non-empty commit (the safe fallback: a missing statement costs performance, never correctness — which is why no mode or completeness validation exists); non-empty → re-evaluate only when the commit-diff intersects (segment-prefix); explicitly-empty rejected at construction (the never-fire trap); runtime read-tracing rejected (opaque closures take data-dependent paths and can bypass the data source via captured live structs → silently incomplete inferred sets); multi-fire ordering: one commit → one snapshot → evaluate per the rule, apply fires in arming order, a disarming fire voids later-collected deliveries. **Ownership:** conditional subscriptions are **loop-local** — a deliberate exception to §2.5's sole-hub pattern (the trigger source is the instance's own commits; timer stays hub-owned as a clock-driven engine-wide source); delivery through the §2.1 inbound edge, single-writer preserved, §2.4 subscribe-before-publish holds by construction. Added the §3 data-driven-waiting consequence. Standard-grounded against the BPMN 2.0 PDF (Tables 10.84/10.89/10.90, §10.5.1, §10.4.3 — verified verbatim via the spec notebook; the verified clauses added to `event-handling.md`'s appendix so future reviews ground in-repo) and `docs/bpmn-spec/` (`gateways.md`, `sub-processes.md`, `events.md`). §7 refreshed at the bump moment: stale pins ADR-001 v.5→v.6 and ADR-013 v.1→v.2 corrected; ADR-011 v.6 / ADR-005 v.4 / ADR-018 v.1 references added (the ADR-018 §2.7 deferred row gains a decided-here annotation at landing). §2.5 clarified: Conditional is the deliberate loop-owned exception to the sole-hub pattern. Conception; the accompanying SRD implements. |
-| v.2 | 2026-06-27 | Ruslan Gabitov | Added **§2.6 "Error events: throw, propagation, and catch"** — the detailed Error *event* model §2.2 named but left at engine-note depth: the `Error`/`ErrorEventDefinition` object (`errorRef`→`errorCode`/`structureRef`, valid only at End / Boundary / Event-Sub-Process-Start positions per `conformance.md`); the two **throw** sources (Error End Event throwing its `Error`, §10.5.6/`end-events.md`; and an activity raising an interrupting error → `Active→Failing`, `tasks.md`/`activity-lifecycle.md`) and that the throw is **critical** (§10.5.1) with no Error Intermediate Throw Event; **propagation** as the scope-chain walk to the innermost enclosing catcher matching `errorRef` (§10.5.1/§10.5.7), matching **per Event Declaration**; **catch** at an always-interrupting Error Boundary (activity→`Failing`, token on the exception flow, cancel-after-flow per §10.5.6 §7; Error Event Sub-Process catch deferred with Sub-Processes); **unmatched→instance fault** as the engine choice for the spec's "unresolved Error"; and an **engine note** on the single-scope reality before Sub-Processes (no scope to climb to → an activity's error is caught only by a boundary on that same activity, and an Error End Event always resolves to an instance fault) cross-referencing [SAD-001 v.1 §15.3]. Fixed the §2.2 engine-note citation `§11`→`§10.5.7` and pointed it at §2.6. Refines pin updated ADR-001 v.5→v.6. Standard-grounded against `docs/bpmn-spec/` (§10.5.1/§10.5.6/§10.5.7, `event-definitions.md`/`tasks.md`/`end-events.md`/`conformance.md`/`activity-lifecycle.md`). No code/behaviour change — conception only. |
-| v.1 | 2026-06-18 | Ruslan Gabitov | Accepted. Event-delivery & event-triggered-cancellation conception relocated from ADR-001 and authored in full: §2.1 external-signal delivery (single serialized inbound edge, per-instance subscription identity, publication/direct/propagation/implicit reach per §10.5.1), §2.2 cancellation-trigger nodes (Terminate End Event §13.5.6 over ADR-001's cascade; interrupting/non-interrupting boundary §10.5.6/§13.5.3; Error/Escalation propagation + handler multiplicity as engine notes), §2.3 wait-node subscription **lifecycle** (subscribe/unsubscribe per subscriber kind — in-flow on arrival/consume, non-compensation boundary on activity entry/exit, compensation boundary armed on `Completed` until enclosing scope finishes; §13.5.2/§13.5.3/§13.5.5; release mechanics delegated to ADR-007, compensation *handling* + the optional off-by-default `compensate-on-terminate` extension delegated to a future Compensation ADR; terminate runs **no** compensation by default per §13.5.6), §2.4 in-memory delivery contract (subscribe-before-publish, no-waiter no-op, broker-buffered messages, non-durable; remediates audit 2.4), §2.5 sole-hub waiter lifecycle (`WaitGroup`-synchronized shutdown, no self-removal, no leak on `Stop` error, single-lock registry; remediates audit 2.5). Standard-grounded against `docs/bpmn-spec/` (§10.5.1/§10.5.6/§10.5.7, §13.5.2/§13.5.3/§13.5.6). Refines ADR-001 v.5; siblings ADR-002 v.2, ADR-007 v.1, ADR-009 v.1, ADR-013 v.1, ADR-014 v.1. Conception; implementation rides the events-workstream SRD(s). |
-| v.6 | 2026-12-28 | Ruslan Gabitov | **Accepted.** §2.4: a message that a subscription has taken and given to nobody goes back to the broker. §2.9.3: of the iterations with an equal value, the one with the lowest ordinals gets the message. Adds §2.9.5 — for an activity carrying loop characteristics the registered SUBSCRIBER is the decorator (ADR-025 v.3 §2.13): one processor identity per iterated activity. Matching is untouched — the hub still resolves an envelope to exactly one subscription by correlation (§2.9.3) and serves a signal to every subscription (§2.9.2) — and so is the receiving execution, which still captures the payload into its own frame (§2.9.1); only the registered identity moves, and with it the responsibility to dispatch to the instance owning the matched subscription. The identity is what makes the set re-armable: a sequential iteration re-arms every pass, and after a restart every waiting instance must be re-armed before any delivery is accepted — not against loss, since the broker buffers an unmatched envelope until a matching subscription appears, but against a partially armed set matching an envelope into the WRONG instance — with each execution registering as itself, no party owns either, which is why the engine refuses an iterated WAITING activity today. The decorator holds ONE subscription per definition and fans an arriving delivery out to the instances waiting on it, rather than one subscription per instance: an ordinal discriminator in the hub's entry — the alternative first reached for — would put iteration vocabulary into registration, matching and unregistration, which is iteration knowledge in a driver (ADR-025 §2.13a). Under one subscription §2.9.4's pair identity needs no amendment. Dispatch is by the trigger's NATURE — Signal, Timer and Conditional reach every waiting instance (§2.9.2 already broadcasts a signal); a Message is point-to-point and reaches exactly one, the instance whose iteration correlation matches (§2.9.3) or, when instances are indistinguishable, the first still waiting IN ORDINAL ORDER, the only order available and therefore the specified one. Consequently a PARALLEL Multi-Instance over a Message catch requires an iteration correlation key: "first in ordinal order" is defensible where exactly one instance waits at a time and arbitrary where N do. Lifetime: registered while ANY instance awaits the definition. This is also what removes the arrival-armed defect that made an iterated waiting activity unsupported — a subscription scoped to the ACTIVITY outlives every pass, so there is no per-pass arming to forget, and a restart re-arms one subscription rather than N. §2.9's opening and §2.9.3 re-pinned to ADR-025 v.3, whose §2.2 replaced per-instance parallel scopes with a frame per iteration and a scope only where the activity is a scope host. Three stale claims refreshed at the bump, since a version re-asserts the whole document: scope-chain Error/Escalation propagation was written twice as future work ("lands with the sub-process/boundary workstream") when ADR-023 v.3 §2.6 has long decided it — both now delegate to it by pin, alongside pins for the two other delegations (ADR-007 v.2.1, ADR-033 v.5); and §1.1's "the runtime today moves a track to TrackWaitForEvent but the delivery edge is missing" describes the pre-ADR baseline this document removed, so it is re-tensed to say so rather than reading as current. |
+| v.5 | 2026-08-08 | Ruslan Gabitov | **Accepted** (landed via SRD-085: the frame-carried payload, msgSub routing, WithIterationCorrelation, the queue-owned waiter lifecycle; make ci green, diff-coverage 95.9%). Added **§2.9 "In-instance delivery: the payload binds per delivery; multiplicity per kind"**, deciding how a delivery reaches the right one of an instance's several concurrent waiters (parallel MI iterations, ADR-025, §2.2 and §2.5) and carries its payload intact: **per-delivery payload binding** (the receiving execution captures the fired definition's item into its own frame; a node is a runtime-immutable definition — the node-resident payload slot is designed out; sharpens ADR-014, §2.5), the **per-kind multiplicity table** (message → exactly one, the correlated waiter; signal → every waiter per publication semantics; timer → per-registration; conditional → §2.7), **iteration-granular message correlation** (per-subscription keys derived from the iteration's split input item over ADR-016's machinery; a parallel-MI message catch declaring no iteration correlation refuses at registration — ambiguous delivery is a loud modeling error), and **queue-owned waiter lifecycle** (teardown on empty queue, never on first fire; sharpens §2.5). Standard-grounded: §8.4.2 correlates to the instance (extract quoted); intra-instance token selection is standard-silent — engine choices called out as such; signal fan-out quotes `event-handling.md` publication. Motivated by #305 (the #277 review's C1/A1 finding: the shared `received` slot on MI-shared catch nodes). Implementation by the accompanying SRDs. |
+| v.4 | 2026-07-20 | Ruslan Gabitov | **Accepted** (landed via the accompanying SRD — three milestones, make ci green, diff-coverage 100%). Added **§2.8 "Link events: intra-process GOTO by static name-pairing"** — the Link conception the taxonomy rows named but never decided. **Key decision: Link is not a wait node.** Unlike every other catch in this ADR (Message/Timer/Signal/Conditional §2.7), a Link catch does not subscribe or park — it is a flow **entry point** (no incoming sequence flow, activated only by its paired throw), and a Link throw is a flow **exit** (no outgoing sequence flow) that **redirects** the token. **Positions:** Intermediate Throw (source) + Intermediate Catch (target) only; Boundary **rejected** (`event-handling.md` "Link | NO (only in normal flow)"; ADR-018), Start/End **rejected** (intermediate-only, `conformance.md`), Event-Based-Gateway arm **rejected** (an arm waits; Link does not — already excluded by ADR-005, §2.12). **Pairing:** by `name` within **one flow-elements container** (Process / Sub-Process level — "cannot link a parent Process with a Sub-Process", §10.5.1); **many sources → one target** (metamodel `source [0..*]` / `target [0..1]`, `event-definitions.md`); validated **at registration** fail-fast (no-target-with-sources, ≥2-targets, and cross-level pairing all errors); resolution is a **snapshot artifact** (computed once at definition→snapshot conversion, the runtime carries a resolved edge, not a name lookup). **Execution:** reaching the source redirects to the target's outgoing flow(s) — one synchronous hand-off on the instance loop, no `EventHub` propagation (§2.4), no waiter (§2.5), single-writer preserved (ADR-001, §4); re-entrant for on-page loops. **Engine notes:** Link **retires the `SubscriptionKey()` generalization premise** (the signal conception parked it "until Link — the second name-keyed event"; Link is a static redirect, not a name-matched subscription, so Signal stays the only one — `docs/backlog.md` re-scoped); the Link throw **diverges from the generic throw path** (no outgoing flow, no hub emit — its own redirect handling, not `PropagateEvent`). Added the §3 GOTO-without-subscription consequence; §2.8 listed in the scope blurb + §6. Standard-grounded against `docs/bpmn-spec/` (§10.5.1, `event-definitions.md` LinkEventDefinition cardinality, `semantics/event-handling.md` boundary-invalid, `conformance.md` positions). Conception; the accompanying landing SRD implements. |
+| v.3 | 2026-07-15 | Ruslan Gabitov | Added **§2.7 "Conditional events: status-based triggering by commit-diff"** — the Conditional conception the taxonomy rows named but never decided. **Positions:** Intermediate Catch + Boundary (interrupting/non-interrupting, Tables 10.89/10.90) + **Event-Based Gateway arms** (closing the ADR-005, §2.12 arms deferral; `gateways.md` lists Conditional among the gateway's catching events) in scope; **top-level Conditional Start not supported indefinitely** — an engine choice grounded in Table 10.84's verbatim prohibition ("MUST NOT refer to the data context or instance attribute of the Process … MAY refer to static Process attributes and states of entities in the environment", access mechanisms "out of scope of the standard") + the engine having no such surface (reference engines reduce it to an explicit evaluate-API); **Event Sub-Process start is the planned Conditional-start home** (inside a live instance the condition legally reads the enclosing scope per §10.4.3) — decided now, lands with Sub-Processes. **Evaluation:** instance-scope data context (§10.4.3); evaluated at arm (an arm-time true fires — reference-engine behavior) then re-evaluated on **committed** data change only — the commit-diff seam of ADR-011, §2.9.4 is the change signal (mid-activity writes never fire a conditional); the normative **false→true edge rule** (Table 10.84: "MUST become false and then true before the Event can be triggered again") realized as per-subscription edge state, governing non-interrupting boundary re-fires; opaque-expression granularity = re-evaluate all armed conditionals per non-empty commit by default, with an OPT-IN declared watched-paths filter settled as ONE uniform per-subscription rule with NO processing modes at any level: the expression carries an optional `Dependencies() []string` capability (`data.DependencyLister`; goexpr authors declare via `WithDependencies`, declarative expressions implement it structurally, a conservative codegen source analyzer may derive it) — absent/nil → the CE re-evaluates on every non-empty commit (the safe fallback: a missing statement costs performance, never correctness — which is why no mode or completeness validation exists); non-empty → re-evaluate only when the commit-diff intersects (segment-prefix); explicitly-empty rejected at construction (the never-fire trap); runtime read-tracing rejected (opaque closures take data-dependent paths and can bypass the data source via captured live structs → silently incomplete inferred sets); multi-fire ordering: one commit → one snapshot → evaluate per the rule, apply fires in arming order, a disarming fire voids later-collected deliveries. **Ownership:** conditional subscriptions are **loop-local** — a deliberate exception to §2.5's sole-hub pattern (the trigger source is the instance's own commits; timer stays hub-owned as a clock-driven engine-wide source); delivery through the §2.1 inbound edge, single-writer preserved, §2.4 subscribe-before-publish holds by construction. Added the §3 data-driven-waiting consequence. Standard-grounded against the BPMN 2.0 PDF (Tables 10.84/10.89/10.90, §10.5.1, §10.4.3 — verified verbatim via the spec notebook; the verified clauses added to `event-handling.md`'s appendix so future reviews ground in-repo) and `docs/bpmn-spec/` (`gateways.md`, `sub-processes.md`, `events.md`). §7 refreshed at the bump moment: stale versions in the references to ADR-001 and ADR-013 corrected; ADR-011 / ADR-005 / ADR-018 references added (the ADR-018, §2.7 deferred row gains a decided-here annotation at landing). §2.5 clarified: Conditional is the deliberate loop-owned exception to the sole-hub pattern. Conception; the accompanying SRD implements. |
+| v.2 | 2026-06-27 | Ruslan Gabitov | Added **§2.6 "Error events: throw, propagation, and catch"** — the detailed Error *event* model §2.2 named but left at engine-note depth: the `Error`/`ErrorEventDefinition` object (`errorRef`→`errorCode`/`structureRef`, valid only at End / Boundary / Event-Sub-Process-Start positions per `conformance.md`); the two **throw** sources (Error End Event throwing its `Error`, §10.5.6/`end-events.md`; and an activity raising an interrupting error → `Active→Failing`, `tasks.md`/`activity-lifecycle.md`) and that the throw is **critical** (§10.5.1) with no Error Intermediate Throw Event; **propagation** as the scope-chain walk to the innermost enclosing catcher matching `errorRef` (§10.5.1/§10.5.7), matching **per Event Declaration**; **catch** at an always-interrupting Error Boundary (activity→`Failing`, token on the exception flow, cancel-after-flow per §10.5.6 §7; Error Event Sub-Process catch deferred with Sub-Processes); **unmatched→instance fault** as the engine choice for the spec's "unresolved Error"; and an **engine note** on the single-scope reality before Sub-Processes (no scope to climb to → an activity's error is caught only by a boundary on that same activity, and an Error End Event always resolves to an instance fault) cross-referencing [SAD-001, §15.3]. Fixed the §2.2 engine-note citation `§11`→`§10.5.7` and pointed it at §2.6. The version of ADR-001 in *Refines* updated. Standard-grounded against `docs/bpmn-spec/` (§10.5.1/§10.5.6/§10.5.7, `event-definitions.md`/`tasks.md`/`end-events.md`/`conformance.md`/`activity-lifecycle.md`). No code/behaviour change — conception only. |
+| v.1 | 2026-06-18 | Ruslan Gabitov | Accepted. Event-delivery & event-triggered-cancellation conception relocated from ADR-001 and authored in full: §2.1 external-signal delivery (single serialized inbound edge, per-instance subscription identity, publication/direct/propagation/implicit reach per §10.5.1), §2.2 cancellation-trigger nodes (Terminate End Event §13.5.6 over ADR-001's cascade; interrupting/non-interrupting boundary §10.5.6/§13.5.3; Error/Escalation propagation + handler multiplicity as engine notes), §2.3 wait-node subscription **lifecycle** (subscribe/unsubscribe per subscriber kind — in-flow on arrival/consume, non-compensation boundary on activity entry/exit, compensation boundary armed on `Completed` until enclosing scope finishes; §13.5.2/§13.5.3/§13.5.5; release mechanics delegated to ADR-007, compensation *handling* + the optional off-by-default `compensate-on-terminate` extension delegated to a future Compensation ADR; terminate runs **no** compensation by default per §13.5.6), §2.4 in-memory delivery contract (subscribe-before-publish, no-waiter no-op, broker-buffered messages, non-durable; remediates audit 2.4), §2.5 sole-hub waiter lifecycle (`WaitGroup`-synchronized shutdown, no self-removal, no leak on `Stop` error, single-lock registry; remediates audit 2.5). Standard-grounded against `docs/bpmn-spec/` (§10.5.1/§10.5.6/§10.5.7, §13.5.2/§13.5.3/§13.5.6). Refines ADR-001; siblings ADR-002, ADR-007, ADR-009, ADR-013, ADR-014. Conception; implementation rides the events-workstream SRD(s). |
+| v.6 | 2026-12-28 | Ruslan Gabitov | **Accepted.** §2.4: a message that a subscription has taken and given to nobody goes back to the broker. §2.9.3: of the iterations with an equal value, the one with the lowest ordinals gets the message. Adds §2.9.5 — for an activity carrying loop characteristics the registered SUBSCRIBER is the decorator (ADR-025, §2.13): one processor identity per iterated activity. Matching is untouched — the hub still resolves an envelope to exactly one subscription by correlation (§2.9.3) and serves a signal to every subscription (§2.9.2) — and so is the receiving execution, which still captures the payload into its own frame (§2.9.1); only the registered identity moves, and with it the responsibility to dispatch to the instance owning the matched subscription. The identity is what makes the set re-armable: a sequential iteration re-arms every pass, and after a restart every waiting instance must be re-armed before any delivery is accepted — not against loss, since the broker buffers an unmatched envelope until a matching subscription appears, but against a partially armed set matching an envelope into the WRONG instance — with each execution registering as itself, no party owns either, which is why the engine refuses an iterated WAITING activity today. The decorator holds ONE subscription per definition and fans an arriving delivery out to the instances waiting on it, rather than one subscription per instance: an ordinal discriminator in the hub's entry — the alternative first reached for — would put iteration vocabulary into registration, matching and unregistration, which is iteration knowledge in a driver (ADR-025, §2.13a). Under one subscription §2.9.4's pair identity needs no amendment. Dispatch is by the trigger's NATURE — Signal, Timer and Conditional reach every waiting instance (§2.9.2 already broadcasts a signal); a Message is point-to-point and reaches exactly one, the instance whose iteration correlation matches (§2.9.3) or, when instances are indistinguishable, the first still waiting IN ORDINAL ORDER, the only order available and therefore the specified one. Consequently a PARALLEL Multi-Instance over a Message catch requires an iteration correlation key: "first in ordinal order" is defensible where exactly one instance waits at a time and arbitrary where N do. Lifetime: registered while ANY instance awaits the definition. This is also what removes the arrival-armed defect that made an iterated waiting activity unsupported — a subscription scoped to the ACTIVITY outlives every pass, so there is no per-pass arming to forget, and a restart re-arms one subscription rather than N. §2.9's opening and §2.9.3 now refer to ADR-025, whose §2.2 replaced per-instance parallel scopes with a frame per iteration and a scope only where the activity is a scope host. Three stale claims refreshed at the bump, since a version re-asserts the whole document: scope-chain Error/Escalation propagation was written twice as future work ("lands with the sub-process/boundary workstream") when ADR-023, §2.6 has long decided it — both now refer to it, alongside references for the two other delegations (ADR-007, ADR-033); and §1.1's "the runtime today moves a track to TrackWaitForEvent but the delivery edge is missing" describes the pre-ADR baseline this document removed, so it is re-tensed to say so rather than reading as current. |

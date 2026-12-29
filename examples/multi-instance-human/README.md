@@ -63,7 +63,7 @@ the example rather than printing something plausible.
 
 - Guide: [Multi-Instance](../../docs/guides/iteration/multi-instance.md) ·
   [Iteration runtime variables](../../docs/guides/iteration/runtime-variables.md)
-- Design: [ADR-025](../../docs/design/ADR-025-activity-iteration-loop-and-multi-instance.md)
-  §2.6.1, §2.15 · [ADR-020](../../docs/design/ADR-020-human-interaction-execution-model.md) §2.12
+- Design: [ADR-025](../../docs/design/ADR-025-activity-iteration-loop-and-multi-instance.md),
+  §2.6.1, §2.15 · [ADR-020](../../docs/design/ADR-020-human-interaction-execution-model.md), §2.12
 - Simpler starting points: [`usertask/`](../usertask/) (one task, console-driven),
   [`multi-instance-parallel/`](../multi-instance-parallel/) (a fan-out with no human in it)

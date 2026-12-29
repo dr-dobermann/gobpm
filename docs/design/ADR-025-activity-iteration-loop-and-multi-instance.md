@@ -6,8 +6,8 @@
 | Version | v.5.1 |
 | Date | 2026-08-17 |
 | Owner | Ruslan Gabitov |
-| Refines | [SAD-001](SAD-001-vision-and-architecture.md) §5 / §15.3, [ADR-023](ADR-023-sub-process-and-call-activity.md) (the execution-scope model this reuses), [ADR-018](ADR-018-boundary-events-and-activity-interruption.md) (boundary catch for thrown behavior events), [ADR-017](ADR-017-channel-based-event-processing.md) (the single-writer execution model §2.12–§2.13 extend), [ADR-006](ADR-006-events-and-subscriptions.md) (event throwing/catching; §2.9 in-instance delivery, whose processor-identity seam §2.13 moves) |
-| Related | [ADR-007](ADR-007-in-memory-long-waits.md) §2.4 (holdable waits and the per-arm releasability rule §2.13 extends to iteration granularity), [ADR-013](ADR-013-instance-observability.md) (the token view §2.9.1 enriches), [ADR-010](ADR-010-process-data-model.md) (the execution frame that isolates an iteration), [ADR-036](ADR-036-incidents-and-fault-tolerance.md) §2.1–§2.3 (the incident and retry contract §2.14 applies at iteration granularity) |
+| Refines | [SAD-001](SAD-001-vision-and-architecture.md), §5 and §15.3, [ADR-023](ADR-023-sub-process-and-call-activity.md) (the execution-scope model this reuses), [ADR-018](ADR-018-boundary-events-and-activity-interruption.md) (boundary catch for thrown behavior events), [ADR-017](ADR-017-channel-based-event-processing.md) (the single-writer execution model §2.12–§2.13 extend), [ADR-006](ADR-006-events-and-subscriptions.md) (event throwing/catching; §2.9 in-instance delivery, whose processor-identity seam §2.13 moves) |
+| Related | [ADR-007](ADR-007-in-memory-long-waits.md), §2.4 (holdable waits and the per-arm releasability rule §2.13 extends to iteration granularity), [ADR-013](ADR-013-instance-observability.md) (the token view §2.9.1 enriches), [ADR-010](ADR-010-process-data-model.md) (the execution frame that isolates an iteration), [ADR-036](ADR-036-incidents-and-fault-tolerance.md), §2.1, §2.2 and §2.3 (the incident and retry contract §2.14 applies at iteration granularity) |
 
 This ADR decides how an activity marked with *loop characteristics* runs **more
 than once**: BPMN's **Standard Loop** (a condition-driven sequential loop,
@@ -357,7 +357,7 @@ completes** (§13.3.7):
 
 - `true` → the Multi-Instance activity is **done now**: the remaining
   not-yet-completed iterations are **cancelled** (their scopes torn down as a
-  unit, the ADR-018 §interruption mechanism applied per iteration scope), and
+  unit, the interruption mechanism of ADR-018, §2.2, applied per iteration scope), and
   control flows out of the activity.
 - `false` → that iteration is counted; the remaining iterations continue.
 
@@ -897,7 +897,7 @@ a second iteration either never arms or serves the wrong one.
   hands a delivery to that one processor. Differentiation
   is unchanged and remains the hub's: a message reaches the subscription whose
   correlation value matches, a signal reaches every subscription, per
-  ADR-006 §2.9. What moves is only *whose* processor identity is
+  ADR-006, §2.9. What moves is only *whose* processor identity is
   registered — and the decorator dispatches the delivery to the executor that
   owns the matching wait. "Single processor" therefore means one owner and one
   dispatch point, not one subscription; the hub's behaviour is untouched.
@@ -949,7 +949,7 @@ Four things the interface must express, each demanded by a decision above:
   (§2.9.1), the record persists it (§2.13), the incident carries it (§2.14).
   One source, three surfaces, no translation between them.
 - **Cancel it** — for a fired completion condition (§2.7), an interrupting
-  boundary (ADR-023 §2.5) and the terminate cascade (ADR-023 §2.7).
+  boundary (ADR-023, §2.5) and the terminate cascade (ADR-023, §2.7).
   Cancelling is not uniform in *cost*: a node executor abandons an execution, a
   sub-process executor cancels a scope, and a call executor **terminates a
   child instance**. A completion condition firing on iteration 2 of 5 of an
@@ -969,9 +969,9 @@ why.
 The child of a Call Activity is a full Instance, but it does not belong to the
 engine the way a root instance does — it belongs to its caller. That is the
 root/child distinction the engine already draws: the parent records the call
-descriptor and the child the reverse linkage (ADR-033 §2.10, ADR-023
-§2.7), recovery claims a child only through its caller's claim (ADR-033
-§2.10), and incidents exist only at top-level instances (ADR-036 §2.1), so
+descriptor and the child the reverse linkage (ADR-033, §2.10, ADR-023,
+§2.7), recovery claims a child only through its caller's claim (ADR-033,
+§2.10), and incidents exist only at top-level instances (ADR-036, §2.1), so
 a child's failure surfaces at its owner's call node. Under iteration the caller
 owns **N** children, one per ordinal, and two consequences follow that a single
 call never had:
@@ -1009,7 +1009,7 @@ accident — it is what keeps the change contained to how an activity executes.
   body's own tracks are inspected as the tracks they are.
 - **Releasability is per-wait, so a decorator's is the conjunction of its
   executors'.** This is the rule an Event-Based Gateway already applies to its
-  arms (ADR-007 §2.4) at the granularity a gateway needs; a decorator has
+  arms (ADR-007, §2.4) at the granularity a gateway needs; a decorator has
   several waits on one track for the same reason and takes the same rule at
   iteration granularity — that ADR already states eligibility is "per-wait, not
   per-token", which is precisely the property a decorator needs. One unholdable wait keeps the instance resident, as
@@ -1124,7 +1124,7 @@ The invariant is only affordable because the seams it needs already exist as
   one more link: the node's registration call is unchanged, the decorator
   registers itself upward once per activity, and dispatches a delivery down to
   the iteration owning the matched subscription. This is the mechanism §2.13
-  named and [ADR-006](ADR-006-events-and-subscriptions.md) §2.9.5 decides in
+  named and [ADR-006](ADR-006-events-and-subscriptions.md), §2.9.5 decides in
   full.
 - **Scope.** The scope protocol already carries a *request* to a single-writer
   loop. The request carries **what to do**; the loop performs it without knowing
@@ -1197,7 +1197,7 @@ capabilities of the node it holds**, and a decorator answers them ON BEHALF
 of its instances.
 
 That is what makes the decorator the registered event subscriber
-([ADR-006](ADR-006-events-and-subscriptions.md) §2.9.5) by construction
+([ADR-006](ADR-006-events-and-subscriptions.md), §2.9.5) by construction
 rather than by a rule: the driver asks "do you have events to register",
 the decorator says yes and registers as itself. The alternative — a driver that
 tests whether the node is a parallel Multi-Instance and skips registration — is
@@ -1477,7 +1477,7 @@ activity's execution unit still WAITS for its body; what it does not do is
 N−1 their work, and retrying it must re-run *it* — not the activity.**
 
 This is a requirement on §2.13, not a consequence of it. The incident contract
-(ADR-036 §2.1–§2.3) is written in terms of the failing **track**: the track ends
+(ADR-036, §2.1, §2.2 and §2.3) is written in terms of the failing **track**: the track ends
 in `TrackIncident`, the record carries the node, scope path, lineage and cause,
 and retry **spawns a fresh track from the record**. Since §2.13 makes an
 iteration an executor rather than a track, carrying that contract across without
@@ -1493,7 +1493,7 @@ is what persists, and continuation is a fresh <thing> spawned from the record"
 
 - **An executor's failure raises an incident at the activity node, carrying an
   iteration section of the same shape §2.9.1 puts on the token.** Everything
-  ADR-036 §2.1 records is recorded — cause chain, attempt count,
+  ADR-036, §2.1 records is recorded — cause chain, attempt count,
   failure-time data snapshot, scope path — plus the iteration context: the
   kind, the total, the completed count, and which ordinal failed.
 
@@ -1514,11 +1514,11 @@ is what persists, and continuation is a fresh <thing> spawned from the record"
   executor at its ordinal and re-binds its frame; §2.13's rule that frames are
   recomputed from the ordinal rather than persisted is what makes a retry after
   a restart bind the same item as the attempt that failed. Every other executor
-  is untouched, running or parked as it was. This is ADR-036 §2.2's
+  is untouched, running or parked as it was. This is ADR-036, §2.2's
   "siblings are unaffected" at iteration granularity — the same sentence, one
   level down.
 - **The activity cannot complete while one of its instances has an open
-  incident.** ADR-036 §2.2 says an iteration cannot complete with an open
+  incident.** ADR-036, §2.2 says an iteration cannot complete with an open
   incident; the same holds for the activity, and for a sharper reason here:
   output assembly is **positional** (§2.6), so completing with an unresolved
   ordinal would publish a collection with a hole in it and call that success.
@@ -1535,13 +1535,13 @@ is what persists, and continuation is a fresh <thing> spawned from the record"
   standing rule that a failure is never silent.
 - **The failed ordinal is visible in both places an operator looks**: the
   iteration view (§2.9.1) shows that iteration as in-incident, and the incident
-  query (ADR-036 §2.6) returns a record naming the ordinal. "Which
+  query (ADR-036, §2.6) returns a record naming the ordinal. "Which
   iteration failed, and retry that one" is answerable without reading the
   other.
 - **Dehydration is unchanged.** A failed executor holds no goroutine — the
   incident record is the continuation — so an iteration whose only remaining
   continuations are operator-waiting iteration incidents is quiescent, exactly
-  as ADR-036 §2.2 describes.
+  as ADR-036, §2.2 describes.
 
 **Two failures belong to the activity, not to an iteration.**
 
@@ -1559,7 +1559,7 @@ is what persists, and continuation is a fresh <thing> spawned from the record"
   duplicate-side-effect failure the recorded executor set exists to prevent.
 
 **Engine note.** BPMN does not define incidents at all; the standard leaves the
-reaction to an unhandled failure open (ADR-036 §3). Everything here is an
+reaction to an unhandled failure open (ADR-036, §3). Everything here is an
 engine choice about *granularity* — that the unit of failure and retry matches
 the unit of execution — and is invisible to a modeler, who sees only that one
 iteration of a Multi-Instance activity can fail, be retried and succeed while
@@ -1605,7 +1605,7 @@ items** has it return `item.approver`. Neither needs a second mechanism, and
 neither is privileged by the object model.
 
 **The placement is what makes the construct exist at all.** Resolve the triad
-([ADR-020 v.4](ADR-020-human-interaction-execution-model.md) §2.7's single
+([ADR-020](ADR-020-human-interaction-execution-model.md), §2.7's single
 resolution point) over a frame opened at the iteration ROOT with no track, and
 every iteration of an iterated task resolves the same answer. A fan-out whose iterations are all offered to the same candidate list is
 not a fan-out: it is one task announced N times, all of the cost of parallelism
@@ -1667,7 +1667,7 @@ counted. The *what* is the standard's; the *how* is this engine's.
 #### 2.15b Ownership operations are unchanged; three consequences are not
 
 Claiming is already decided and is **not this ADR's to redecide**:
-[ADR-020 v.4](ADR-020-human-interaction-execution-model.md) §2.5.2 defines `Claim` (eligible, and not held by another — idempotent for
+[ADR-020](ADR-020-human-interaction-execution-model.md), §2.5.2 defines `Claim` (eligible, and not held by another — idempotent for
 the holder), `Unclaim` (the holder only) and `Reassign` (unguarded at task
 level, nominee still checked). A fan-out changes none of them. Each iteration
 is an ordinary parked task with its own id and its own resolved eligibility,
@@ -1682,7 +1682,7 @@ engine invariant — a supervisor covering two absences is a legitimate model �
 and §2.6.1 already gives the model the means to enforce it where it matters:
 a `map` result keyed by the assignee with **ErrorOnKeyRewrite** makes a second
 answer from the same person a fault. Putting the rule in the engine would be
-policy in the wrong layer, the same reason ADR-020 v.4 leaves `Reassign`'s
+policy in the wrong layer, the same reason ADR-020 leaves `Reassign`'s
 authority with the embedder.
 
 **A withdrawn iteration takes its ownership with it.** When a
@@ -1849,7 +1849,7 @@ sequential and parallel cores are proven.
 **Finally the human-interaction fan-out** (§2.15): per-iteration performer
 resolution, per-iteration parked identity and ownership, and the
 `ITERATION_OWNERS` register — the contract
-[ADR-020 v.4](ADR-020-human-interaction-execution-model.md) §2.12 states and this
+[ADR-020](ADR-020-human-interaction-execution-model.md), §2.12 states and this
 ADR's machinery has to satisfy.
 
 The order is deliberate: each step is observable on its own, and the ones that
@@ -1862,7 +1862,7 @@ Compensation (§2.10) is outside this order; it is owned by
 
 ## 8. References
 
-- [SAD-001 — Vision & Architecture](SAD-001-vision-and-architecture.md) §5, §15.3
+- [SAD-001](SAD-001-vision-and-architecture.md), §5, §15.3
 - [ADR-023 — Sub-Process & Call Activity Execution Model](ADR-023-sub-process-and-call-activity.md) — the execution-scope model reused here
 - [ADR-018 — Boundary Events & Activity Interruption](ADR-018-boundary-events-and-activity-interruption.md) — boundary catch for behavior events; per-iteration cancellation
 - [ADR-006 — Events & Subscriptions](ADR-006-events-and-subscriptions.md) — event throwing/catching

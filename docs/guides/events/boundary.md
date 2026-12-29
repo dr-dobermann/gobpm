@@ -122,7 +122,7 @@ type BoundaryEvent interface {
 ```
 
 `BoundTo` enforces the **multiplicity rule**: at most one interrupting handler
-per Event Declaration on a given activity (ADR-018 §2.5); non-interrupting
+per Event Declaration on a given activity (ADR-018, §2.5); non-interrupting
 handlers are unbounded. The constructor wires the host, so you normally call
 `proc.Add` and `flow.Link` rather than `BoundTo` directly.
 
@@ -209,10 +209,10 @@ Behavior worth knowing:
   timer's clock starts from activity entry, not process start.
 - **Interrupting fire cancels the host.** The activity's op sees `ctx.Done()`,
   returns early, and its result is thrown away by the interruption checkpoint —
-  the normal outgoing flow is never taken (ADR-018 §2.2).
+  the normal outgoing flow is never taken (ADR-018, §2.2).
 - **Non-interrupting fires alongside.** With `cancelActivity=false` the activity
   keeps running and a *parallel* token is emitted on the exception flow; it may
-  fire more than once (ADR-018 §2.3).
+  fire more than once (ADR-018, §2.3).
 - **With a repository the boundary outlives the instance in memory.** The engine
   holds its deadline or its subscription, and brings the instance back for it. A
   boundary with a *repeating* timer keeps the instance in memory instead. See
