@@ -63,7 +63,8 @@ type FlowChecker interface {
 // ReachabilityJoin is a SynchronizingJoin whose completion is non-local: it
 // fires only when no live token can still reach an un-marked incoming flow. The
 // owning loop supplies reachability through a FlowChecker and re-checks the join
-// when a token parks at it and on every token death (ADR-005, §2.10).
+// when a token parks at it and whenever a token of its scope leaves a node
+// (ADR-005, §2.10).
 type ReachabilityJoin interface {
 	SynchronizingJoin
 
@@ -103,7 +104,7 @@ type Decision struct {
 // ActivationJoin is a converging gateway whose completion is an activation rule over
 // per-triple data guards, arrival counts, and required gates (ADR-005, §2.11). It
 // reuses the reachability machinery (FlowChecker) but, unlike a ReachabilityJoin, a
-// token death makes it ABORT (the arrival count is monotonic, so a death can only
+// token that leaves its node makes it ABORT (the arrival count is monotonic, so it can only
 // make a triple unsatisfiable) rather than fire.
 //
 // The arriving track only Records (reachability and guards are not read off the track

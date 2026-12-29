@@ -33,6 +33,12 @@ func (ls *loopState) removeScope(path scope.DataPath) {
 
 	delete(ls.scopes, path)
 	ls.endJoins(entry.runID)
+
+	for _, inc := range ls.inst.incidents {
+		if t := ls.inst.tracks[inc.trackID]; t != nil && t.scopeID == entry.runID {
+			inc.scopeGone = true
+		}
+	}
 }
 
 // runIDOf names the present run of the scope at path. The root has one run, which lasts
@@ -45,28 +51,61 @@ func (ls *loopState) runIDOf(path scope.DataPath) string {
 	return scopeRunID(path, 0)
 }
 
-// joins lists the converging nodes of the instance, those inside the composites too.
-func (ls *loopState) joins() []exec.JoinScopes {
-	if ls.joinNodes != nil || ls.inst.s == nil {
-		return ls.joinNodes
+// joinGraph is what the joins need to know of the graph of the instance. The graph doesn't
+// change, so it is collected once.
+type joinGraph struct {
+	// links are the Link throws by their catch.
+	links linkThrows
+	// joins are the converging nodes, those inside the composites too.
+	joins []exec.JoinScopes
+}
+
+// linkSource is a Link throw as the graph has paired it.
+type linkSource interface {
+	flow.Node
+
+	LinkTarget() flow.Node
+}
+
+// graph collects the joinGraph on the first use.
+func (ls *loopState) graph() *joinGraph {
+	if ls.joinGraph != nil {
+		return ls.joinGraph
 	}
 
-	ls.joinNodes = []exec.JoinScopes{}
+	g := &joinGraph{links: linkThrows{}}
+	ls.joinGraph = g
+
+	if ls.inst.s == nil {
+		return g
+	}
 
 	ls.inst.s.Walk(func(n flow.Node) bool {
-		if j, ok := n.(exec.JoinScopes); ok && len(n.Incoming()) > 1 {
-			ls.joinNodes = append(ls.joinNodes, j)
+		if j, ok := n.(exec.JoinScopes); ok && isJoin(n) {
+			g.joins = append(g.joins, j)
+		}
+
+		if l, ok := n.(linkSource); ok && l.LinkTarget() != nil {
+			id := l.LinkTarget().ID()
+			g.links[id] = append(g.links[id], n)
 		}
 
 		return true
 	})
 
-	return ls.joinNodes
+	return g
+}
+
+// isJoin reports whether a token synchronizes with others at the node.
+func isJoin(n flow.Node) bool {
+	_, ok := n.(exec.JoinScopes)
+
+	return ok && len(n.Incoming()) > 1
 }
 
 // endJoins makes every join forget a run of a scope that is over.
 func (ls *loopState) endJoins(runID string) {
-	for _, j := range ls.joins() {
+	for _, j := range ls.graph().joins {
 		j.EndScope(runID)
 	}
 }
@@ -74,7 +113,7 @@ func (ls *loopState) endJoins(runID string) {
 // withdrawArrival takes back what a canceled track has marked at a join. Without it a
 // join would count a branch that has no token (ADR-005, §2.4.1).
 func (ls *loopState) withdrawArrival(t *track) {
-	for _, j := range ls.joins() {
+	for _, j := range ls.graph().joins {
 		j.Withdraw(t.scopeID, t.ID())
 	}
 }
@@ -101,6 +140,110 @@ func (ls *loopState) cancelLeftovers(runID string) {
 		t.updateState(TrackCanceled)
 		ls.clearPosition(t)
 	}
+}
+
+// dropPosition takes a token off its node. A join that waits for it is asked after the
+// event (askJoins). Loop goroutine only.
+func (ls *loopState) dropPosition(trackID string) {
+	if _, ok := ls.position[trackID]; !ok {
+		return
+	}
+
+	delete(ls.position, trackID)
+	ls.joinsDue(trackID)
+}
+
+// joinsDue asks for a new decision of the joins in the scope of a track: a token has left
+// a node there, or has come to a join.
+func (ls *loopState) joinsDue(trackID string) {
+	if t := ls.inst.tracks[trackID]; t != nil {
+		ls.dueScopes[t.scopeID] = struct{}{}
+	}
+}
+
+// askJoins asks the waiting joins of every scope in which a token has left a node: a join
+// may have waited for that token alone (ADR-005, §2.10). It runs after the whole event, so
+// a token that the event has started is in its place already. A scope in which a track
+// still owes its fork waits for the fork: the new branches aren't in their places yet.
+func (ls *loopState) askJoins() {
+	if ls.stopping {
+		return
+	}
+
+	if due := ls.takeDueScopes(); len(due) != 0 {
+		ls.recheckJoins(due)
+	}
+}
+
+// takeDueScopes returns the due scopes that have nothing to wait for. A scope waits for an
+// owed fork, and for a running track on an End Event: the event may end the scope, and
+// then its joins have nothing to decide. The end of that track asks them.
+func (ls *loopState) takeDueScopes() map[string]struct{} {
+	if len(ls.dueScopes) == 0 {
+		return nil
+	}
+
+	owed := map[string]struct{}{}
+
+	for id := range ls.forking {
+		if t := ls.inst.tracks[id]; t != nil {
+			owed[t.scopeID] = struct{}{}
+		}
+	}
+
+	for id, n := range ls.position {
+		// a Compensation End Event that waits for its handlers ends nothing else
+		_, waits := ls.waiting[id]
+
+		if t := ls.inst.tracks[id]; t != nil && t.running && isEnd(n) && !waits {
+			owed[t.scopeID] = struct{}{}
+		}
+	}
+
+	for path, entry := range ls.scopes {
+		if ls.inCanceled(path) {
+			owed[entry.runID] = struct{}{}
+		}
+	}
+
+	due := map[string]struct{}{}
+
+	for id := range ls.dueScopes {
+		if _, waits := owed[id]; !waits {
+			due[id] = struct{}{}
+			delete(ls.dueScopes, id)
+		}
+	}
+
+	return due
+}
+
+// inCanceled says whether the scope belongs to a Transaction that is being canceled: its
+// joins have nothing to decide any more. A compensation handler runs under that scope too,
+// but it has to complete.
+func (ls *loopState) inCanceled(path scope.DataPath) bool {
+	for entry := ls.scopes[path]; entry != nil; entry = ls.scopes[entry.parent] {
+		if entry.aborting {
+			return true
+		}
+
+		if entry.host == nil {
+			continue
+		}
+
+		if _, handler := ls.sweeps[entry.host.ID()]; handler {
+			return false
+		}
+	}
+
+	return false
+}
+
+// isEnd reports whether the node is an End Event.
+func isEnd(n flow.Node) bool {
+	en, ok := n.(flow.EventNode)
+
+	return ok && en.EventClass() == flow.EndEventClass
 }
 
 // scopePositions are the positions of the tokens that run in one run of a scope. A track

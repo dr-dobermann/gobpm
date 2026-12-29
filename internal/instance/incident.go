@@ -101,6 +101,9 @@ type incident struct {
 	// attempting says that a retry runs: its track counts for the scope, and the
 	// incident has no pin of its own until the attempt fails too.
 	attempting bool
+	// scopeGone says that the scope has ended since. A dead letter outlives it, but its
+	// token doesn't, and a later run of the scope has the same path.
+	scopeGone bool
 }
 
 // IncidentView is the lock-free, read-only projection of one incident, served
@@ -365,6 +368,7 @@ func (inst *Instance) incidentRecords() []checkpoint.IncidentRecord {
 			Prev:       inc.prev,
 			Data:       inc.data,
 			Attempts:   inc.attempts,
+			ScopeGone:  inc.scopeGone,
 		})
 	}
 
@@ -415,6 +419,7 @@ func (inst *Instance) restoreIncidents(doc *checkpoint.Document) error {
 			data:       rec.Data,
 			attempts:   rec.Attempts,
 			state:      st,
+			scopeGone:  rec.ScopeGone,
 		}
 	}
 
@@ -569,7 +574,7 @@ func (ls *loopState) resolveIncident(
 	// the node is deemed complete: its attempt's armed watches go, and its
 	// recorded position clears.
 	ls.disarmBoundaries(inc.trackID)
-	delete(ls.position, inc.trackID)
+	ls.dropPosition(inc.trackID)
 
 	for _, s := range succsOf(node.Outgoing()) {
 		nt, err := newTrack(s.node, ls.inst, nil)
@@ -602,12 +607,12 @@ func (ls *loopState) resolveIncident(
 // scope pin is deliberately KEPT: the node's token died unconsumed, so the
 // process must never settle Completed past a dead letter — the instance stays
 // alive (parked, Active) until the operator's next act, a Cancel or a
-// compensation. Loop goroutine only.
+// compensation. The failed token keeps its position too: nobody has decided that it
+// goes nowhere, so a join further on waits for it (ADR-005, §2.10). Loop goroutine only.
 func (ls *loopState) dropIncident(inc *incident) {
 	ls.closeIncident(inc, incidentDeadLettered, nil)
 
 	ls.disarmBoundaries(inc.trackID)
-	delete(ls.position, inc.trackID)
 }
 
 // closeIncidentsOvertaken closes the open incident of a host an interrupting
@@ -639,7 +644,7 @@ func (ls *loopState) overtakeIncidents(
 
 		ls.closeIncident(inc, incidentOvertaken, nil)
 		ls.disarmBoundaries(inc.trackID)
-		delete(ls.position, inc.trackID)
+		ls.dropPosition(inc.trackID)
 		ls.releasePin(ctx, inc)
 	}
 
@@ -910,6 +915,9 @@ func (ls *loopState) retryIncident(ctx context.Context, inc *incident) {
 	nt.scopeSeg = inc.scopeSeg
 	nt.prev = append(append([]string{}, inc.prev...), inc.trackID)
 	nt.skipInitialArm = true
+	// a node that has failed at a join is past its synchronization: its token is the
+	// survivor, and the others are consumed. A second arrival would wait for ever.
+	nt.steps[0].joined = isJoin(node)
 
 	ls.transferWatches(inc.trackID, nt)
 
@@ -934,6 +942,7 @@ func (ls *loopState) retryIncident(ctx context.Context, inc *incident) {
 
 	ls.inst.trackCount.Add(1)
 	ls.spawn(ctx, nt)
+	ls.dropPosition(prevTrackID)
 
 	// the retry attempt takes over the incident's single scope pin: released
 	// only AFTER the spawn counted the new track in, so the scope never
@@ -993,11 +1002,20 @@ func (ls *loopState) awaitsArm() bool {
 }
 
 // adoptRestoredIncidents brings back what guards the node of an open incident: its
-// position and its armed boundaries (ADR-036, §2.4). The track that failed ended
+// position and its armed boundaries (ADR-036, §2.4). A dead letter has its position
+// only, for the joins that wait for it (ADR-005, §2.10). The track that failed ended
 // long ago, so it returns as a record without a goroutine. Loop goroutine only.
 func (ls *loopState) adoptRestoredIncidents(ctx context.Context) error {
 	for _, inc := range ls.inst.incidents {
-		if !inc.state.open() {
+		if !inc.state.open() && inc.state != incidentDeadLettered {
+			continue
+		}
+
+		if _, ok := ls.scopes[inc.scopePath]; !ok && inc.scopePath != ls.inst.sc.root {
+			inc.scopeGone = true
+		}
+
+		if inc.scopeGone {
 			continue
 		}
 
@@ -1040,7 +1058,9 @@ func (ls *loopState) adoptRestoredIncidents(ctx context.Context) error {
 
 		ls.inst.tracks[t.ID()] = t
 		ls.position[t.ID()] = node
-		ls.armBoundaries(ctx, t, node)
+		if inc.state.open() {
+			ls.armBoundaries(ctx, t, node)
+		}
 	}
 
 	return nil

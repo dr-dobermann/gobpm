@@ -199,6 +199,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   token left at a Parallel join by a pass that had ended counted in the next pass. (#448)
 - **An Event Sub-Process whose start event leads straight to a joining gateway** counts
   that branch at the gateway. (#448)
+- **An Inclusive and a Complex join wait for a token that can come by a boundary event or
+  by a Link**, and fire as soon as the last branch goes elsewhere, not only when it ends.
+  They fired without the late branch, or hung. (#448)
+- **A retry of a step that failed at a joining gateway goes on** behind the gateway; it
+  waited there for ever. A given-up incident holds the join like an open one. (#448)
+- **A canceled Transaction no longer asks its joins** while it is compensated. An
+  Inclusive join there fired, and a Complex one failed the instance. (#448)
 - **The guard of a Complex join reads the data of its iteration**, `loopCounter` for
   example. The instance failed with "activation rule is unsatisfiable". (#448)
 - **An instance of a process with a required input comes back** from its record: when the

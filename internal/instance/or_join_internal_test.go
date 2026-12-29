@@ -174,7 +174,7 @@ func TestORJoinDeathInstance(t *testing.T) {
 
 // TestORJoinAllArriveInstance: every branch is taken (a parallel split forks all
 // three), so the OR-join completes on the all-marked path and the earlier parked
-// arrivals must be woken — exercises applyMerged's unconditional wake + recheckParked
+// arrivals must be woken — exercises applyMerged's unconditional wake + consumeTrailing
 // in-package (FIX-006).
 func TestORJoinAllArriveInstance(t *testing.T) {
 	_ = data.CreateDefaultStates()

@@ -182,7 +182,9 @@ func TestLinkThrowRedirect(t *testing.T) {
 				"thr", events.MustLinkEventDefinition("go"))
 			require.NoError(t, err)
 
+			require.Nil(t, thr.LinkTarget())
 			thr.SetLinkTarget(cat) // what the graph wiring does
+			require.Equal(t, cat, thr.LinkTarget())
 
 			got, err := thr.Exec(ctx, nil) // the Link path never touches renv
 			require.NoError(t, err)

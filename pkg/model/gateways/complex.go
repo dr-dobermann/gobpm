@@ -191,7 +191,7 @@ func WithActivation(triples ...Triple) ComplexOption {
 // synchronizing join: it owns its arrival state, separate for each execution scope,
 // under its own mutex (ADR-005, §2.4 and §2.4.1, ADR-009) and decides fire / park / abort against its activation rule
 // — a disjunction of Triples — using a data-guard evaluator and reachability supplied
-// by the instance loop. Unlike the OR-join, a token death makes it abort (the arrival
+// by the instance loop. Unlike the OR-join, a token that is lost makes it abort (the arrival
 // count is monotonic), never fire.
 type ComplexGateway struct {
 	joinScopes
@@ -302,10 +302,10 @@ func (cg *ComplexGateway) Record(
 	return false, nil
 }
 
-// Recheck is the loop's activation decision for the scope scopeID (ADR-005, §2.11): it fires when a
-// triple is satisfied (survivor = last-in), aborts when the rule is unsatisfiable, or
-// waits. It runs after an arrival parks (the firing path) and on every token death
-// (the abort path — a death can only make the rule unsatisfiable, never newly satisfy
+// Recheck is the loop's activation decision for the scope scopeID (ADR-005, §2.11): it
+// fires when a triple is satisfied (survivor = last-in), aborts when the rule is
+// unsatisfiable, or waits. It runs after an arrival parks (the firing path) and whenever
+// a token of its scope leaves a node (the abort path — that can only make the rule unsatisfiable, never newly satisfy
 // it). Atomic under the gateway's own mutex.
 func (cg *ComplexGateway) Recheck(
 	scopeID string, eval exec.GuardEval, fc exec.FlowChecker,
@@ -360,7 +360,7 @@ func (cg *ComplexGateway) decide(
 
 	if !anyAlive {
 		// Abort does NOT latch fired: the loop owns the abort action (it fails the
-		// instance), and leaving fired clear lets a later death-triggered Recheck
+		// instance), and leaving fired clear lets a later Recheck
 		// re-detect the same abort idempotently.
 		return exec.Decision{Aborted: true}, nil
 	}

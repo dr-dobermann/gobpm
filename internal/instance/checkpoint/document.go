@@ -176,6 +176,9 @@ type IncidentRecord struct {
 	Prev       []string        `json:"prev,omitempty"`
 	Data       json.RawMessage `json:"data,omitempty"`
 	Attempts   int             `json:"attempts"`
+	// ScopeGone says that the run of the scope in which the step failed is over. The
+	// path may name a later run by now. A document without it reads as before.
+	ScopeGone bool `json:"scope_gone,omitempty"`
 }
 
 // ScopeRecord is one open scope: its path, the codec-encoded data

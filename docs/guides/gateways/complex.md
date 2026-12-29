@@ -159,7 +159,7 @@ directly:
 | Method | Role |
 |---|---|
 | `Record(scopeID, incomingFlowID, arrivingTrackID) (bool, error)` | register an arrival; report whether the gateway already fired in this scope (so the arrival is a trailing token). Makes no decision. Atomic under the gateway's own mutex. |
-| `Recheck(scopeID, eval, fc) (exec.Decision, error)` | the loop's activation decision — fire (survivor = last-in), abort (rule unsatisfiable), or wait. Runs after an arrival parks and on every token death. Atomic. |
+| `Recheck(scopeID, eval, fc) (exec.Decision, error)` | the loop's activation decision — fire (survivor = last-in), abort (rule unsatisfiable), or wait. Runs after an arrival parks and whenever a token of the scope leaves a node. Atomic. |
 | `Withdraw(scopeID, trackID)` / `EndScope(scopeID)` | take back the arrival of a canceled token; forget the arrivals of a scope that is over. |
 | `Exec(ctx, re) ([]*flow.SequenceFlow, error)` | diverging: route through the inclusive split; converging: pass-through continuation of the survivor. The *join* decision is `Recheck`, not `Exec`. |
 | `Clone` / `Validate` / `Node` | the `flow.Node` surface — deep-copy per instance, build-time validation, node handle. |
@@ -177,8 +177,8 @@ Behavior worth knowing:
   mutex and flips to *fired* on the first satisfied triple. Later arrivals are
   counted (the count is monotonic) but do not re-fire — they are trailing
   tokens.
-- **Token death aborts.** Unlike the OR-join, if an incoming token dies the
-  complex join **aborts** rather than firing — a death can only make a
+- **A lost token aborts.** Unlike the OR-join, if a branch goes elsewhere the
+  complex join **aborts** rather than firing — that can only make a
   partial-arrival count unsatisfiable, never newly satisfy it.
 
 ## See also

@@ -97,7 +97,9 @@ its own, so the iterations share the node and not its arrivals (ADR-005, §2.4.1
 
 The join owns its arrival state under its own mutex (ADR-005,
 §2.4 / ADR-009); the instance loop supplies reachability and re-checks the join
-when a token parks at it and on every token death.
+when a token parks at it and whenever a token of its scope leaves a node. A token counts too if a
+boundary event of its activity or a Link leads to the join, and so does a failed step
+until its incident is resolved.
 
 ## Build it
 

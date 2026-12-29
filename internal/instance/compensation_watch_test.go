@@ -68,7 +68,7 @@ func readingHandler(
 // guardWith attaches a Compensation boundary on host routing to handler,
 // returning the nodes to Add.
 func guardWith(
-	t *testing.T, host flow.ActivityNode, handler *activities.ServiceTask,
+	t *testing.T, host, handler flow.ActivityNode,
 ) []flow.Element {
 	t.Helper()
 

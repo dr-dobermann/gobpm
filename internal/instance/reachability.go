@@ -12,6 +12,7 @@ import (
 // reads, yielding a spurious unsatisfiable-rule abort (and the symmetric missed abort).
 type fixedFlowChecker struct {
 	occupied map[string]bool
+	links    linkThrows
 }
 
 // CheckFlows reuses the bound snapshot instead of re-reading live token positions.
@@ -19,7 +20,7 @@ func (f fixedFlowChecker) CheckFlows(
 	node flow.Node,
 	flows []*flow.SequenceFlow,
 ) ([]*flow.SequenceFlow, error) {
-	return checkFlowsWith(node, flows, f.occupied)
+	return checkFlowsWith(node, flows, f.occupied, f.links)
 }
 
 // checkFlowsWith returns the subset of flows still reachable from a live token, given a fixed
@@ -28,6 +29,7 @@ func checkFlowsWith(
 	node flow.Node,
 	flows []*flow.SequenceFlow,
 	occupied map[string]bool,
+	links linkThrows,
 ) ([]*flow.SequenceFlow, error) {
 	joinID := node.ID()
 
@@ -38,7 +40,8 @@ func checkFlowsWith(
 			continue
 		}
 
-		if src := f.Source(); src != nil && reachesOccupied(src, joinID, occupied) {
+		if src := f.Source(); src != nil &&
+			reachesOccupied(src, joinID, occupied, links) {
 			reachable = append(reachable, f)
 		}
 	}
@@ -79,12 +82,37 @@ func joinPositions(
 	return occupied, inTransit
 }
 
-// reachesOccupied reports whether any node on a backward path from start (walking
-// Incoming → Source toward the process start) currently holds a live token. The
-// join node (stopID) is never traversed — a path "through the join" does not count
-// — which also bounds the walk; the visited set additionally guards cycles so a
-// cyclic model cannot hang it.
-func reachesOccupied(start flow.Node, stopID string, occupied map[string]bool) bool {
+// linkThrows lists the Link throws by the id of the catch that they lead to.
+type linkThrows map[string][]flow.Node
+
+// predecessors are the nodes from which a token can come to n: the sources of its flows,
+// the activity that a boundary event is attached to, and the throws of a Link catch
+// (ADR-005, §2.10).
+func (l linkThrows) predecessors(n flow.Node) []flow.Node {
+	pp := append([]flow.Node{}, l[n.ID()]...)
+
+	if be, ok := n.(flow.BoundaryEvent); ok {
+		if host := be.AttachedTo(); host != nil {
+			pp = append(pp, host)
+		}
+	}
+
+	for _, in := range n.Incoming() {
+		if src := in.Source(); src != nil {
+			pp = append(pp, src)
+		}
+	}
+
+	return pp
+}
+
+// reachesOccupied reports whether any node on a backward path from start (toward the
+// process start) currently holds a live token. The join node (stopID) is never traversed
+// — a path "through the join" does not count — which also bounds the walk; the visited
+// set additionally guards cycles so a cyclic model cannot hang it.
+func reachesOccupied(
+	start flow.Node, stopID string, occupied map[string]bool, links linkThrows,
+) bool {
 	visited := map[string]bool{stopID: true}
 	stack := []flow.Node{start}
 
@@ -103,11 +131,7 @@ func reachesOccupied(start flow.Node, stopID string, occupied map[string]bool) b
 			return true
 		}
 
-		for _, in := range n.Incoming() {
-			if src := in.Source(); src != nil {
-				stack = append(stack, src)
-			}
-		}
+		stack = append(stack, links.predecessors(n)...)
 	}
 
 	return false

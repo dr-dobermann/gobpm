@@ -112,9 +112,9 @@ func (j *askedJoin) Recheck(
 	return false, "", nil
 }
 
-// TestRecheckAwaitingJoins: a join is asked once for each scope in which a token waits at
-// it, and not at all if no token waits.
-func TestRecheckAwaitingJoins(t *testing.T) {
+// TestRecheckJoins: a join is asked once for each scope in which a token waits at
+// it, not at all if no token waits, and not for a scope that isn't due.
+func TestRecheckJoins(t *testing.T) {
 	p, _, _, _, _ := orDiamond(t)
 	inst := newDiamondInstance(t, p)
 
@@ -124,10 +124,11 @@ func TestRecheckAwaitingJoins(t *testing.T) {
 	j := &askedJoin{InclusiveGateway: ig, asked: map[string]int{}}
 	ls := newLoopState(inst)
 
-	ls.recheckAwaitingJoins()
+	due := map[string]struct{}{"s1": {}, "s2": {}}
+	ls.recheckJoins(due)
 	require.Empty(t, j.asked)
 
-	for _, scopeID := range []string{"s1", "s1", "s2"} {
+	for _, scopeID := range []string{"s1", "s1", "s2", "s3"} {
 		tr, err := newTrack(j, inst, nil)
 		require.NoError(t, err)
 
@@ -137,14 +138,14 @@ func TestRecheckAwaitingJoins(t *testing.T) {
 		ls.parked[tr.ID()] = j
 	}
 
-	ls.recheckAwaitingJoins()
+	ls.recheckJoins(due)
 	require.Equal(t, map[string]int{"s1": 1, "s2": 1}, j.asked)
 }
 
-// TestRecheckParkedTrailing covers the trailing-token branch (FIX-006, SRD-028 FR-5/FR-6): a
+// TestConsumeTrailing covers the trailing-token branch (FIX-006, SRD-028 FR-5/FR-6): a
 // token that parks at an OR-join which has ALREADY fired is consumed (Merged), woken, and dropped
 // from the loop-owned position/parked views.
-func TestRecheckParkedTrailing(t *testing.T) {
+func TestConsumeTrailing(t *testing.T) {
 	_ = data.CreateDefaultStates()
 
 	p, err := process.New("or-trailing")
@@ -190,7 +191,7 @@ func TestRecheckParkedTrailing(t *testing.T) {
 	ls.position[tr.ID()] = join
 	ls.parked[tr.ID()] = join
 
-	ls.recheckParked(tr)
+	require.True(t, ls.consumeTrailing(tr, join))
 
 	require.True(t, tr.inState(TrackMerged), "a trailing token is consumed (Merged)")
 	require.NotContains(t, ls.position, tr.ID(), "dropped from the position view")
@@ -206,7 +207,7 @@ func TestRecheckParkedTrailing(t *testing.T) {
 // TestApplyEventParkedDuringShutdown covers the shutdown guard of the evParked case (SRD-028
 // FR-3): once the loop is stopping, stopAll has cleared the parked view and joins do not fire,
 // so a late park must NOT be recorded — otherwise it would leave a stale entry a later
-// recheckAwaitingJoins would walk.
+// recheckJoins would walk.
 func TestApplyEventParkedDuringShutdown(t *testing.T) {
 	p, split, _, _, _ := orDiamond(t)
 	inst := newDiamondInstance(t, p)

@@ -177,8 +177,8 @@ Recheck(scopeID string, eval GuardEval, fc FlowChecker) (Decision, error)
   interrupted tracks. The position of a track without a goroutine, which waits at a Parallel
   join or has an incident, is removed at once, and one that waits is marked as canceled.
 - **Reachability.** `joinPositions` takes the tokens of one scope id only, for the occupied
-  nodes and for the arrival in transit. `recheckAwaitingJoins` asks each pair of a join and
-  a scope once.
+  nodes and for the arrival in transit. `recheckAwaitingJoins`, now `recheckJoins`, asks each
+  pair of a join and a scope once.
 - **The walk back** goes from a boundary event to the activity it is attached to, and from
   a Link catch to all its throws in the same container. The visited set covers these steps
   too.
@@ -187,7 +187,12 @@ Recheck(scopeID string, eval GuardEval, fc FlowChecker) (Decision, error)
   failure that is caught, *Resolve* and an overtaken incident. It does so after the whole
   event is handled, so a token that the event has started is already there. While a track
   of the scope owes its fork (`forking`), the joins of the scope aren't asked; `evFork`
-  asks them.
+  asks them. They aren't asked either while a running track is on an End Event: a
+  Terminate there would come too late for a Complex join, which fails the instance as soon
+  as its rule can't be satisfied. The end of the track asks them. For the same reason the
+  joins of a Transaction that is being canceled, and of the scopes in it, aren't asked
+  while the compensation runs; those of a compensation handler are. A Compensation End
+  Event that waits for its handlers doesn't hold the joins up.
 - **The guard** is evaluated in a frame at the scope of the join.
 - **The survivor.** `retryIncident` marks the new track as past the join if the node is a
   converging join, and `synchronize` lets it through. An incident there is always that of
@@ -196,7 +201,9 @@ Recheck(scopeID string, eval GuardEval, fc FlowChecker) (Decision, error)
   position of the failed track away when it spawns the new one.
 - **Dead letters.** `dropIncident` keeps the position of the failed token, and
   `adoptRestoredIncidents` brings it back for a dead-lettered incident as well, without its
-  boundaries. A cancel of the scope takes the position away.
+  boundaries. The end of the scope takes the position away. The incident keeps that
+  (`scopeGone`, recorded as `scope_gone`), because a later run of the scope has the same
+  path: after a restart the dead letter must not hold a position there.
 
 #### §3.2.5 Guides and CHANGELOG
 
@@ -210,7 +217,8 @@ contracts under *Changed* as **breaking**, the five symptoms under *Fixed*.
 
 ### §4.1 Regression tests
 
-T-1 to T-17 in `internal/instance/join_scope_test.go`, T-18 to T-20 in `pkg/model/gateways`.
+T-8 to T-10, T-16, T-17 and T-21 in `internal/instance/join_waits_test.go`, T-1 to T-7 and
+T-11 to T-15 in `join_scope_test.go` beside it, T-18 to T-20 in `pkg/model/gateways`.
 
 | # | Test | Assertion |
 |---|---|---|
@@ -231,6 +239,7 @@ T-1 to T-17 in `internal/instance/join_scope_test.go`, T-18 to T-20 in `pkg/mode
 | T-15 | the start event of an Event Sub-Process leads to a join directly and through an activity | the join waits for both, and the instance completes |
 | T-16 | a token has forked and the loop has the move but not the fork, when another track ends | the join doesn't fire before the new branches are there |
 | T-17 | two joins directly behind each other | the second one waits for its own branches |
+| T-21 | a token waits at a Complex join with threshold 2, and the other branch goes to a Terminate End Event of the Sub-Process; another run in which an End Event fails; a Transaction whose other branch goes to a Cancel End Event, with an Inclusive and a Complex join, while the compensation handler has a join of its own | the Sub-Process ends and the instance completes; the join of the Transaction isn't asked, the one of the handler is; the failed End Event doesn't hold the join up |
 | T-18 | the three gateways with two scope ids: arrivals mixed, `EndScope` of one, `Withdraw` of a track | the other scope is untouched; an ended scope starts empty |
 | T-19 | `Arrive` and `Record` with an empty scope, an empty track and a foreign flow | an error that names the function and the parameter |
 | T-20 | an unknown scope in every other method | no effect and no panic |

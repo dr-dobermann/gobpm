@@ -468,7 +468,10 @@ Inclusive Gateway join*), with one deliberate improvement over it:
   **dies** (ends / is canceled / is merged elsewhere) — a death can remove the last
   token that could still reach an un-marked flow. A token that moves on can do the same:
   an activity that has ended takes its boundary events with it. So the rule is re-checked
-  whenever a token leaves a node, and not before all tokens of a fork are there. This
+  whenever a token leaves a node, and not before all tokens of a fork are there. A token
+  that has come to an End Event is asked about when it has ended there: the event may end
+  the whole scope (Terminate, Error, Cancel), and then the join has nothing to decide.
+  After a Cancel that holds while the Transaction is compensated. This
   **fixes the worst Camunda 7
   failure mode**, where the join is checked *only* on arrival, so an interrupted
   awaited branch hangs the join **forever**. gobpm's single event-loop already

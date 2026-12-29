@@ -207,6 +207,9 @@ type stepInfo struct {
 	// incoming flow delivered the arriving token.
 	inFlow *flow.SequenceFlow
 	state  stepState
+	// joined says that the token is past the synchronization of the join at node: it is
+	// the survivor. It holds until the token leaves the node.
+	joined bool
 }
 
 // execHandle carries an activityExec through an atomic.Pointer — the
@@ -425,7 +428,7 @@ type track struct {
 // record appends a track-state transition to the history, copy-on-write, and
 // publishes it atomically. It runs on the track's own run goroutine, and also on
 // the loop goroutine when the loop finalizes a QUIESCENT merged track (applyMerged
-// / recheckParked -> updateState(TrackMerged) -> record). That track's own
+// / consumeTrailing -> updateState(TrackMerged) -> record). That track's own
 // goroutine has already returned (AwaitingMerge) or is suspended on parkCh
 // (AwaitSync), so the loop-side read of t.steps is ordered after the track's last
 // write by the emit / parkCh handoff (the single writer of a quiescent track,
@@ -2089,8 +2092,14 @@ func (t *track) discardOrFail(ctx context.Context, err error) {
 // represented by the absorbed tracks' own path entries — each terminating at
 // the join, Consumed — not by folding their ids into the survivor's parent slot.
 //
+// The attempt of a retry is past the join already, and proceeds.
+//
 // An error means that the engine has given the join wrong parameters.
 func (t *track) synchronize(step *stepInfo) (proceed bool, err error) {
+	if step.joined {
+		return true, nil
+	}
+
 	// A converging Complex gateway (ADR-005, §2.11) is an ActivationJoin, not a
 	// SynchronizingJoin — handle it on its own path.
 	if aj, ok := step.node.(exec.ActivationJoin); ok &&
