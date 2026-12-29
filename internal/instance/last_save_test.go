@@ -165,6 +165,30 @@ func TestARecordWaitsForTheEndOfATrack(t *testing.T) {
 	require.Equal(t, saveDone, ls.writeCheckpoint(t.Context(), Active))
 }
 
+// FIX-057 T-16: a request learns that another engine has the instance also if the save
+// that would have told it waits for another event.
+func TestARequestLearnsOfTheLossWithoutASave(t *testing.T) {
+	inst, ls, _ := newArmedInstance(t)
+	inst.cpOwner, inst.cpGroup, inst.cpTTL = "engine-A", "engine-A", time.Minute
+	inst.EngineRuntime = scriptedRuntime{inst.EngineRuntime, &scriptedStore{
+		saves: []error{errs.New(errs.M("stale"), errs.C(errorClass, errs.ConcurrentUpdate))},
+		stored: &repository.InstanceRecord{
+			RecVersion: 9, Status: repository.StatusActive,
+			Lease: repository.Lease{Owner: "engine-B", Incarnation: 7},
+		},
+	}}
+
+	ls.confirmOwner(t.Context())
+	require.NoError(t, inst.LossErr(), "no save is due, so the last one has told it")
+
+	ls.forking["t"] = struct{}{}
+	ls.checkpointNow(t.Context())
+	require.NoError(t, inst.LossErr())
+
+	ls.confirmOwner(t.Context())
+	require.True(t, HasClass(inst.LossErr(), errs.NotOwner))
+}
+
 // pauseClock passes every pause at once and records it.
 type pauseClock struct {
 	now    time.Time

@@ -355,14 +355,6 @@ func (ls *loopState) adoptRestoredScopes(initial []*track) error {
 				errs.C(errorClass, errs.InvalidState))
 		}
 
-		pins := 0
-
-		for _, inc := range ls.inst.incidents {
-			if inc.scopePath == path && incidentHoldsScope(inc) {
-				pins++
-			}
-		}
-
 		// a FANNED-OUT instance's scope carries its ordinal in its own segment, so
 		// the entry is rebuilt from the path alone — no open-set record, and no
 		// group to belong to. Its drain waits for the re-attach exactly as a serial
@@ -380,15 +372,73 @@ func (ls *loopState) adoptRestoredScopes(initial []*track) error {
 			node:        node,
 			tx:          bindTransaction(node),
 			parent:      parent,
-			active:      pins,
+			active:      ls.incidentPins(path),
 			awaitAttach: true,
 			instance:    ord >= 0,
 			ordinal:     max(ord, 0),
+			endPending:  ls.recordedEnding(path),
 		}
 		ls.waiting[host.ID()] = struct{}{}
+		host.resumesPass = ord < 0 && standardLoopOf(node) != nil
 	}
 
 	return nil
+}
+
+// incidentPins counts the incidents that hold a scope open.
+func (ls *loopState) incidentPins(path scope.DataPath) int {
+	pins := 0
+
+	for _, inc := range ls.inst.incidents {
+		if inc.scopePath == path && incidentHoldsScope(inc) {
+			pins++
+		}
+	}
+
+	return pins
+}
+
+// recordedEnding is the phase of a scope that was ended from inside before the record was
+// taken, and empty for every other one.
+func (ls *loopState) recordedEnding(path scope.DataPath) observability.Phase {
+	for i := range ls.inst.restoredScopes {
+		if rec := &ls.inst.restoredScopes[i]; rec.Path == string(path) {
+			return observability.Phase(rec.Ending)
+		}
+	}
+
+	return ""
+}
+
+// drainRestoredScopes marks the restored scopes in which nothing is left. The record was
+// taken when their work had ended and before they were closed: a drain or an end from
+// inside that waited for the host, the canceled work of an Ad-Hoc container, a
+// Transaction that has left through its parent. No event will come from such a scope, so
+// the re-attach of its host completes it. An offer of an Ad-Hoc container waits for a
+// person, and an abort has a teardown of its own. Runs on the loop goroutine, after the
+// spawns have counted the tracks in.
+func (ls *loopState) drainRestoredScopes() {
+	for _, entry := range ls.scopes {
+		offers := entry.adHoc != nil && len(entry.adHoc.offered) > 0
+
+		if entry.active == 0 && !entry.aborting && !offers {
+			entry.drainPending = entry.awaitAttach
+		}
+	}
+}
+
+// dropUnattached cancels the restored scopes of a host that leaves its activity without
+// having attached to them: it has failed before that. Nobody would ever end them.
+func (ls *loopState) dropUnattached(ctx context.Context, host *track) {
+	for path, entry := range ls.scopes {
+		if entry.host != host || !entry.awaitAttach {
+			continue
+		}
+
+		ls.cancelScope(ctx, path, observability.PhaseCanceled)
+		delete(ls.waiting, host.ID())
+		ls.serveScopeQueue(ctx, path, entry)
+	}
 }
 
 // adoptLegacyLeafGroup resumes a SCHEMA-5 parallel LEAF fan-out. Its

@@ -203,9 +203,10 @@ under [Multi-Instance](multi-instance.md#what-the-iterations-produce).
 
 A loop restored mid-flight resumes at its recorded pass (the position rides
 the instance checkpoint, ADR-033, §2.10), a task as well as a Sub-Process.
-Completed passes never re-run, a declared array or map keeps their results,
-and the loop condition re-evaluates at the resumed pass over the restored
-data.
+Completed passes never re-run, and a declared array or map keeps their results.
+The pass of a Sub-Process that was open goes on: its condition has been tested,
+and the next pass tests it again. For a task the condition is evaluated again at
+the resumed pass, over the restored data.
 
 
 ## See also

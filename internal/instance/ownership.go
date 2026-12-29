@@ -125,6 +125,22 @@ func (ls *loopState) renewLease(ctx context.Context) {
 		}
 	}
 
+	ls.renewRecord(ctx)
+}
+
+// confirmOwner finds out for a request whether the instance still belongs to this engine,
+// if the save that would have told it waits for another event.
+func (ls *loopState) confirmOwner(ctx context.Context) {
+	if ls.saveDue && ls.inst.cpOwner != "" && !ls.detached {
+		ls.renewRecord(context.WithoutCancel(ctx))
+	}
+}
+
+// renewRecord writes the record as it is in the store with a new lease, which fails if
+// another engine has claimed it.
+func (ls *loopState) renewRecord(ctx context.Context) {
+	inst := ls.inst
+
 	rec, found, err := inst.Repository().Load(ctx, inst.ID())
 
 	switch {

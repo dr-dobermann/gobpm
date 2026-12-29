@@ -194,9 +194,14 @@ type IncidentRecord struct {
 // scope (a plain composite, or a sequential pass reusing one scope), and
 // the 0-based instance number for one of N fanned out. An empty HostTrack
 // marks a Schema ≤ 6 document, whose restore falls back to the search.
+//
+// Ending is the phase of a scope that was ended from inside and is only still open
+// because its host, itself restored, hadn't attached to it yet. It is empty for every
+// other scope, and a document without it reads as before.
 type ScopeRecord struct {
 	Path      string          `json:"path"`
 	HostTrack string          `json:"host_track,omitempty"`
+	Ending    string          `json:"ending,omitempty"`
 	Data      json.RawMessage `json:"data,omitempty"`
 	Ordinal   int             `json:"ordinal,omitempty"`
 }

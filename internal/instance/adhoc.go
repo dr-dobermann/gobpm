@@ -600,26 +600,6 @@ func (ls *loopState) adoptRestoredAdHoc(initial []*track) error {
 	return nil
 }
 
-// completeRestoredAdHoc completes a restored container that has nothing left
-// to drive its drain: a stopped container captured in its cancel window — the
-// completion condition fired and cancelScope ran, but the canceled tracks
-// settled before the capture — restores with no live work, no offer and no
-// further routing, so nothing will ever call completeScope. The drain condition
-// is already met, and the re-attach of the host completes the scope. Runs on the
-// loop goroutine, after the spawns counted tracks in.
-func (ls *loopState) completeRestoredAdHoc() {
-	for _, entry := range ls.scopes {
-		if entry.adHoc == nil || !entry.adHoc.stopped {
-			continue
-		}
-
-		if entry.active == 0 && len(entry.adHoc.running) == 0 &&
-			len(entry.adHoc.offered) == 0 && !ls.stopping {
-			entry.drainPending = true
-		}
-	}
-}
-
 // spawnAdHoc starts one routed activity as its own track in the Ad-Hoc scope,
 // counting it live, and records who selected it. Mirrors seedScope's pre-spawn
 // discipline: the scope path and the routed activity are set on the loop

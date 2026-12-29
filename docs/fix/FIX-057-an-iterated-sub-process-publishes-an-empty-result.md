@@ -89,15 +89,22 @@ reads what an iteration leaves in its scope. The document is a Draft, so the ver
 - New `endScopeEarly` for both paths. The host of a restored scope may not have attached to
   it yet. Everything in the scope ends then, and the attach ends the scope itself
   (`endPending`); before, the host opened the scope anew and the pass ran twice.
-- New `recordHeld`: no record is written while a restored scope is over and its host hasn't
-  attached. Such a record shows an open scope with nothing in it, and an instance restored
-  from it would wait forever. That could happen to a scope that drained too
-  (`drainPending`). The attach writes the record. `completeRestoredAdHoc` leaves the end to
-  the attach as well.
+- New `drainRestoredScopes` in place of `completeRestoredAdHoc`. A record can show an open
+  scope with nothing in it: a drain or an end that waits for the attach, or a Transaction
+  that has left through its parent. An instance restored from it waited forever. A
+  restored scope without a track, an incident, an offer or an abort is over now, and the
+  attach completes it. This also helps the records that are already in a store.
+- The record of a scope has one more optional field, `ending`: the scope was ended from
+  inside, so an output that it didn't reach stays a gap after a restart. The number of the
+  schema stays, because a record without the field reads as before.
 - `eventOwed`, before `moveOwed`: a record also waits for the end of a track that the loop
-  hasn't heard of yet. The track is missing in the record, and its scope would stay open
-  there with nothing in it. This one doesn't need a restart before: any save of another
-  branch could hit the moment.
+  hasn't heard of yet. A failure would be missing in it, and its scope would seem to be over.
+- `confirmOwner`: a request asks the store itself whose the instance is when its save has to
+  wait. It was accepted before on an instance that another engine had.
+- `loopDecorator.run` doesn't test the condition again for a restored pass whose scope is
+  open: the pass has begun (ADR-025 v.5.1 §2.3). The host left the loop otherwise, and
+  nobody closed the scope. `dropUnattached` cancels the scopes of a host that fails before
+  it has attached.
 - New mark `scopeGone` of a track whose scope was canceled with it. Passes in turn open
   their scopes under one path, and the late end of a branch of the last pass was counted in
   the scope of the next one, which was closed before its work was done. `decScope`,
@@ -139,9 +146,12 @@ from the number of its iteration.
 | T-8 | every iteration ends by a Terminate End Event, or by the completion condition of an Ad-Hoc Sub-Process while another activity runs | the result and the output collection have the values; a pass that didn't write one is a gap, also when the condition is met and nothing else runs |
 | T-9 | a record with an empty array and two completed passes | the third pass gets its slot, the first two are empty |
 | T-10 | a restored pass ends by a Terminate End Event before its host has attached | the pass isn't run again, and its output is there |
-| T-11 | a restored scope ends or drains before its host has attached | no record shows an open scope without a track |
+| T-11 | every record that is written while a restored scope ends or drains before the attach, or a Transaction leaves through its parent | the instance restored from it completes; an output that an ended pass didn't reach is a gap |
 | T-12 | the same with a running compensation, an armed Event Sub-Process and an open incident in the scope | no further handler starts, the event is disarmed, the incident is overtaken, and the scopes under it are closed |
 | T-13 | a track has ended and the loop hasn't heard of it | no record is written until it has |
+| T-14 | a pre-tested loop is restored in an open pass whose body has made the condition false | the pass goes on and gives its result, and there is no next one |
+| T-15 | the host fails before the attach | an incident; its retry opens a new scope, and the instance completes |
+| T-16 | a request when the save has to wait and another engine has the instance | it is refused with `errs.NotOwner` |
 
 T-1 to T-3, T-5 and T-6 fail on master with an empty result.
 
@@ -162,7 +172,8 @@ The tests walk the three kinds of iteration in one table, so a new kind is one m
 - A process that declared such a result gets it filled. An output collection gets the
   item of an iteration that ended early, where it had a gap. A process that has an empty key now gets
   an incident instead of an empty map.
-- No public signature and no record format changes.
+- No public signature changes. The record gets the optional field `ending`; an engine
+  without this change ignores it.
 - An instance that was saved in the middle of such an activity by an engine without this
   change keeps the gaps of the iterations that had already completed.
 - A retry of the incident runs the whole activity again, as it does for a task today.

@@ -198,6 +198,9 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 
 	first := d.firstPass()
 
+	resumes := t.resumesPass
+	t.resumesPass = false
+
 	// one step of the token, however many passes run (ADR-025, §2.13b.1e).
 	t.updateState(TrackExecutingStep)
 	t.record(TrackExecutingStep)
@@ -213,8 +216,11 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		}
 
 		// pre-tested (while) tests every pass; post-tested (do-while) skips
-		// the first — one test site for both.
-		if d.sl.TestBefore() || pass > 0 {
+		// the first — one test site for both. A restored pass whose scope is open has
+		// begun, so its test is over: what its body has written since decides about
+		// the next pass.
+		begun := resumes && pass == first
+		if !begun && (d.sl.TestBefore() || pass > 0) {
 			cont, err := t.evalLoopCond(ctx, step.node, d.sl)
 			if err != nil {
 				return nil, err
@@ -421,7 +427,7 @@ func (t *track) evalLoopCond(
 
 // firstPass opens the declared result and returns the pass to begin with. A
 // restored loop goes on with its recorded pass: the ones before it are done, and
-// the loop condition is evaluated again for this one.
+// the loop condition is evaluated again for this one, unless its scope is open.
 func (d *loopDecorator) firstPass() int {
 	t := d.t
 

@@ -206,9 +206,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reach is empty and no longer ends the instance. A branch that it canceled could be
   counted in the next iteration, which then ended before its work was done; and after a
   restart the iteration could be executed again. (#411)
-- **A Sub-Process that has just ended is not recorded as open.** If the engine stopped right
-  after such a record, the instance waited for the end of the Sub-Process for ever after the
-  restart. (#411)
+- **An instance whose record was taken just as a Sub-Process ended goes on after a restart.**
+  It waited for the end of the Sub-Process for ever. Such records that are already in the
+  store are read rightly too. (#411)
+- **A Standard Loop that tests first doesn't leave an open pass after a restart.** The
+  condition was tested again for a pass that had begun, and if it was false by then, the
+  process went on beside the open Sub-Process. (#411)
 - **An incident takes no operation while its retry runs.** `RetryIncident`,
   `ResolveIncident` and `DropIncident` return an error of the class `errs.InvalidState`
   then. A second retry executed the step twice at once, and the process went on

@@ -106,7 +106,8 @@ func (ls *loopState) checkpointNow(ctx context.Context) {
 		return
 	}
 
-	ls.saveDue = ls.recordHeld()
+	// a record between a move and its fork would know one branch of them
+	ls.saveDue = len(ls.forking) > 0
 	if ls.saveDue {
 		return
 	}
@@ -114,25 +115,6 @@ func (ls *loopState) checkpointNow(ctx context.Context) {
 	if ls.writeCheckpoint(ctx, inst.State()) == saveLost {
 		ls.detach()
 	}
-}
-
-// recordHeld reports whether a record would show the instance in the middle of a change
-// that an event on its way completes. Between a move and its fork it would know one
-// branch of them. A restored scope that is over before its host has re-attached would be
-// recorded as open with nothing in it, and an instance restored from that record would
-// wait for its end forever.
-func (ls *loopState) recordHeld() bool {
-	if len(ls.forking) > 0 {
-		return true
-	}
-
-	for _, entry := range ls.scopes {
-		if entry.awaitAttach && (entry.drainPending || entry.endPending != "") {
-			return true
-		}
-	}
-
-	return false
 }
 
 // eventOwed reports whether a track has done something that the loop has yet to hear of
@@ -266,6 +248,8 @@ func (ls *loopState) captureDocument(
 			if entry.instance {
 				rec.Ordinal = entry.ordinal
 			}
+
+			rec.Ending = string(entry.endPending)
 		}
 
 		doc.Scopes = append(doc.Scopes, rec)

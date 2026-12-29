@@ -251,10 +251,9 @@ func (inst *Instance) spawnInitial(
 		return false
 	}
 
-	// a stopped ad-hoc container with nothing live completes here — the spawns
-	// above have counted every restored track into its scope, so the drain check
-	// is over the real accounting.
-	ls.completeRestoredAdHoc()
+	// a scope with nothing live is over — the spawns above have counted every
+	// restored track into its scope, so the check is over the real accounting.
+	ls.drainRestoredScopes()
 
 	return true
 }
@@ -1427,6 +1426,8 @@ func (ls *loopState) applyParked(ev trackEvent) {
 // loop-owned views and its boundaries disarmed; an incident keeps both (ADR-036,
 // §2.4). Called only from apply.
 func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
+	ls.dropUnattached(ctx, ev.track)
+
 	caught := ls.matchErrorBoundary(ctx, ev.track) ||
 		ls.matchErrorScopeChain(ctx, ev.track)
 
@@ -1680,7 +1681,7 @@ func (ls *loopState) dehydrateTrack(t *track) {
 func (ls *loopState) maybeDehydrate(ctx context.Context) {
 	inst := ls.inst
 	if inst.cpOwner == "" || ls.dehydrating || ls.stopping ||
-		ls.recordHeld() || inst.pinnedResident() {
+		len(ls.forking) > 0 || inst.pinnedResident() {
 		return
 	}
 

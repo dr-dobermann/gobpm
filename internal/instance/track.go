@@ -396,6 +396,9 @@ type track struct {
 	// iteration may have opened one under the same path, and what this track still
 	// reports doesn't concern that one. Loop-owned.
 	scopeGone bool
+	// resumesPass says that a restored Standard Loop finds the scope of its pass open.
+	// Set before the track is spawned, taken by its own goroutine.
+	resumesPass bool
 	// running says that the goroutine of this track was started and that the loop has not
 	// heard of its end. The loop alone reads and writes it.
 	running bool

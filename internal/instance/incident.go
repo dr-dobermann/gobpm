@@ -536,6 +536,7 @@ func (ls *loopState) handleIncidentRequest(
 	ls.inst.refreshIncidentsSnap()
 	ls.rearmIncidentRetryTimer()
 	ls.maybeCheckpoint(ctx, evIncident)
+	ls.confirmOwner(ctx)
 
 	// the save may have found that the operation belongs to another engine
 	if lost := ls.inst.LossErr(); lost != nil {
