@@ -135,7 +135,9 @@ RestoreFired(scopeID string) error // an empty scopeID is refused
   handler has opened and everything under them: data, tracks, ledgers, boundaries, sweeps,
   ad-hoc states, incidents and fired joins. The calls made there and the call of a handler
   that is itself a Call Activity go into the new field `SweepRecord.Calls`, the ids of the
-  children, and not into `Document.Calls`. An instance with an incident in such a scope
+  children, and not into `Document.Calls`. If the handler compensates something itself, its
+  sweep is left out too, and the calls of that inner handler go into the sweep around it.
+  An instance with an incident in such a scope
   stays in memory without a change: the host of the handler waits for its scope, so the
   loop goes on.
 
@@ -235,7 +237,7 @@ T-1 to T-18 and T-21 in `internal/instance/join_restore_test.go`, T-19 and T-20 
 | T-21 | a restored instance with a fired join is recorded and restored once more | the join still consumes its late token |
 | T-17 | a record of schema 7 has a leftover token of a closed scope; the same scope with a token at another node | the first is left out, and the instance completes; the second is refused |
 | T-18 | a record of schema 7 with the retry of FIX-059 §1.3 that waits at an Inclusive and at a Complex join | the retry goes on, and the incident is closed |
-| T-19 | an engine with a repository: the handler is a Call Activity, or calls one inside, and the child waits; the engine is restarted, with a record of schema 8 and of schema 7 | the record of the first child is `Terminated`, the handler calls one new child, the caller completes |
+| T-19 | an engine with a repository: the handler is a Call Activity, or calls one inside, in two parallel iterations or from a handler of its own, and the child waits; the engine is restarted, with a record of schema 8 and of schema 7 | the record of each first child is `Terminated`, the handler calls anew, once for each, the caller completes |
 | T-20 | the same, and the caller can't be restored; the same, and the scope of the sweep is canceled at the start | no child of the handler goes on running |
 
 T-1, T-3, T-7 and T-11 fail on master.

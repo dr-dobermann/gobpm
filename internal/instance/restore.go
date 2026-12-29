@@ -170,6 +170,7 @@ func (inst *Instance) restoreFrom(
 	doc *checkpoint.Document, pending *PendingTrigger,
 ) error {
 	ctx := context.Background()
+	doc = withoutHandlers(doc)
 
 	if err := inst.restoreScopes(ctx, doc); err != nil {
 		return err

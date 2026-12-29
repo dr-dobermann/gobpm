@@ -385,7 +385,10 @@ ever re-executes, and no construct defers the capture:
 - A **resolving compensation sweep**: the remaining queue resumes in
   reverse completion order; the handler that was RUNNING re-runs (a
   handler is an effect — at-least-once over its immutable snapshot);
-  the wait-throw resumes only after the drain.
+  the wait-throw resumes only after the drain. A handler that is or
+  contains a Sub-Process runs again from its beginning: what it had
+  opened is not in the record, and an instance that it had called is
+  terminated and called anew.
 - An **Ad-Hoc Sub-Process**: the routing state — completed counts, a
   manual container's pending offer, a fired completion condition —
   restores with the container, and the next Router decision sees the

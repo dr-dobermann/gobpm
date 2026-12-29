@@ -288,6 +288,10 @@ func (ls *loopState) giveUp(err error) {
 		called.Add(inst.restoredCalls[i].ChildID)
 	}
 
+	for i := range inst.restoredSweeps {
+		called.Add(inst.restoredSweeps[i].Calls...)
+	}
+
 	inst.fail(err)
 
 	ls.abandoned = true

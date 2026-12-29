@@ -200,21 +200,9 @@ func (ls *loopState) adoptRestoredCalls(ctx context.Context) error {
 				errs.C(errorClass, errs.InvalidState))
 		}
 
-		if ls.inst.callReattach == nil {
-			return errs.New(
-				errs.M("restored call to child %q: no call re-attach seam "+
-					"is wired (the engine must pass WithCallReattacher)",
-					rec.ChildID),
-				errs.C(errorClass, errs.InvalidState))
-		}
-
-		child, err := ls.inst.callReattach(rec.ChildID)
+		child, err := ls.reattachCall(rec.ChildID)
 		if err != nil {
-			return errs.New(
-				errs.M("restored call: child %q didn't re-attach",
-					rec.ChildID),
-				errs.C(errorClass, errs.OperationFailed),
-				errs.E(err))
+			return err
 		}
 
 		ls.waiting[tr.ID()] = struct{}{}

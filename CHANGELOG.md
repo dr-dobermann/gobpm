@@ -224,6 +224,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Two tokens that come to an Inclusive or a Complex join by one flow don't hang the
   instance.** The second one was left waiting forever. A token that is absorbed in the
   moment of its arrival can't go on beside the survivor any more. (#448)
+- **An instance comes back when a compensation handler was running.** If the handler had
+  opened a scope or called a process, the restart failed with "has no host track" or lost
+  the instance. The handler now runs again from its beginning, and what it had called is
+  terminated first. (#450)
 - **The guard of a Complex join reads the data of its iteration**, `loopCounter` for
   example. The instance failed with "activation rule is unsatisfiable". (#448)
 - **An instance of a process with a required input comes back** from its record: when the

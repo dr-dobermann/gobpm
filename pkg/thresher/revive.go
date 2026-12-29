@@ -125,9 +125,7 @@ func (ct *callTree) claim(
 
 	ct.claims = append(ct.claims, c)
 
-	for i := range c.doc.Calls {
-		childID := c.doc.Calls[i].ChildID
-
+	for _, childID := range c.doc.Children() {
 		// a broken record may name an instance that is above it
 		if _, visited := ct.seen[childID]; visited {
 			continue

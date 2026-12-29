@@ -299,7 +299,7 @@ func (ls *loopState) captureDocument(
 	doc.Incidents = inst.incidentRecords()
 	doc.FiredJoins = ls.firedJoinRecords()
 
-	return doc, ""
+	return withoutHandlers(doc), ""
 }
 
 // adHocRecords captures every open Ad-Hoc container's routing state (ADR-033,

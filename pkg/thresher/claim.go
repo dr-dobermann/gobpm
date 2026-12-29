@@ -336,8 +336,7 @@ func (t *Thresher) endOrphan(
 
 	// the end is in the store by now, so a broken record that names an instance above it
 	// finds a finished one
-	for i := range doc.Calls {
-		id := doc.Calls[i].ChildID
+	for _, id := range doc.Children() {
 		if err := t.recoverListed(ctx, id); err != nil {
 			t.reportRecoveryFailure(id, err)
 		}

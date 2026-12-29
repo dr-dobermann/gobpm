@@ -296,6 +296,22 @@ type TrackRecord struct {
 	Survivor bool `json:"survivor,omitempty"`
 }
 
+// Children returns the ids of the instances that this one has called and that haven't
+// returned, those of a compensation handler included.
+func (d *Document) Children() []string {
+	var ids []string
+
+	for i := range d.Calls {
+		ids = append(ids, d.Calls[i].ChildID)
+	}
+
+	for i := range d.Sweeps {
+		ids = append(ids, d.Sweeps[i].Calls...)
+	}
+
+	return ids
+}
+
 // JoinRecord names a join that has fired in an open scope (Schema 8). A token that comes
 // to it later is consumed.
 type JoinRecord struct {
@@ -457,7 +473,10 @@ type SweepRecord struct {
 	ScopePath    string         `json:"scope_path"`
 	Running      *LedgerRecord  `json:"running,omitempty"`
 	Queue        []LedgerRecord `json:"queue,omitempty"`
-	Wait         bool           `json:"wait,omitempty"`
+	// Calls are the instances that the running handler has called (Schema 8). The handler
+	// runs again after a restart, so they are ended.
+	Calls []string `json:"calls,omitempty"`
+	Wait  bool     `json:"wait,omitempty"`
 }
 
 // AdHocRecord is one open Ad-Hoc container's routing state (Schema 5,

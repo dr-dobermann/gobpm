@@ -143,3 +143,12 @@ func TestMarshalInvalidRawMessage(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "serialization failed")
 }
+
+// The called instances are those of the calls and those of the compensation handlers.
+func TestDocumentChildren(t *testing.T) {
+	require.Empty(t, (&checkpoint.Document{}).Children())
+	require.Equal(t, []string{"a", "b", "c", "d"}, (&checkpoint.Document{
+		Calls:  []checkpoint.CallRecord{{ChildID: "a"}, {ChildID: "b"}},
+		Sweeps: []checkpoint.SweepRecord{{Calls: []string{"c"}}, {}, {Calls: []string{"d"}}},
+	}).Children())
+}
