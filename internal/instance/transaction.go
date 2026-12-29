@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 
+	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
@@ -34,8 +35,8 @@ import (
 // outcome the binding exists to prevent.
 func (ls *loopState) cancelTransaction(ctx context.Context, t *track) {
 	entry, ok := ls.scopes[t.scopePath]
-	if !ok {
-		return // the Transaction scope already closed — a late Cancel is benign.
+	if !ok || entry.aborting {
+		return // the Transaction is over, or it is being canceled already
 	}
 
 	entry.aborting = true
@@ -98,7 +99,39 @@ func (ls *loopState) finalizeTransaction(
 		return
 	}
 
+	// a throw may have begun to undo activities before the abort (ADR-028, §2.3)
+	if ls.compensating(sweep.path) {
+		ls.aborts[sweep.path] = sweep
+
+		return
+	}
+
 	ls.exitThrough(ctx, sweep.path, entry.host, cancelBoundaryOn(entry.node))
+}
+
+// compensating reports whether a sweep of the scope or of one under it is running.
+func (ls *loopState) compensating(path scope.DataPath) bool {
+	for _, run := range ls.sweeps {
+		if underScope(run.sweep.path, path) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// finishAborts goes on with the aborts that nothing holds any more.
+func (ls *loopState) finishAborts(ctx context.Context) {
+	if ls.stopping {
+		return
+	}
+
+	for path, sweep := range ls.aborts {
+		if !ls.compensating(path) {
+			delete(ls.aborts, path)
+			ls.finalizeTransaction(ctx, sweep)
+		}
+	}
 }
 
 // cancelBoundaryOn returns the Cancel boundary event attached to node, or nil.

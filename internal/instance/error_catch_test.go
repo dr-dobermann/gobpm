@@ -119,6 +119,7 @@ func TestABoundaryWithoutACodeCatchesAnyError(t *testing.T) {
 		"the matching code wins, first": {"E1", []string{"E1", noError}, "fail:E1"},
 		"another code leaves it to any": {"E2", []string{"E1", noError}, "fail:" + noError},
 		"a technical failure":           {noError, []string{noError, noCode}, ""},
+		"an error with an empty code":   {"", []string{noError, noCode}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			hits := map[string]*atomic.Int32{}

@@ -120,6 +120,9 @@ type loopState struct {
 	// sweep advances on the handler's evEnded and aborts on its evFailed.
 	// Loop-owned.
 	sweeps map[string]*sweepRun
+	// aborts are the aborts whose own sweep is over, by the scope of the Transaction: they
+	// wait for the other sweeps in it.
+	aborts map[scope.DataPath]*compSweep
 	// iter mirrors each own-iteration host's decorator position for the
 	// checkpoint capture (ADR-033, §2.10), keyed by host track id. Loop-owned;
 	// dropped when the host track ends.
@@ -194,6 +197,7 @@ func newLoopState(inst *Instance) *loopState {
 		dueScopes:        map[string]struct{}{},
 		ledgers:          map[scope.DataPath][]*ledgerEntry{},
 		sweeps:           map[string]*sweepRun{},
+		aborts:           map[scope.DataPath]*compSweep{},
 	}
 }
 
@@ -821,6 +825,7 @@ func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 	}
 
 	ls.applyOwned(ctx, ev)
+	ls.finishAborts(ctx)
 	ls.askJoins()
 }
 
@@ -841,12 +846,15 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 		ls.applyMoved(ctx, ev)
 
 	case evEnded:
-		// a compensation-handler track's end advances its sweep — checked first,
-		// before the standard accounting.
+		// the track has done its work. What follows may end its scope, and that would
+		// close its incident as overtaken.
+		ls.closeIncidentsAtTheEnd(ev.track)
+
+		// the end of a compensation handler advances its sweep, before the standard
+		// accounting
 		ls.compensationTrackEnded(ctx, ev.track)
 		ls.active--
 		delete(ls.iter, ev.track.ID())
-		ls.closeIncidentsAtTheEnd(ev.track)
 		ls.decScope(ctx, ev.track)
 		ls.flipNotParked(ev.track)
 		ls.clearPosition(ev.track)
@@ -1530,8 +1538,8 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 		if isInvariantFailure(ev.track.lastErr) ||
 			isModeledErrorEnd(ev.track) ||
 			ls.inst.parentInstanceID != "" {
-			ls.failFromTrack(ev.track)
 			ls.markFailing(ev.track)
+			ls.failFromTrack(ev.track)
 			ls.endHandler(ctx, ev.track.ID(), observability.PhaseFailed)
 		} else {
 			ls.raiseIncident(ctx, ev.track)

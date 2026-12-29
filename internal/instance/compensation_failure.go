@@ -48,6 +48,7 @@ func (r *sweepRun) endPhase() observability.Phase {
 func (le *ledgerEntry) seedHandler(ht *track) {
 	if le.handlerEventSub {
 		ht.compScopeSeed = le.snapshot
+		ht.compFolded = le.folded
 	} else {
 		ht.compFrameSeed = le.snapshot
 	}
@@ -147,10 +148,25 @@ func (ls *loopState) breakOffSweeps(path, kept scope.DataPath) {
 		run.report(ls, run.endPhase())
 		ls.returnToLedger(run.sweep)
 
-		// a Transaction whose scope goes on isn't being canceled any more (ADR-028, §2.3)
-		if entry, ok := ls.scopes[at]; ok && run.sweep.txHost != nil {
-			entry.aborting = false
+		if run.sweep.txHost != nil {
+			ls.dropAbort(at)
 		}
+	}
+
+	for at := range ls.aborts {
+		if underScope(at, path) && (kept == "" || !underScope(at, kept)) {
+			ls.dropAbort(at)
+		}
+	}
+}
+
+// dropAbort forgets the abort of a Transaction: if its scope goes on, it isn't being
+// canceled any more (ADR-028, §2.3).
+func (ls *loopState) dropAbort(at scope.DataPath) {
+	delete(ls.aborts, at)
+
+	if entry, ok := ls.scopes[at]; ok {
+		entry.aborting = false
 	}
 }
 
@@ -183,8 +199,8 @@ func (ls *loopState) moveHandler(failedID string, attempt *track) {
 
 // compensatedScope is the scope that a throw in at compensates. A throw in an Event
 // Sub-Process means the scope around it (ADR-026, §2.2), unless it names an activity that
-// the handler has completed itself. A handler of a compensation has no such scope: the one
-// it undoes is over.
+// the handler has completed itself. A handler of a compensation undoes a scope that is over,
+// and a throw in it means what was completed there: its own scope has these entries.
 func (ls *loopState) compensatedScope(at scope.DataPath, ref string) scope.DataPath {
 	for {
 		entry, ok := ls.scopes[at]

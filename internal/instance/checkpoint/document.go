@@ -228,14 +228,17 @@ type ScopeRecord struct {
 // restored sweep that guessed wrong would mis-seed. The names ride for
 // observability.
 type LedgerRecord struct {
-	ScopePath       string          `json:"scope_path"`
-	ActivityID      string          `json:"activity_id"`
-	ActivityName    string          `json:"activity_name,omitempty"`
-	HandlerID       string          `json:"handler_id,omitempty"`
-	HandlerName     string          `json:"handler_name,omitempty"`
-	Snapshot        json.RawMessage `json:"snapshot,omitempty"`
-	Ordinal         int             `json:"ordinal"`
-	HandlerEventSub bool            `json:"handler_event_sub,omitempty"`
+	ScopePath    string          `json:"scope_path"`
+	ActivityID   string          `json:"activity_id"`
+	ActivityName string          `json:"activity_name,omitempty"`
+	HandlerID    string          `json:"handler_id,omitempty"`
+	HandlerName  string          `json:"handler_name,omitempty"`
+	Snapshot     json.RawMessage `json:"snapshot,omitempty"`
+	// Folded are the entries of the Sub-Process that has completed (Schema 8). An earlier
+	// record has them beside this one.
+	Folded          []LedgerRecord `json:"folded,omitempty"`
+	Ordinal         int            `json:"ordinal"`
+	HandlerEventSub bool           `json:"handler_event_sub,omitempty"`
 }
 
 // TrackRecord is one LIVE track: enough to respawn it at its node with

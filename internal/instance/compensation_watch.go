@@ -311,6 +311,8 @@ func (ls *loopState) adoptRestoredSweeps(ctx context.Context) error {
 		return err
 	}
 
+	var idle []*compSweep
+
 	for i := range ls.inst.restoredSweeps {
 		rec := &ls.inst.restoredSweeps[i]
 
@@ -372,7 +374,16 @@ func (ls *loopState) adoptRestoredSweeps(ctx context.Context) error {
 			sweep.queue = append(sweep.queue, entry)
 		}
 
-		ls.runNextCompensation(ctx, sweep)
+		if len(sweep.queue) == 0 {
+			idle = append(idle, sweep)
+		} else {
+			ls.runNextCompensation(ctx, sweep)
+		}
+	}
+
+	// an abort may wait for the others, so these are the last
+	for _, sweep := range idle {
+		ls.finishSweep(ctx, sweep)
 	}
 
 	return nil

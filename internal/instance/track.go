@@ -361,8 +361,11 @@ type track struct {
 	// DeadlineHinter capability then overrides the waiter's evaluation.
 	timers        map[string]timerPlan
 	compScopeSeed []data.Data
-	loopCounter   int
-	m             sync.RWMutex
+	// compFolded are the entries of the Sub-Process that this handler undoes. Its scope gets
+	// a copy of them, for a throw in the handler (ADR-026, §2.2).
+	compFolded  []*ledgerEntry
+	loopCounter int
+	m           sync.RWMutex
 
 	// iterMu guards the fan-out registers below (parkedTaskIDs,
 	// pendingCompletions). Its own lock rather than m, because the capture

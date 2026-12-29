@@ -229,8 +229,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Sub-Process of the scope catches the error, it can compensate the rest.
 - **A compensation handler that is canceled is reported as `Terminated`** (#446), where the facts
   said `Compensated`. A handler whose error is caught is reported as `Failed`.
-- **A throw in an Event Sub-Process compensates the scope around it.** It looked into the scope
-  of the Event Sub-Process itself and found nothing.
+- **A throw in an Event Sub-Process compensates the scope around it**, in a compensation handler
+  the Sub-Process which it undoes. It looked into the Event Sub-Process itself, whose activities
+  only a throw that names them compensates now.
+- **The Cancel of a Transaction waits for a compensation that already runs in it** (ADR-028,
+  §2.3). The Transaction left at once, and the rest wasn't undone.
 - **A compensation of a whole scope leaves a completed Sub-Process without a handler in the
   ledger**, so that a later throw can still name an activity in it.
 - **What an Event Sub-Process writes stays** (#435, ADR-023, §2.10). Its results went into a scope of
@@ -242,7 +245,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An Error event without a code catches any BPMN error** (#427), as BPMN Table 10.90 says; it
   caught nothing. `events.NewAnyErrorEventDefinition` builds one without an `Error`, and the
   import takes an `errorEventDefinition` without an `errorRef`. On one level the matching code
-  wins. A technical failure still opens an incident.
+  wins, for Escalations too. A technical failure still opens an incident.
 - **An Error or Escalation Event Sub-Process of the process itself starts** (#427). It was armed
   and never asked.
 - **A message fires the boundary event of one iteration, not of all** (#416): that of its key. The

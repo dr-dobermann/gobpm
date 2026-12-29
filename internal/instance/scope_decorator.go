@@ -329,6 +329,10 @@ func (ls *loopState) reattachScope(
 func (ls *loopState) seedOpenedScope(
 	req scopeRequest, child scope.DataPath,
 ) error {
+	if len(req.host.compFolded) > 0 {
+		ls.ledgers[child] = cloneLedger(req.host.compFolded)
+	}
+
 	if req.host.compScopeSeed != nil {
 		if _, err := ls.inst.sc.plane.Commit(
 			child, req.host.compScopeSeed...); err != nil {

@@ -303,9 +303,8 @@ func (inst *Instance) restoreScopes(
 }
 
 // restoreLedgers rebuilds the compensation ledger the loop adopts at start.
-// The capture flattens folded children; they restore as sibling entries under
-// their recorded scope path — the order holds, the nesting is lost (ADR-033,
-// §5).
+// A record of Schema 7 or earlier has the folded entries beside their parent, and they stay
+// there: only a targeted throw may tell them apart.
 func (inst *Instance) restoreLedgers(
 	ctx context.Context, doc *checkpoint.Document,
 ) error {
@@ -351,6 +350,15 @@ func ledgerEntryFromRecord(
 		if err != nil {
 			return nil, err
 		}
+	}
+
+	for i := range rec.Folded {
+		folded, err := ledgerEntryFromRecord(ctx, &rec.Folded[i])
+		if err != nil {
+			return nil, err
+		}
+
+		entry.folded = append(entry.folded, folded)
 	}
 
 	return entry, nil

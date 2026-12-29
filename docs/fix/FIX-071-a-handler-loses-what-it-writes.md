@@ -122,7 +122,20 @@ The place of a result is decided in one function of the data plane.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `e572e932` | the documents |
+| 2 | `132f897f` | the results of an Event Sub-Process, the snapshot of a boundary handler |
+
+### §8.2 Empirical findings
+
+None beyond §2.
+
+### §8.3 Backlog
+
+None.
 
 ---
 

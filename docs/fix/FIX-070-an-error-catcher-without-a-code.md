@@ -112,6 +112,8 @@ One function compares the codes for all catchers.
 - An Error boundary without a code begins to catch, and an Event Sub-Process of the Process begins to
   run. A model that relied on the incident gets the modeled path now.
 - `NewEndEvent` refuses an error without a code. Its branch ended without a word before.
+- An Escalation with a code goes to the catcher with that code, where a catch-all that stood
+  first in the model got it.
 - Rollback: the format of the record doesn't change.
 
 ---
@@ -124,7 +126,24 @@ One function compares the codes for all catchers.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `e572e932` | the documents |
+| 2 | `e8068be5` | the catchers without a code, the Process as the last level, the import |
+
+### §8.2 Empirical findings
+
+- An Error or Escalation Event Sub-Process of the Process itself was armed and never asked. The issue
+  didn't name it; the tests of the scopes showed it.
+- An activity can return an Error with an empty code, because `BpmnError` is a plain struct. The
+  review found that a catcher without a code took it. It is a technical failure (ADR-006 v.8 §2.6);
+  the repair is in the commit of the review.
+
+### §8.3 Backlog
+
+None.
 
 ---
 

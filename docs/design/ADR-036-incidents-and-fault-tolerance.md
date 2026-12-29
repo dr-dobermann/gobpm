@@ -187,7 +187,9 @@ work only. A node holding an incident never entered the ledger; a
 failed-then-retried activity enters it exactly once, on the completion that
 eventually succeeds. Failed attempts are the incident's history, not the
 ledger's. An incident at a compensation handler holds the sweep that the handler belongs
-to: [ADR-026, §2.11](ADR-026-compensation-events.md) says how it goes on.
+to: [ADR-026, §2.11](ADR-026-compensation-events.md) says how it goes on. It is the one
+incident that a restart doesn't bring back: the handler runs again instead
+([ADR-033, §2.10](ADR-033-persistence-and-state.md)).
 
 **Multi-instance.** One inner instance's failure raises the incident **on
 that inner instance alone**. v.1 said the per-instance *scope* identified it;

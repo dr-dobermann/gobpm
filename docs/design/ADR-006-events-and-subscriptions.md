@@ -341,7 +341,8 @@ open are engine choices:
 - **The matching code wins on one level.** If one activity, or one scope, has a catcher with
   the code and one without, the one with the code gets the Error, whatever the order in the
   model. The level still comes first: a catcher without a code further in wins over a
-  matching one further out.
+  matching one further out. An Event Sub-Process inside a scope is further in than a boundary
+  event on that scope: they are two levels.
 - **Any Error means a BPMN Error**, one that has a code. A technical failure without a code is
   no Error in this sense and opens an incident
   ([ADR-036, §2.1](ADR-036-incidents-and-fault-tolerance.md)): a model that means "any
@@ -350,8 +351,10 @@ open are engine choices:
 An Escalation is matched by the same rules, up to the level of the Process: an event without
 a code catches any Escalation, and the matching code wins on one level.
 
-**A throw needs a code.** An Error End Event without one is refused when it is built: nobody
-could tell its Error from another, and a silent end would hide it.
+**A throw needs a code (engine choice).** The standard lets an Error End Event have no
+`errorRef`. The engine refuses it when it is built: nobody could tell its Error from another,
+and a silent end would hide it. An activity that returns an Error with an empty code has a
+technical failure.
 
 **Catch — an Error Boundary Event (always interrupting).** A matched Error boundary
 drives its guarded activity to `Failing` (§13.3.2; `activity-lifecycle.md`) and a

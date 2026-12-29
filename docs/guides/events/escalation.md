@@ -193,7 +193,8 @@ Behavior a developer must know:
 - **Climbs the scope chain.** From the throwing scope the engine walks outward,
   innermost scope first, checking each open scope for an armed event-sub
   Escalation handler then an Escalation boundary on the composite host. The
-  **first match by code consumes** the escalation (empty code = catch-all).
+  **first match by code consumes** the escalation (empty code = catch-all; on one level
+  the matching code wins).
 - **Interrupting vs non-interrupting.** An **interrupting** boundary
   (`NewBoundaryEvent(..., true)`) **cancels** the enclosing scope — you see
   `Scope Canceled review-order` — and routes the token down its outgoing flow;
