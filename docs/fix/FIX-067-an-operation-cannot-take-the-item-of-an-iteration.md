@@ -123,7 +123,16 @@ the id of a process property shouldn't be given to it.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| Document, code | `4395d864` | T-1 to T-4 |
+
+### §8.2 Where the work differs from the first draft
+
+The review of the documents found that a record lost the id of an item definition, so the operation
+failed after a restart. The defect concerns every datum: FIX-068.
 
 ---
 

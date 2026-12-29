@@ -110,7 +110,16 @@ The comment of the option says for which events it is and what a missing value m
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| Documents | `32735c0e` | with FIX-066 |
+| Code | `a5ab0450` | T-1, T-2 |
+
+### §8.2 Where the work differs from the first draft
+
+Nowhere.
 
 ---
 

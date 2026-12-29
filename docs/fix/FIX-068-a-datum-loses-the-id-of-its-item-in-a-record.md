@@ -100,7 +100,15 @@ The round trip of the codec compares every property of a datum by which somethin
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| Document, code | `5f8b16ed` | T-1, T-2 |
+
+### §8.2 Where the work differs from the first draft
+
+Nowhere.
 
 ---
 

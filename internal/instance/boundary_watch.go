@@ -137,6 +137,18 @@ func (ls *loopState) applyBoundary(ctx context.Context, ev trackEvent) {
 	ls.fireBoundary(ctx, ev)
 }
 
+// leaveBy starts a token at what follows a boundary event. If the event ends its activity,
+// the waits of the activity and of the events around it end first: the flow may lead back to
+// the activity, and its new token waits for the same messages. Loop goroutine only.
+func (ls *loopState) leaveBy(ctx context.Context, host *track, bev flow.BoundaryEvent) {
+	if bev.CancelActivity() {
+		ls.flipNotParked(host)
+		ls.disarmBoundaries(host.ID())
+	}
+
+	ls.spawnForks(ctx, trackEvent{track: host, succs: succsOf(bev.Outgoing())})
+}
+
 // fireHeldBoundary fires what a holder's trigger stands for. Two boundaries of one
 // activity may share the definition of a timer or a signal, and then both fire. A message
 // of another conversation fires none (ADR-016, §2.4). Loop goroutine only.
@@ -768,8 +780,7 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	}
 
 	// both kinds spawn a token on the boundary's outgoing (exception / parallel) flow.
-	ls.spawnForks(ctx,
-		trackEvent{track: ev.track, succs: succsOf(ev.node.Outgoing())})
+	ls.leaveBy(ctx, ev.track, be)
 
 	// The boundary fired and continued the instance on its outgoing flow.
 	ls.inst.report(observability.Fact{
@@ -854,8 +865,7 @@ func (ls *loopState) exitThrough(
 	}
 
 	if bev != nil {
-		ls.spawnForks(ctx,
-			trackEvent{track: host, succs: succsOf(bev.Outgoing())})
+		ls.leaveBy(ctx, host, bev)
 	}
 
 	ls.interrupt(host)
@@ -897,8 +907,7 @@ func (ls *loopState) matchErrorBoundary(ctx context.Context, t *track) bool {
 					Details:  map[string]string{observability.AttrError: be.Code},
 				})
 
-				ls.spawnForks(ctx,
-					trackEvent{track: t, succs: succsOf(bev.Outgoing())})
+				ls.leaveBy(ctx, t, bev)
 
 				return true
 			}

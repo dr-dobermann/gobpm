@@ -161,8 +161,7 @@ func (ls *loopState) catchEscalationBoundary(
 	if !bev.CancelActivity() {
 		// non-interrupting: a parallel token on the boundary's outgoing; the
 		// host scope is left running.
-		ls.spawnForks(ctx,
-			trackEvent{track: entry.host, succs: succsOf(bev.Outgoing())})
+		ls.leaveBy(ctx, entry.host, bev)
 
 		return
 	}
