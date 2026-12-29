@@ -251,15 +251,34 @@ func TestHandleCancelInstancesTearsDownAndCounts(t *testing.T) {
 		"a canceled instance's scope is gone, not merely marked")
 }
 
-// TestCancelInstanceScopesSkipsALeaf: a leaf fan-out opens no scopes, so the
-// barrier can call the teardown unconditionally. It must not send a request
-// no loop is there to answer — this fixture runs without one, so a request
-// would block until the test's context expires.
-func TestCancelInstanceScopesSkipsALeaf(t *testing.T) {
-	_, _, node, host := decoratorFixture(t)
+// TestCancelIterationsEndsTheWaitsOfALeaf (FIX-064 T-1): the iterations of a leaf have no
+// scope. Their tasks are withdrawn, their messages find nobody, and the tasks and
+// messages of another track stay.
+func TestCancelIterationsEndsTheWaitsOfALeaf(t *testing.T) {
+	_, host, ls := userTaskArmed(t)
+	other := &track{}
+	ls.tasks["mine"] = taskEntry{track: host, ord: 1}
+	ls.tasks["other"] = taskEntry{track: other}
+	ls.msgIdx["m"] = []msgSub{{track: host, ord: 1}, {track: other}}
 
-	d := newIterDecorator(host, &stepInfo{node: node}, nil, false)
-	require.NoError(t, d.cancelIterationScopes(t.Context()))
+	ls.iter[host.ID()] = &iterMirror{}
+
+	cancel := func(met bool) {
+		reply := make(chan scopeReply, 1)
+		ls.handleCancelIterations(t.Context(), scopeRequest{
+			host: host, leaf: true, conditionMet: met, reply: reply,
+		})
+		<-reply
+		require.Equal(t, met, ls.iter[host.ID()].conditionMet)
+	}
+
+	cancel(false)
+	require.NotContains(t, ls.tasks, "mine")
+	require.Contains(t, ls.tasks, "other")
+	require.Equal(t, []msgSub{{track: other}}, ls.msgIdx["m"])
+	require.NotContains(t, ls.waiting, host.ID())
+
+	cancel(true)
 }
 
 // TestCollectOutputStagesAFilledCell pins the handoff the drain close makes
@@ -329,6 +348,27 @@ func TestALateDeliveryIsDropped(t *testing.T) {
 		require.False(t, applied)
 		require.False(t, d.busy())
 	}
+}
+
+// TestACompletionBehindTheConditionIsNotCounted (FIX-064 T-6): two completions come in one
+// batch, and the first one ends the activity.
+func TestACompletionBehindTheConditionIsNotCounted(t *testing.T) {
+	_, _, node, host := decoratorFixture(t)
+	d := newIterDecorator(host, &stepInfo{node: node}, nil, false)
+	e := newNodeExec(host, d.step, 1)
+	run := parallelRun{execs: map[int]activityExec{1: e}}
+	b := &parallelBarrier{d: d, run: run, completed: 1, stopping: true}
+
+	d.parking(1)
+	d.deliver(1, sigDefN(t, "done"))
+
+	applied, err := d.applyDelivery(t.Context(), miIterator{}, b, d.step, run,
+		d.takeDeliveries()[0])
+	require.NoError(t, err)
+	require.False(t, applied)
+	require.False(t, d.busy())
+	require.False(t, e.finished.Load())
+	require.Equal(t, 1, b.completed)
 }
 
 // TestIterationLocalsWithoutElement (FIX-043): an iteration without its element

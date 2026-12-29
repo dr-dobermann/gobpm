@@ -43,7 +43,7 @@ const (
 	// One authority for both parallel realizations is the simpler contract.
 	scopeIterPost
 	// scopeCancelInstances tears down the still-open iteration scopes of one
-	// host and reports how many. It is asked by whoever CANCELED rather than by
+	// host and reports how many, or withdraws the waits of a leaf's iterations. It is asked by whoever CANCELED rather than by
 	// the iterations themselves: an iteration wakes from awaitDrain on a
 	// canceled context, and scopeRoundtrip honors ctx, so a request sent on the
 	// way out would fail and leak the scope it meant to close.
@@ -127,6 +127,11 @@ type scopeRequest struct {
 	// a document captured mid-pass records the position that pass has not
 	// reached yet.
 	persist bool
+	// leaf says that the iterations a scopeCancelInstances ends have no scopes, only
+	// waits.
+	leaf bool
+	// conditionMet says that a scopeCancelInstances comes from the completionCondition.
+	conditionMet bool
 }
 
 // iterationCapture is one fanned-out composite iteration's output slot.

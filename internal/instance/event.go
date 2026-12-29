@@ -33,12 +33,12 @@ type trackEvent struct {
 	succs     []successor
 	msgDefIDs []string
 	condDefs  []*events.ConditionalEventDefinition
-	// iterProc names the DECORATOR a delivery arrived through, when the
-	// subscriber was an iterated activity rather than a track (ADR-006, §2.9.5).
-	// nil for every other delivery. The loop asks it which iterations are waiting
-	// and dispatches to them, because routing is the single writer's and stays
-	// there.
+	// iterProc is the decorator that holds the wait of an evWaiting, if the waiting
+	// execution is an iteration of a leaf activity (ADR-006, §2.9.5), and nil otherwise.
+	// The loop routes, and the decorator hands the event to its iteration.
 	iterProc iterProcessor
+	// msgKey is the iteration correlation of an evWaiting (ADR-006, §2.9.3).
+	msgKey messageKey
 	// arm names the boundary that an engine-level holder fires, when the event
 	// comes from one. nil otherwise.
 	arm *heldArm
@@ -61,15 +61,17 @@ type trackEvent struct {
 	kind trackEventKind
 }
 
-// iterProcessor is the decorator's dispatch face, as the LOOP sees it: which
-// ordinals are parked on a definition, in the order a delivery must reach
-// them. Narrow on purpose — the loop learns which executions await something,
-// never that the activity iterates, how many iterations it holds, or of what
-// kind (ADR-025, §2.13a).
+// messageKey is the iteration correlation of a wait: the name of the declared key and
+// the value of this execution. Without a name there is none.
+type messageKey struct {
+	name, value string
+}
+
+// iterProcessor is the decorator's dispatch face, as the LOOP sees it. Narrow on
+// purpose: the loop learns which execution awaits something, never how many iterations
+// the activity holds, or of what kind (ADR-025, §2.13a).
 type iterProcessor interface {
-	waitingOn(defID string) []int
 	deliverTo(ord int, eDef flow.EventDefinition) bool
-	anyWaiting() bool
 }
 
 // successor is one next step for a track: the node to run and, when the token

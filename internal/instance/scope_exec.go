@@ -301,6 +301,15 @@ func (ls *loopState) handleCancelIterations(
 		ls.cancelScope(ctx, p, observability.PhaseCanceled)
 	}
 
+	if m, ok := ls.iter[req.host.ID()]; ok && req.conditionMet {
+		m.conditionMet = true
+	}
+
+	if req.leaf {
+		ls.cleanupTask(ctx, req.host)
+		ls.flipNotParked(req.host)
+	}
+
 	req.reply <- scopeReply{terminated: len(paths)}
 }
 

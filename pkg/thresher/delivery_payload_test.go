@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -217,9 +218,9 @@ func iterCorrOver(
 type dataByName func(name string) (string, error)
 
 // iterCorrAround builds the process with the declared keys and the items around the
-// body.
+// steps, which follow each other.
 func iterCorrAround(
-	t *testing.T, key string, items []string, body flow.Element,
+	t *testing.T, key string, items []string, steps ...flow.Element,
 ) *process.Process {
 	t.Helper()
 
@@ -277,12 +278,14 @@ func iterCorrAround(
 	end, err := events.NewEndEvent("end", foundation.WithID(key+"-end"))
 	require.NoError(t, err)
 
-	for _, e := range []flow.Element{start, body, end} {
+	chain := slices.Concat([]flow.Element{start}, steps, []flow.Element{end})
+	for i, e := range chain {
 		require.NoError(t, p.Add(e))
-	}
 
-	link(t, start, body)
-	link(t, body, end)
+		if i > 0 {
+			link(t, chain[i-1].(flow.SequenceSource), e.(flow.SequenceTarget))
+		}
+	}
 
 	return p
 }

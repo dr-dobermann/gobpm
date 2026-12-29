@@ -8,6 +8,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/eventproc"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
 // iterSubscription is one definition an iterated activity waits on, and the
@@ -69,6 +70,11 @@ type eventSubs struct {
 	// act on), and drops it when its work is done.
 	taskIDs map[int]string
 
+	// keys are the correlation keys of the iterations that wait, by ordinal (ADR-006,
+	// §2.9.3), and conversation gives those of the instance.
+	keys         map[int]string
+	conversation func() []string
+
 	// inFlight counts deliveries the loop has handed to an iteration that has
 	// not woken to take them yet.
 	//
@@ -101,8 +107,9 @@ type eventSubs struct {
 	// LOOP is the sender and must never stall on an activity's goroutine.
 	ready chan struct{}
 
-	// id is "<iteration>/<node>": stable across the activity's passes and
-	// across a restore, distinct per process instance.
+	// id is "<instance>/<track>/<node>": stable across the activity's passes, distinct
+	// per process instance, and for a node that several iterations of an outer activity
+	// have come to.
 	id string
 
 	// pending is the deliveries the host has yet to apply, each naming
@@ -133,9 +140,10 @@ type eventSubs struct {
 }
 
 // newEventSubs builds the subscription set for one iterated activity.
-func newEventSubs(instanceID, nodeID string) eventSubs {
-	return eventSubs{
+func newEventSubs(instanceID, nodeID string) *eventSubs {
+	return &eventSubs{
 		id:        instanceID + "/" + nodeID,
+		keys:      map[int]string{},
 		subs:      map[string]*iterSubscription{},
 		capParked: map[int]bool{},
 		taskIDs:   map[int]string{},
@@ -152,10 +160,15 @@ func newEventSubs(instanceID, nodeID string) eventSubs {
 // event work reach into every unrelated fixture. Such a decorator gets an
 // identity naming only its node, which is exactly as much as it can know and
 // is never registered with anything.
-func subsIDFor(t *track, node flow.Node) eventSubs {
-	instID := ""
+func subsIDFor(t *track, node flow.Node) *eventSubs {
+	var (
+		instID, trackID string
+		conversation    func() []string
+	)
+
 	if t != nil && t.instance != nil {
-		instID = t.instance.ID()
+		instID, trackID = t.instance.ID(), t.ID()
+		conversation = t.instance.corr.conversation
 	}
 
 	nodeID := ""
@@ -163,7 +176,10 @@ func subsIDFor(t *track, node flow.Node) eventSubs {
 		nodeID = node.ID()
 	}
 
-	return newEventSubs(instID, nodeID)
+	es := newEventSubs(instID, trackID+"/"+nodeID)
+	es.conversation = conversation
+
+	return es
 }
 
 // ID implements foundation.Identifyer, the half of eventproc.EventProcessor
@@ -362,6 +378,16 @@ func (es *eventSubs) dropTaskID(ord int) {
 	delete(es.taskIDs, ord)
 }
 
+// awaited reports whether any iteration waits for def.
+func (es *eventSubs) awaited(def flow.EventDefinition) bool {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+
+	_, ok := es.subs[def.ID()]
+
+	return ok
+}
+
 // stopped records that iteration ord is no longer parked on def, and reports
 // whether NONE now is — which is when the decorator unregisters. An unknown
 // definition or ordinal is not an error: an iteration that faulted before it
@@ -379,6 +405,8 @@ func (es *eventSubs) stopped(def flow.EventDefinition, ord int) bool {
 		s.waiting[idx] == ord {
 		s.waiting = append(s.waiting[:idx], s.waiting[idx+1:]...)
 	}
+
+	delete(es.keys, ord)
 
 	if len(s.waiting) > 0 {
 		return false
@@ -459,26 +487,6 @@ func (es *eventSubs) anyWaiting() bool {
 	return len(es.subs) > 0 || len(es.capParked) > 0
 }
 
-// waitingOn returns the ordinals parked on def, ascending — the dispatch
-// order of ADR-006, §2.9.5. A copy, because the caller reads it on the loop's
-// goroutine while the decorator may still be arming.
-//
-// Ascending ORDINAL order rather than arrival order is the point: when
-// nothing distinguishes the iterations, nothing but their ordinals can decide
-// which receives an indistinguishable envelope, and two runs of one model
-// must not disagree.
-func (es *eventSubs) waitingOn(defID string) []int {
-	es.mu.Lock()
-	defer es.mu.Unlock()
-
-	s, ok := es.subs[defID]
-	if !ok {
-		return nil
-	}
-
-	return append([]int(nil), s.waiting...)
-}
-
 // activitySubscriber is what an executor answers with when it, rather than
 // the track, owns the activity's waits (ADR-006, §2.9.5).
 //
@@ -491,6 +499,8 @@ type activitySubscriber interface {
 	eventproc.EventProcessor
 
 	awaiting(def flow.EventDefinition, ord int) bool
+	keyed(ord int, key string)
+	deliverTo(ord int, eDef flow.EventDefinition) bool
 	stopped(def flow.EventDefinition, ord int) bool
 
 	// anyWaiting gates the engine HOLD, whose lifetime is the whole
@@ -524,34 +534,81 @@ type activitySubscriber interface {
 	taskIDSnapshot() map[int]string
 }
 
-// ProcessEvent is the hub's doorbell (ADR-006, §2.9.5): it runs on the HUB's
-// goroutine and does not deliver anything itself — it emits to the loop,
-// which owns routing and decides that exactly one runner receives a given
-// occurrence. Same contract as track.ProcessEvent, which is the point: the
-// decorator substitutes for the track in a chain that already exists, rather
-// than introducing one.
-//
-// The fan-out to the iterations waiting on the definition is the LOOP's, from
-// waitingOn — dispatch belongs where the single writer is.
-func (d *iterDecorator) ProcessEvent(
-	_ context.Context, eDef flow.EventDefinition,
-) error {
-	d.t.instance.emit(trackEvent{
-		kind: evDeliver, track: d.t, eDef: eDef, iterProc: d,
-	})
+// keyed records the correlation key of iteration ord, which has declared one (ADR-006,
+// §2.9.3), until its wait ends.
+func (es *eventSubs) keyed(ord int, key string) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
 
-	return nil
+	es.keys[ord] = key
 }
 
-// ProcessEvent — see iterDecorator.ProcessEvent. A Standard Loop holds one
-// pass at a time, so its waiting set never exceeds one; the shape is shared
-// so the loop routes both kinds through one path.
-func (d *loopDecorator) ProcessEvent(
-	_ context.Context, eDef flow.EventDefinition,
-) error {
-	d.t.instance.emit(trackEvent{
-		kind: evDeliver, track: d.t, eDef: eDef, iterProc: d,
-	})
+// CorrelationKeys implements eventproc.KeyedProcessor: the one subscription of the
+// activity answers to its conversation and to each iteration that waits.
+func (es *eventSubs) CorrelationKeys() []string {
+	var keys []string
+	if es.conversation != nil {
+		keys = es.conversation()
+	}
 
-	return nil
+	es.mu.Lock()
+	defer es.mu.Unlock()
+
+	for _, k := range es.keys {
+		keys = append(keys, k)
+	}
+
+	return keys
+}
+
+// ProcessEvent is the hub's doorbell (ADR-006, §2.9.5): it runs on the HUB's goroutine
+// and does not deliver anything itself. It emits to the loop, which owns routing. Only a
+// message comes this way, because the Receive Task is the only activity that waits for an
+// event, and like every message it names no track: another iteration of an outer activity
+// may be the one it is for (loopState.dispatchMessage).
+func (d *iterDecorator) ProcessEvent(
+	ctx context.Context, eDef flow.EventDefinition,
+) error {
+	return d.t.instance.ProcessEvent(ctx, eDef)
+}
+
+// ProcessEvent — see iterDecorator.ProcessEvent.
+func (d *loopDecorator) ProcessEvent(
+	ctx context.Context, eDef flow.EventDefinition,
+) error {
+	return d.t.instance.ProcessEvent(ctx, eDef)
+}
+
+// endWaits ends every wait of the activity and withdraws its subscriptions and holds. The
+// decorator calls it when it leaves the activity, however that ends: nobody would take
+// what comes later, and a message would be lost for the others who wait for it. An
+// activity that leaves memory keeps its waits.
+func (es *eventSubs) endWaits(t *track, proc eventproc.EventProcessor) {
+	if t.inState(TrackDehydrated) {
+		return
+	}
+
+	es.mu.Lock()
+
+	defs := make([]string, 0, len(es.subs))
+	for id := range es.subs {
+		defs = append(defs, id)
+	}
+
+	clear(es.subs)
+	clear(es.keys)
+	clear(es.capParked)
+	es.mu.Unlock()
+
+	t.releaseHolds()
+
+	for _, id := range defs {
+		if err := t.instance.UnregisterEvent(proc, id); err != nil {
+			t.instance.Logger().Warn("couldn't withdraw the wait of an iterated activity",
+				observability.AttrInstanceID, t.instance.ID(),
+				observability.AttrTrackID, t.ID(),
+				observability.AttrEventDefinitionID, id,
+				observability.AttrError, err.Error())
+		}
+	}
 }

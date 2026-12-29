@@ -595,7 +595,9 @@ func (ls *loopState) recordBornWaiter(ctx context.Context, t *track) {
 	ls.waiting[t.ID()] = struct{}{}
 
 	for _, id := range t.msgDefIDs {
-		ls.addMsgSub(id, t)
+		ls.addMsgSub(id, msgSub{
+			track: t, key: messageKey{name: t.msgIterKeyName, value: t.msgIterKey},
+		})
 	}
 
 	// arm any conditional subscriptions of a born-parked track — the spawn-path

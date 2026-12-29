@@ -151,7 +151,9 @@ activation, each in its **own child scope**, and the activity completes when the
 last drains. Print order varies run to run, yet positional assembly keeps the
 output in input order. `WithCompletionCondition` here **cancels** the
 still-running iterations (their scopes torn down, counted in
-`numberOfTerminatedInstances`). See
+`numberOfTerminatedInstances`). An iteration of a task that waits is cancelled too: its
+User Task is withdrawn from the distributor, its message goes to somebody else, and its place in
+the output collection stays empty. See
 [`examples/multi-instance-parallel/`](../../../examples/multi-instance-parallel/):
 
 ```go
@@ -251,10 +253,7 @@ Two shapes are still refused at `snapshot.New`, and for different reasons:
   A message is point-to-point, so with N iterations waiting at once nothing
   says which envelope belongs to which. Declare
   `activities.WithIterationCorrelation` (see *Events in a parallel body*)
-  and it builds; leave it out and any choice would be a coin toss. For now the
-  key expression of an iterated task can't read the data of its iteration, and the
-  task ends in an incident; put a message catch into a parallel Sub-Process
-  instead.
+  and it builds; leave it out and any choice would be a coin toss.
 - **A parallel fan-out over an external-worker Service Task.** Its iterations
   would share one job identity — a job is keyed to the track it belongs to,
   with no ordinal — so a single worker report would complete work nobody
@@ -270,8 +269,7 @@ reason, and no longer is: every iteration now owns its parked identity.
 recv, _ := activities.NewReceiveTask("collect", msg,
     activities.WithoutParams(), activities.WithLoop(seqMI))
 
-// builds: a parallel fan-out that says how its envelopes are addressed; see the
-// limit above
+// works: every iteration waits at once, each for the message with its own key
 recv, _ := activities.NewReceiveTask("collect", msg,
     activities.WithoutParams(), activities.WithLoop(parallelMI),
     activities.WithIterationCorrelation("iterKey", iterExpr))
@@ -287,7 +285,13 @@ ut, _ := activities.NewUserTask("approve",
 Three iterations over a collection of three offer **three tasks at once** —
 each announced to the distributor with its own identity, each claimed and
 completed by itself. The activity leaves only when every one of them has
-actually been done: completing two of three does not finish it.
+actually been done: completing two of three does not finish it, unless a
+`WithCompletionCondition` says so. Then the third task is withdrawn, and who still
+completes it gets an error.
+
+If the activity fails, because its condition can't be evaluated for example, its open tasks are
+withdrawn, and for now a retry offers all of them anew, the finished ones too
+([#339](https://github.com/dr-dobermann/gobpm/issues/339)).
 
 Those identities are what somebody's inbox is holding, so they survive the
 process instance being released and rebuilt — and so does **who may act on

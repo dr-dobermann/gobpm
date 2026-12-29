@@ -136,7 +136,7 @@ func (inst *Instance) Discard() {
 			continue
 		}
 
-		if err := t.unregisterEvent(n); err != nil {
+		if err := t.unregisterEvent(nil, n); err != nil {
 			inst.Logger().Debug("discarding a rebuilt instance",
 				observability.AttrInstanceID, inst.ID(),
 				observability.AttrTrackID, t.ID(),

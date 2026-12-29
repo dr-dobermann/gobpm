@@ -19,7 +19,7 @@ func TestUnregisterEventNonEventNodeError(t *testing.T) {
 
 	var tr track
 
-	err = tr.unregisterEvent(g)
+	err = tr.unregisterEvent(nil, g)
 	require.Error(t, err)
 
 	msg := err.Error()

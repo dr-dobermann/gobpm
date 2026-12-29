@@ -222,6 +222,11 @@ func execFor(t *track, step *stepInfo) activityExec {
 // loop takes a composite's before its scope closes, the last moment it
 // exists), and the exit follows the flows differently.
 type iterDecorator struct {
+	// eventSubs makes the decorator the hub's subscriber for this activity's
+	// waits (ADR-006, §2.9.5): one identity per iterated activity, one
+	// subscription per definition, alive while any iteration awaits it.
+	*eventSubs
+
 	t    *track
 	step *stepInfo
 	mi   multiInstance
@@ -235,15 +240,6 @@ type iterDecorator struct {
 	// the field it points at.
 	live atomic.Pointer[execHandle]
 
-	// fanned are the iterations of a PARALLEL run that the barrier hasn't
-	// counted yet. `live` names the ONE iteration a sequential pass is
-	// running, which cannot describe N at once — and what the activity
-	// awaits is the conjunction over all of them (ADR-025, §2.13b.1e).
-	//
-	// Guarded by its own mutex: the decorator's goroutine builds and clears
-	// it while the loop reads it to ask what this activity awaits.
-	fanned []activityExec
-
 	// seed is the restored executor set this activity resumes from, taken from
 	// the track at the start of the run (ADR-025, §2.13).
 	seed *checkpoint.IterationRecord
@@ -252,10 +248,14 @@ type iterDecorator struct {
 	// they should be read (ADR-025, §2.6.1), nil for the last-wins default.
 	results *resultAssembly
 
-	// eventSubs makes the decorator the hub's subscriber for this activity's
-	// waits (ADR-006, §2.9.5): one identity per iterated activity, one
-	// subscription per definition, alive while any iteration awaits it.
-	eventSubs
+	// fanned are the iterations of a PARALLEL run that the barrier hasn't
+	// counted yet. `live` names the ONE iteration a sequential pass is
+	// running, which cannot describe N at once — and what the activity
+	// awaits is the conjunction over all of them (ADR-025, §2.13b.1e).
+	//
+	// Guarded by its own mutex: the decorator's goroutine builds and clears
+	// it while the loop reads it to ask what this activity awaits.
+	fanned []activityExec
 
 	// fannedMu guards fanned. Placed here rather than beside it so the
 	// struct's pointer-bearing fields stay grouped (fieldalignment).
@@ -361,6 +361,8 @@ func (d *iterDecorator) exitFlows(
 func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	it := miIterator{mi: d.mi}
 
+	defer d.endWaits(d.t, d)
+
 	d.seed = d.t.takeIterSeed()
 
 	n, start, err := d.t.prepareIteration(ctx, it, d.mi, d.step)
@@ -379,7 +381,7 @@ func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	d.results = d.t.openResults(d.mi.Result(), n)
 
 	if !d.mi.IsSequential() {
-		return d.runParallel(ctx, it, n)
+		return d.runParallel(ctx, it, n, start >= n)
 	}
 
 	// the activity is ONE step of its token, so it transitions and records once
@@ -646,8 +648,11 @@ func (d *iterDecorator) subscriber() activitySubscriber { return d }
 //
 // The iterations are built BEFORE any of them starts, so a build failure —
 // a collection element that will not read — faults with nothing running.
+//
+// over says that the recorded position of a restored activity already ends it: all
+// iterations are complete, or the completionCondition holds. Then none starts.
 func (d *iterDecorator) runParallel(
-	ctx context.Context, it miIterator, n int,
+	ctx context.Context, it miIterator, n int, over bool,
 ) ([]*flow.SequenceFlow, error) {
 	t, step := d.t, d.step
 
@@ -685,27 +690,13 @@ func (d *iterDecorator) runParallel(
 		}
 	}
 
-	insts := make(map[int]activityExec, n)
+	if over {
+		return d.finishRestored(ctx, it, n, states)
+	}
 
-	// a COMPOSITE iteration's output is read loop-side, into the cell the
-	// executor carries; the barrier collects it once the iteration reports.
-	caps := make(map[int]*iterationCapture, n)
-
-	for ord, st := range states {
-		if st == iterationCompleted {
-			continue
-		}
-
-		e, icap, err := d.iterationFor(ctx, ord, outs)
-		if err != nil {
-			return nil, err
-		}
-
-		insts[ord] = e
-
-		if icap != nil {
-			caps[ord] = icap
-		}
+	insts, caps, err := d.buildFanOut(ctx, states, outs)
+	if err != nil {
+		return nil, err
 	}
 
 	// the set is posted BEFORE the first iteration starts, and the roundtrip is
@@ -714,8 +705,8 @@ func (d *iterDecorator) runParallel(
 	// restored from an old MIGroupRecord: a record without a set restores as "all N
 	// still to run", and the second would re-run the iterations that the restore
 	// had found complete (ADR-033, §2.10).
-	if err := d.postPosition(ctx, n-len(insts), states); err != nil {
-		return nil, err
+	if perr := d.postPosition(ctx, n-len(insts), states); perr != nil {
+		return nil, perr
 	}
 
 	runCtx, cancelRest := context.WithCancel(ctx)
@@ -801,6 +792,61 @@ func (d *iterDecorator) runParallel(
 	return d.applyParallel(ctx, it, run, step)
 }
 
+// buildFanOut builds the iterations that aren't complete yet, by ordinal. A COMPOSITE
+// iteration's output is read loop-side, into the cell the executor carries; the barrier
+// collects it once the iteration reports.
+func (d *iterDecorator) buildFanOut(
+	ctx context.Context, states []string, outs *iterationOutputs,
+) (map[int]activityExec, map[int]*iterationCapture, error) {
+	insts := make(map[int]activityExec, len(states))
+	caps := make(map[int]*iterationCapture, len(states))
+
+	for ord, st := range states {
+		if st == iterationCompleted {
+			continue
+		}
+
+		e, icap, err := d.iterationFor(ctx, ord, outs)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		insts[ord] = e
+
+		if icap != nil {
+			caps[ord] = icap
+		}
+	}
+
+	return insts, caps, nil
+}
+
+// finishRestored ends a restored activity that is over by its recorded position: what the
+// iterations left behind that did not complete is canceled, as it would have been
+// without the restart (ADR-025, §2.7).
+func (d *iterDecorator) finishRestored(
+	ctx context.Context, it miIterator, n int, states []string,
+) ([]*flow.SequenceFlow, error) {
+	b := &parallelBarrier{d: d}
+
+	for _, st := range states {
+		if st == iterationCompleted {
+			b.completed++
+		}
+	}
+
+	b.terminated = n - b.completed
+
+	if err := d.cancelIterations(ctx, true); err != nil {
+		return nil, err
+	}
+
+	// a completion that has come meanwhile is for a canceled iteration
+	d.t.drainCompletions(func(int, flow.EventDefinition) {})
+
+	return d.finishParallel(it, parallelRun{n: n}, b, d.step)
+}
+
 // iterationDone is one parallel iteration reporting its ordinal and verdict.
 type iterationDone struct {
 	err error
@@ -840,37 +886,30 @@ type parallelRun struct {
 
 // stopRemaining stops the launched iterations when the completionCondition fires
 // (ADR-025, §2.7) or the barrier fails: it cancels their shared context, then
-// tears down the scopes that context cannot close for them.
-//
-// The leaf iterations of a fan-out that holds waits aren't launched and don't run
-// under that context (applyParallel), so nothing of theirs ends here. After the
-// completionCondition has fired, the activity still waits for the delivery of
-// each of them.
+// lets the loop end what that context cannot end for them. met says which of the two it is.
 func (d *iterDecorator) stopRemaining(
-	ctx context.Context, run parallelRun,
+	ctx context.Context, run parallelRun, met bool,
 ) error {
 	run.cancelRest()
 
-	return d.cancelIterationScopes(ctx)
+	return d.cancelIterations(ctx, met)
 }
 
-// cancelIterationScopes asks the loop to tear down the iteration scopes of
-// the iterations this decorator has just stopped.
+// cancelIterations asks the loop to end the iterations that this decorator has just
+// stopped: it tears down the scope of a composite's iteration, and withdraws the task or
+// the message wait of a leaf's (ADR-025, §2.15a).
 //
 // The iterations cannot do it themselves: each wakes from awaitDrain on the
 // context stopRemaining just canceled, and a scope request honors ctx, so the
 // request would fail and leak the very scope it meant to close. The teardown
 // belongs to whoever canceled.
 //
-// A no-op for a leaf, which opens no scopes, so the barrier can call it
-// unconditionally.
-func (d *iterDecorator) cancelIterationScopes(ctx context.Context) error {
-	if !d.composite {
-		return nil
-	}
-
+// met tells the loop that the completionCondition holds. It is recorded in the same step,
+// because a restart must not offer the withdrawn work again (ADR-025, §2.7).
+func (d *iterDecorator) cancelIterations(ctx context.Context, met bool) error {
 	_, err := d.t.instance.scopeExchange(ctx, scopeRequest{
 		op: scopeCancelInstances, host: d.t, node: d.step.node,
+		leaf: !d.composite, conditionMet: met,
 	})
 
 	return err
@@ -977,7 +1016,7 @@ func (b *parallelBarrier) fail(ctx context.Context, err error) {
 	b.err = err
 	b.stopping = true
 
-	if terr := b.d.stopRemaining(ctx, b.run); terr != nil {
+	if terr := b.d.stopRemaining(ctx, b.run, false); terr != nil {
 		b.err = terr
 	}
 }
@@ -1031,7 +1070,7 @@ func (b *parallelBarrier) took(
 
 		// a teardown failure becomes the RUN's error rather than an early
 		// return, for the same reason fail exists.
-		b.err = b.d.stopRemaining(ctx, b.run)
+		b.err = b.d.stopRemaining(ctx, b.run, true)
 	}
 }
 
@@ -1062,7 +1101,7 @@ func (d *iterDecorator) parkIterations(
 			continue
 		}
 
-		if err := d.t.checkNodeTypeFor(le, step.node, false); err != nil {
+		if err := d.parkIteration(le, step); err != nil {
 			return nil, err
 		}
 
@@ -1074,7 +1113,50 @@ func (d *iterDecorator) parkIterations(
 		}
 	}
 
-	return parked, nil
+	return parked, d.armFanOut(step)
+}
+
+// parkIteration parks one iteration of a fan-out. The wait for an event is only declared:
+// armFanOut arms it.
+func (d *iterDecorator) parkIteration(e *nodeExec, step *stepInfo) error {
+	if done, err := d.t.checkActivityWaitKind(e, step.node, false); done {
+		return err
+	}
+
+	en, err := d.t.declareWait(e, step.node, false)
+	if err != nil || en == nil {
+		return err
+	}
+
+	for _, def := range en.Definitions() {
+		d.awaiting(def, e.ord)
+	}
+
+	return nil
+}
+
+// armFanOut registers the activity for the events that its iterations wait for. The
+// decorator does it once and only after every iteration has declared its wait: the
+// subscription brings all their keys to the broker, and a message that came earlier
+// would find nobody (ADR-006, §2.4 and §2.9.5). The engine doesn't hold these waits, so
+// the instance stays in memory (#412).
+func (d *iterDecorator) armFanOut(step *stepInfo) error {
+	en, ok := step.node.(flow.EventNode)
+	if !ok {
+		return nil
+	}
+
+	for _, def := range en.Definitions() {
+		if !d.awaited(def) {
+			continue
+		}
+
+		if err := d.t.instance.RegisterEvent(d, def); err != nil {
+			return registrationErr(en, def, err)
+		}
+	}
+
+	return nil
 }
 
 // launchAll runs every iteration on a goroutine of its own — the shape for
@@ -1139,30 +1221,13 @@ func (d *iterDecorator) applyParallel(
 	t := d.t
 	b := &parallelBarrier{d: d, run: run, completed: run.n - run.launched}
 
-	// AN ITERATION THAT HOLDS NO WAIT is run in its turn, now: it has nothing
-	// to be delivered, so waiting for one would hang the activity. A single
-	// node parks all its iterations or none of them today, but the barrier
-	// must not depend on that — the shapes are decided per iteration, in its
-	// own data.
-	for _, ord := range sortedOrdinals(run.execs) {
-		e, leaf := run.execs[ord].(*nodeExec)
-		if !leaf || run.parked[ord] {
-			continue
-		}
-
-		err := d.applyOne(ctx, it, b, step, e, iterationDelivery{ord: ord})
-		if err != nil {
-			return nil, err
-		}
-
-		if b.err != nil {
-			return nil, b.err
-		}
+	if err := d.applyUnparked(ctx, it, b, step); err != nil {
+		return nil, err
 	}
 
 	outstanding := len(run.parked)
 
-	for outstanding > 0 {
+	for outstanding > 0 && !b.stopping {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -1190,7 +1255,37 @@ func (d *iterDecorator) applyParallel(
 		}
 	}
 
+	// the completionCondition has canceled the rest
+	b.terminated = run.n - b.completed
+
 	return d.finishParallel(it, run, b, step)
+}
+
+// applyUnparked runs each iteration that holds no wait, in its turn: it has nothing to be
+// delivered, so waiting for one would hang the activity. A single node parks all its
+// iterations or none of them today, but the barrier must not depend on that — the shapes
+// are decided per iteration, in its own data.
+func (d *iterDecorator) applyUnparked(
+	ctx context.Context, it miIterator, b *parallelBarrier, step *stepInfo,
+) error {
+	for _, ord := range sortedOrdinals(b.run.execs) {
+		e, leaf := b.run.execs[ord].(*nodeExec)
+		if !leaf || b.run.parked[ord] {
+			continue
+		}
+
+		err := d.applyOne(ctx, it, b, step, e, iterationDelivery{ord: ord})
+		if err != nil {
+			return err
+		}
+
+		// a failure or the completionCondition has stopped the rest
+		if b.stopping {
+			return b.err
+		}
+	}
+
+	return nil
 }
 
 // applyDelivery applies one delivery of a batch and reports whether it ended an
@@ -1205,6 +1300,11 @@ func (d *iterDecorator) applyDelivery(
 	dlv iterationDelivery,
 ) (bool, error) {
 	defer d.delivered()
+
+	// the iteration before it in the batch has ended the activity, and this one with it
+	if b.stopping {
+		return false, nil
+	}
 
 	e, leaf := run.execs[dlv.ord].(*nodeExec)
 	if !leaf {

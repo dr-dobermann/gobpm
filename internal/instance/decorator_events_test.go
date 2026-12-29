@@ -352,23 +352,16 @@ func TestTheDecoratorsDoorbellEmitsToTheLoop(t *testing.T) {
 			ev := <-got
 			require.Equal(t, evDeliver, ev.kind)
 			require.Same(t, def, ev.eDef)
-			require.NotNil(t, ev.iterProc,
-				"the delivery names the decorator, so the loop can ask it "+
-					"which instances wait")
+			require.Nil(t, ev.track,
+				"the loop finds the iteration, which may be another decorator's")
 		})
 	}
 }
 
-// fakeIterProc is a stand-in decorator for the LOOP's routing decision: it
-// answers the three questions the loop asks and records what it was handed.
+// fakeIterProc is a stand-in decorator: it records what the loop hands it.
 type fakeIterProc struct {
-	ords      []int
 	delivered []int
-	waiting   bool
 }
-
-func (f *fakeIterProc) waitingOn(string) []int { return f.ords }
-func (f *fakeIterProc) anyWaiting() bool       { return f.waiting }
 
 func (f *fakeIterProc) deliverTo(ord int, _ flow.EventDefinition) bool {
 	f.delivered = append(f.delivered, ord)
@@ -376,63 +369,51 @@ func (f *fakeIterProc) deliverTo(ord int, _ flow.EventDefinition) bool {
 	return true
 }
 
-// TestOneOccurrenceReachesOneInstance (SRD-090.B FR-3): the loop serves the
-// FIRST instance still waiting, in ordinal order.
-//
-// A Message is point-to-point, and a Message is the only trigger an iterated
-// leaf can carry — so "exactly one" is the whole rule, and ordinal order is
-// what makes the choice reproducible when nothing distinguishes the
-// instances.
-func TestOneOccurrenceReachesOneInstance(t *testing.T) {
-	inst, tr, ls := userTaskArmed(t)
-	def := sigDefN(t, "sig")
+// waitingOn returns the ordinals parked on a definition, ascending.
+func (es *eventSubs) waitingOn(defID string) []int {
+	es.mu.Lock()
+	defer es.mu.Unlock()
 
-	proc := &fakeIterProc{ords: []int{1, 2, 4}, waiting: true}
+	s, ok := es.subs[defID]
+	if !ok {
+		return nil
+	}
 
-	ls.dispatchToIterations(tr, trackEvent{
-		kind: evDeliver, track: tr, eDef: def, iterProc: proc,
-	})
-
-	require.Equal(t, []int{1}, proc.delivered,
-		"the lowest ordinal still waiting, not an arbitrary one")
-	require.Contains(t, ls.waiting, tr.ID(),
-		"its siblings still wait, so the track stays parked")
-	require.NotNil(t, inst)
+	return append([]int(nil), s.waiting...)
 }
 
-// TestTheTrackLeavesTheParkedSetWithItsLastWaiter: the track is ONE entry
-// standing for N waiters, so flipping it out on the first delivery would drop
-// every later occurrence at the dispatch gate.
-func TestTheTrackLeavesTheParkedSetWithItsLastWaiter(t *testing.T) {
+// TestAMessageGoesToOneIteration (SRD-090.B FR-3, FIX-063 T-4): the loop hands a message
+// to the one iteration it is for, ends the wait of this iteration, and leaves the track
+// parked while another waits.
+func TestAMessageGoesToOneIteration(t *testing.T) {
 	_, tr, ls := userTaskArmed(t)
 	def := sigDefN(t, "sig")
+	proc := &fakeIterProc{}
 
-	proc := &fakeIterProc{ords: []int{0}, waiting: false}
+	ls.dispatchMessage(t.Context(), def)
+	require.Contains(t, ls.waiting, tr.ID(), "a message that nobody awaits changes nothing")
 
-	ls.dispatchToIterations(tr, trackEvent{
-		kind: evDeliver, track: tr, eDef: def, iterProc: proc,
-	})
+	ls.msgIdx[def.ID()] = []msgSub{{track: tr, iterProc: proc, ord: 1}}
 
-	require.Equal(t, []int{0}, proc.delivered)
-	require.NotContains(t, ls.waiting, tr.ID(),
-		"nobody waits any more — the track leaves the parked set")
-}
+	ls.dispatchMessage(t.Context(), def)
+	require.Equal(t, []int{1}, proc.delivered)
+	require.NotContains(t, ls.waiting, tr.ID(), "nobody waits any more")
+	require.Empty(t, ls.msgIdx)
 
-// TestADeliveryNobodyAwaitsIsDropped: an occurrence for an activity whose
-// instances have all moved on is a drop, exactly as a losing arm's is.
-func TestADeliveryNobodyAwaitsIsDropped(t *testing.T) {
-	_, tr, ls := userTaskArmed(t)
+	// a second decorator of the node brings the same message
+	ls.waiting[tr.ID()] = struct{}{}
+	ls.msgIdx[def.ID()] = []msgSub{
+		{track: tr, iterProc: proc, ord: 2}, {track: tr, iterProc: proc, ord: 4},
+	}
+	ls.served[def.ID()] = def
 
-	proc := &fakeIterProc{waiting: false}
+	ls.dispatchMessage(t.Context(), def)
+	require.Equal(t, []int{1}, proc.delivered, "one message serves one iteration")
 
-	ls.dispatchToIterations(tr, trackEvent{
-		kind: evDeliver, track: tr, eDef: sigDefN(t, "sig"), iterProc: proc,
-	})
-
-	require.Empty(t, proc.delivered)
-	require.Contains(t, ls.waiting, tr.ID(),
-		"a drop changes nothing — the track's parked state is not the "+
-			"delivery's to decide")
+	ls.deliverToIteration(ls.msgIdx[def.ID()][0], def.ID(), def)
+	require.Equal(t, []int{1, 2}, proc.delivered)
+	require.Contains(t, ls.waiting, tr.ID(), "the other iteration still waits")
+	require.Len(t, ls.msgIdx[def.ID()], 1)
 }
 
 // TestTheOrdinalComesFromTheExecutor (SRD-090.B FR-2): the ordinal a waiter
@@ -513,7 +494,7 @@ func TestArmingRegistersTheDecoratorOncePerActivity(t *testing.T) {
 	en, ok := tr.currentStep().node.(flow.EventNode)
 	require.True(t, ok)
 
-	require.NoError(t, tr.armWaiters(en, en.Definitions()))
+	require.NoError(t, tr.armWaiters(nil, en, en.Definitions()))
 	require.Equal(t, []int{0}, d.waitingOn(def.ID()),
 		"the pass that armed is recorded under its own ordinal")
 	require.True(t, d.anyWaiting(),
@@ -524,7 +505,7 @@ func TestArmingRegistersTheDecoratorOncePerActivity(t *testing.T) {
 		e: newNodeExec(tr, &stepInfo{node: tr.currentStep().node}, 1),
 	})
 
-	require.NoError(t, tr.armWaiters(en, en.Definitions()))
+	require.NoError(t, tr.armWaiters(nil, en, en.Definitions()))
 	require.Equal(t, []int{0, 1}, d.waitingOn(def.ID()),
 		"the sibling joins — one subscription, two waiters")
 }
@@ -541,7 +522,7 @@ func TestAPassTakesItsDeliveryFromTheDecorator(t *testing.T) {
 
 	en, ok := tr.currentStep().node.(flow.EventNode)
 	require.True(t, ok)
-	require.NoError(t, tr.armWaiters(en, en.Definitions()))
+	require.NoError(t, tr.armWaiters(nil, en, en.Definitions()))
 
 	tr.updateState(TrackWaitForEvent)
 
@@ -574,15 +555,15 @@ func TestTheWithdrawalNamesTheOrdinal(t *testing.T) {
 	en, ok := tr.currentStep().node.(flow.EventNode)
 	require.True(t, ok)
 
-	require.NoError(t, tr.armWaiters(en, en.Definitions()))
+	require.NoError(t, tr.armWaiters(nil, en, en.Definitions()))
 
 	d.live.Store(&execHandle{
 		e: newNodeExec(tr, &stepInfo{node: tr.currentStep().node}, 1),
 	})
-	require.NoError(t, tr.armWaiters(en, en.Definitions()))
+	require.NoError(t, tr.armWaiters(nil, en, en.Definitions()))
 
 	// instance 1 delivers and withdraws.
-	require.NoError(t, tr.unregisterEvent(en))
+	require.NoError(t, tr.unregisterEvent(nil, en))
 	require.Equal(t, []int{0}, d.waitingOn(def.ID()),
 		"instance 0 still waits — its wait is not 1's to withdraw")
 	require.True(t, d.anyWaiting())
@@ -595,7 +576,7 @@ func TestTheWithdrawalNamesTheOrdinal(t *testing.T) {
 	d.live.Store(&execHandle{
 		e: newNodeExec(tr, &stepInfo{node: tr.currentStep().node}, 0),
 	})
-	require.NoError(t, tr.unregisterEvent(en))
+	require.NoError(t, tr.unregisterEvent(nil, en))
 	require.False(t, d.anyWaiting(),
 		"the last one out releases the activity's subscription and hold")
 }
