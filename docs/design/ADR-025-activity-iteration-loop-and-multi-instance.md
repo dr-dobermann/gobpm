@@ -291,6 +291,9 @@ the spec's under-specified mediator, chosen for determinism: the output
 collection mirrors the input order regardless of iteration completion order
 (critical for parallel MI, where completion order is nondeterministic).
 
+An activity that runs no iteration, because its collection is empty, publishes an empty output
+collection, and an empty array or map of §2.6.1 (engine choice; the standard is silent).
+
 #### 2.6.1 Iteration results — one default, three declared strategies
 
 §2.6 above governs the **declared** MI collection. It says nothing about what
@@ -1692,7 +1695,8 @@ discarded. A late completion against a withdrawn iteration is refused, not
 counted. The same holds for an iteration that waits for an event: its wait ends with the
 activity, and a message that comes later is free for another receiver. A completion that the
 engine accepted just before the condition held belongs to a cancelled iteration and isn't
-counted either. The *what* is the standard's; the *how* is this engine's.
+counted either: its message is consumed, and a person has been told that the completion was
+accepted. The *what* is the standard's; the *how* is this engine's.
 
 #### 2.15b Ownership operations are unchanged; three consequences are not
 

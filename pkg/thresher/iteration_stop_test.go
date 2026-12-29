@@ -18,6 +18,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/repository/memrepo"
+	"github.com/dr-dobermann/gobpm/pkg/thresher"
 )
 
 // approveEach offers a task for each of three items at once. The condition ends the
@@ -203,5 +204,92 @@ func TestAFailedConditionWithdrawsTheTasks(t *testing.T) {
 	}
 
 	served(t, got, "[ok ok ok]")
+	completes(t, h)
+}
+
+// moreDoneThanOpen holds when more iterations are complete than active.
+func moreDoneThanOpen() data.FormalExpression {
+	return goexpr.Must(nil, data.MustItemDefinition(values.NewVariable(false)),
+		func(ctx context.Context, ds data.Source) (data.Value, error) {
+			n := map[string]int{}
+
+			for _, name := range []string{
+				data.NumberOfCompletedInstancesName, data.NumberOfActiveInstancesName,
+			} {
+				d, err := ds.Find(ctx, name)
+				if err != nil {
+					return nil, err
+				}
+
+				n[name], _ = d.Value().Get(ctx).(int)
+			}
+
+			return values.NewVariable(n[data.NumberOfCompletedInstancesName] >
+				n[data.NumberOfActiveInstancesName]), nil
+		})
+}
+
+// FIX-064 T-7: an instance leaves memory between two completions. The condition that
+// didn't hold before doesn't hold because of it.
+func TestAReleaseDoesNotEndTheActivity(t *testing.T) {
+	got, dist := make(chan string, 1), &annCollector{}
+	p := approveEach(t, "cl", got, moreDoneThanOpen())
+	th, _, stop := bootTaskEngine(t, "engine", memrepo.New(), dist, p)
+	defer stop()
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+
+	ids := offered(t, dist)
+
+	released := func() {
+		t.Helper()
+		require.Eventually(t, func() bool { return h.State() == thresher.StateDehydrated },
+			5*time.Second, 5*time.Millisecond)
+	}
+
+	released()
+	completeTask(t, th, ids[0])
+	time.Sleep(50 * time.Millisecond) // it comes back to memory first
+	released()
+	completeTask(t, th, ids[1])
+	served(t, got, "[ok ok <nil>]")
+	completes(t, h)
+}
+
+// FIX-064 T-8: the iterations that the condition has ended are counted as terminated.
+func TestTheConditionCountsTheTerminated(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	got, dist := make(chan string, 1), &annCollector{}
+	mi, err := activities.NewMultiInstance(
+		activities.WithCompletionCondition(completedAtLeast(t, 1)),
+		activities.WithInputCollection("items", "item"))
+	require.NoError(t, err)
+
+	ut, err := activities.NewUserTask("approve", activities.WithCandidateUsers("operator"),
+		activities.WithOutput("result", "string", true), activities.WithoutParams(),
+		activities.WithLoop(mi), foundation.WithID("ct-approve"))
+	require.NoError(t, err)
+
+	p := iterCorrAround(t, "ct", []string{"a", "b", "c"}, ut,
+		reportOf(t, "ct", data.NumberOfTerminatedInstancesName, got))
+	th, _, stop := bootTaskEngine(t, "engine", memrepo.New(), dist, p)
+	defer stop()
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+	completeTask(t, th, offered(t, dist)[0])
+	served(t, got, "2")
+	completes(t, h)
+}
+
+// FIX-064 T-9: an activity that has no iteration publishes an empty collection.
+func TestAnActivityWithoutIterationsPublishesItsOutput(t *testing.T) {
+	got := make(chan string, 1)
+	p := receiveEach(t, "ez", got, nil)
+	h, err := receiveEngine(t, membroker.New(), nil, p).StartLatest(p.ID())
+	require.NoError(t, err)
+	served(t, got, "[]")
 	completes(t, h)
 }

@@ -82,7 +82,7 @@ option** per task:
 | Type-specific option | Task | Effect |
 |---|---|---|
 | `WithCorrelationKey(key *bpmncommon.CorrelationKey)` | Send (`SndTaskOption`) | derive the key from the payload and stamp it on the published envelope so a keyed consumer can correlate (ADR-016, §2.2). Nil key = name-match only. |
-| `WithIterationCorrelation(keyName, expr)` | Receive (`RcvTaskOption`) | with a parallel `WithLoop`: which message belongs to which iteration. `expr` reads the data of the iteration, `item` for example — see [Events in a parallel body](../iteration/multi-instance.md#events-in-a-parallel-body). |
+| `WithIterationCorrelation(keyName, expr)` | Receive (`RcvTaskOption`) | with `WithLoop`, and required if it is parallel: which message belongs to which iteration. `expr` reads the data of the iteration, `item` for example — see [Events in a parallel body](../iteration/multi-instance.md#events-in-a-parallel-body). |
 | `WithInstantiate()` | Receive (`RcvTaskOption`) | mark the task instantiating — a flow-less, `instantiate=true` Receive Task starts a new instance on a matching message (BPMN §13.3.3), like a message start event. |
 
 > Boundary events are attached with the method `AddBoundaryEvent`, not a

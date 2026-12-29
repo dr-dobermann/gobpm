@@ -63,7 +63,7 @@ Most Multi-Instance markers need only these:
 | Option | When you reach for it |
 |---|---|
 | `WithInputCollection(ref, item)` | count = size of the `ref` collection; bind each element to `item`. |
-| `WithOutputCollection(ref, item)` | assemble each iteration's `item` output — positionally — into `ref`. |
+| `WithOutputCollection(ref, item)` | assemble each iteration's `item` output — positionally — into `ref`; without iterations `ref` is an empty collection. |
 | `WithSequential()` | run iterations one at a time; omit for parallel (the §13.3.7 default). |
 | `WithCompletionCondition(expr)` | stop early once a boolean holds after an iteration completes. |
 
@@ -165,14 +165,14 @@ after the last one drains — the *visibility barrier*:
 drains. `WithCompletionCondition` here simply *stops launching* the remaining
 iterations.
 
-**Parallel** (the default — omit `WithSequential`) — all N iterations start at
-activation, each in its **own child scope**, and the activity completes when the
-last drains. Print order varies run to run, yet positional assembly keeps the
-output in input order. `WithCompletionCondition` here **cancels** the
-still-running iterations (their scopes torn down, counted in
-`numberOfTerminatedInstances`). An iteration of a task that waits is cancelled too: its
-User Task is withdrawn from the distributor, its message goes to somebody else, and its place in
-the output collection stays empty. See
+**Parallel** (the default — omit `WithSequential`) — all N iterations start at activation, and
+the activity completes when the last drains. Each iteration of a Sub-Process has its **own child
+scope**; the iterations of a task have none, and their host keeps them apart. Print order varies
+run to run, yet positional assembly keeps the output in input order. `WithCompletionCondition`
+here **cancels** the still-running iterations (scopes are torn down; counted in
+`numberOfTerminatedInstances`). An iteration of a task that waits is cancelled too: its User
+Task is withdrawn from the distributor, its message goes to somebody else, and its place in the
+output collection stays empty. See
 [`examples/multi-instance-parallel/`](../../../examples/multi-instance-parallel/):
 
 ```go
@@ -256,8 +256,8 @@ Behavior worth knowing:
 MI decorates ANY activity, and since SRD-086 a leaf means what it
 declares: a **sequential leaf** re-runs the task in place — each pass
 in a fresh frame with its split item and `loopCounter` — and a
-**parallel leaf** fans out per-iteration scopes, each running one track
-at the task. Before SRD-086 a leaf MI silently executed ONCE.
+**parallel leaf** runs all its iterations at once, each in a frame of its own;
+they have no scopes and no tracks. Before SRD-086 a leaf MI silently executed ONCE.
 
 **A leaf that WAITS can be iterated** (SRD-090.B). The decorator owns the
 node's event registration across iterations, so it is the single event
@@ -445,7 +445,9 @@ that sharing safe (ADR-006, §2.9):
   boundary event or on the start of the Event Sub-Process: the
   named process correlation key derives the envelope-side value, and
   `expr` — evaluated over the iteration's scope, where the split item
-  is bound — gives each iteration its own subscription value. An
+  is bound — gives each iteration its own subscription value. A Receive Task,
+  in the body or iterated itself, takes the same as
+  `activities.WithIterationCorrelation`. An
   arriving message serves exactly the matching iteration. If several
   wait for an equal value, it serves the one with the lowest ordinal,
   and the next message the next one. Without the declaration the process
@@ -466,7 +468,8 @@ recorded pass with the outputs collected so far — completed passes
 never re-run, and a fired `completionCondition` is honored; a
 **parallel** MI re-opens exactly its still-open iterations at their
 recorded ordinals, with completed slots' outputs (and canceled slots'
-holes) intact in the assembled output.
+holes) intact in the assembled output. If its `completionCondition` has held, none re-opens,
+and those still open are canceled.
 
 
 ## See also

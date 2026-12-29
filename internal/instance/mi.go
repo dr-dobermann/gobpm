@@ -414,8 +414,8 @@ func (t *track) prepareIteration(
 // seedSequentialStart applies a restored position (ADR-033, §2.10): the
 // completed count stands, and the iteration's stop verdict is the recorded
 // one — or, when the capture predates the runner's note, the SAME predicate
-// re-evaluated over the restored data and the recorded counters
-// (deterministic, so never "backwards"). It returns the first pass to launch:
+// re-evaluated over the restored data and the counters it saw before, so it
+// gives the same answer. It returns the first pass to launch:
 // n when the iteration already stopped.
 func (t *track) seedSequentialStart(
 	ctx context.Context, it miIterator, mi multiInstance,
@@ -431,10 +431,14 @@ func (t *track) seedSequentialStart(
 	stop := seed.ConditionMet
 
 	if !stop && mi.CompletionCondition() != nil {
-		// nothing is running while the restored condition is evaluated —
-		// this is between passes for a sequential activity and before the
-		// fan-out for a parallel one.
-		if err := t.bindMICounters(n, 0, start, 0); err != nil {
+		// between two passes nothing runs, but the other iterations of a parallel
+		// activity were running when the condition was asked (parallelStep).
+		active := 0
+		if !mi.IsSequential() {
+			active = n - start
+		}
+
+		if err := t.bindMICounters(n, active, start, 0); err != nil {
 			return 0, err
 		}
 
@@ -533,9 +537,8 @@ func drivesOwnIteration(node flow.Node) bool {
 // exists from activation, so what is outstanding is what is running and both
 // clauses hold. A SEQUENTIAL caller passes what is actually running — 1
 // during a pass (bindIteration), 0 between passes and at the end — which
-// honors the cap and makes the sum exact at every terminal state. The one
-// exception is seedSequentialStart, which passes 0 for both kinds, because
-// nothing runs while the restored condition is evaluated.
+// honors the cap and makes the sum exact at every terminal state.
+// seedSequentialStart passes what the condition saw before the restart.
 //
 // Deriving it here would publish BOTH readings within one pass: bindIteration
 // sets 1, and this function would then set n − completed, so a behavior event

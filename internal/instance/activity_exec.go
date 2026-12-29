@@ -355,6 +355,16 @@ func (d *iterDecorator) exitFlows(
 	return d.step.node.Outgoing(), nil
 }
 
+// publishResults publishes the output collection and the declared result
+// (ADR-025, §2.6 and §2.6.1).
+func (d *iterDecorator) publishResults(it miIterator) error {
+	if err := it.publishOutput(d.t); err != nil {
+		return err
+	}
+
+	return d.results.publish(d.t)
+}
+
 // run drives every iteration and follows the activity's outgoing flow ONCE,
 // on exit — the activity is one token's step regardless of how many times it
 // executed.
@@ -370,15 +380,20 @@ func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		return nil, err
 	}
 
+	d.results = d.t.openResults(d.mi.Result(), max(n, 0))
+
 	// N <= 0 runs zero iterations — the activity itself does not execute,
-	// and the token leaves via the activity's outgoing flow.
+	// and the token leaves via the activity's outgoing flow. What it assembles is
+	// published all the same, empty (ADR-025, §2.6).
 	if n <= 0 {
+		if err := d.publishResults(it); err != nil {
+			return nil, err
+		}
+
 		d.t.miState = nil
 
 		return d.exitFlows(ctx)
 	}
-
-	d.results = d.t.openResults(d.mi.Result(), n)
 
 	if !d.mi.IsSequential() {
 		return d.runParallel(ctx, it, n, start >= n)
@@ -407,11 +422,7 @@ func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		}
 	}
 
-	if err := it.publishOutput(d.t); err != nil {
-		return nil, err
-	}
-
-	if err := d.results.publish(d.t); err != nil {
+	if err := d.publishResults(it); err != nil {
 		return nil, err
 	}
 
@@ -1492,11 +1503,7 @@ func (d *iterDecorator) finishParallel(
 	// with (ADR-025, §2.9.2).
 	d.recordIteration(run.n, b.completed, b.terminated)
 
-	if err := it.publishOutput(t); err != nil {
-		return nil, err
-	}
-
-	if err := d.results.publish(t); err != nil {
+	if err := d.publishResults(it); err != nil {
 		return nil, err
 	}
 

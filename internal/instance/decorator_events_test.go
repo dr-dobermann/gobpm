@@ -382,7 +382,7 @@ func (es *eventSubs) waitingOn(defID string) []int {
 	return append([]int(nil), s.waiting...)
 }
 
-// TestAMessageGoesToOneIteration (SRD-090.B FR-3, FIX-063 T-4): the loop hands a message
+// TestAMessageGoesToOneIteration (SRD-090.B FR-3, FIX-063 T-8): the loop hands a message
 // to the one iteration it is for, ends the wait of this iteration, and leaves the track
 // parked while another waits.
 func TestAMessageGoesToOneIteration(t *testing.T) {
