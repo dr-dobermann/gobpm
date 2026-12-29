@@ -389,6 +389,8 @@ func (ls *loopState) interruptScopeSiblings(
 	keepID string,
 	keepPrefix scope.DataPath,
 ) {
+	ls.breakOffSweeps(path, keepPrefix)
+
 	for _, t := range ls.inst.tracks {
 		if t.ID() == keepID || underScope(t.scopePath, keepPrefix) ||
 			!underScope(t.scopePath, path) {
@@ -424,6 +426,7 @@ func (ls *loopState) interruptScopeSiblings(
 
 	for _, p := range sub {
 		entry := ls.scopes[p]
+		ls.discardLedgers(p)
 		ls.removeScope(p)
 		ls.disarmScopeHandlers(p)
 

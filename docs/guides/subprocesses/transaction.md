@@ -206,6 +206,12 @@ teardown discards the very completion ledger the compensation sweeps. Further:
 - The **Cancel boundary** is a model-declared exit, always interrupting
   (`cancelActivity` true). It is resolved by the abort directly, never routed
   through the event bus.
+- **A handler that fails holds the abort.** Its incident opens, and the Transaction leaves
+  through the Cancel boundary only after the retry or the *resolve*, when all handlers have
+  run. If an Error boundary of the Transaction catches the error, the token goes on there. If
+  an Error Event Sub-Process inside the Transaction catches it, the Transaction isn't canceled
+  any more and completes by its normal flow. See
+  [Compensation](../events/compensation.md#when-a-handler-fails).
 - Compensation handlers must be marked `WithCompensation()`; unmarked tasks are
   ordinary flow nodes and are never swept by the abort.
 - A Transaction that **completes normally** (an ordinary End Event) commits its

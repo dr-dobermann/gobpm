@@ -80,6 +80,7 @@ var phaseOverride = map[phaseKey]slog.Level{
 	// Same rule for a compensation throw that resolved to nothing (ADR-026,
 	// §2.7): logged at Warn, never a fault, never silent.
 	{KindCompensation, PhaseUnresolved}: slog.LevelWarn,
+	{KindCompensation, PhaseFailed}:     slog.LevelWarn,
 }
 
 // loggable reports whether an event of this kind is echoed to the operator log

@@ -208,7 +208,8 @@ Behavior worth knowing:
 
 - **Scope-wide vs targeted throw.** A `nil` activity on the throw definition
   compensates the whole enclosing scope; a specific `flow.ActivityNode`
-  compensates just that one activity.
+  compensates just that one activity. A completed Sub-Process without a handler of its
+  own is left out by the first; the activities inside it can still be named by the second.
 - **Intermediate throw.** The example throws from an End Event, but a
   Compensation intermediate throw event compensates mid-flow and lets the run
   continue afterwards.
@@ -217,6 +218,26 @@ Behavior worth knowing:
   machinery, driven by a Cancel rather than a manual throw. See
   [Transaction Sub-Process](../subprocesses/transaction.md).
 
+## When a handler fails
+
+The handlers run one after another, and a failure of one doesn't lose the others:
+
+| The error of the handler | What becomes of the rest |
+|---|---|
+| nobody catches it | an [incident](../operating/incidents.md) opens, and the rest waits. A retry runs the handler again with its snapshot; *resolve* counts it as done. The rest goes on after either. After *drop* it stays where it is |
+| a boundary event of the handler itself catches it | goes on |
+| an Error Event Sub-Process in the scope catches it | goes back into the ledger. The Event Sub-Process can compensate it by a throw of its own |
+| a boundary event of the scope, or a scope around it, catches it | is discarded with the scope, one `Discarded` fact for each activity |
+
+A throw that waits for its handlers, or a Transaction that is being canceled, waits for the
+incident too.
+
+The facts tell how each handler ended: `Compensated` if it is done, `Failed` if its error was
+caught or ended the instance, `Terminated` if it was canceled with its scope or with the
+instance. `Failed` is logged as a warning.
+
+A throw in an Event Sub-Process compensates the activities of the scope around it.
+
 ## Restarts
 
 A **resolving sweep survives the checkpoint**: restored mid-run, the
@@ -224,7 +245,8 @@ remaining queue continues in reverse completion order, the handler
 that was RUNNING re-runs (a handler is an effect — at-least-once, and
 well-defined because it reads an immutable snapshot), the
 already-compensated entries never re-run, and a wait-for-completion
-thrower resumes only once the sweep drains.
+thrower resumes only once the sweep drains. A handler with an open incident,
+or one that was given up, runs again too, and its attempts are counted from the start.
 
 
 ## See also

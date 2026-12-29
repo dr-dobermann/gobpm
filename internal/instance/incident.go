@@ -263,7 +263,7 @@ func (ls *loopState) raiseIncident(ctx context.Context, t *track) {
 	now := ls.inst.now()
 	cause := fmt.Sprintf("%v", t.lastErr)
 
-	inc := ls.inst.openIncidentAt(node.ID(), t.scopePath, t.scopeSeg)
+	inc := ls.incidentToRearm(t)
 
 	// a failed track leaves its count to the incident as the pin. The incident may
 	// have one already, from another token that failed at the same node.
@@ -326,6 +326,24 @@ func (ls *loopState) raiseIncident(ctx context.Context, t *track) {
 		NodeName: inc.nodeName,
 		Details:  details,
 	})
+}
+
+// incidentToRearm returns the open incident that a failure of the track goes on with, or
+// nil. Two handlers of one activity, in two compensations at once, share the node and the
+// scope, but each holds its own sweep, so a handler goes on with its own incident only.
+func (ls *loopState) incidentToRearm(t *track) *incident {
+	if _, handler := ls.sweeps[t.ID()]; !handler {
+		return ls.inst.openIncidentAt(
+			t.currentStep().node.ID(), t.scopePath, t.scopeSeg)
+	}
+
+	for _, inc := range ls.inst.incidents {
+		if inc.state.open() && inc.trackID == t.ID() {
+			return inc
+		}
+	}
+
+	return nil
 }
 
 // incidentStateFromName is String()'s inverse, for restore.
@@ -602,6 +620,10 @@ func (ls *loopState) resolveIncident(
 		ls.spawn(ctx, nt)
 	}
 
+	// a compensation handler has no outgoing flow: its sweep goes on instead (ADR-026,
+	// §2.11)
+	ls.endHandler(ctx, inc.trackID, observability.PhaseCompensated)
+
 	// released AFTER the continuations counted in, so the scope never drains
 	// in between.
 	ls.releasePin(ctx, inc)
@@ -651,6 +673,8 @@ func (ls *loopState) overtakeIncidents(
 		ls.closeIncident(inc, incidentOvertaken, nil)
 		ls.disarmBoundaries(inc.trackID)
 		ls.dropPosition(inc.trackID)
+		// a boundary event of a compensation handler has ended it
+		ls.endHandler(ctx, inc.trackID, observability.PhaseTerminated)
 		ls.releasePin(ctx, inc)
 	}
 
@@ -927,6 +951,7 @@ func (ls *loopState) retryIncident(ctx context.Context, inc *incident) {
 	nt.trailing = ls.inst.trailingOf(inc)
 
 	ls.transferWatches(inc.trackID, nt)
+	ls.moveHandler(inc.trackID, nt)
 
 	prevTrackID := inc.trackID
 	inc.trackID = nt.ID()
@@ -997,6 +1022,12 @@ func (ls *loopState) awaitsArm() bool {
 	if ls.stopping ||
 		(ls.inst.openIncidents() == 0 && ls.inst.deadLetters() == 0) {
 		return false
+	}
+
+	// the record leaves the incident of a compensation handler out, and a restart would
+	// run the handler again before anybody has decided (ADR-033, §2.10)
+	if len(ls.sweeps) > 0 {
+		return true
 	}
 
 	for id := range ls.watchers {

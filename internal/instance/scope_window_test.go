@@ -357,7 +357,7 @@ func TestNothingGoesOnInAnEndedScope(t *testing.T) {
 	before := len(inst.tracks)
 
 	ls.endScopeEarly(t.Context(), path, ls.scopes[path], observability.PhaseTerminated)
-	ls.compensationTrackEnded(t.Context(), handler, false)
+	ls.compensationTrackEnded(t.Context(), handler)
 
 	require.Len(t, inst.tracks, before, "no further handler is started")
 	require.Contains(t, ls.scopes, path, "the host attaches to it yet")

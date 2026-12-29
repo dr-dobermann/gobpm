@@ -30,6 +30,8 @@ ADR-033 v.9 §2.10.
 3. A retry of the incident runs the handler without its snapshot, so it reads the present data. The
    sweep doesn't go on.
 4. An instance is canceled while a handler runs. The activity is reported as `Compensated`.
+5. A compensation throw in an Event Sub-Process finds nothing to compensate, so an Event Sub-Process
+   that catches the error of a handler couldn't compensate the rest.
 
 ---
 
@@ -42,6 +44,8 @@ ADR-033 v.9 §2.10.
   failure of an interrupted track into an end.
 - The end of a scope deletes its running sweeps without a word (`stopScopeWork`), and an interrupting
   Event Sub-Process leaves them.
+- `applyCompensate` takes the ledger of the scope in which the throw stands. For a throw in an Event
+  Sub-Process that is the scope of the handler, and not the one around it (ADR-026 v.2 §2.2).
 - **Not caught:** `TestCompensateHandlerFailureFaults` had one entry only. No test cancels an instance
   while a handler runs and looks at the facts.
 
@@ -60,17 +64,18 @@ ADR-033 v.9 §2.10.
 
 ### §3.2 Changes by file
 
-#### §3.2.1 `internal/instance/compensation_watch.go`
+#### §3.2.1 `internal/instance/compensation_failure.go`, `compensation_watch.go`
 
 - `compensationTrackEnded` reports `Compensated` for a handler that has come to its end, and
   `Terminated` for a canceled one.
-- `compensationFailed` runs after the search for a catcher. Caught by a boundary of the handler:
-  `Failed`, and the sweep goes on. Not caught, with an incident: the sweep stays. Not caught, and the
-  instance ends: `Failed`.
+- `catchError` looks for the catcher, and `endHandler` acts on what it finds. Caught by a boundary of
+  the handler: `Failed`, and the sweep goes on. Not caught, with an incident: the sweep stays. Not
+  caught, and the instance ends: `Failed`.
 - `breakOffSweeps` ends the sweeps of a scope: `Terminated` for the running handler (`Failed` if it is
   the one whose error was caught), the rest back into the ledger, before the newer entries. A
   Transaction whose sweep is broken off isn't aborting any more.
 - `collectCompensation` leaves the entries without a handler in the ledger.
+- `compensatedScope` finds the scope that a throw in an Event Sub-Process means.
 
 #### §3.2.2 `internal/instance/incident.go`
 
@@ -83,9 +88,9 @@ because the record leaves it out.
 Both ends of the work in a scope break its sweeps off. An interrupting Event Sub-Process discards the
 ledgers of the nested scopes that it closes.
 
-#### §3.2.4 `internal/instance/handler_record.go`
+#### §3.2.4 `internal/instance/checkpoint_capture.go`
 
-The incident of a handler is left out of the record. The restart runs the handler again.
+The incident of a handler and the watches over it are left out of the record. The restart runs the handler again.
 
 #### §3.2.5 `pkg/observability/echolevel.go`
 
@@ -104,14 +109,17 @@ The incident of a handler is left out of the record. The restart runs the handle
 | T-1 | three entries, the first handler fails once; a throw that waits | an incident; the throw waits; after a retry the handler has its snapshot, and all three are compensated in order |
 | T-2 | as T-1, with *resolve*; with *give up* | the sweep goes on; it stays, and a cancel of the instance ends it |
 | T-3 | a Transaction whose handler fails | it doesn't leave before the retry; then by the Cancel boundary |
-| T-4 | an Error boundary of the Transaction, and of a scope around it, catches the error | the token goes on there; the rest is reported `Discarded`; `Failed` for the handler |
+| T-4 | an Error boundary of the Transaction catches the error | the token goes on there; the rest is reported `Discarded`; `Failed` for the handler |
 | T-5 | an Error Event Sub-Process inside the scope catches the error and throws a compensation | the rest is compensated; a Transaction then completes by its normal flow |
 | T-6 | a boundary event of the handler catches the error | `Failed`, and the sweep goes on |
 | T-7 | the instance is canceled, or the scope is ended by a boundary or an interrupting Event Sub-Process, while a handler runs | `Terminated`, no `Compensated`; the rest `Discarded`, or left to the handler |
 | T-8 | a throw that doesn't wait; the handler fails | the instance keeps the incident; after a retry it completes |
 | T-9 | a restart with an open incident of a handler | the handler runs again, once, and the sweep goes on |
 | T-10 | a scope-wide throw and a completed Sub-Process without a handler | the entry stays, and a targeted throw finds the inner one |
-| T-11 | the handler is an Event Sub-Process and a step in it fails | the incident is at the step, and the sweep goes on after a retry |
+| T-11 | the handler is an Event Sub-Process and a step in it fails; the scope around it catches the error of the step | the incident is at the step, and the sweep goes on after a retry; `Failed` |
+
+T-1 to T-11 are in `internal/instance/compensation_failure_test.go`. They replace
+`TestCompensateHandlerFailureFaults`.
 
 ### §4.2 The gate
 
@@ -128,12 +136,15 @@ ADR-026 v.2 §2.11 has a row for every end of a handler. One function ends a swe
 
 - After a restart the attempts of an incident of a handler are counted from the start, and a handler
   that the operator gave up runs again (ADR-033 v.9 §2.10).
+- Two sweeps of one scope that run at once and are broken off together may leave their rests in the
+  ledger in either order.
 
 ---
 
 ## §6 Regressions and side effects
 
 - A process whose handler fails waits for the operator, where it went on before.
+- A compensation throw in an Event Sub-Process compensates activities, where it did nothing before.
 - Rollback: the format of the record doesn't change.
 
 ---

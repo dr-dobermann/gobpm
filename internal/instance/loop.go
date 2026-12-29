@@ -514,6 +514,7 @@ func (ls *loopState) finish(ctx context.Context) {
 	// the enclosing scope of every remaining ledger — the instance itself — is
 	// finishing: the eligibility window closes, remaining entries discard
 	// (ADR-006, §2.3).
+	ls.breakOffSweeps(inst.sc.root, "")
 	ls.discardLedgers(inst.sc.root)
 
 	// The result, at the one moment after the last token ended (ADR-040, §2.9):
@@ -846,7 +847,7 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 	case evEnded:
 		// a compensation-handler track's end advances its sweep — checked first,
 		// before the standard accounting.
-		ls.compensationTrackEnded(ctx, ev.track, false)
+		ls.compensationTrackEnded(ctx, ev.track)
 		ls.active--
 		delete(ls.iter, ev.track.ID())
 		ls.closeIncidentsAtTheEnd(ev.track)
@@ -885,10 +886,6 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 		ls.applyParked(ev)
 
 	case evFailed:
-		// a failing compensation handler aborts its sweep (the thrower resumes —
-		// its wait is over) and then faults through the ordinary Error chain below:
-		// `Compensating → Failed` (ADR-026, §2.7).
-		ls.compensationTrackEnded(ctx, ev.track, true)
 		ls.applyFailed(ctx, ev)
 
 	case evWaiting, evWaitArmed, evTaskWaiting, evJobWaiting, evCallWaiting,
@@ -1511,14 +1508,16 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 	// nobody would take the results.
 	ls.cleanupTask(ctx, ev.track)
 
-	caught := ls.matchErrorBoundary(ctx, ev.track) ||
-		ls.matchErrorScopeChain(ctx, ev.track)
+	caught := ls.catchError(ctx, ev.track)
 
 	incident := false
 
 	// an Error boundary interrupts the step: if this was a retry, the model has
 	// decided what the operator would have (ADR-036, §2.4).
 	if caught {
+		// if it was a compensation handler with a boundary event of its own, its sweep is
+		// still there and goes on (ADR-026, §2.11)
+		ls.endHandler(ctx, ev.track.ID(), observability.PhaseFailed)
 		ls.closeIncidentsOvertaken(ctx, ev.track.ID())
 	}
 
@@ -1536,6 +1535,8 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 			isModeledErrorEnd(ev.track) ||
 			ls.inst.parentInstanceID != "" {
 			ls.failFromTrack(ev.track)
+			ls.markFailing(ev.track)
+			ls.endHandler(ctx, ev.track.ID(), observability.PhaseFailed)
 		} else {
 			ls.raiseIncident(ctx, ev.track)
 			incident = true

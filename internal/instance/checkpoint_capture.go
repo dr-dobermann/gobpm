@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -296,7 +297,14 @@ func (ls *loopState) captureDocument(
 	doc.Calls = ls.callRecords()
 	doc.AdHoc = ls.adHocRecords()
 	doc.Boundaries = ls.boundaryRecords()
-	doc.Incidents = inst.incidentRecords()
+	// the sweep of a compensation handler that has failed runs it again after a restart
+	// (ADR-033, §2.10)
+	doc.Incidents = slices.DeleteFunc(inst.incidentRecords(),
+		func(r checkpoint.IncidentRecord) bool {
+			_, handler := ls.sweeps[r.TrackID]
+
+			return handler
+		})
 
 	return withoutHandlers(doc), ""
 }
@@ -352,6 +360,11 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 	var out []checkpoint.BoundaryRecord
 
 	for trackID, ws := range ls.watchers {
+		// a compensation handler runs anew after a restart, and arms its own
+		if _, handler := ls.sweeps[trackID]; handler {
+			continue
+		}
+
 		t, live := ls.inst.tracks[trackID]
 		if !live {
 			continue

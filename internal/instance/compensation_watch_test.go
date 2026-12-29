@@ -7,9 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dr-dobermann/gobpm/internal/enginert"
-	"github.com/dr-dobermann/gobpm/internal/eventproc"
-	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
@@ -297,61 +294,6 @@ func TestCompensateUnresolvedLogsNoFault(t *testing.T) {
 	require.Len(t, compFacts(rec, observability.PhaseThrown), 1)
 	require.Len(t, compFacts(rec, observability.PhaseUnresolved), 1)
 	require.Empty(t, compFacts(rec, observability.PhaseCompensating))
-}
-
-// T-9: a failing handler aborts the sweep and faults through the Error chain
-// — the thrower resumes (no hang) and the uncaught fault terminates the
-// instance with the handler's code.
-func TestCompensateHandlerFailureFaults(t *testing.T) {
-	require.NoError(t, data.CreateDefaultStates())
-
-	var aRan atomic.Int32
-
-	p, err := process.New("comp-hfail")
-	require.NoError(t, err)
-	start, err := events.NewStartEvent("start")
-	require.NoError(t, err)
-	a := hitTask(t, "A", &aRan, "", 0)
-	throw := compThrow(t, "throw", a, true)
-	end, err := events.NewEndEvent("end")
-	require.NoError(t, err)
-
-	boomOp, err := gooper.New("undo-boom-op",
-		func(_ context.Context, _ service.DataReader,
-			_ *data.ItemDefinition) (*data.ItemDefinition, error) {
-			return nil, &events.BpmnError{Code: "CF"}
-		})
-	require.NoError(t, err)
-	undoBoom, err := activities.NewServiceTask("undo-boom", boomOp,
-		activities.WithoutParams(), activities.WithCompensation())
-	require.NoError(t, err)
-
-	for _, e := range append([]flow.Element{start, a, throw, end},
-		guardWith(t, a, undoBoom)...) {
-		require.NoError(t, p.Add(e))
-	}
-	linkAll(t, [2]flow.Element{start, a}, [2]flow.Element{a, throw},
-		[2]flow.Element{throw, end})
-
-	s, err := snapshot.New(p)
-	require.NoError(t, err)
-
-	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
-		&capturingProducer{procs: map[string]eventproc.EventProcessor{}}, nil)
-	require.NoError(t, err)
-	runToLoopExit(t, inst)
-
-	// revised by SRD-079 FR-2: the handler's uncaught fault opens an incident
-	// at the handler node — the operator retries the handler — instead of
-	// terminating the instance.
-	require.Equal(t, Active, inst.State(),
-		"the handler's uncaught fault opens an incident, not a termination")
-	require.Equal(t, 1, inst.OpenIncidents())
-	require.Nil(t, inst.LastErr())
-
-	for _, inc := range inst.incidents {
-		require.Contains(t, inc.cause, "CF")
-	}
 }
 
 // T-5 (consume half): compensating a completed Sub-Process runs its own
