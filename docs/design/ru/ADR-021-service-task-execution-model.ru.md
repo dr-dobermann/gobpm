@@ -510,8 +510,8 @@ sequenceDiagram
   ([service-interfaces.md](../../bpmn-spec/elements/service-interfaces.md) §Operation). Это стандартная основа для
   отображения *бизнес-fault → BPMN Error* (§2.6).
 - **Семантика распространения ошибок** — Error'ы *критичны*: они приостанавливают выполнение в точке выброса и
-  распространяются **вверх к ближайшей объемлющей области** с ловящим Event'ом; нет совпадения → *unresolved* →
-  обычно abort ([event-handling.md](../../bpmn-spec/semantics/event-handling.md) §1). Error-граничные события
+  распространяются **вверх к ближайшей объемлющей области** с ловящим Event'ом; нет совпадения → *unresolved*;
+  стандарт не называет никакой реакции ([event-handling.md](../../bpmn-spec/semantics/event-handling.md) §1). Error-граничные события
   **всегда прерывающие** ([event-handling.md](../../bpmn-spec/semantics/event-handling.md) §4).
 - **Механизм вызова engine-defined** — атрибут `implementation` — лишь подсказка
   ([tasks.md](../../bpmn-spec/semantics/tasks.md) Engine notes). Выбор in-process vs внешний воркер через явную

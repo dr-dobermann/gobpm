@@ -56,7 +56,7 @@ End Events terminate token-flow on a branch. Their behavior depends on (a) where
 | `Cancel` | (Not valid at Process level) | Abnormal Sub-Process termination + Transaction abort; control leaves via Cancel boundary event |
 | `Message` | Send Message; instance completes if conditions met | Send Message; instance completes if conditions met |
 | `Signal` | Throw Signal; instance completes if conditions met | Throw Signal; instance completes if conditions met |
-| `Error` | Throw Error; instance fails (propagation per error-handling) | Throw Error; propagates up to enclosing scope |
+| `Error` | Throw Error; if nothing catches it, the behavior is unspecified, "a common one being termination of the Process instance" (Table 10.88, §10.5.3, p246) | All active threads of the Sub-Process are terminated (Table 10.88); throw Error; propagates up to enclosing scope |
 | `Escalation` | Throw Escalation; instance completes if conditions met | Throw Escalation; propagates up to enclosing scope |
 | `Compensation` | Trigger compensation per `CompensateEventDefinition` | Trigger compensation per `CompensateEventDefinition` |
 

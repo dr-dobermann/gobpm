@@ -498,8 +498,8 @@ Every standard-claim below is verified against the vendored BPMN 2.0 extract and
   ([service-interfaces.md](../bpmn-spec/elements/service-interfaces.md) §Operation). This is the standard basis
   for the *business-fault → BPMN Error* mapping (§2.6).
 - **Error propagation semantics** — Errors are *critical*: they suspend execution at the throw location and
-  propagate **upward to the innermost enclosing scope** with a catching Event; no match → *unresolved* →
-  typically abort ([event-handling.md](../bpmn-spec/semantics/event-handling.md) §1). Error boundary events are
+  propagate **upward to the innermost enclosing scope** with a catching Event; no match → *unresolved*;
+  the standard names no reaction ([event-handling.md](../bpmn-spec/semantics/event-handling.md) §1). Error boundary events are
   **always interrupting** ([event-handling.md](../bpmn-spec/semantics/event-handling.md) §4).
 - **Invocation mechanism is engine-defined** — the `implementation` attribute is only a hint
   ([tasks.md](../bpmn-spec/semantics/tasks.md) Engine notes). Selecting in-process vs external-worker via an

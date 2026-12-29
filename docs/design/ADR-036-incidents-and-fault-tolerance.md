@@ -34,10 +34,10 @@ instance stays alive)" to its own ADR. This is that ADR.
 
 **The standard is silent here, deliberately.** BPMN models *business*
 failure — the Error event, its boundary catch, the scope-chain resolution —
-and mandates nothing about *technical* failure. The vendored extract states
-it directly: for an unresolved Error trigger "the spec does not mandate a
-specific engine reaction" (`semantics/event-handling.md`, unresolved
-trigger); the extract as a whole contains no notion of incident, retry or
+and mandates nothing about *technical* failure. An Error that no Event
+catches is only called "unresolved" (BPMN §10.5.1), and after an uncaught
+Error End Event the behavior of the Process is "unspecified" (§10.5.3,
+Table 10.88); the vendored extract contains no notion of incident, retry or
 technical failure. Everything this ADR decides is therefore an **engine
 choice**, to be registered as such, with Camunda's incident model as the
 alignment target the project has already declared.
@@ -64,7 +64,7 @@ What raises one:
 | **Technical failure** of an activity — an in-process task error, a data-flow failure, an expression failure | Incident at the failing node |
 | **Job retries exhausted** — the ADR-021 dispatcher gave up on an external-worker job | Incident at the service task; the job's diagnostic (topic, attempts, last error) becomes the incident's cause |
 | **Uncaught BPMN error thrown by a failing activity** — no boundary, no scope-chain catcher | Incident at the throwing node. The standard leaves the reaction open (§3); halting recoverably dominates dying, because an uncaught activity error is routinely a *deployment* mistake — a missing boundary — fixable by model correction and retry against live state |
-| **Error End Event reaching the root uncaught** | Instance fails, as today. This is the **modeled outcome** — the author explicitly ended the instance in error (`semantics/end-events.md`: an Error End Event fails the instance; Camunda ends the scope likewise, no incident). Turning the model's own verdict into an operator ticket would invert its intent |
+| **Error End Event reaching the root uncaught** | Instance fails, as today. This is the **modeled outcome** — the author explicitly ended the instance in error (the standard names termination as a common reaction, BPMN §10.5.3, Table 10.88; Camunda ends the scope likewise, no incident). Turning the model's own verdict into an operator ticket would invert its intent |
 | **Invariant violation** — impossible engine state | Instance fault, as today. An incident asserts "the world outside misbehaved, the engine's state is sound"; an invariant violation denies the second half, and retrying against corrupt state compounds it |
 | **Any uncaught failure in a child instance** (a Call Activity's callee, at any depth) | The child instance fails and the failure **propagates across the call boundary** to the caller's Call Activity node, typed errors staying catchable by its boundary. **Incidents exist only at top-level instances**: to its caller, the whole called process is a single task with two exits — success or failure — and the incident that finally arises at the (top-level) call node carries the child's diagnostics and offers the honest retry unit: **re-run the call**, or resolve/give up. For an **iterated** Call Activity that unit is the failed **instance's** child, not the activity: each instance owns its own child (ADR-025 v.3 §2.13), so re-running all five because the third failed would discard four completed children and their effects — v.1's "re-run the whole Call Activity" predates iterated calls and is corrected here |
 
@@ -281,7 +281,7 @@ notification, never the incident.
 
 | Claim | Source |
 |---|---|
-| The spec mandates no reaction to an unresolved Error; incidents/retries are absent from the standard | the vendored extract, `semantics/event-handling.md` ("unresolved trigger": *"the spec does not mandate a specific engine reaction"*); no incident/retry/technical-failure clause anywhere in the extract |
+| The spec mandates no reaction to an unresolved Error; incidents/retries are absent from the standard | BPMN §10.5.1: an Error that no Event catches is *"unresolved"*, and no reaction follows; §10.5.3, Table 10.88, on the Error End Event: the behavior of the Process is *"unspecified"*, and the system executing it *"can define additional Error handling"*; no incident/retry/technical-failure clause anywhere in the extract |
 | An interrupting Error suspends execution at the throw location; the activity lifecycle has a `Failing` state distinct from completion | `state-machines/activity-lifecycle.md` (BPMN §13.3.2); `semantics/event-handling.md` ("Errors are critical") |
 | Error boundary / scope-chain catch is the *modeled* path and stays untouched | `semantics/event-handling.md` (first match consumes the trigger) |
 | The Incident construct was explicitly deferred to this ADR; "incident-like" meant `Failed` + diagnostic until now | ADR-021 v.1 §2.8, §7 |

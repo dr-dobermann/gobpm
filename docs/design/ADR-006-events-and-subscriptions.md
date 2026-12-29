@@ -336,9 +336,11 @@ Sub-Process (ADR-023 v.2 §2.10): the scope-chain walk considers a scope's
 event-sub Error handler alongside the composite's Error boundary.
 
 **Unmatched — an incident or an instance fault (engine choice).** If no catcher matches
-anywhere in the scope chain, the Error is **unresolved** (§10.5.1). The standard does
-**not** mandate a reaction. In gobpm it depends on the source of the throw and is
-decided by [ADR-036](ADR-036-incidents-and-fault-tolerance.md), §2.1:
+anywhere in the scope chain, the Error is **unresolved** (§10.5.1). The standard names
+no reaction. Only for an Error End Event does it say that the behavior of the Process
+is unspecified and that the engine can define additional Error handling, with the
+termination of the instance as a common one (§10.5.3, Table 10.88). In gobpm the
+reaction depends on the source of the throw and is decided by [ADR-036](ADR-036-incidents-and-fault-tolerance.md), §2.1:
 an Error raised by an **activity** opens an **incident** at the throwing node, and
 the instance stays alive; an **Error End Event** ends the instance in error. Both
 are logged. In a child instance either one fails the child, and the failure goes to
