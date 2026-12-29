@@ -13,11 +13,11 @@ import (
 
 // ResourceRole represents a BPMN resource role.
 //
-// A role names its people in one of two mutually exclusive ways (Table 10.5): a
-// resourceRef resolved by a query into an organizational directory, or a
+// A role names its people in one of two mutually exclusive ways: a resourceRef
+// resolved by a query into an organizational directory, or a
 // resourceAssignmentExpression evaluated against the process data. gobpm
-// executes the second; the first is refused at registration, since the engine
-// has no directory to query (ADR-020, §2.5.4).
+// executes the second; the first is refused at registration for the authorizing
+// role kinds, since the engine has no directory to query (ADR-020, §2.5.4).
 type ResourceRole struct {
 	foundation.BaseElement
 
@@ -40,9 +40,9 @@ type ResourceRole struct {
 	parameterBindings []ResourceParameterBinding
 }
 
-// newRole builds a role of the given kind, applying the constraints Table 10.5
-// states in its own attribute text. It is the single construction path: every
-// exported constructor below delegates here so the checks cannot diverge.
+// newRole builds a role of the given kind, applying the constraints of
+// ADR-020, §2.5.4. It is the single construction path: every exported
+// constructor below delegates here so the checks cannot diverge.
 func newRole(
 	kind RoleKind,
 	name string,
@@ -64,7 +64,7 @@ func newRole(
 				errs.E(err))
 	}
 
-	// Table 10.5: resourceRef "should not be specified when
+	// The standard: resourceRef "should not be specified when
 	// resourceAssignmentExpression is provided", and vice versa.
 	if res != nil && assignExpr != nil {
 		return nil,
@@ -74,7 +74,7 @@ func newRole(
 				errs.D("role", name))
 	}
 
-	// Table 10.5: resourceParameterBindings are "only applicable if a
+	// The standard: resourceParameterBindings are "only applicable if a
 	// resourceRef is specified" — bindings without one bind nothing.
 	if len(pBinding) > 0 && res == nil {
 		return nil,

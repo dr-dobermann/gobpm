@@ -17,19 +17,18 @@ type roleHolder interface {
 }
 
 // ValidateResourceRoles rejects an authorizing-kind role that names its people
-// through a directory query (ADR-020, §2.5.4, SRD-075 FR-5).
+// through a directory query (ADR-020, §2.5.4).
 //
-// Resolving a resourceRef needs an Organizational Directory (BPMN §8.4.12
-// Resources) that the engine does not provide, so such a role could only be
-// carried and ignored — declared authorization that authorizes nobody. It is
-// refused at registration instead, on the same principle as the value-less
-// item-aware element (SAD-001, §14.1): a declaration the engine can never
-// satisfy is refused at build time rather than admitted and silently ignored at
-// run time.
+// Resolving a resourceRef needs an Organizational Directory that the engine does
+// not provide, so such a role could only be carried and ignored — declared
+// authorization that authorizes nobody. It is refused at registration instead,
+// on the same principle as the value-less item-aware element (SAD-001, §14.1): a
+// declaration the engine can never satisfy is refused at build time rather than
+// admitted and silently ignored at run time.
 //
 // Declarative kinds are not checked. A bare ResourceRole or a Performer grants
 // nothing whether or not it resolves, so a directory-held resource named there
-// is a conformant annotation — Table 10.3 describes exactly that use.
+// is a conformant annotation.
 //
 // nodes are the container's flow nodes; ownRoles are the roles declared on the
 // container itself. A Sub-Process passes nil for ownRoles, because its own roles

@@ -31,10 +31,9 @@ import (
 // text. These Expressions are not executable and are considered underspecified.
 // The definition of an Expression can be done in two ways: it can be contained
 // where it is used, or it can be defined at the Process level and then
-// referenced where it is used.
-// The Expression element inherits the attributes and model associations of
-// BaseElement (see Table 8.5), but does not have any additional attributes or
-// model associations.
+// referenced where it is used. The Expression element inherits the attributes
+// and model associations of BaseElement (see BPMN Table 8.5), but does not have
+// any additional attributes or model associations.
 type Expression struct {
 	foundation.BaseElement
 }

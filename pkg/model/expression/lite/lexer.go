@@ -26,7 +26,7 @@ const (
 )
 
 // token is one lexeme with its byte offset in the body — every parse and
-// evaluation error anchors to it (SRD-067 FR-1).
+// evaluation error anchors to it.
 type token struct {
 	text string
 	num  float64
@@ -184,10 +184,10 @@ func lexString(body string, i int) (token, int, error) {
 	return token{}, 0, syntaxErr("unterminated string", i)
 }
 
-// lexWord scans an identifier and classifies it: a keyword stays bare; a
-// data reference greedily extends through its structural-path segments
-// ('.field', '[0]', '["key"]') so the whole path lands in src.Find as one
-// name (SRD-067 §4.1).
+// lexWord scans an identifier and classifies it: a keyword stays bare; a data
+// reference greedily extends through its structural-path segments ('.field',
+// '[0]', '["key"]') so the whole path lands in src.Find as one name (ADR-032,
+// §2.3).
 func lexWord(body string, i int) (token, int, error) {
 	j := i + 1
 	for j < len(body) && isIdentPart(body[j]) {

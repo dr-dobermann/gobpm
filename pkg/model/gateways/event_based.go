@@ -18,12 +18,13 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
-// EventBasedGateway is a diverging Event-Based deferred choice (BPMN §13.4.4, WCP-16,
-// ADR-005, §2.12). Mid-flow it owns the wait: it subscribes to every arm's event and,
-// on the first to fire, routes that event into the winning arm; the other subscriptions
-// are dropped, and no token ever sits on an arm. With WithInstantiate it is a process
-// **start** instantiator (§2.12.4): Exclusive — each arm event creates a new instance;
-// Parallel — the first creates one instance, which completes only once all arms fired.
+// EventBasedGateway is a diverging Event-Based deferred choice (WCP-16, ADR-005,
+// §2.12). Mid-flow it owns the wait: it subscribes to every arm's event and, on the
+// first to fire, routes that event into the winning arm; the other subscriptions are
+// dropped, and no token ever sits on an arm. With WithInstantiate it is a process
+// **start** instantiator (ADR-005, §2.12.4): Exclusive — each arm event creates a new
+// instance; Parallel — the first creates one instance, which completes only once all
+// arms fired.
 type EventBasedGateway struct {
 	corrKey *bpmncommon.CorrelationKey
 	Gateway
@@ -33,7 +34,7 @@ type EventBasedGateway struct {
 
 // EventGatewayType selects an instantiating gate's start policy (ADR-005, §2.12.4).
 // It is meaningful only with WithInstantiate; a non-instantiating (mid-flow) gate is
-// always Exclusive (BPMN §10.6.6).
+// always Exclusive (ADR-005, §2.12.3).
 type EventGatewayType uint8
 
 const (
@@ -72,8 +73,7 @@ func (o EventBasedOption) IsNil() bool {
 }
 
 // WithInstantiate marks the gate a process-start instantiator (no incoming flow): an
-// event fired at one of its arms starts a process instance (ADR-005, §2.12.4, BPMN
-// §10.5.6 / §13.2).
+// event fired at one of its arms starts a process instance (ADR-005, §2.12.4).
 func WithInstantiate() EventBasedOption {
 	return func(ec *eventBasedConfig) error {
 		ec.instantiate = true
@@ -94,9 +94,9 @@ func WithEventGatewayType(t EventGatewayType) EventBasedOption {
 
 // WithCorrelationKey declares the gate's CorrelationKey — one key whose
 // CorrelationProperty carries a per-arm-message retrieval expression, so the starter can
-// derive the same conversation key from whichever arm fires first and route the
-// remaining arms to that instance (Parallel-start, ADR-016, §2.3; BPMN §8.4.2: the gate's
-// message triggers "share the same correlation information"). nil is rejected.
+// derive the same conversation key from whichever arm fires first and route the remaining
+// arms to that instance (Parallel-start, ADR-016, §2.3; ADR-005, §2.12.4: the gate's
+// message triggers share the same correlation information). nil is rejected.
 func WithCorrelationKey(key *bpmncommon.CorrelationKey) EventBasedOption {
 	return func(ec *eventBasedConfig) error {
 		if key == nil {
@@ -113,8 +113,8 @@ func WithCorrelationKey(key *bpmncommon.CorrelationKey) EventBasedOption {
 
 // NewEventBasedGateway creates an Event-Based gateway. Mid-flow (default) it is the
 // Exclusive deferred choice; WithInstantiate makes it a start instantiator and
-// WithEventGatewayType picks Exclusive/Parallel. Arm + start well-formedness (BPMN
-// §10.6.6 / §10.5.6) is checked at registration by Validate.
+// WithEventGatewayType picks Exclusive/Parallel. Arm + start well-formedness
+// (ADR-005, §2.12.5) is checked at registration by Validate.
 //
 // Available options:
 //   - foundation.WithID / foundation.WithDoc
@@ -183,14 +183,14 @@ func (g *EventBasedGateway) EventGatewayType() EventGatewayType {
 // ParallelStart reports whether the gate is a Parallel-start instantiator — the first
 // arm event creates one instance, the other arms re-arm as in-instance receivers, and
 // the instance completes only once every arm has fired (ADR-005, §2.12.4). The
-// runtime detects it structurally to seed the born instance accordingly (SRD-025 M3).
+// runtime detects it structurally to seed the born instance accordingly.
 func (g *EventBasedGateway) ParallelStart() bool {
 	return g.instantiate && g.gwType == ParallelEvents
 }
 
 // CorrelationKey returns the gate's declared CorrelationKey (nil if none). Read
 // structurally by the thresher's starter to derive the conversation key from a fired
-// arm's message (SRD-025 §4.3), mirroring StartEvent.CorrelationKey().
+// arm's message, mirroring StartEvent.CorrelationKey().
 func (g *EventBasedGateway) CorrelationKey() *bpmncommon.CorrelationKey {
 	return g.corrKey
 }
@@ -250,7 +250,7 @@ func (g *EventBasedGateway) EventClass() flow.EventClass {
 
 // ArmFor returns the arm node that owns eDef, scanning each arm's event definitions.
 // The runtime calls it to resolve the winning arm and advance the token onto that arm's
-// path after the gate routes the fired event (SRD-024 §4.1).
+// path after the gate routes the fired event (ADR-005, §2.12.1).
 func (g *EventBasedGateway) ArmFor(
 	eDef flow.EventDefinition,
 ) (flow.Node, bool) {
@@ -274,10 +274,10 @@ func (g *EventBasedGateway) ArmFor(
 // event definition. In-instance (mid-flow) a fired Message/Timer is the arm's own
 // (cloned) definition, so identity (ID) matches. Two cases break identity and need a
 // name fallback: a Parallel-start gate resolves its firing arm from the starter's
-// SNAPSHOT definition against the instance's CLONED arms (SRD-025 §4.3) — different
-// objects, same message — so Message arms also match by message name; and a Signal is
-// BROADCAST by name (the delivered definition is the thrower's, a different object), so
-// signals match by signal name (the same key the EventHub broadcast routes on).
+// SNAPSHOT definition against the instance's CLONED arms — different objects, same
+// message — so Message arms also match by message name; and a Signal is BROADCAST by
+// name (the delivered definition is the thrower's, a different object), so signals
+// match by signal name (the same key the EventHub broadcast routes on).
 func defMatches(d, fired flow.EventDefinition) bool {
 	if d.ID() == fired.ID() {
 		return true
@@ -303,8 +303,8 @@ func defMatches(d, fired flow.EventDefinition) bool {
 // ProcessEvent routes a fired event into its owning arm: it resolves the arm and
 // delegates to that arm's own catch/receive behavior, which binds the payload exactly
 // as a standalone catch event or Receive Task would. The runtime then advances the
-// track onto the arm's path and drops the other subscriptions (ADR-005, §2.12.1,
-// SRD-024 §4.1). Implements eventproc.EventProcessor.
+// track onto the arm's path and drops the other subscriptions (ADR-005, §2.12.1).
+// Implements eventproc.EventProcessor.
 func (g *EventBasedGateway) ProcessEvent(
 	ctx context.Context,
 	eDef flow.EventDefinition,
@@ -376,10 +376,10 @@ func (g *EventBasedGateway) Validate() error {
 	ee = append(ee, g.validateStartGate()...)
 
 	// (f) a Message intermediate catch event and a Receive Task must not be arms of
-	// the same gate — both consume messages, so the routing is ambiguous (BPMN
-	// §10.6.6: "If Message Intermediate Events are used ... Receive Tasks MUST NOT be
-	// used ... and vice versa"). Timer/Signal catch events mix freely with a Receive
-	// Task.
+	// the same gate — both consume messages, so the routing is ambiguous (ADR-005,
+	// §2.12.5, item 8: "If Message Intermediate Events are used ... Receive Tasks
+	// MUST NOT be used ... and vice versa"). Timer/Signal catch events mix freely
+	// with a Receive Task.
 	if msgCatch && recvTask {
 		ee = append(ee, errs.New(
 			errs.M("event-based gateway: a Message catch event and a Receive Task "+
@@ -397,8 +397,8 @@ func (g *EventBasedGateway) Validate() error {
 
 // validateArm checks a single outgoing arm flow and its target node, reporting whether
 // the arm is a Message intermediate catch event and whether it is a Receive Task (the
-// two that must not coexist, §10.6.6), plus any violations (ADR-005, §2.12.5 rules
-// b–e). It is a helper of Validate.
+// two that must not coexist), plus any violations (ADR-005, §2.12.5). It is a helper
+// of Validate.
 func (g *EventBasedGateway) validateArm(
 	of *flow.SequenceFlow,
 ) (isMsgCatch, isReceiveTask bool, ee []error) {
@@ -481,7 +481,7 @@ func (g *EventBasedGateway) validateArm(
 
 	// (g) at start a non-message arm (a valid Timer/Signal catch — msgTrigger false, no
 	// prior errors) cannot instantiate: every start arm must be a Message catch event or
-	// a Receive Task (BPMN §10.6.6 / §13.2).
+	// a Receive Task (ADR-005, §2.12.5, item 6).
 	if g.instantiate && !msgTrigger && len(ee) == 0 {
 		ee = append(ee, errs.New(
 			errs.M("event-based gateway: at start every arm must be message-based "+
@@ -494,9 +494,9 @@ func (g *EventBasedGateway) validateArm(
 	return msgTrigger, false, ee
 }
 
-// validateStartGate checks the gate-level start rules (BPMN §10.5.6 / §10.6.6): an
-// instantiating gate has no incoming flow, and ParallelEvents is start-only — a
-// non-instantiating gate must be Exclusive. A helper of Validate.
+// validateStartGate checks the gate-level start rules (ADR-005, §2.12.3 and
+// §2.12.4): an instantiating gate has no incoming flow, and ParallelEvents is
+// start-only — a non-instantiating gate must be Exclusive. A helper of Validate.
 func (g *EventBasedGateway) validateStartGate() []error {
 	var ee []error
 
@@ -522,14 +522,14 @@ func (g *EventBasedGateway) validateStartGate() []error {
 	return ee
 }
 
-// validateParallelStartCorrelation enforces ADR-005, §2.12.5 rule 7 for a
-// Parallel-start gate (SRD-033): the gate must declare a CorrelationKey and
-// every arm's message must cover it — each key property declares a retrieval
-// expression for that message — so all arm messages correlate to the one
-// created instance (BPMN §10.6.6: "the Messages that trigger the Events of the
-// Gateway configuration MUST share the same correlation information"). Without
-// this a keyless (or uncovered) arm message hits the engine's empty-key
-// create branch and every arm spawns its own stuck instance.
+// validateParallelStartCorrelation enforces ADR-005, §2.12.5, item 7, for a
+// Parallel-start gate: the gate must declare a CorrelationKey and every arm's
+// message must cover it — each key property declares a retrieval expression
+// for that message — so all arm messages correlate to the one created
+// instance: the Messages that trigger the gate's Events MUST share the same
+// correlation information. Without this a keyless (or uncovered) arm message
+// hits the engine's empty-key create branch and every arm spawns its own stuck
+// instance.
 func (g *EventBasedGateway) validateParallelStartCorrelation() []error {
 	if !g.instantiate || g.gwType != ParallelEvents {
 		return nil

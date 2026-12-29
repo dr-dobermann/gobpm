@@ -15,8 +15,9 @@ import (
 )
 
 // intermediateThrowTriggers are the event triggers an IntermediateThrowEvent
-// may emit. Message is the SRD-014 deliverable (published to the broker); the
-// others propagate through the internal event bus.
+// may emit. A Message is published to the broker and a Signal goes through
+// the event hub; Escalation, Compensation and Link are resolved inside the
+// instance.
 var intermediateThrowTriggers = set.New(
 	flow.TriggerCompensation,
 	flow.TriggerEscalation,

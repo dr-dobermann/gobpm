@@ -13,9 +13,9 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
 )
 
-// defSpec is one <*EventDefinition> as pass 1 read it. Like a nodeSpec it
-// is held rather than built, because what it refers to — a catalog object
-// or an activity — may be declared later in the document (§4.7).
+// defSpec is one <*EventDefinition> as pass 1 read it. Like a nodeSpec it is
+// held rather than built, because what it refers to — a catalog object or an
+// activity — may be declared later in the document.
 type defSpec struct {
 	// local is the element name, which selects the builder.
 	local string
@@ -106,9 +106,9 @@ func (p *parser) parseEventDef(body *nodeBody, se xml.StartElement) error {
 
 	s := defSpec{
 		local: local,
-		// A definition's id is optional in BPMN and required by the model,
-		// so it falls back to its owner's — the same answer §4.2 gave a
-		// catalog object. The owner is the element currently being parsed.
+		// A definition's id is optional in BPMN and required by the model, so it
+		// falls back to its owner's id followed by the element's name. The owner is
+		// the element currently being parsed.
 		id:    fallbackName(p.owner+":"+local, attrValue(se, "id")),
 		ref:   strings.TrimSpace(attrValue(se, refAttrs[local])),
 		name:  strings.TrimSpace(attrValue(se, "name")),
@@ -180,11 +180,11 @@ func (p *parser) parseDefChild(s *defSpec, se xml.StartElement) error {
 		return nil
 
 	case local == tagLinkSource, local == tagLinkTarget:
-		// The model pairs link events BY NAME (link.go:26 takes a name and
-		// nothing else), so an explicit reference to the counterpart has
-		// nowhere to land. It is reported rather than skipped: a file whose
-		// two links disagree — paired by ref, differently named — imports
-		// as two links that do not connect, and only the report says so.
+		// The model pairs link events BY NAME (NewLinkEventDefinition takes a name
+		// and nothing else), so an explicit reference to the counterpart has
+		// nowhere to land. It is reported rather than skipped: a file whose two
+		// links disagree — paired by ref, differently named — imports as two links
+		// that do not connect, and only the report says so.
 		if err := p.skipElement(); err != nil {
 			return err
 		}
@@ -386,10 +386,9 @@ func buildEscalationDef(asm *assembly, owner string, s defSpec) (builtDef, error
 	return builtDef{def: def, trigger: events.WithEscalationTrigger(def)}, nil
 }
 
-// buildConditionalDef builds a conditional definition from its
-// <condition> child, which the model requires to yield a boolean
-// (conditional.go:39-46) — exactly what the expression layer's
-// newBoolExpression declares.
+// buildConditionalDef builds a conditional definition from its <condition>
+// child, which the model requires to yield a boolean — exactly what the
+// expression layer's newBoolExpression declares.
 func buildConditionalDef(asm *assembly, owner string, s defSpec) (builtDef, error) {
 	e, ok := s.exprs[tagCondition]
 	if !ok {
@@ -435,9 +434,8 @@ func buildCancelDef(_ *assembly, _ string, s defSpec) (builtDef, error) {
 // buildCompensationDef builds a compensation definition around the
 // activity it compensates.
 //
-// A missing activityRef is legal and means the whole enclosing scope
-// (compensation.go:32-34), so only a reference that names something
-// other than an activity is an error.
+// A missing activityRef is legal and means the whole enclosing scope, so only
+// a reference that names something other than an activity is an error.
 func buildCompensationDef(asm *assembly, owner string, s defSpec) (builtDef, error) {
 	var activity flow.ActivityNode
 
@@ -504,9 +502,9 @@ var timerForms = map[string]events.TimerForm{
 // The work is the model's. NewISO8601Timer takes ONE ISO 8601 string and
 // disassembles it into the attributes the engine carries — including a
 // recurrence, which becomes (count, interval) filling timeCycle and
-// timeDuration together (timer_iso8601.go:30-45). NewISO8601TimerExpr
-// does the same for a value that is an expression rather than a literal,
-// adapting its result to the type the constructor demands.
+// timeDuration together. NewISO8601TimerExpr does the same for a value that
+// is an expression rather than a literal, adapting its result to the type the
+// constructor demands.
 //
 // Neither is reimplemented here. The converter's job is to decide WHICH
 // form the file wrote and whether its body is a literal or an

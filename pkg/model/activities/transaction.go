@@ -7,9 +7,9 @@ import (
 )
 
 // TransactionMethod names the coordinator that aborts a Transaction
-// Sub-Process (BPMN §10.7 `method`, ADR-028, §2.7). The set is open — the
-// schema's tTransactionMethod admits any URI — so the model carries whatever
-// a document names and registration decides whether this engine has a
+// Sub-Process (`method`, ADR-028, §2.7). The set is open — the schema's
+// tTransactionMethod admits any URI — so the model carries whatever a
+// document names and registration decides whether this engine has a
 // coordinator for it.
 type TransactionMethod string
 

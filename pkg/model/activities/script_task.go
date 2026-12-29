@@ -16,14 +16,13 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/script"
 )
 
-// ScriptTask is a BPMN script task (the extract's §ScriptTask clause): on
-// activation the associated script is invoked on the Script Engine claiming
-// the task's scriptFormat (ADR-031, §2.1 — the format routes between the
-// registered engines); on the script's completion the task completes,
-// committing the script's named outputs to process data. The script body is
-// opaque to the model — the wired interpreter (e.g. adapters/lua) executes
-// it, so the same model runs under whichever engines the embedder
-// registered.
+// ScriptTask is a BPMN script task (ADR-031, §2.3): on activation the
+// associated script is invoked on the Script Engine claiming the task's
+// scriptFormat (ADR-031, §2.1 — the format routes between the registered
+// engines); on the script's completion the task completes, committing the
+// script's named outputs to process data. The script body is opaque to the
+// model — the wired interpreter (e.g. adapters/lua) executes it, so the same
+// model runs under whichever engines the embedder registered.
 type ScriptTask struct {
 	scriptFormat string
 	script       string
@@ -32,10 +31,10 @@ type ScriptTask struct {
 }
 
 // NewScriptTask creates a ScriptTask running script in the scriptFormat
-// dialect, with name and foundation/activity options. All three are
-// required: the metamodel carries scriptFormat and script as 0..1 for
-// interchange, but a scriptless Script Task in a programmatic model is a
-// bug — fail fast (SRD-064 §4.4).
+// dialect, with name and foundation/activity options. All three are required:
+// the metamodel carries scriptFormat and script as 0..1 for interchange, but
+// a scriptless Script Task in a programmatic model is a bug — fail fast
+// (ADR-031, §2.1).
 func NewScriptTask(
 	name, format, body string,
 	opts ...options.Option,
@@ -148,8 +147,7 @@ func (st *ScriptTask) Exec(
 
 	for _, name := range sortedNames(outs) {
 		if err := st.commitOutput(name, outs[name], re); err != nil {
-			// The pair still closes: the script ran, its output commit
-			// did not (SRD-069 FR-2).
+			// The pair still closes: the script ran, its output commit did not.
 			st.reportScript(re, observability.PhaseFailed,
 				map[string]string{
 					observability.AttrScriptFormat:   st.scriptFormat,
@@ -172,8 +170,8 @@ func (st *ScriptTask) Exec(
 }
 
 // routedKind names the engine that answers the task's format: the routed
-// engine's kind when the surface is the core registry, else the engine's
-// own kind (SRD-064 §4.1).
+// engine's kind when the surface is the core registry, else the engine's own
+// kind.
 func (st *ScriptTask) routedKind(eng script.Engine) string {
 	if reg, ok := eng.(*script.Registry); ok {
 		if e, found := reg.EngineFor(st.scriptFormat); found {
@@ -223,7 +221,7 @@ func sortedNames(outs script.Outputs) []string {
 	return names
 }
 
-// reportScript announces a KindScript fact (SRD-064 FR-5): format, engine
+// reportScript announces a KindScript fact (ADR-031, §2.3): format, engine
 // kind and output count only — never script source or output values (the
 // masking rule).
 func (st *ScriptTask) reportScript(

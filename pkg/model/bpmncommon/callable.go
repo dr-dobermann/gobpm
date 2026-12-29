@@ -19,8 +19,8 @@ type CallableElement struct {
 }
 
 // NewCallableElement creates a new element and returns its pointer, or an
-// error on an invalid option (FIX-026 — caller options are validated, never
-// a deferred panic).
+// error on an invalid option (caller options are validated, never a deferred
+// panic).
 func NewCallableElement(
 	name string,
 	baseOpts ...options.Option,

@@ -11,11 +11,11 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
-// ManualTask is a BPMN Manual Task — work performed without any IT system
-// (§13.1, a non-operational element). Per Process Execution Conformance the
-// engine MAY treat it as a no-op pass-through, and gobpm does: on activation the
-// token flows straight to the outgoing sequence flow(s) with no distribution and
-// no wait (ADR-020, §2.10).
+// ManualTask is a BPMN Manual Task — work performed without any IT system (a
+// non-operational element). Per Process Execution Conformance the engine MAY
+// treat it as a no-op pass-through, and gobpm does: on activation the token
+// flows straight to the outgoing sequence flow(s) with no distribution and no
+// wait (ADR-020, §2.10).
 type ManualTask struct {
 	task
 }
@@ -64,7 +64,8 @@ func (mt *ManualTask) TaskType() flow.TaskType {
 // ----------------------exec.NodeExecutor interface --------------------------
 
 // Exec is a no-op pass-through: a Manual Task is never executed by an IT system
-// (BPMN §13.1), so it binds nothing and advances straight to its outgoing flows.
+// (ADR-020, §2.10), so it binds nothing and advances straight to its outgoing
+// flows.
 func (mt *ManualTask) Exec(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,

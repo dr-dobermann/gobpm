@@ -17,11 +17,11 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/rules"
 )
 
-// BusinessRuleTask is a BPMN business rule task (§13.3.3): on activation it
-// calls the decision named by its decision reference on the configured
-// Business Rule Engine and completes on the call's return, committing the
-// result to process data (ADR-027). The reference is opaque to the task —
-// the engine wired at thresher construction resolves it (a registered name
+// BusinessRuleTask is a BPMN business rule task (ADR-027, §2.3): on
+// activation it calls the decision named by its decision reference on the
+// configured Business Rule Engine and completes on the call's return,
+// committing the result to process data. The reference is opaque to the task
+// — the engine wired at thresher construction resolves it (a registered name
 // for the in-core gorules registry, a DMN decision id/key for an external
 // engine), so the same model runs under whichever engine the embedder chose.
 type BusinessRuleTask struct {
@@ -135,8 +135,8 @@ func (bt *BusinessRuleTask) Exec(
 	if len(rows) > 0 {
 		resultVar, err = bt.commitResult(rows, re)
 		if err != nil {
-			// The pair still closes: the engine call succeeded, the
-			// result commit did not (SRD-069 FR-2).
+			// The pair still closes: the engine call succeeded, the result commit did
+			// not.
 			bt.reportDecision(re, observability.PhaseFailed,
 				map[string]string{
 					observability.AttrDecisionRef:    bt.decisionRef,
@@ -159,9 +159,9 @@ func (bt *BusinessRuleTask) Exec(
 	return bt.selectOutgoing(ctx, re)
 }
 
-// reportDecision announces a KindRules fact (SRD-060 FR-6): the decision-level
-// audit record — reference, engine kind, result shape — names and counts only,
-// never payload values (the masking rule).
+// reportDecision announces a KindRules fact (ADR-013, §2.6): the
+// decision-level audit record — reference, engine kind, result shape — names
+// and counts only, never payload values (the masking rule).
 func (bt *BusinessRuleTask) reportDecision(
 	re renv.RuntimeEnvironment,
 	phase observability.Phase,

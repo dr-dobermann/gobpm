@@ -1,9 +1,9 @@
 // Package dataflow is the one copy path a data association runs on at
-// execution time — for a task and for an event alike (SRD-094 FR-3). An
-// association is routing, read for its names; the values move between the
-// frame's per-execution parameter instances and the per-instance data the
-// frame resolves by name (SRD-063 FR-5) or the engine Data Store the
-// association names (SRD-068 FR-4). No model object is mutated at run time.
+// execution time — for a task and for an event alike. An association is
+// routing, read for its names; the values move between the frame's
+// per-execution parameter instances and the per-instance data the frame
+// resolves by name (ADR-030, §2.3) or the engine Data Store the association
+// names (ADR-030, §2.6). No model object is mutated at run time.
 package dataflow
 
 import (
@@ -18,14 +18,14 @@ import (
 const errorClass = "DATAFLOW_ERRORS"
 
 // FillInput fills the frame input dst from its association's source: the
-// per-instance datum resolved by name from the frame (SRD-063 FR-5,
+// per-instance datum resolved by name from the frame (ADR-030, §2.3:
 // DataObject → Node) or, when the association names a Data Store, that
-// store's value under the source name (SRD-068 FR-4). A filled input flips
+// store's value under the source name (ADR-030, §2.6). A filled input flips
 // Ready — a DataInput filled by its association becomes available (BPMN
-// §10.4.2). A source that is absent or not Ready fills nothing: an input
-// that gates the owner's start (gating[item id]) then fails fast — gobpm
-// never waits for data (ADR-011, §2.3) — and an optional one stays
-// Unavailable. owner labels the errors ("task \"x\"[id]").
+// §10.4.2). A source that is absent or not Ready fills nothing: an input that
+// gates the owner's start (gating[item id]) then fails fast — gobpm never
+// waits for data (ADR-011, §2.3) — and an optional one stays Unavailable.
+// owner labels the errors ("task \"x\"[id]").
 func FillInput(
 	ctx context.Context,
 	f exec.Frame,
@@ -49,10 +49,10 @@ func FillInput(
 }
 
 // PushOutput copies the Ready output instance src into its association's
-// target: the per-instance datum resolved by name from the frame (SRD-063
-// FR-5, Node → DataObject), updated in place, or the Data Store the
-// association names (SRD-068 FR-4). A src that is not Ready — an optional
-// output the owner did not produce — pushes nothing (ADR-011, §2.5: it simply
+// target: the per-instance datum resolved by name from the frame (ADR-030,
+// §2.3: Node → DataObject), updated in place, or the Data Store the
+// association names (ADR-030, §2.6). A src that is not Ready — an optional
+// output the owner did not produce — pushes nothing (ADR-011, §2.2: it simply
 // does not flow). Each movement is recorded for observability.
 func PushOutput(
 	ctx context.Context,
@@ -112,23 +112,22 @@ func fillFromScope(
 		return opErr("couldn't update input "+dst.Name()+" of "+owner, err)
 	}
 
-	// SRD-063: a per-instance Data Object was read into the node.
+	// A per-instance Data Object was read into the node.
 	f.RecordDataMovement(false, false, src[0], "")
 
 	return nil
 }
 
-// fillByShape is FillInput's expression half (ADR-011, §2.4 rules 1 and 2):
-// the association's sources gate the fill and its expression produces the
-// value, which lands in the frame's input instance exactly as a copied one
-// does — the parameter is then Ready and gates the activity's start like any
-// other filled input.
+// fillByShape is FillInput's expression half (ADR-011, §2.4): the
+// association's sources gate the fill and its expression produces the value,
+// which lands in the frame's input instance exactly as a copied one does —
+// the parameter is then Ready and gates the activity's start like any other
+// filled input.
 //
 // The gate differs from the plain copy's in one way the standard requires:
-// EVERY source must be available, not just the one a copy would read
-// (§10.4.2 — "if any of the sources is in the state of unavailable, the data
-// association cannot be executed"), because a transformation may read all of
-// them or none.
+// EVERY source must be available, not just the one a copy would read ("if any
+// of the sources is in the state of unavailable, the data association cannot
+// be executed"), because a transformation may read all of them or none.
 func fillByShape(
 	ctx context.Context,
 	f exec.Frame,
@@ -232,14 +231,13 @@ func pushShapedToStore(
 		return err
 	}
 
-	// WHAT the shape writes into differs by shape, and the difference is
-	// the standard's own (§10.4.2). A transformation REPLACES the target,
-	// so a clone of the output instance is the right canvas — nothing of
-	// the store's previous value survives a replace. Assignments write
-	// INSIDE the target, so they need the store's CURRENT value: writing
-	// them into a clone of the source would both address a different shape
-	// and drop every field the assignments do not touch, because Put
-	// replaces the whole key.
+	// WHAT the shape writes into differs by shape, and the difference is the
+	// standard's own (ADR-011, §2.4). A transformation REPLACES the target, so a
+	// clone of the output instance is the right canvas — nothing of the store's
+	// previous value survives a replace. Assignments write INSIDE the target, so
+	// they need the store's CURRENT value: writing them into a clone of the
+	// source would both address a different shape and drop every field the
+	// assignments do not touch, because Put replaces the whole key.
 	datum, err := storeTarget(ctx, store, oa, src, ref, owner)
 	if err != nil {
 		return err
@@ -352,8 +350,8 @@ func fillFromStore(
 		return opErr("couldn't update input "+dst.Name()+" of "+owner+" from DataStore "+ref, err)
 	}
 
-	// SRD-068: a value was read from the engine Data Store into the node. A
-	// Ready d implies the association named a store key.
+	// A value was read from the engine Data Store into the node. A Ready d
+	// implies the association named a store key.
 	f.RecordDataMovement(true, false, ia.SourceNames()[0], ref)
 
 	return nil
@@ -379,12 +377,11 @@ type stateful interface {
 
 // pushToScope is PushOutput's scope half: the association is read for its
 // target name, and THIS instance's datum of that name is updated in place —
-// scope holds it by reference, so the write is visible to by-name reads —
-// and marked Ready: a Data Object fed by an association is Unavailable
-// until its producer writes it (data.NewAssociation marks its target so),
-// and only a Ready datum fills an input association downstream, so the
-// flip is what makes the object readable through one.
-// (A transformation/assignment is a noted follow-up — SRD-063 §10.3.)
+// scope holds it by reference, so the write is visible to by-name reads — and
+// marked Ready: a Data Object fed by an association is Unavailable until its
+// producer writes it (data.NewAssociation marks its target so), and only a
+// Ready datum fills an input association downstream, so the flip is what
+// makes the object readable through one.
 func pushToScope(
 	ctx context.Context,
 	f exec.Frame,
@@ -414,9 +411,8 @@ func pushToScope(
 		}
 	}
 
-	// SRD-063: the produced value was written into a per-instance Data
-	// Object. The in-place update bypasses the frame commit-diff, so this is
-	// its only fact.
+	// The produced value was written into a per-instance Data Object. The
+	// in-place update bypasses the frame commit-diff, so this is its only fact.
 	f.RecordDataMovement(false, true, oa.TargetName(), "")
 
 	return nil
@@ -453,16 +449,16 @@ func pushToStore(
 			errs.E(err))
 	}
 
-	// SRD-068: the produced value was written into the engine Data Store,
-	// keyed by the association's target name.
+	// The produced value was written into the engine Data Store, keyed by the
+	// association's target name.
 	f.RecordDataMovement(true, true, oa.TargetName(), ref)
 
 	return nil
 }
 
-// storeFor resolves the engine Data Store named ref from the frame's
-// registry (SRD-068 FR-4). It fails loud: no registry wired, or an
-// unregistered ref, is a configuration error.
+// storeFor resolves the engine Data Store named ref from the frame's registry
+// (ADR-030, §2.5). It fails loud: no registry wired, or an unregistered ref,
+// is a configuration error.
 func storeFor(f exec.Frame, ref, owner string) (datastore.DataStore, error) {
 	reg := f.DataStores()
 	if reg == nil {

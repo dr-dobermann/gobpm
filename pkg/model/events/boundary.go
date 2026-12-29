@@ -7,16 +7,15 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/set"
 )
 
-// boundaryTriggers are the event triggers a boundary event may carry
-// (SRD-029 FR-2). Timer/Message/Signal/Conditional/Escalation may be
-// interrupting or non-interrupting (Conditional decided in ADR-006, §2.7 — a
-// non-interrupting one may re-fire on a fresh false→true edge; Escalation is
-// non-interrupting-capable per ADR-018, landed in SRD-058); Error is
-// always interrupting (BPMN §10.5.6). Compensation (ADR-026, SRD-059) is
-// built ONLY through NewCompensationBoundaryEvent — it needs its handler link,
-// and cancelActivity does not apply to it. Cancel is allowed ONLY on a
-// Transaction Sub-Process and always interrupting (ADR-028, §2.4, un-defers
-// ADR-018, §2.7 narrowly). Multiple stays deferred.
+// boundaryTriggers are the event triggers a boundary event may carry.
+// Timer/Message/Signal/Conditional/Escalation may be interrupting or
+// non-interrupting (Conditional decided in ADR-006, §2.7 — a non-interrupting
+// one may re-fire on a fresh false→true edge; Escalation is
+// non-interrupting-capable per ADR-018, §2.3); Error is always interrupting
+// (ADR-018, §2.4). Compensation (ADR-026, §2.3) is built ONLY through
+// NewCompensationBoundaryEvent — it needs its handler link, and cancelActivity
+// does not apply to it. Cancel is allowed ONLY on a Transaction Sub-Process
+// and always interrupting (ADR-028, §2.4). Multiple stays deferred.
 var boundaryTriggers = set.New[flow.EventTrigger](
 	flow.TriggerTimer,
 	flow.TriggerMessage,
@@ -46,23 +45,23 @@ type boundaryHost interface {
 // non-interrupting one spawns a parallel token while the activity runs on
 // (ADR-018, §2.2 and §2.3). It is one type parameterized by its trigger
 // definition — the trigger behavior lives in the EventDefinition, not in a
-// type hierarchy (SRD-029 §4.1).
+// type hierarchy.
 type BoundaryEvent struct {
 	attachedTo flow.ActivityNode
 	// compensationHandler is the isForCompensation activity a Compensation
-	// boundary routes to — the typed realization of the spec's Association
-	// link (ADR-026, §2.3, SRD-059 FR-2). Nil for every other trigger.
+	// boundary routes to — the typed realization of the spec's Association link
+	// (ADR-026, §2.3). Nil for every other trigger.
 	compensationHandler flow.ActivityNode
 	catchEvent
 	cancelActivity bool
 }
 
 // NewBoundaryEvent builds a boundary event and attaches it to host. It
-// validates every parameter (SRD-029 FR-2; the validate-all-public-params
-// rule): a non-nil host and definition, a trigger allowed on a boundary, and —
-// since an Error boundary is always interrupting (BPMN §10.5.6) — it rejects a
-// non-interrupting Error boundary. For a message trigger the payload output is
-// registered so an arrived payload can bind into scope on resume.
+// validates every parameter: a non-nil host and definition, a trigger allowed
+// on a boundary, and — since an Error boundary is always interrupting
+// (ADR-018, §2.4) — it rejects a non-interrupting Error boundary. For a
+// message trigger the payload output is registered so an arrived payload can
+// bind into scope on resume.
 func NewBoundaryEvent(
 	name string,
 	host flow.ActivityNode,
@@ -102,8 +101,7 @@ func NewBoundaryEvent(
 	}
 
 	// A Cancel boundary is legal ONLY on a Transaction Sub-Process and is always
-	// interrupting (ADR-028, §2.4, BPMN §10.7 / event-handling: Cancel "only on
-	// Transaction Sub-Process", cancelActivity "always true").
+	// interrupting (ADR-028, §2.4).
 	if def.Type() == flow.TriggerCancel {
 		if !cancelActivity {
 			return nil,
@@ -123,9 +121,9 @@ func NewBoundaryEvent(
 		}
 	}
 
-	// A Compensation boundary needs its handler link and takes no
-	// cancelActivity choice — it is built only through the dedicated
-	// constructor (ADR-026, §2.3, SRD-059 FR-2).
+	// A Compensation boundary needs its handler link and takes no cancelActivity
+	// choice — it is built only through the dedicated constructor (ADR-026,
+	// §2.3).
 	if def.Type() == flow.TriggerCompensation {
 		return nil,
 			errs.New(
@@ -160,13 +158,13 @@ type compensable interface {
 }
 
 // NewCompensationBoundaryEvent builds a Compensation boundary on host routing
-// to handler — the typed link realizing the spec's Association (ADR-026, §2.3,
-// SRD-059 FR-2). It validates every parameter: a non-nil host, definition and
-// handler, and the handler must be marked isForCompensation (it lives outside
-// the normal flow and runs only when compensation is thrown). cancelActivity
-// does not apply to a Compensation boundary (there is nothing to interrupt —
-// the guarded activity already completed), so no flag is taken; the stored
-// value stays the spec default (true).
+// to handler — the typed link realizing the spec's Association (ADR-026,
+// §2.3). It validates every parameter: a non-nil host, definition and handler,
+// and the handler must be marked isForCompensation (it lives outside the
+// normal flow and runs only when compensation is thrown). cancelActivity does
+// not apply to a Compensation boundary (there is nothing to interrupt — the
+// guarded activity already completed), so no flag is taken; the stored value
+// stays the spec default (true).
 func NewCompensationBoundaryEvent(
 	name string,
 	host flow.ActivityNode,

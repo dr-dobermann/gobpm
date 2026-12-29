@@ -13,8 +13,8 @@ import (
 )
 
 // intermediateCatchTriggers are the event triggers an IntermediateCatchEvent
-// may wait for. Message is the SRD-014 deliverable; the others work through the
-// same flow.EventNode/waiter path.
+// may carry. A Link catch does not wait: it is the target of a Link throw
+// (ADR-006, §2.8).
 var intermediateCatchTriggers = set.New[flow.EventTrigger](
 	flow.TriggerConditional,
 	flow.TriggerMessage,
@@ -68,10 +68,10 @@ func NewIntermediateCatchEvent(
 
 // dehydratableCatchTriggers are the catch triggers whose waits have a durable
 // engine-level holder, so parking on them may release the instance's goroutines
-// (SRD-071 FR-6/FR-7): a TIMER (the engine timer service holds its deadline) and
-// a MESSAGE/SIGNAL (the engine holds the hub subscription). A Conditional catch
-// is excluded — its trigger source is the instance's OWN data commits, so there
-// is nothing external to hold and a released instance could never be woken.
+// (ADR-007, §2.4): a TIMER (the engine timer service holds its deadline) and a
+// MESSAGE/SIGNAL (the engine holds the hub subscription). A Conditional catch is
+// excluded — its trigger source is the instance's OWN data commits, so there is
+// nothing external to hold and a released instance could never be woken.
 var dehydratableCatchTriggers = set.New[flow.EventTrigger](
 	flow.TriggerTimer,
 	flow.TriggerMessage,
@@ -79,11 +79,11 @@ var dehydratableCatchTriggers = set.New[flow.EventTrigger](
 )
 
 // Dehydratable reports whether parking on this catch releases the instance's
-// goroutines (SRD-071 FR-1a, the renv.Dehydratable capability). A receive is a
-// pure wait — arbitrarily long and entirely externally driven — so a message or
-// signal catch releases unconditionally; a TIMER additionally weighs its
-// deadline at arm time (a short one is not worth a checkpoint + rebuild round
-// trip, ADR-007, §2.4), where the value is known.
+// goroutines (the renv.Dehydratable capability). A receive is a pure wait —
+// arbitrarily long and entirely externally driven — so a message or signal
+// catch releases unconditionally; a TIMER additionally weighs its deadline at
+// arm time (a short one is not worth a checkpoint + rebuild round trip,
+// ADR-007, §2.4), where the value is known.
 func (ice *IntermediateCatchEvent) Dehydratable(
 	_ context.Context, _ renv.RuntimeEnvironment,
 ) bool {

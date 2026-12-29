@@ -5,7 +5,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// nsBPMN is the BPMN 2.0 model namespace (SRD-051 §FR-5).
+// nsBPMN is the BPMN 2.0 model namespace.
 const nsBPMN = "http://www.omg.org/spec/BPMN/20100524/MODEL"
 
 const errorClass = "BPMN_CONVERT_ERRORS"
@@ -15,9 +15,8 @@ const errorClass = "BPMN_CONVERT_ERRORS"
 // and the userTask placeholder output cannot drift apart.
 const typeBool = "bool"
 
-// Local element names of the SRD-051 §FR-8 MVP subset (and annotations the
-// importer skips). Shared by the importer and exporter so tag spelling cannot
-// drift between directions.
+// Local element and attribute names of the converter. Shared by the importer
+// and exporter so tag spelling cannot drift between directions.
 const (
 	tagDefinitions      = "definitions"
 	tagProcess          = "process"
@@ -81,7 +80,7 @@ const (
 	// attributes the two sub-process variants are read from
 	// (elements/activities.md:417-426).
 	tagTransaction = "transaction"
-	// The data association's expression children (§10.4.2 rules 1 and 2).
+	// The data association's expression children (ADR-011, §2.4).
 	tagTransformation     = "transformation"
 	tagAssignment         = "assignment"
 	tagFrom               = "from"
@@ -118,19 +117,18 @@ const (
 	attrTargetNamespace = "targetNamespace"
 
 	// The item-aware flow elements and the two references they carry.
-	// <dataState> is a child rather than an attribute, and is reported
-	// wherever it appears (SRD-089.F §4.7).
+	// <dataState> is a child rather than an attribute, and is reported wherever
+	// it appears (SAD-001, §14.1).
 	tagDataObject      = "dataObject"
 	tagDataObjectRef   = "dataObjectReference"
 	tagDataState       = "dataState"
 	attrItemSubjectRef = "itemSubjectRef"
 	attrDataObjectRef  = "dataObjectRef"
 
-	// The store family: a definitions-level <dataStore> declares storage
-	// the ENGINE supplies through its registry, so the declaration is
-	// reported as a host obligation rather than built; the in-process
-	// <dataStoreReference> imports carrying its dataStoreRef verbatim
-	// (semantics/data.md §10.4.1 Table 10.55, SRD-089.F §4.5).
+	// The store family: a definitions-level <dataStore> declares storage the
+	// ENGINE supplies through its registry, so the declaration is reported as a
+	// host obligation rather than built; the in-process <dataStoreReference>
+	// imports carrying its dataStoreRef verbatim (ADR-030, §2.5).
 	tagDataStore     = "dataStore"
 	tagDataStoreRef  = "dataStoreReference"
 	attrDataStoreRef = "dataStoreRef"
@@ -139,12 +137,12 @@ const (
 
 	// A <property> is data private to the process, activity or event that
 	// declares it — the three owners BPMN allows and the model's three
-	// PropertyOption takers (§10.4.1 Table 10.57, SRD-089.F FR-6).
+	// PropertyOption takers (BPMN §10.4.1, Table 10.57).
 	tagProperty = "property"
 
 	// The two loop markers an activity may carry — at most one
-	// (elements/activities.md: loopCharacteristics is 0..1) — and their
-	// children (§13.3.6, §13.3.7; SRD-089.H).
+	// (elements/activities.md: loopCharacteristics is 0..1) — and their children
+	// (BPMN §13.3.6 and §13.3.7).
 	tagStandardLoop    = "standardLoopCharacteristics"
 	tagMultiInstance   = "multiInstanceLoopCharacteristics"
 	tagLoopCondition   = "loopCondition"
@@ -162,8 +160,7 @@ const (
 	attrNoneBehaviorEv = "noneBehaviorEventRef"
 	attrOneBehaviorEv  = "oneBehaviorEventRef"
 
-	// The data-flow family: staged with SRD-089.G (SRD-089.F §4.9). The
-	// tags exist here only so their refusals can name that plan.
+	// The data-flow family.
 	tagIOSpecification = "ioSpecification"
 	tagDataInput       = "dataInput"
 	tagDataOutput      = "dataOutput"
@@ -214,7 +211,7 @@ const (
 	tagEscalation = observability.AttrEscalation
 )
 
-func init() { //nolint:gochecknoinits // SRD-051 §FR-4: blank-import self-registration, the image.RegisterFormat idiom (ADR-024, §2.2)
+func init() { //nolint:gochecknoinits // blank-import self-registration, the image.RegisterFormat idiom (ADR-024, §2.2)
 	convert.RegisterImporterAtInit(convert.BPMN, importer{})
 	convert.RegisterExporterAtInit(convert.BPMN, exporter{})
 }

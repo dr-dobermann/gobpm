@@ -184,7 +184,7 @@ func TestWithDataInputsOnThrows(t *testing.T) {
 		_, err := events.NewIntermediateThrowEvent("t",
 			messageDefOver(t, "quote"),
 			events.WithDataInputs(paramOver("wrong", "other")))
-		require.ErrorContains(t, err, "p217")
+		require.ErrorContains(t, err, "§10.4.1")
 	})
 
 	t.Run("a timer catch carries no item and takes no output", func(t *testing.T) {

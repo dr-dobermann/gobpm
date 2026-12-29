@@ -134,7 +134,7 @@ func (g *goOperation) Errors() []string {
 // Clone returns a per-instance copy: the functor and error set are shared by
 // reference, the id is preserved, and the messages get fresh carriers so
 // exec-time mutation isn't shared across concurrent instances. It errors
-// instead of panicking when a carrier cannot be rebuilt (FIX-026).
+// instead of panicking when a carrier cannot be rebuilt (ADR-022, §2.3).
 func (g *goOperation) Clone() (service.Operation, error) {
 	var (
 		inMsg, outMsg *bpmncommon.Message
@@ -215,8 +215,8 @@ func (g *goOperation) Execute(
 
 // BindInputOnly binds the optional input message from scope without running the
 // functor. A goOperation is an in-process closure and can't be worker-dispatched
-// (SRD-036 §2.3 build guard), so this exists only to satisfy the Operation
-// contract; it binds the input consistently with a message operation.
+// (ADR-021, §2.3, a build-time guard), so this exists only to satisfy the
+// Operation contract; it binds the input consistently with a message operation.
 func (g *goOperation) BindInputOnly(
 	ctx context.Context,
 	r service.DataReader,

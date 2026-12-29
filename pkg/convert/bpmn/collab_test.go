@@ -285,7 +285,7 @@ func TestParticipantOutsideACollaboration(t *testing.T) {
 		t.Fatalf("error = %v, want the refusal", err)
 	}
 
-	if !strings.Contains(err.Error(), "§9.2.1") {
+	if !strings.Contains(err.Error(), "§9.3.1") {
 		t.Errorf("error = %v, want the spec text's §9.2.1 (#334)", err)
 	}
 }

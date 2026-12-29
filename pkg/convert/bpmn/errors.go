@@ -15,7 +15,7 @@ import (
 // root cause stays inspectable via errors.As / errs.HasClass.
 //
 // Matches:
-//   - *convert.UnsupportedElementError (SRD-051 §FR-3)
+//   - *convert.UnsupportedElementError
 //   - *errs.ApplicationError carrying this package's errorClass
 func ownError(err error) bool {
 	if err == nil {

@@ -15,8 +15,8 @@ const (
 	IntermediateEventClass EventClass = "Intermediate"
 	// EndEventClass represents a BPMN end event class.
 	EndEventClass EventClass = "End"
-	// BoundaryEventClass represents a BPMN boundary event class — a catch
-	// event attached to an activity's execution window (§10.5.6).
+	// BoundaryEventClass represents a BPMN boundary event class — a catch event
+	// attached to an activity's execution window (ADR-018, §2.1).
 	BoundaryEventClass EventClass = "Boundary"
 )
 

@@ -12,7 +12,7 @@ import (
 )
 
 // LaneSet is one partitioning of a container's flow nodes. A Process or
-// Sub-Process may declare several, and a Lane may nest one (BPMN 2.0.2 §10.8).
+// Sub-Process may declare several, and a Lane may nest one (BPMN §10.8).
 type LaneSet struct {
 	lanes []*Lane
 
@@ -35,9 +35,9 @@ type LaneSet struct {
 // it is visible in the lane set itself: "All Lanes in a single LaneSet MUST
 // define partition element of the same type, e.g., all Lanes in a LaneSet
 // reference a Resource as the partition element, but each Lane references a
-// different Resource instance" (Table 10.135). Lanes that define no partition
-// element at all are exempt — the attribute is optional, so declaring none is
-// not declaring a conflicting type.
+// different Resource instance" (BPMN §10.8). Lanes that define no
+// partition element at all are exempt — the attribute is optional, so declaring
+// none is not declaring a conflicting type (SAD-001, §14).
 func NewLaneSet(
 	name string,
 	lanes []*Lane,
@@ -88,7 +88,7 @@ func MustLaneSet(
 	return ls
 }
 
-// checkPartitionTypes enforces Table 10.135's same-type rule over the lanes that
+// checkPartitionTypes enforces the same-type rule of BPMN §10.8 over the lanes that
 // actually declare a partition element.
 //
 // The comparison is by dynamic type, which is the only reading available: the

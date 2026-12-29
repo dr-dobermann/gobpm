@@ -495,7 +495,7 @@ func TestConditionlessStandardLoopRefused(t *testing.T) {
 		t.Fatal("a condition-less standard loop must be refused")
 	}
 
-	for _, want := range []string{"§13.3.6", "loopCondition", `"t1"`} {
+	for _, want := range []string{"ADR-025, §2.3", "loopCondition", `"t1"`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v, want it to carry %q", err, want)
 		}

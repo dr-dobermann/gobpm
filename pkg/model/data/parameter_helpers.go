@@ -4,10 +4,10 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 )
 
-// ReadyParameter wraps item as a Ready parameter named name — the datum
-// shape every runtime commit path builds (FIX-026: one error-returning
-// helper instead of per-site Must* chains; a bad name or nil item fails
-// with a classified error, never a panic).
+// ReadyParameter wraps item as a Ready parameter named name — the datum shape
+// every runtime commit path builds (one error-returning helper instead of
+// per-site Must* chains; a bad name or nil item fails with a classified
+// error, never a panic).
 func ReadyParameter(name string, item *ItemDefinition) (*Parameter, error) {
 	iae, err := NewItemAwareElement(item, ReadyDataState)
 	if err != nil {

@@ -11,7 +11,8 @@ import (
 // --------------------- flow.AssociationSource --------------------------------
 
 // Outputs returns the catch event's data outputs — the sources its output
-// associations push from (§10.4.2). A catch event is an association SOURCE.
+// associations push from (ADR-040, §2.7). A catch event is an association
+// SOURCE.
 func (ce *catchEvent) Outputs() []*data.ItemAwareElement {
 	return elementsOf(ce.dataOutputs)
 }
@@ -38,7 +39,7 @@ func (ce *catchEvent) OutputAssociations() []*data.Association {
 // --------------------- flow.AssociationTarget --------------------------------
 
 // Inputs returns the throw event's data inputs — the targets its input
-// associations fill (§10.4.2). A throw event is an association TARGET.
+// associations fill (ADR-040, §2.7). A throw event is an association TARGET.
 func (te *throwEvent) Inputs() []*data.ItemAwareElement {
 	return elementsOf(te.dataInputs)
 }

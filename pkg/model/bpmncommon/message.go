@@ -72,7 +72,7 @@ func MustMessage(
 	return m
 }
 
-// msgCloneErr classifies a message-clone item rebuild failure (FIX-026).
+// msgCloneErr classifies a message-clone item rebuild failure.
 func msgCloneErr(msgName string, err error) error {
 	return errs.New(
 		errs.M("couldn't rebuild cloned message item"),
@@ -85,8 +85,8 @@ func msgCloneErr(msgName string, err error) error {
 // id and name but carries a fresh ItemDefinition whose structure is cloned, so
 // runtime mutation of the item's value on one instance does not leak into
 // another. A Message with a nil item is cloned as-is (fresh shell, no item).
-// It returns an error instead of panicking when the item rebuild fails
-// (FIX-026 — the Must* twins are for tests/fixtures, not library paths).
+// It returns an error instead of panicking when the item rebuild fails (the
+// Must* twins are for tests/fixtures, not library paths).
 func (m *Message) Clone() (*Message, error) {
 	var item *data.ItemDefinition
 
@@ -108,10 +108,10 @@ func (m *Message) Clone() (*Message, error) {
 	}
 
 	return &Message{
-		// Value-copy the base so the clone keeps the id AND the documentation,
-		// not just the id (FIX-014 1.9) — mirroring flow.BaseElement.cloneIdentity.
-		// docs are immutable after construction (Docs() returns a copy), so
-		// sharing the slice header is safe.
+		// Value-copy the base so the clone keeps the id AND the documentation, not
+		// just the id — mirroring flow.BaseElement.cloneIdentity. docs are
+		// immutable after construction (Docs() returns a copy), so sharing the
+		// slice header is safe.
 		BaseElement: m.BaseElement,
 		name:        m.name,
 		item:        item,

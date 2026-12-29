@@ -12,9 +12,9 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 )
 
-// loopSpec is an activity's loop marker as read — one of the two kinds,
-// at most one per activity (SRD-089.H FR-5). Which fields mean what
-// follows the kind, the dataSpec pattern.
+// loopSpec is an activity's loop marker as read — one of the two kinds, at
+// most one per activity (ADR-025, §2.1). Which fields mean what follows the
+// kind, the dataSpec pattern.
 type loopSpec struct {
 	kind string // tagStandardLoop or tagMultiInstance
 	id   string
@@ -24,12 +24,12 @@ type loopSpec struct {
 	// condition, cardinality, completion are the expression children, in
 	// the exprSpec shape the language machinery consumes; nil = absent.
 	condition, cardinality, completion *exprSpec
-	// inputRef/inputItem and outputRef/outputItem are the collection
-	// pairs: the IDREF and the item's name-or-id (§4.4).
+	// inputRef/inputItem and outputRef/outputItem are the collection pairs: the
+	// IDREF and the item's name-or-id.
 	inputRef, inputItem   string
 	outputRef, outputItem string
-	// behavior and the two event refs arrive as attributes; complex holds
-	// the parsed complexBehaviorDefinition children (M4 builds them).
+	// behavior and the two event refs arrive as attributes; complex holds the
+	// parsed complexBehaviorDefinition children.
 	behavior        string
 	noneRef, oneRef string
 	complex         []complexSpec
@@ -42,21 +42,19 @@ type loopSpec struct {
 	hasInputItem, hasOutputItem bool
 }
 
-// complexSpec is one <complexBehaviorDefinition> as read: its condition
-// and its implicit throw event's body — built in M4, where both halves
-// are required by the model (multiinstance.go:41-53).
+// complexSpec is one <complexBehaviorDefinition> as read: its condition and
+// its implicit throw event's body. The model requires both halves
+// (NewComplexBehaviorDefinition).
 type complexSpec struct {
 	id        string
 	condition *exprSpec
-	// eventDefs are the implicit throw event's event definitions, read
-	// through the .D defSpec shape.
+	// eventDefs are the implicit throw event's event definitions.
 	eventDefs []defSpec
 	hasEvent  bool
 }
 
-// parseLoopElem records a node's loop marker into its body — at most
-// one of either kind (FR-5: loopCharacteristics is 0..1 on Activity,
-// elements/activities.md:29).
+// parseLoopElem records a node's loop marker into its body — at most one of
+// either kind (ADR-025, §2.1, elements/activities.md:29).
 func parseLoopElem(p *parser, body *nodeBody, se xml.StartElement) error {
 	if body.loop != nil {
 		return errs.New(
@@ -113,7 +111,7 @@ var miBehaviors = map[string]activities.MultiInstanceBehavior{
 	"Complex": activities.BehaviorComplex,
 }
 
-// buildMultiInstance builds the count-driven kind (SRD-089.H §4.3-§4.7).
+// buildMultiInstance builds the count-driven kind.
 func buildMultiInstance(
 	p *parser, asm *assembly, s *nodeSpec, spec *loopSpec,
 ) (activities.LoopCharacteristics, error) {
@@ -161,9 +159,9 @@ func buildMultiInstance(
 	return mi, nil
 }
 
-// miCardinalityOpts implements the §4.3 matrix: exactly one instance
-// count, in the converter's words — the model's message names Go
-// options, not the file's elements.
+// miCardinalityOpts requires exactly one instance count (ADR-025, §2.4), in
+// the converter's words — the model's message names Go options, not the
+// file's elements.
 func miCardinalityOpts(
 	p *parser, asm *assembly, _ *nodeSpec, spec *loopSpec, owner string,
 ) ([]activities.MultiInstanceOption, error) {
@@ -174,14 +172,14 @@ func miCardinalityOpts(
 		return nil, errs.New(
 			errs.M("bpmn: %s declares both a loopCardinality and a "+
 				"loopDataInputRef; the instance count is determined by ONE "+
-				"of the two (§13.3.7) — drop one", owner),
+				"of the two (ADR-025, §2.4) — drop one", owner),
 			errs.C(errorClass, errs.InvalidObject))
 
 	case !hasCard && !hasColl:
 		return nil, errs.New(
 			errs.M("bpmn: %s declares neither a loopCardinality nor a "+
 				"loopDataInputRef; a multi-instance with no instance count "+
-				"has nothing to iterate (§13.3.7) — declare one of the two",
+				"has nothing to iterate (ADR-025, §2.4) — declare one of the two",
 				owner),
 			errs.C(errorClass, errs.EmptyNotAllowed))
 
@@ -232,7 +230,7 @@ func miCardinalityOpts(
 		activities.WithInputCollection(name, spec.inputItem)}, nil
 }
 
-// miOutputOpts maps the output pair: both halves or neither (§4.3).
+// miOutputOpts maps the output pair: both halves or neither (ADR-025, §2.6).
 func miOutputOpts(
 	p *parser, asm *assembly, spec *loopSpec, owner string,
 ) ([]activities.MultiInstanceOption, error) {
@@ -270,12 +268,11 @@ func miOutputOpts(
 		activities.WithOutputCollection(name, spec.outputItem)}, nil
 }
 
-// loopCollectionName resolves a collection IDREF to the scope-datum NAME
-// the model wants (§4.4): the id resolves through the data-element specs
-// — a reference retargeting to its object (SAD-001, §14.1 rule 2) — and
-// the target must be a data object, the extract's own constraint ("MUST
-// be linked to a process-scope DataObject",
-// semantics/multi-instance.md:108).
+// loopCollectionName resolves a collection IDREF to the scope-datum NAME the
+// model wants: the id resolves through the data-element specs — a reference
+// retargeting to its object (SAD-001, §14.1 rule 2) — and the target must be
+// a data object, the extract's own constraint ("MUST be linked to a
+// process-scope DataObject", semantics/multi-instance.md:108).
 func loopCollectionName(
 	p *parser, asm *assembly, owner, attr, ref string,
 ) (string, error) {
@@ -297,9 +294,9 @@ func loopCollectionName(
 	return fallbackName(espec.id, espec.name), nil
 }
 
-// miBehaviorOpts maps the behavior attribute and its event sources
-// (§4.7): None/One resolve their refs against the definitions-level
-// event definitions; a complex definition needs both its halves. The
+// miBehaviorOpts maps the behavior attribute and its event sources (ADR-025,
+// §2.8): None/One resolve their refs against the definitions-level event
+// definitions; a complex definition needs both its halves. The
 // behavior/source consistency rules stay the model's voice.
 func miBehaviorOpts(
 	p *parser, asm *assembly, spec *loopSpec, owner string,
@@ -308,7 +305,7 @@ func miBehaviorOpts(
 	if !known {
 		return nil, errs.New(
 			errs.M("bpmn: %s declares behavior=%q; the enumeration is All, "+
-				"None, One or Complex (§13.3.7)", owner, spec.behavior),
+				"None, One or Complex (ADR-025, §2.8)", owner, spec.behavior),
 			errs.C(errorClass, errs.InvalidParameter))
 	}
 
@@ -375,8 +372,8 @@ func rootDef(
 
 // buildComplexDefs builds each <complexBehaviorDefinition>: the model
 // requires both the condition and the implicit throw event
-// (multiinstance.go:41-53), so a partial one refuses naming the missing
-// half (§4.7).
+// (NewComplexBehaviorDefinition), so a partial one refuses naming the missing
+// half.
 func buildComplexDefs(
 	_ *parser, asm *assembly, spec *loopSpec, owner string,
 ) ([]*activities.ComplexBehaviorDefinition, error) {
@@ -461,11 +458,10 @@ func complexMissing(cx *complexSpec) string {
 
 // buildStandardLoop builds the condition-driven kind.
 //
-// The grammar makes loopCondition 0..1; the model refuses nil — and
-// passing the nil through would surface "NewStandardLoop: a nil
-// loopCondition isn't allowed", true and useless to a modeler who does
-// not know what gobpm's constructor is. The converter refuses first,
-// with the § and the fix (SRD-089.H §4.2).
+// The grammar makes loopCondition 0..1; the model refuses nil — and passing
+// the nil through would surface "NewStandardLoop: a nil loopCondition isn't
+// allowed", true and useless to a modeler who does not know what gobpm's
+// constructor is. The converter refuses first, with the section and the fix.
 func buildStandardLoop(
 	_ *parser, asm *assembly, s *nodeSpec, spec *loopSpec,
 ) (activities.LoopCharacteristics, error) {
@@ -475,7 +471,7 @@ func buildStandardLoop(
 		return nil, errs.New(
 			errs.M("bpmn: %s carries a standardLoopCharacteristics with no "+
 				"loopCondition; a loop with no condition never decides to "+
-				"stop, and this engine requires one (§13.3.6) — write a "+
+				"stop, and this engine requires one (ADR-025, §2.3) — write a "+
 				"boolean loopCondition, or count iterations with a "+
 				"multiInstanceLoopCharacteristics", owner),
 			errs.C(errorClass, errs.EmptyNotAllowed))
@@ -500,7 +496,7 @@ func buildStandardLoop(
 		if convErr != nil {
 			return nil, errs.New(
 				errs.M("bpmn: %s declares loopMaximum=%q, which is not an "+
-					"integer (§13.3.6)", owner, spec.loopMaximum),
+					"integer (BPMN §13.3.6)", owner, spec.loopMaximum),
 				errs.C(errorClass, errs.InvalidParameter))
 		}
 
@@ -530,9 +526,9 @@ func (p *parser) parseLoopChar(se xml.StartElement) (*loopSpec, error) {
 		oneRef:       strings.TrimSpace(attrValue(se, attrOneBehaviorEv)),
 	}
 
-	// The marker's own id joins the ledger and is NOT preserved: the
-	// model's loop types carry an empty BaseElement, and nothing
-	// references a marker's id (§4.5, the set-id precedent).
+	// The marker's own id joins the ledger and is NOT preserved: the model's
+	// loop types carry an empty BaseElement, and nothing references a marker's
+	// id.
 	if spec.id != "" {
 		if err := p.claimID(spec.id, spec.kind); err != nil {
 			return nil, err
@@ -618,8 +614,8 @@ func (p *parser) parseLoopChild(spec *loopSpec, se xml.StartElement) error {
 	return p.settle(ctxNode, se)
 }
 
-// loopExpr reads one expression child into the exprSpec shape the
-// language machinery consumes (SRD-089.B); an empty body means absent.
+// loopExpr reads one expression child into the exprSpec shape the language
+// machinery consumes; an empty body means absent.
 func (p *parser) loopExpr(
 	spec *loopSpec, dst **exprSpec, role string, se xml.StartElement,
 ) error {
@@ -656,10 +652,10 @@ func (p *parser) loopRef(dst *string, se xml.StartElement) error {
 	return nil
 }
 
-// loopItem reads an inputDataItem/outputDataItem: the model's binding is
-// its NAME (id fallback); a declared itemSubjectRef has no model slot —
-// the item's type comes from the collection's elements at run time — and
-// is reported rather than silently dropped (§4.5).
+// loopItem reads an inputDataItem/outputDataItem: the model's binding is its
+// NAME (id fallback); a declared itemSubjectRef has no model slot — the
+// item's type comes from the collection's elements at run time — and is
+// reported rather than silently dropped (ADR-024, §2.15).
 func (p *parser) loopItem(dst *string, se xml.StartElement) error {
 	id := strings.TrimSpace(attrValue(se, "id"))
 

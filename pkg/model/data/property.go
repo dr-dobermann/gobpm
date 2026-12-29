@@ -59,8 +59,8 @@ func NewProperty(
 }
 
 // rejectValueless reports an error if p has no value — its item has no structure,
-// so gobpm can never fill it (ADR-010: a property's structure IS its value,
-// immutable). A value-less property is rejected at construction (FIX-018): the
+// so gobpm can never fill it (SAD-001, §14.1: a property's structure IS its
+// value, immutable). A value-less property is rejected at construction: the
 // fail-fast, single source of truth for "every property is usable". The "declare
 // empty, fill later" intent uses a typed-zero value (NewVariable(0) / "").
 func rejectValueless(p *Property) error {
@@ -135,8 +135,8 @@ func (p *Property) Name() string {
 // Clone returns a deep copy of the Property — a distinct ItemAwareElement (its
 // own value and state) under the same name. It lets a Snapshot give each
 // registered version and each instance private property objects instead of
-// sharing one mutable object across them (FIX-016). It errors when the embedded
-// ItemAwareElement can't be cloned (a nil value).
+// sharing one mutable object across them (ADR-019, §2.3). It errors when the
+// embedded ItemAwareElement can't be cloned (a nil value).
 func (p *Property) Clone() (*Property, error) {
 	iae, err := p.ItemAwareElement.Clone()
 	if err != nil {
@@ -152,10 +152,10 @@ func (p *Property) Clone() (*Property, error) {
 // CloneProperties returns deep copies of props so a node or snapshot clone owns
 // private Property objects instead of sharing the source's — a later edit to the
 // source (removing or re-valuing a property) can't leak into a registered
-// snapshot or a running instance (FIX-017). It returns an error if any property
-// is value-less: an ItemAwareElement with no structure is unclonable (its value
-// is nil, Clone rejects it) and a process declaring one can't be executed, so it
-// is rejected here at registration. A nil slice clones to nil.
+// snapshot or a running instance (ADR-019, §2.3). It returns an error if any
+// property is value-less: an ItemAwareElement with no structure is unclonable
+// (its value is nil, Clone rejects it) and a process declaring one can't be
+// executed, so it is rejected here at registration. A nil slice clones to nil.
 func CloneProperties(props []*Property) ([]*Property, error) {
 	if props == nil {
 		return nil, nil

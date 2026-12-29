@@ -8,8 +8,8 @@ import (
 )
 
 // TimerForm names which BPMN timer attribute an ISO 8601 expression feeds
-// (§10.5.5, Table 10.101). A literal string carries its own form — R… is a
-// cycle, P… a duration, anything else a date — but an EXPRESSION does not:
+// (BPMN §10.5.5, Table 10.101). A literal string carries its own form — R… is
+// a cycle, P… a duration, anything else a date — but an EXPRESSION does not:
 // its value does not exist until the timer arms, while the attribute it fills
 // is fixed when the process is built. BPMN settles this the same way, by
 // making the element name static and the expression inside it dynamic.

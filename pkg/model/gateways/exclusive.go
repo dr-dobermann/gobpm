@@ -57,10 +57,11 @@ func (eg *ExclusiveGateway) Node() flow.Node {
 	return eg
 }
 
-// Exec routes the arriving token (ADR-005, §2.8, BPMN §13.4.2):
+// Exec routes the arriving token (ADR-005, §2.8):
 //
 //   - A converging merge / single outgoing flow is a non-synchronizing
-//     pass-through (§2.3) — the outgoing flow is returned unconditionally.
+//     pass-through (ADR-005, §2.3) — the outgoing flow is returned
+//     unconditionally.
 //   - A diverging gateway takes the FIRST outgoing flow whose condition
 //     evaluates true and stops (short-circuit); a conditionless non-default
 //     flow is never selected.
@@ -74,16 +75,15 @@ func (eg *ExclusiveGateway) Exec(
 	out := eg.Outgoing()
 
 	// Pass-through: a converging merge or a single outgoing continues
-	// unconditionally (non-synchronizing Exclusive merge, §2.3).
+	// unconditionally (non-synchronizing Exclusive merge).
 	if len(out) <= 1 {
 		return out, nil
 	}
 
-	// Diverging: first-true wins, short-circuit (§13.4.2).
+	// Diverging: first-true wins, short-circuit.
 	for _, of := range out {
-		// The default flow is the explicit fallback, never a conditional
-		// candidate — exclude it regardless of any condition (§13.4.2:
-		// "conditions on outgoing flows … except the default").
+		// The default flow is the explicit fallback, never a conditional candidate
+		// — exclude it regardless of any condition.
 		if of == eg.defaultFlow {
 			continue
 		}

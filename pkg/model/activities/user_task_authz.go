@@ -132,17 +132,18 @@ func resolveSlot(
 
 // Authorize reports whether actor may act on the task, per ADR-020, §2.5: if an
 // assignee is declared, only a matching UserID is authorized (the restrictive
-// gate); otherwise a matching candidateUser OR an intersecting candidateGroup
-// authorizes; a task with no triad member declared is open to any actor. A
-// failed/empty expression resolves to an empty set, i.e. denies. A nil verdict
-// means authorized; a non-nil error is a non-terminal denial (the caller keeps
-// the task parked and waits for the right actor).
+// gate); otherwise a matching candidateUser, an intersecting candidateGroup or a
+// matching human-kind role authorizes; a task with no triad member and no
+// human-kind role declared is open to any actor. A failed/empty expression
+// resolves to an empty set, i.e. denies. A nil verdict means authorized; a non-nil
+// error is a non-terminal denial (the caller keeps the task parked and waits for
+// the right actor).
 //
-// It resolves the triad and applies the verdict through interactor.Eligibility, so
-// the rule and its denial error have a single author (SRD-073 FR-5b/FR-5d). The
-// engine's own checks read a snapshot resolved at distribution; this method stays
-// as the entry point for an embedder wanting to pre-flight an actor against a task
-// (SRD-073 §4.6).
+// It resolves the triad and the roles and applies the verdict through
+// interactor.Eligibility, so the rule and its denial error have a single author.
+// The engine's own checks read a snapshot resolved at distribution; this method
+// stays as the entry point for an embedder wanting to pre-flight an actor against
+// a task.
 func (ut *UserTask) Authorize(
 	ctx context.Context,
 	actor hi.Actor,

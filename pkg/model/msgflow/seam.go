@@ -67,7 +67,7 @@ func CaptureItem(eDef flow.EventDefinition) *data.ItemDefinition {
 	return nil
 }
 
-// bindDatumErr classifies a Bind payload datum build failure (FIX-026).
+// bindDatumErr classifies a Bind payload datum build failure.
 func bindDatumErr(itemID string, err error) error {
 	return errs.New(
 		errs.M("msgflow.Bind: couldn't build payload datum"),

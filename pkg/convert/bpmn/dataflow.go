@@ -21,15 +21,15 @@ type paramSpec struct {
 	itemRef  string // itemSubjectRef
 	dir      data.Direction
 	docs     []docSpec
-	// optional and whileExecuting arrive from the SET's ref lists, not
-	// from the parameter's own attributes (SRD-089.G §4.4).
+	// optional and whileExecuting arrive from the SET's ref lists, not from the
+	// parameter's own attributes (BPMN §10.4.1, Table 10.61 and Table 10.62).
 	optional       bool
 	whileExecuting bool
 }
 
-// ioSpec is one activity's <ioSpecification> as read: its parameters and
-// the one set per direction the engine models. Sets beyond the first
-// refuse at parse (FR-2).
+// ioSpec is one activity's <ioSpecification> as read: its parameters and the
+// one set per direction the engine models. Sets beyond the first refuse at
+// parse (ADR-011, §2.2).
 type ioSpec struct {
 	// setSeen tracks that at most one set per direction was read.
 	setSeen map[data.Direction]bool
@@ -63,25 +63,24 @@ type dataAssocSpec struct {
 	// elemRef is the other end: the data element in scope.
 	elemRef string
 	// extraSources are the element-side refs beyond the first: several
-	// <sourceRef>s on an input association, which §10.4.2 rule 3 makes
-	// legal only under an expression shape.
+	// <sourceRef>s on an input association, which ADR-011, §2.4 makes legal only
+	// under an expression shape.
 	extraSources []string
 	// extraParams are the parameter-side refs beyond the first: several
 	// <sourceRef>s on an OUTPUT association, where the parameter side is
 	// the source. The same rule, the other direction.
 	extraParams []string
-	// transformation is the <transformation> child's expression, nil when
-	// the association declares none (SRD-097 FR-7). Its result replaces
-	// the target (§10.4.2 rule 1), and its presence is what makes several
-	// sources legal.
+	// transformation is the <transformation> child's expression, nil when the
+	// association declares none. Its result replaces the target (ADR-011, §2.4),
+	// and its presence is what makes several sources legal.
 	transformation *exprSpec
-	// assignments are the <assignment> children in document order, each a
-	// from expression and a to path (§10.4.2 rule 2).
+	// assignments are the <assignment> children in document order, each a from
+	// expression and a to path (ADR-011, §2.4).
 	assignments []assignSpec
 }
 
-// assignSpec is one parsed <assignment>: the from expression and the raw
-// to body, which toPath resolves to a data path (SRD-097 FR-8).
+// assignSpec is one parsed <assignment>: the from expression and the raw to
+// body, which toPath resolves to a data path (ADR-011, §2.4).
 type assignSpec struct {
 	from *exprSpec
 	to   string
@@ -114,33 +113,32 @@ var setRefTags = map[string]func(*paramSpec){
 	"whileExecutingOutputRefs": func(p *paramSpec) { p.whileExecuting = true },
 }
 
-// memberRefTags are the plain membership lists per direction, consumed
-// for the §4.4 membership check and flagging nothing.
+// memberRefTags are the plain membership lists per direction, consumed for
+// the membership check and flagging nothing.
 var memberRefTags = map[string]bool{
 	"dataInputRefs":  true,
 	"dataOutputRefs": true,
 }
 
 // paramOwners are the node kinds the standard lets declare an
-// <ioSpecification>: its Tasks. CallableElements — the Process and the
-// GlobalTask family — are not flow nodes here, and everything else an
-// XML file could put one on (an embedded sub-process, a transaction, a
-// call activity, an event, a gateway) is the containment rule's to
-// refuse (§4.7a; semantics/data.md:96-98).
+// <ioSpecification>: its Tasks (a Call Activity is read as one, see below).
+// CallableElements — the Process and the GlobalTask family — are not flow
+// nodes here, and everything else an XML file could put one on (an embedded
+// sub-process, a transaction, an event, a gateway) is the containment rule's
+// to refuse (BPMN §10.4.1).
 var paramOwners = map[string]bool{
-	// A Call Activity carries them too, and the standard is in two minds
-	// about it: §10.4.1's containment list names only Tasks and
-	// CallableElements, while §10.4's own CallActivity row says its
-	// "DataInputs / DataOutputs are mapped to corresponding elements in the
-	// CallableElement without any explicit DataAssociation".
+	// A Call Activity carries them too, and the standard is in two minds about
+	// it: the standard's containment list names only Tasks and CallableElements,
+	// while its own CallActivity row says its "DataInputs / DataOutputs are
+	// mapped to corresponding elements in the CallableElement without any
+	// explicit DataAssociation".
 	//
-	// The second rule presupposes what the first appears to forbid, and
-	// reading the first strictly makes the second dead letter: a call would
-	// be the one activity that cannot say what it passes, so no imported
-	// document could ever hand data to a callable. gobpm reads "Tasks" as
-	// the activities that do work — a Call Activity among them — because
-	// that is the reading under which both sentences mean something
-	// (ADR-024, §2.13; supersedes SRD-089.G §4.7a's containment reading).
+	// The second rule presupposes what the first appears to forbid, and reading
+	// the first strictly makes the second dead letter: a call would be the one
+	// activity that cannot say what it passes, so no imported document could
+	// ever hand data to a callable. gobpm reads "Tasks" as the activities that
+	// do work — a Call Activity among them — because that is the reading under
+	// which both sentences mean something (ADR-024, §2.13).
 	tagCallActivity:     true,
 	tagTask:             true,
 	tagManualTask:       true,
@@ -157,7 +155,7 @@ func parseIOSpecElem(p *parser, body *nodeBody, se xml.StartElement) error {
 	if body.io != nil {
 		return errs.New(
 			errs.M("bpmn: %q carries a second <ioSpecification>; an activity "+
-				"has at most one (§10.4.1 Table 10.58)", p.owner),
+				"has at most one (BPMN §10.4.1, Table 10.58)", p.owner),
 			errs.C(errorClass, errs.InvalidObject))
 	}
 
@@ -171,8 +169,8 @@ func parseIOSpecElem(p *parser, body *nodeBody, se xml.StartElement) error {
 	return nil
 }
 
-// parseDataAssocElem records a node's data association into its body —
-// wired in pass 2, once both ends exist (§4.1).
+// parseDataAssocElem records a node's data association into its body — wired
+// in pass 2, once both ends exist.
 func parseDataAssocElem(p *parser, body *nodeBody, se xml.StartElement) error {
 	spec, err := p.parseDataAssociation(assocDirs[se.Name.Local], se)
 	if err != nil {
@@ -199,24 +197,24 @@ const (
 
 // ioSpecMisplaced refuses an <ioSpecification> on a node the standard does
 // not give one to — "Embedded SubProcesses MUST NOT define
-// DataInputs/DataOutputs directly" (§10.4.1). The standard's refusal, not the
-// engine's: an embedded container reaches data through its parent scope, and
-// an event's I/O is its own form, not an ioSpecification.
+// DataInputs/DataOutputs directly" (BPMN §10.4.1). The standard's refusal,
+// not the engine's: an embedded container reaches data through its parent
+// scope, and an event's I/O is its own form, not an ioSpecification.
 //
-// A Call Activity is NOT in this set, though a strict reading of §10.4.1's
-// containment list would put it there — see paramOwners for why.
+// A Call Activity is NOT in this set, though a strict reading of the
+// standard's containment list would put it there — see paramOwners for why.
 func ioSpecMisplaced(s *nodeSpec) error {
 	return errs.New(
-		errs.M("bpmn: <%s> %q carries an <ioSpecification>, which §10.4.1 "+
+		errs.M("bpmn: <%s> %q carries an <ioSpecification>, which BPMN §10.4.1 "+
 			"gives only to tasks (and to callable elements — a process, a "+
 			"global task); move the parameters to the tasks that read them",
 			s.se.Name.Local, s.id),
 		errs.C(errorClass, errs.InvalidObject))
 }
 
-// buildIOParams builds a node's parameters from its parsed ioSpec and
-// returns the WithParameters options its constructor takes — the one
-// door the model has (activity_options.go:190, SRD-089.G §1).
+// buildIOParams builds a node's parameters from its parsed ioSpec and returns
+// the WithParameters options its constructor takes — the one door the model
+// has.
 func buildIOParams(
 	p *parser, asm *assembly, s *nodeSpec,
 ) ([]options.Option, error) {
@@ -243,22 +241,22 @@ func buildIOParams(
 }
 
 // itemResolver resolves one parameter's item definition: an activity's
-// version adopts an association partner's item when the parameter names
-// none (paramItem); a process has no associations to adopt from and
-// resolves the ref or takes the empty item (SRD-093 FR-11).
+// version adopts an association partner's item when the parameter names none
+// (paramItem); a process has no associations to adopt from and resolves the
+// ref or takes the empty item.
 type itemResolver func(
 	spec *paramSpec, from string,
 ) (*data.ItemDefinition, error)
 
 // buildParamSpecs builds the parameters of one <ioSpecification> per
-// direction — the owner-agnostic half of the build, shared by a task and
-// a process (SRD-093 §3.5): the element construction, the set flags and
-// the name fallback. dedupByItem turns on the §4.3a duplicate-item guard:
-// an ACTIVITY addresses a direction's parameters by item-definition id
-// (the association match, the readiness gate, the load loop), so two
-// parameters over one item are one parameter declared twice; a PROCESS
-// addresses its contract by name (ADR-040, §2.4), and two inputs typed by
-// the same item are simply two inputs.
+// direction — the owner-agnostic half of the build, shared by a task and a
+// process: the element construction, the set flags and the name fallback.
+// dedupByItem turns on the duplicate-item guard (ADR-011, §2.2): an ACTIVITY
+// addresses a direction's parameters by item-definition id (the association
+// match, the readiness gate, the load loop), so two parameters over one item
+// are one parameter declared twice; a PROCESS addresses its contract by name
+// (ADR-040, §2.4), and two inputs typed by the same item are simply two
+// inputs.
 func buildParamSpecs(
 	specs []paramSpec, dedupByItem bool, resolve itemResolver,
 ) (map[data.Direction][]*data.Parameter, error) {
@@ -333,13 +331,12 @@ func (s *paramSpec) local() string {
 }
 
 // paramItem resolves the item a parameter is built over: its own
-// itemSubjectRef when it names one; its association partner's item when
-// it does not (§4.3 case 2 — the parameter ADOPTS); an empty item of its
-// own when it is no association's end at all.
+// itemSubjectRef when it names one; its association partner's item when it
+// does not (the parameter ADOPTS, ADR-024, §2.16); an empty item of its own
+// when it is no association's end at all.
 //
-// The partner is resolved through its parse SPEC, never a built element:
-// data elements build after the nodes (SRD-089.F §4.4), but their specs
-// are complete by pass 2.
+// The partner is resolved through its parse SPEC, never a built element: data
+// elements build after the nodes, but their specs are complete by pass 2.
 func paramItem(
 	p *parser, asm *assembly, s *nodeSpec, spec *paramSpec, from string,
 ) (*data.ItemDefinition, error) {
@@ -352,9 +349,8 @@ func paramItem(
 		return emptyItem(spec.id)
 	}
 
-	// §4.3 case 3: the element never adopts — it may feed several nodes,
-	// and typing it from one association would make the others' types a
-	// function of build order.
+	// The element never adopts — it may feed several nodes, and typing it from
+	// one association would make the others' types a function of build order.
 	if elem.itemRef == "" {
 		return nil, errs.New(
 			errs.M("bpmn: %s is an association end and neither it nor %s "+
@@ -418,9 +414,8 @@ func rawDataSpec(asm *assembly, id string) *dataSpec {
 // parseIOSpecification reads one <ioSpecification> into an ioSpec.
 //
 // It reads parameters and both sets in one walk: BPMN serializes the
-// parameters ahead of the sets, so a set's refs resolve against
-// already-read parameters, and a ref that does not is the §4.4 dangling
-// refusal either way.
+// parameters ahead of the sets, so a set's refs resolve against already-read
+// parameters, and a ref that does not is the dangling refusal either way.
 func (p *parser) parseIOSpecification(se xml.StartElement) (*ioSpec, error) {
 	id, err := requiredID(se)
 	if err != nil {
@@ -504,8 +499,8 @@ func (p *parser) parseIOParam(
 	return nil
 }
 
-// parseParamSpec reads one <dataInput> or <dataOutput> wherever it stands
-// — inside an ioSpecification, or bare on an event (§10.4.2) — claiming
+// parseParamSpec reads one <dataInput> or <dataOutput> wherever it stands —
+// inside an ioSpecification, or bare on an event (ADR-011, §2.5) — claiming
 // its id and returning its spec.
 func (p *parser) parseParamSpec(
 	dir data.Direction, se xml.StartElement,
@@ -555,9 +550,9 @@ func (p *parser) parseParamSpec(
 	}, nil
 }
 
-// parseIOSet reads one <inputSet> or <outputSet>: the single set the
-// engine models per direction (ADR-011, §2.2). A second one refuses as
-// the standing non-goal it is (§4.4).
+// parseIOSet reads one <inputSet> or <outputSet>: the single set the engine
+// models per direction (ADR-011, §2.2). A second one refuses as the standing
+// non-goal it is.
 func (p *parser) parseIOSet(
 	io *ioSpec, dir data.Direction, se xml.StartElement,
 ) error {
@@ -621,9 +616,9 @@ func (p *parser) parseIOSetBody(io *ioSpec, se xml.StartElement) error {
 }
 
 // parseSetChild handles one ref-list child of a set. Every ref names a
-// declared parameter or refuses — the extract's own membership rule
-// ("MUST NOT reference DataInputs not listed", semantics/data.md) is a
-// plain dangling-reference check here (§4.4).
+// declared parameter or refuses — the extract's own membership rule ("MUST
+// NOT reference DataInputs not listed", semantics/data.md) is a plain
+// dangling-reference check here (BPMN §10.4.1, Table 10.61).
 func (p *parser) parseSetChild(io *ioSpec, se xml.StartElement) error {
 	if se.Name.Space != nsBPMN {
 		return p.skipElement()
@@ -656,7 +651,7 @@ func (p *parser) parseSetChild(io *ioSpec, se xml.StartElement) error {
 }
 
 // parseDataAssociation reads one <dataInputAssociation> or
-// <dataOutputAssociation> into a spec for the pass-2 wiring (§4.1).
+// <dataOutputAssociation> into a spec for the pass-2 wiring.
 func (p *parser) parseDataAssociation(
 	dir data.Direction, se xml.StartElement,
 ) (dataAssocSpec, error) {
@@ -688,8 +683,8 @@ func (p *parser) parseDataAssociation(
 	return spec, nil
 }
 
-// parseDataAssocBody walks an association's children: the two ref ends,
-// and the shapes this stage refuses but must still see to name (§4.6).
+// parseDataAssocBody walks an association's children: the two ref ends, and
+// the transformation and assignment shapes.
 func (p *parser) parseDataAssocBody(
 	spec *dataAssocSpec, se xml.StartElement,
 ) error {
@@ -792,8 +787,8 @@ func (p *parser) assocExpr(
 }
 
 // parseAssignment reads one <assignment> and its <from>/<to> children
-// (§10.4.2 rule 2). A malformed one is kept as parsed and refused where
-// the association is built, so the refusal can name the association.
+// (ADR-011, §2.4). A malformed one is kept as parsed and refused where the
+// association is built, so the refusal can name the association.
 func (p *parser) parseAssignment(
 	spec *dataAssocSpec, se xml.StartElement,
 ) error {
@@ -872,10 +867,10 @@ func (p *parser) assignmentChild(
 }
 
 // setEnd records one ref end. from says which SIDE the ref arrived on:
-// data.Input for a <sourceRef>, data.Output for a <targetRef>. Crossing
-// it with the association's own direction decides whether the ref names
-// the activity's parameter or the data element in scope — and a second
-// element-side ref is a multi-source, kept for §4.6's refusal.
+// data.Input for a <sourceRef>, data.Output for a <targetRef>. Crossing it
+// with the association's own direction decides whether the ref names the
+// activity's parameter or the data element in scope — and a second
+// element-side ref is a multi-source, kept for the wiring pass to judge.
 func (s *dataAssocSpec) setEnd(from data.Direction, ref string) {
 	// On an input association the parameter is the target; on an output
 	// one it is the source. The element side is the other.

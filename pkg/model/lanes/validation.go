@@ -20,8 +20,8 @@ import (
 // partitions its container, not a sub-container.
 //
 // The other normative constraint — that all lanes in one set partition by the
-// same type (Table 10.135) — is enforced at construction instead, because it is
-// visible in the lane set itself and needs no container to see it.
+// same type (BPMN Table 10.135) — is enforced at construction instead, because
+// it is visible in the lane set itself and needs no container to see it.
 func ValidateLaneSets(sets []*LaneSet, nodes []flow.Node) error {
 	known := make(map[string]struct{}, len(nodes))
 	for _, n := range nodes {

@@ -9,7 +9,7 @@ import (
 )
 
 // MultiInstanceBehavior governs whether a Multi-Instance activity throws an
-// event as its instances complete (BPMN §13.3.7, ADR-025, §2.8).
+// event as its instances complete (ADR-025, §2.8).
 type MultiInstanceBehavior string
 
 const (
@@ -24,9 +24,9 @@ const (
 	BehaviorComplex MultiInstanceBehavior = "complex"
 )
 
-// ComplexBehaviorDefinition drives BehaviorComplex (BPMN §ComplexBehaviorDefinition):
-// on each instance completion its condition is evaluated, and when true its event
-// is thrown (catchable on the Multi-Instance activity's boundary).
+// ComplexBehaviorDefinition drives BehaviorComplex (ADR-025, §2.8): on each instance
+// completion its condition is evaluated, and when true its event is thrown (catchable
+// on the Multi-Instance activity's boundary).
 type ComplexBehaviorDefinition struct {
 	condition data.FormalExpression
 	event     *events.ImplicitThrowEvent
@@ -69,13 +69,13 @@ func (c *ComplexBehaviorDefinition) Event() *events.ImplicitThrowEvent {
 	return c.event
 }
 
-// MultiInstanceLoopCharacteristics is a Multi-Instance marker (BPMN §13.3.7):
-// the activity runs a fixed number of times, decided once at activation from
-// loopCardinality (an integer expression) or the size of the loopDataInputRef
-// collection. This slice implements the sequential shape (isSequential); the
-// data references are scope-datum names, resolved by name like any per-scope
-// datum. behavior/ComplexBehaviorDefinition and parallel execution land later
-// (SRD-056).
+// MultiInstanceLoopCharacteristics is a Multi-Instance marker (ADR-025,
+// §2.4): the activity runs a fixed number of times, decided once at
+// activation from loopCardinality (an integer expression) or the size of the
+// loopDataInputRef collection. isSequential runs the instances one after
+// another, otherwise they run in parallel (ADR-025, §2.5); the data
+// references are scope-datum names, resolved by name like any per-scope
+// datum.
 type MultiInstanceLoopCharacteristics struct {
 	loopCardinality           data.FormalExpression
 	completionCondition       data.FormalExpression
@@ -103,9 +103,8 @@ func (*MultiInstanceLoopCharacteristics) isLoopCharacteristics() {}
 // construction.
 type MultiInstanceOption func(*MultiInstanceLoopCharacteristics) error
 
-// WithSequential runs the instances one after another (BPMN §13.3.7
-// isSequential). Without it a Multi-Instance is parallel — which this slice does
-// not yet execute (SRD-056).
+// WithSequential runs the instances one after another (isSequential, ADR-025,
+// §2.5). Without it a Multi-Instance is parallel.
 func WithSequential() MultiInstanceOption {
 	return func(mi *MultiInstanceLoopCharacteristics) error {
 		mi.isSequential = true
@@ -185,8 +184,8 @@ func WithCompletionCondition(expr data.FormalExpression) MultiInstanceOption {
 	}
 }
 
-// WithBehavior sets the event-throwing behavior (BPMN §13.3.7, ADR-025, §2.8);
-// the default is BehaviorAll (no event). See BehaviorNone/One/Complex.
+// WithBehavior sets the event-throwing behavior (ADR-025, §2.8); the default
+// is BehaviorAll (no event). See BehaviorNone/One/Complex.
 func WithBehavior(b MultiInstanceBehavior) MultiInstanceOption {
 	return func(mi *MultiInstanceLoopCharacteristics) error {
 		switch b {
@@ -361,7 +360,8 @@ func validateBehavior(mi *MultiInstanceLoopCharacteristics) error {
 	return nil
 }
 
-// IsSequential reports whether the instances run one after another (§13.3.7).
+// IsSequential reports whether the instances run one after another (ADR-025,
+// §2.5).
 func (mi *MultiInstanceLoopCharacteristics) IsSequential() bool {
 	return mi.isSequential
 }
@@ -423,11 +423,11 @@ func (mi *MultiInstanceLoopCharacteristics) ComplexBehavior() []*ComplexBehavior
 }
 
 // A Multi-Instance has NO WithResultArray: the array strategy is already the
-// standard's own `loopDataOutputRef` assembly (ADR-025, §2.6 and §2.6.1, BPMN
-// §13.3.7), declared with WithOutputCollection. A second spelling of it would
-// be two ways to say one thing, which is the confusion "one strategy per
-// activity" exists to prevent. A Standard Loop gets WithLoopResultArray,
-// because the standard gives a loop no output aggregation at all.
+// standard's own `loopDataOutputRef` assembly (ADR-025, §2.6 and §2.6.1),
+// declared with WithOutputCollection. A second spelling of it would be two
+// ways to say one thing, which is the confusion "one strategy per activity"
+// exists to prevent. A Standard Loop gets WithLoopResultArray, because the
+// standard gives a loop no output aggregation at all.
 
 // WithResultMap declares that the instances' results are keyed by key,
 // evaluated in the COMPLETING INSTANCE's own frame (ADR-025, §2.6.1).

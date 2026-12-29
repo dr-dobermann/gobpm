@@ -26,15 +26,15 @@ type dataSpec struct {
 	// <dataObjectReference> rather than the record standing in for it.
 	local    string
 	id, name string
-	// container is the id of the container holding it, "" for the process
-	// — read at parse time, exactly as a nodeSpec's is (SRD-089.E §4.1).
+	// container is the id of the container holding it, "" for the process — read
+	// at parse time, exactly as a nodeSpec's is.
 	container string
 	// itemRef is itemSubjectRef: the <itemDefinition> naming its type.
 	itemRef string
 	// targetRef is dataObjectRef on a reference, dataStoreRef on a store
 	// reference.
 	targetRef string
-	// state is <dataState name=…>, reported and never mapped (§4.7).
+	// state is <dataState name=…>, reported and never mapped (SAD-001, §14.1).
 	state string
 	docs  []docSpec
 }
@@ -75,8 +75,8 @@ func parseDataElem(p *parser, asm *assembly, se xml.StartElement) error {
 //
 // It is not built on sight for the same reason a flow node is not: a
 // <dataObjectReference> may precede the <dataObject> it names, and its
-// itemSubjectRef may name an <itemDefinition> the document declares after
-// the process (§4.4).
+// itemSubjectRef may name an <itemDefinition> the document declares after the
+// process.
 func (p *parser) parseDataElement(asm *assembly, se xml.StartElement) error {
 	id, err := requiredID(se)
 	if err != nil {
@@ -172,12 +172,11 @@ func (p *parser) parseDataChild(spec *dataSpec, se xml.StartElement) error {
 
 // dataStateLoss is why a <dataState> cannot survive the import.
 //
-// BPMN leaves the value's meaning to the engine — "State value semantics
-// are out of scope of the standard" (semantics/data.md:27) — and gobpm
-// replaced the open label with a closed pair the engine acts on
-// (SAD-001, §14.1). Its two names are internal sentinels no modeler writes,
-// so matching a file's state against them would be a coincidence rather
-// than a mapping (§4.7).
+// BPMN leaves the value's meaning to the engine — "State value semantics are
+// out of scope of the standard" (semantics/data.md:27) — and gobpm replaced
+// the open label with a closed pair the engine acts on (SAD-001, §14.1). Its
+// two names are internal sentinels no modeler writes, so matching a file's
+// state against them would be a coincidence rather than a mapping.
 const dataStateLoss = "names a data state, which BPMN leaves without meaning " +
 	"and this engine replaced with a closed readiness pair it can act on " +
 	"(unavailable and ready); the element imports in the model's default " +
@@ -212,7 +211,7 @@ func buildDataElements(p *parser, asm *assembly) error {
 			return err
 		}
 
-		// A reference contributes no element of its own (§4.4 rule 1).
+		// A reference contributes no element of its own (SAD-001, §14.1).
 		if elem == nil {
 			continue
 		}
@@ -229,9 +228,8 @@ func buildDataElements(p *parser, asm *assembly) error {
 				err)
 		}
 
-		// For the association pass: a data element is wired by the
-		// Associate* methods on the ELEMENT, so the pass needs the built
-		// object back by id (SRD-089.G §4.1).
+		// For the association pass: a data element is wired by the Associate*
+		// methods on the ELEMENT, so the pass needs the built object back by id.
 		asm.dataElems[s.id] = elem
 	}
 
@@ -319,16 +317,15 @@ func buildDataObjectReference(
 }
 
 // buildDataStoreReference builds a Data Store Reference carrying its
-// dataStoreRef verbatim (FR-5).
+// dataStoreRef verbatim.
 //
-// Verbatim is a decision, not an omission: the store the id names is
-// engine infrastructure resolved from the engine's registry at run time
-// (ADR-030, §2.5), so the document is not the authority the reference
-// resolves against — a file may reference a store it never declares, and
-// a declared <dataStore> is reported as a host obligation rather than
-// consulted. An EMPTY dataStoreRef is still refused, by the model's own
-// check (NFR-4): a reference to no store at all can never be resolved by
-// any registry.
+// Verbatim is a decision, not an omission: the store the id names is engine
+// infrastructure resolved from the engine's registry at run time (ADR-030,
+// §2.5), so the document is not the authority the reference resolves against
+// — a file may reference a store it never declares, and a declared
+// <dataStore> is reported as a host obligation rather than consulted. An
+// EMPTY dataStoreRef is still refused, by the model's own check: a reference
+// to no store at all can never be resolved by any registry.
 func buildDataStoreReference(
 	p *parser, asm *assembly, s *dataSpec,
 ) (flow.Element, error) {
@@ -352,10 +349,10 @@ func buildDataStoreReference(
 // itemSubjectRef.
 //
 // Each element gets its OWN instance, even when several name one
-// <itemDefinition>: the structure IS the value (ADR-010), so a shared
-// pointer would make two data objects one variable — writing `order` would
-// write `order2`. The id is preserved across the copies, because that is
-// what a data association matches on (data_object.go:151-160).
+// <itemDefinition>: the structure IS the value (ADR-010), so a shared pointer
+// would make two data objects one variable — writing `order` would write
+// `order2`. The id is preserved across the copies, because that is what a
+// data association matches on (DataObject.AssociateTarget).
 //
 // An element naming no item still needs one: every constructor here
 // refuses a nil ItemDefinition. It gets an empty record of its own, which

@@ -11,7 +11,7 @@ import (
 
 // mapValue is the live data.Map view over a string-keyed Go map field: reads
 // and whole-entry writes go through the addressable field, so the host's map
-// IS the dictionary (SRD-047 §4.8, FR-8). Scalar/leaf and passthrough entries
+// IS the dictionary (ADR-011, §2.9.7). Scalar/leaf and passthrough entries
 // are served live; a composite entry (struct/slice/nested map) is a
 // read-navigable frozen snapshot, since a Go map value is not addressable and
 // so cannot carry a deep write-through (freeze, frozen.go). The mutex is the
@@ -83,7 +83,7 @@ func (mv *mapValue[P]) cloneUnder(c cloner) data.Value {
 // ******************** data.Map ********************
 
 // Keys returns the entry keys in ascending (sorted) order — deterministic over
-// Go's randomized map iteration (SRD-047 NFR-1).
+// Go's randomized map iteration (ADR-011, §2.9.7).
 func (mv *mapValue[P]) Keys() []string {
 	mv.mu.Lock()
 	defer mv.mu.Unlock()

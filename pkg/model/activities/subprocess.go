@@ -17,49 +17,49 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
-// SubProcess is the embedded Sub-Process (ADR-023, §2.2): an activity in
-// its parent's graph AND the container of its own inner graph. Its inner
-// flow is seeded when the host token arrives (the §2.3 validated shapes:
-// a unique None Start Event, or every flow-less inner activity/gateway);
-// it completes when its scope drains (BPMN §13.3.4). Inner elements are
-// added exactly like a process's (Add + flow.Link — the same-container
-// rule confines inner flows to this container).
+// SubProcess is the embedded Sub-Process (ADR-023, §2.2): an activity in its
+// parent's graph AND the container of its own inner graph. Its inner flow is
+// seeded when the host token arrives (the validated shapes of ADR-023, §2.3:
+// a unique None Start Event, or every flow-less inner activity/gateway); it
+// completes when its scope drains (ADR-023, §2.4). Inner elements are added
+// exactly like a process's (Add + flow.Link — the same-container rule
+// confines inner flows to this container).
 type SubProcess struct {
 	flow.ElementsContainer
-	// dataObjects are the SubProcess-level Data Objects (§10.4.1, SRD-063
-	// FR-4): scope-resident named containers seeded into the SubProcess's child
-	// scope when it opens and disposed when it closes. Kept out of the
+	// dataObjects are the SubProcess-level Data Objects (ADR-030, §2.1):
+	// scope-resident named containers seeded into the SubProcess's child scope
+	// when it opens and disposed when it closes. Kept out of the
 	// ElementsContainer (which holds only nodes and flows) and name-keyed, like a
 	// Process's Data Objects.
 	dataObjects map[string]*dataobjects.DataObject
 
 	// laneSets are the Sub-Process-level lane sets — carried, never executed
-	// (SRD-076). Ordered, since lane names are optional and order is visible.
+	// (SAD-001, §14). Ordered, since lane names are optional and order is
+	// visible.
 	laneSets []*lanes.LaneSet
 	// artifacts are the Sub-Process-level artifacts — carried, never executed
 	// (ADR-039). Ordered: artifacts have no name, and declaration order is
 	// what a round-trip reproduces.
 	artifacts []artifacts.Artifact
-	// dataStoreRefs are the SubProcess-level Data Store References (SRD-068
-	// FR-3): flow-scope handles to engine-global stores. Not seeded into scope
+	// dataStoreRefs are the SubProcess-level Data Store References (ADR-030,
+	// §2.6): flow-scope handles to engine-global stores. Not seeded into scope
 	// (their data lives in the engine registry) — kept for containment only.
 	dataStoreRefs map[string]*datastores.DataStoreReference
-	// adHoc marks an Ad-Hoc Sub-Process (BPMN §13.3.5, ADR-035) and holds
-	// its routing configuration: nil on every other variant. Its inner
-	// activities carry no fixed order — the Router replaces sequence-flow
-	// succession inside the container. Mutually exclusive with triggered and
-	// tx.
+	// adHoc marks an Ad-Hoc Sub-Process (ADR-035, §2.2) and holds its routing
+	// configuration: nil on every other variant. Its inner activities carry no
+	// fixed order — the Router replaces sequence-flow succession inside the
+	// container. Mutually exclusive with triggered and tx.
 	adHoc *adHocSpec
-	// tx holds the transaction characteristics (BPMN §10.7, ADR-028, §2.1):
-	// plain Sub-Process semantics plus the Cancel abort, with the abort method
-	// and coordination protocol the document stated. nil on every other
-	// variant. Immutable configuration shared by clones, like adHoc.
+	// tx holds the transaction characteristics (ADR-028, §2.1): plain
+	// Sub-Process semantics plus the Cancel abort, with the abort method and
+	// coordination protocol the document stated. nil on every other variant.
+	// Immutable configuration shared by clones, like adHoc.
 	tx *TransactionCharacteristics
 	activity
-	// triggered marks an Event Sub-Process (triggeredByEvent, BPMN §13.5.4):
-	// a scope-armed handler entered by its triggered start, not a token
-	// (ADR-023, §2.10, SRD-052). A plain (embedded) Sub-Process leaves it
-	// false and keeps the §2.3 None-start / flow-less shape.
+	// triggered marks an Event Sub-Process (triggeredByEvent): a scope-armed
+	// handler entered by its triggered start, not a token (ADR-023, §2.10). A
+	// plain (embedded) Sub-Process leaves it false and keeps the None-start /
+	// flow-less shape of ADR-023, §2.3.
 	triggered bool
 }
 
@@ -133,7 +133,7 @@ func NewSubProcess(
 }
 
 // LaneSets returns a copy of the Sub-Process's lane sets, in declaration order.
-// Lanes are carried and never executed (SRD-076).
+// Lanes are carried and never executed (SAD-001, §14).
 func (sp *SubProcess) LaneSets() []*lanes.LaneSet {
 	return slices.Clone(sp.laneSets)
 }
@@ -165,15 +165,15 @@ func (sp *SubProcess) Artifacts() []artifacts.Artifact {
 // IsEventSubProcess reports whether this Sub-Process is an Event Sub-Process
 // (triggeredByEvent) — a scope-armed handler, not a flow-reached activity
 // (ADR-023, §2.10). The runtime uses it to skip the handler from entry
-// seeding and arm it instead (SRD-052).
+// seeding and arm it instead.
 func (sp *SubProcess) IsEventSubProcess() bool {
 	return sp.triggered
 }
 
-// IsAdHoc reports whether this Sub-Process is an Ad-Hoc Sub-Process (BPMN
-// §13.3.5, ADR-035) — a container whose inner activities are ordered by a
-// Router rather than by sequence flows. The runtime uses it to route succession
-// through the Router; validation uses it to apply the ad-hoc containment rules.
+// IsAdHoc reports whether this Sub-Process is an Ad-Hoc Sub-Process (ADR-035,
+// §2.2) — a container whose inner activities are ordered by a Router rather
+// than by sequence flows. The runtime uses it to route succession through the
+// Router; validation uses it to apply the ad-hoc containment rules.
 func (sp *SubProcess) IsAdHoc() bool {
 	return sp.adHoc != nil
 }
@@ -200,9 +200,9 @@ func (sp *SubProcess) Transaction() *TransactionCharacteristics {
 }
 
 // IsTransaction reports whether this Sub-Process is a Transaction Sub-Process
-// (BPMN §10.7, ADR-028, §2.1), i.e. whether it carries transaction
-// characteristics. The runtime uses it to resolve a Cancel abort to this
-// scope; the model uses it to gate Cancel End/boundary placement (§2.6).
+// (ADR-028, §2.1), i.e. whether it carries transaction characteristics. The
+// runtime uses it to resolve a Cancel abort to this scope; the model uses it
+// to gate Cancel End/boundary placement (ADR-028, §2.6).
 func (sp *SubProcess) IsTransaction() bool {
 	return sp.tx != nil
 }
@@ -219,10 +219,10 @@ func (sp *SubProcess) Node() flow.Node {
 	return sp
 }
 
-// Add adds a flow element into the Sub-Process's inner graph, binding it
-// to the Sub-Process as its container (flow.Container). A Data Object is
-// stored off-graph as a SubProcess-level named container (SRD-063 FR-4);
-// everything else (nodes, sequence flows) goes into the ElementsContainer.
+// Add adds a flow element into the Sub-Process's inner graph, binding it to
+// the Sub-Process as its container (flow.Container). A Data Object is stored
+// off-graph as a SubProcess-level named container (ADR-030, §2.1); everything
+// else (nodes, sequence flows) goes into the ElementsContainer.
 func (sp *SubProcess) Add(e flow.Element) error {
 	if e == nil {
 		return errs.New(
@@ -257,10 +257,10 @@ func (sp *SubProcess) Add(e flow.Element) error {
 	return sp.AddElement(sp, e)
 }
 
-// addDataStoreRef registers a Data Store Reference on the Sub-Process (SRD-068
-// FR-3). A reference is a flow-scope handle to an engine-global store — NOT
-// seeded into scope — so its name need only be unique among the Sub-Process's
-// references.
+// addDataStoreRef registers a Data Store Reference on the Sub-Process
+// (ADR-030, §2.6). A reference is a flow-scope handle to an engine-global
+// store — NOT seeded into scope — so its name need only be unique among the
+// Sub-Process's references.
 func (sp *SubProcess) addDataStoreRef(r *datastores.DataStoreReference) error {
 	name := r.Name()
 	if _, ok := sp.dataStoreRefs[name]; ok {
@@ -276,7 +276,7 @@ func (sp *SubProcess) addDataStoreRef(r *datastores.DataStoreReference) error {
 }
 
 // DataStoreReferences returns the Sub-Process-level Data Store References
-// (SRD-068 FR-3).
+// (ADR-030, §2.6).
 func (sp *SubProcess) DataStoreReferences() []*datastores.DataStoreReference {
 	dd := make([]*datastores.DataStoreReference, 0, len(sp.dataStoreRefs))
 	for _, r := range sp.dataStoreRefs {
@@ -286,9 +286,9 @@ func (sp *SubProcess) DataStoreReferences() []*datastores.DataStoreReference {
 	return dd
 }
 
-// addDataObject registers a Data Object on the Sub-Process (SRD-063 FR-4). A
-// DataObject is a scope-resident named container (ADR-030, §2.1), so its name
-// must be unique among the Sub-Process's Data Objects (one scope name-space).
+// addDataObject registers a Data Object on the Sub-Process. A DataObject is a
+// scope-resident named container (ADR-030, §2.1), so its name must be unique
+// among the Sub-Process's Data Objects (one scope name-space).
 func (sp *SubProcess) addDataObject(do *dataobjects.DataObject) error {
 	name := do.Name()
 	if _, ok := sp.dataObjects[name]; ok {
@@ -303,7 +303,7 @@ func (sp *SubProcess) addDataObject(do *dataobjects.DataObject) error {
 	return do.BindTo(sp)
 }
 
-// DataObjects returns the Sub-Process-level Data Objects (SRD-063 FR-4).
+// DataObjects returns the Sub-Process-level Data Objects (ADR-030, §2.1).
 func (sp *SubProcess) DataObjects() []*dataobjects.DataObject {
 	dd := make([]*dataobjects.DataObject, 0, len(sp.dataObjects))
 	for _, do := range sp.dataObjects {
@@ -326,7 +326,7 @@ func (sp *SubProcess) Remove(e flow.Element) error {
 //
 //   - every inner flow's endpoints are inner nodes;
 //   - exactly one None Start Event, XOR no start event with at least one
-//     flow-less inner activity/gateway (the two normative §13.3.4 shapes);
+//     flow-less inner activity/gateway (the two normative shapes);
 //   - a triggered start, multiple starts, a mixed shape, or an empty
 //     container are classified errors;
 //   - an inner boundary event's host is an inner node;
@@ -355,27 +355,27 @@ func (sp *SubProcess) Validate() error {
 		sp.validateEmbeddedShape(&ee, noneStarts, triggeredStarts, flowless)
 	}
 
-	// Link pairing (ADR-006, §2.8, SRD-057 §3.3): this Sub-Process level has
-	// its own Link namespace — validated over its own nodes only, so a Link
-	// never pairs across the parent/sub-process boundary.
+	// Link pairing (ADR-006, §2.8): this Sub-Process level has its own Link
+	// namespace — validated over its own nodes only, so a Link never pairs
+	// across the parent/sub-process boundary.
 	if err := events.ValidateLinkPairing(sp.Nodes()); err != nil {
 		ee = append(ee, err)
 	}
 
-	// A compensation handler lives outside the normal flow (SRD-059 FR-2).
+	// A compensation handler lives outside the normal flow (ADR-026, §2.3).
 	if err := ValidateCompensationPlacement(sp.Nodes()); err != nil {
 		ee = append(ee, err)
 	}
 
 	// An authorizing role cannot name its people through a directory the engine
-	// doesn't have (ADR-020, §2.5.4, SRD-075 FR-5). Own roles are passed as
-	// nil: this Sub-Process is a node of its parent, which checks them there —
-	// passing them again would report the same role twice.
+	// doesn't have (ADR-020, §2.5.4). Own roles are passed as nil: this
+	// Sub-Process is a node of its parent, which checks them there — passing
+	// them again would report the same role twice.
 	if err := ValidateResourceRoles(sp.Nodes(), nil); err != nil {
 		ee = append(ee, err)
 	}
 
-	// A lane may only place nodes of its own container (SRD-076 FR-8).
+	// A lane may only place nodes of its own container (SAD-001, §14).
 	if err := lanes.ValidateLaneSets(sp.laneSets, sp.Nodes()); err != nil {
 		ee = append(ee, err)
 	}
@@ -415,9 +415,9 @@ func (sp *SubProcess) validateTransactionRules(ee *[]error) {
 }
 
 // validateEmbeddedShape enforces the embedded Sub-Process entry shape (ADR-023,
-// §2.3, BPMN §13.3.4): a unique None Start Event XOR at least one flow-less
-// inner node; a triggered start is not allowed (it belongs to an event
-// sub-process or a top-level process).
+// §2.3): a unique None Start Event XOR at least one flow-less inner node; a
+// triggered start is not allowed (it belongs to an event sub-process or a
+// top-level process).
 func (sp *SubProcess) validateEmbeddedShape(
 	ee *[]error, noneStarts, triggeredStarts, flowless int,
 ) {
@@ -425,18 +425,18 @@ func (sp *SubProcess) validateEmbeddedShape(
 	case triggeredStarts > 0:
 		*ee = append(*ee, sp.shapeErr(
 			"a triggered Start Event isn't allowed in an embedded "+
-				"Sub-Process (BPMN §13.3.4; event sub-processes and "+
+				"Sub-Process (ADR-023, §2.3; event sub-processes and "+
 				"top-level processes own triggered starts)"))
 
 	case noneStarts > 1:
 		*ee = append(*ee, sp.shapeErr(
 			"an embedded Sub-Process has at most a unique None Start "+
-				"Event (BPMN §13.3.4)"))
+				"Event (ADR-023, §2.3)"))
 
 	case noneStarts == 1 && flowless > 0:
 		*ee = append(*ee, sp.shapeErr(
 			"a None Start Event and flow-less inner nodes can't be "+
-				"mixed — the §13.3.4 shapes are exclusive alternatives"))
+				"mixed — the shapes of ADR-023, §2.3 are exclusive alternatives"))
 
 	case noneStarts == 0 && flowless == 0:
 		*ee = append(*ee, sp.shapeErr(
@@ -446,10 +446,9 @@ func (sp *SubProcess) validateEmbeddedShape(
 }
 
 // validateEventSubShape enforces the Event Sub-Process entry shape (ADR-023,
-// §2.10, BPMN §13.5.4/§10.5.2): exactly one triggered Start Event, no None
-// start. Both interrupting and non-interrupting triggered starts are accepted
-// (SRD-052 interrupting + SRD-053 non-interrupting); the only trigger-mode
-// restriction is that an Error start must be interrupting (BPMN §10.5.6).
+// §2.10): exactly one triggered Start Event, no None start. Both interrupting
+// and non-interrupting triggered starts are accepted; the only trigger-mode
+// restriction is that an Error start must be interrupting.
 func (sp *SubProcess) validateEventSubShape(
 	ee *[]error, noneStarts, triggeredStarts, nonIntrError int,
 ) {
@@ -457,31 +456,31 @@ func (sp *SubProcess) validateEventSubShape(
 	case triggeredStarts != 1:
 		*ee = append(*ee, sp.shapeErr(
 			"an event sub-process needs exactly one triggered Start Event "+
-				"(BPMN §10.5.2), got %d", triggeredStarts))
+				"(ADR-023, §2.10), got %d", triggeredStarts))
 
 	case noneStarts > 0:
 		*ee = append(*ee, sp.shapeErr(
 			"an event sub-process has no None Start Event — it is entered "+
-				"by its triggered start (BPMN §13.5.4)"))
+				"by its triggered start (ADR-023, §2.10)"))
 
 	case nonIntrError > 0:
 		*ee = append(*ee, sp.shapeErr(
 			"an Error event sub-process start must be interrupting "+
-				"(BPMN §10.5.6); a non-interrupting Error start is invalid"))
+				"(ADR-023, §2.10); a non-interrupting Error start is invalid"))
 	}
 
-	// SRD-054 FR-3a: an Event Sub-Process is instantiated by its event trigger,
-	// not reached by a control-flow token, so it has no token-driven activation
-	// to iterate — loop/multi-instance characteristics are meaningless on it. Its
-	// multiplicity already comes from the trigger (a non-interrupting start fires
-	// repeatedly). Rejected as a well-formedness rule (ADR-025, §2.2; the spec
-	// object model places loopCharacteristics on Activity but the event-sub
-	// semantics make it inapplicable).
+	// An Event Sub-Process is instantiated by its event trigger, not reached by a
+	// control-flow token, so it has no token-driven activation to iterate —
+	// loop/multi-instance characteristics are meaningless on it. Its multiplicity
+	// already comes from the trigger (a non-interrupting start fires repeatedly).
+	// Rejected as a well-formedness rule (ADR-025, §2.1; the spec object model
+	// places loopCharacteristics on Activity but the event-sub semantics make it
+	// inapplicable).
 	if sp.loopCharacteristics != nil {
 		*ee = append(*ee, sp.shapeErr(
 			"an event sub-process must not carry loop or multi-instance "+
 				"characteristics — it is instantiated by its event trigger, "+
-				"not iterated (ADR-025, §2.2)"))
+				"not iterated (ADR-025, §2.1)"))
 	}
 }
 
@@ -500,11 +499,11 @@ func (sp *SubProcess) classifyEntries(
 
 		switch {
 		case isEventSubProcess(n):
-			// An inner Event Sub-Process is a scope-armed handler, not an
-			// entry (ADR-023, §2.10): it is skipped from the entry shape
-			// (so it never counts as a flow-less seed and breaks the parent's
-			// §13.3.4 shape) and armed at runtime instead. Its own inner
-			// graph is still validated by the per-node hook below.
+			// An inner Event Sub-Process is a scope-armed handler, not an entry
+			// (ADR-023, §2.10): it is skipped from the entry shape (so it never counts
+			// as a flow-less seed and breaks the parent's shape of ADR-023, §2.3) and
+			// armed at runtime instead. Its own inner graph is still validated by the
+			// per-node hook below.
 
 		case isBoundary:
 			// A boundary event has no incoming flow by nature — it is not
@@ -522,13 +521,13 @@ func (sp *SubProcess) classifyEntries(
 			nonInterruptingError += badErrStart
 
 		case isCompensationHandler(n):
-			// A compensation handler lives outside the normal flow (SRD-059
-			// FR-2): flow-less by design, it is neither an entry seed nor a
-			// shape participant — it runs only when compensation is thrown.
+			// A compensation handler lives outside the normal flow (ADR-026, §2.3):
+			// flow-less by design, it is neither an entry seed nor a shape participant
+			// — it runs only when compensation is thrown.
 
 		case len(n.Incoming()) == 0 && n.NodeType() != flow.EventNodeType:
-			// activities and gateways without incoming flows are the
-			// no-start entry shape (§13.3.4); events are not.
+			// activities and gateways without incoming flows are the no-start entry
+			// shape (ADR-023, §2.3); events are not.
 			flowless++
 		}
 
@@ -544,7 +543,7 @@ func (sp *SubProcess) classifyEntries(
 
 // classifyStart counts one inner Start Event for the entry shape: whether it is
 // a None start, a triggered one, and whether it is the one triggered shape the
-// standard forbids — a non-interrupting Error start (BPMN §10.5.6). Split out
+// standard forbids — a non-interrupting Error start (ADR-023, §2.10). Split out
 // of classifyEntries to keep that switch under the complexity gate.
 func classifyStart(
 	n flow.Node, en flow.EventNode,
@@ -554,8 +553,8 @@ func classifyStart(
 		return 1, 0, 0
 	}
 
-	// A non-interrupting triggered start is allowed (SRD-053) EXCEPT an Error
-	// start, which is always interrupting — only that case is rejected.
+	// A non-interrupting triggered start is allowed (ADR-023, §2.10) EXCEPT an
+	// Error start, which is always interrupting — only that case is rejected.
 	if si, ok := n.(interface{ IsInterrupting() bool }); ok &&
 		!si.IsInterrupting() && defs[0].Type() == flow.TriggerError {
 		return 0, 1, 1
@@ -573,7 +572,7 @@ func isEventSubProcess(n flow.Node) bool {
 }
 
 // isCompensationHandler reports whether n is an isForCompensation activity —
-// a compensation handler outside the normal flow (SRD-059 FR-2).
+// a compensation handler outside the normal flow (ADR-026, §2.3).
 func isCompensationHandler(n flow.Node) bool {
 	c, ok := n.(interface{ ForCompensation() bool })
 
@@ -630,12 +629,12 @@ func (sp *SubProcess) Clone() (flow.Node, error) {
 			errs.E(err))
 	}
 
-	// deep-clone the SubProcess-level Data Objects so each instance owns its
-	// own copy (SRD-063 FR-4, the per-instance isolation Properties/Process
-	// Data Objects already have). Like the Process-level snapshot clone, the
-	// container back-pointer is left as the clone carries it (immaterial to
-	// by-name scope resolution — the runtime resolves a DataObject by its scope
-	// name, not through its container).
+	// deep-clone the SubProcess-level Data Objects so each instance owns its own
+	// copy (the per-instance isolation Properties/Process Data Objects already
+	// have). Like the Process-level snapshot clone, the container back-pointer
+	// is left as the clone carries it (immaterial to by-name scope resolution —
+	// the runtime resolves a DataObject by its scope name, not through its
+	// container).
 	dobjs, err := dataobjects.CloneDataObjects(sp.DataObjects())
 	if err != nil {
 		return nil, errs.New(
@@ -665,7 +664,7 @@ func (sp *SubProcess) Clone() (flow.Node, error) {
 	}
 
 	// Data Store References are engine-global (shared across instances), so the
-	// clone carries the SAME references, not copies (SRD-068 FR-3).
+	// clone carries the SAME references, not copies (ADR-030, §2.5).
 	for name, r := range sp.dataStoreRefs {
 		clone.dataStoreRefs[name] = r
 	}
@@ -673,11 +672,11 @@ func (sp *SubProcess) Clone() (flow.Node, error) {
 	return clone, nil
 }
 
-// ProcessEvent accepts the scope-completion delivery that resumes the
-// parked host track (SRD-049 FR-9): the engine loop is the only producer
-// for a composite — the delivery itself IS the completion signal, so
-// nothing binds here. Implements eventproc's EventProcessor surface the
-// track's deliver dispatches to.
+// ProcessEvent accepts the scope-completion delivery that resumes the parked
+// host track (ADR-023, §2.4): the engine loop is the only producer for a
+// composite — the delivery itself IS the completion signal, so nothing binds
+// here. Implements eventproc's EventProcessor surface the track's deliver
+// dispatches to.
 func (sp *SubProcess) ProcessEvent(
 	_ context.Context,
 	eDef flow.EventDefinition,
@@ -692,10 +691,10 @@ func (sp *SubProcess) ProcessEvent(
 	return nil
 }
 
-// Exec runs after the scope drained and the host resumed (SRD-049 FR-9):
-// the inner work is done, so the composite's execution is exactly the
-// standard activity completion — select the outgoing flows (conditional /
-// default rules included).
+// Exec runs after the scope drained and the host resumed (ADR-023, §2.4): the
+// inner work is done, so the composite's execution is exactly the standard
+// activity completion — select the outgoing flows (conditional / default
+// rules included).
 func (sp *SubProcess) Exec(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,

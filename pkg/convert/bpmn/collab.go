@@ -7,8 +7,8 @@ import (
 )
 
 // The Collaboration family, consumed definitionally per ADR-024, §2.15:
-// participants for which process each names, message flows for the
-// report. No § pins — the extract carries none for the family (#334).
+// participants for which process each names, message flows for the report. No
+// section pins — the extract carries none for the family (#334).
 const (
 	tagCollaboration = "collaboration"
 	tagParticipant   = "participant"
@@ -16,15 +16,15 @@ const (
 	attrProcessRef   = "processRef"
 )
 
-// participantSpec is one <participant> as read: its identity and the
-// process it names — "" is a black-box pool (SRD-089.I FR-3).
+// participantSpec is one <participant> as read: its identity and the process
+// it names — "" is a black-box pool.
 type participantSpec struct {
 	id, name   string
 	processRef string
 }
 
-// messageFlowSpec is one <messageFlow>: reported under its own identity,
-// its messageRef consumed against the catalog (§4.4).
+// messageFlowSpec is one <messageFlow>: reported under its own identity, its
+// messageRef consumed against the catalog (ADR-024, §2.15).
 type messageFlowSpec struct {
 	id, name             string
 	sourceRef, targetRef string
@@ -169,19 +169,19 @@ const messageFlowLoss = "draws a message exchange between pools; the " +
 	"and correlation key — so the drawing has nothing to add to the " +
 	"graph the engine runs"
 
-// resolveCollaborations validates and consumes the document's
-// collaborations once the whole document is read (a collaboration may
-// precede the processes it names): a present participant processRef
-// must name a declared process; a message flow's messageRef must name a
-// declared message; each flow is reported (SRD-089.I FR-3, FR-4).
+// resolveCollaborations validates and consumes the document's collaborations
+// once the whole document is read (a collaboration may precede the processes
+// it names): a present participant processRef must name a declared process; a
+// message flow's messageRef must name a declared message; each flow is
+// reported (ADR-024, §2.15).
 func resolveCollaborations(p *parser) error {
 	for i := range p.collabs {
 		c := &p.collabs[i]
 
 		for _, ps := range c.participants {
 			if ps.processRef == "" {
-				// A black-box pool: its process is someone else's system,
-				// definitional by nature (FR-3).
+				// A black-box pool: its process is someone else's system, definitional by
+				// nature.
 				continue
 			}
 
@@ -219,10 +219,9 @@ func resolveCollaborations(p *parser) error {
 				}
 			}
 
-			// sourceRef/targetRef stay unresolved by design: they name
-			// interaction nodes across pools — participants included —
-			// and validating them would model the half of Collaboration
-			// §2.15 declines (§4.4).
+			// sourceRef/targetRef stay unresolved by design: they name interaction
+			// nodes across pools — participants included — and validating them would
+			// model the half of Collaboration the import declines.
 			p.report(fallbackName(fs.id, fs.name), tagMessageFlow, messageFlowLoss)
 		}
 	}

@@ -37,8 +37,8 @@ const (
 	ServiceTask TaskType = "ServiceTask"
 	// UserTask represents a BPMN user task.
 	UserTask TaskType = "UserTask"
-	// ManualTask represents a BPMN manual task (non-operational, §13.1): the
-	// engine treats it as a no-op pass-through.
+	// ManualTask represents a BPMN manual task (non-operational, ADR-020,
+	// §2.10): the engine treats it as a no-op pass-through.
 	ManualTask TaskType = "ManualTask"
 )
 

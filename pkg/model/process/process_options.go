@@ -19,12 +19,13 @@ type processConfig struct {
 	roles map[string]*hi.ResourceRole
 
 	// laneSets is ordered, not keyed: a lane set's name is optional and carries
-	// no uniqueness rule, and lane order is visible in every diagram (SRD-076).
+	// no uniqueness rule, and lane order is visible in every diagram.
 	laneSets []*lanes.LaneSet
 
 	// ioParams are the declared I/O parameters per direction (ADR-040, §2.1).
-	// Nil until the first WithInputs/WithOutputs: a process that declares
-	// none stays contract-less (§2.5), distinguishable from an empty contract.
+	// Nil until the first WithInputs/WithOutputs: a process that declares none
+	// stays contract-less (ADR-040, §2.5), distinguishable from an empty
+	// contract.
 	ioParams map[data.Direction][]*data.Parameter
 
 	baseOpts []options.Option

@@ -11,9 +11,10 @@ import (
 // (reflect.Value.MapIndex never is), so a live write-through sub-view is
 // impossible — a deep write would silently mutate a detached copy. freeze
 // wraps such a value in a read-navigable, write-erroring snapshot so a deep
-// SetPath into a map entry fails loud instead (SRD-047 §4.8, the entry-level
-// write contract). The wrapped value is a materialized copy; reads reflect the
-// map state at read time, whole-entry writes go through data.Map.SetEntry.
+// SetPath into a map entry fails loud instead (ADR-011, §2.9.7, the
+// entry-level write contract). The wrapped value is a materialized copy; reads
+// reflect the map state at read time, whole-entry writes go through
+// data.Map.SetEntry.
 func freeze(v data.Value) data.Value {
 	switch inner := v.(type) {
 	case data.Record:

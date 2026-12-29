@@ -130,7 +130,7 @@ func WithParallel() options.Option {
 }
 
 // WithInterrupting marks an event sub-process Start Event as interrupting —
-// the default (§13.5.4), so this option is explicit documentation; use
+// the default (BPMN §13.5.4), so this option is explicit documentation; use
 // WithNonInterrupting for the other variant.
 func WithInterrupting() options.Option {
 	f := func(cfg *startConfig) error {
@@ -144,9 +144,9 @@ func WithInterrupting() options.Option {
 
 // WithNonInterrupting marks an event sub-process Start Event as
 // non-interrupting: the handler runs concurrently with the parent rather than
-// canceling its scope (BPMN §13.5.4). Interrupting is the default; this flips
-// it. (Error starts are always interrupting — §10.5.6 — so this must not be
-// used with an Error trigger.)
+// canceling its scope (ADR-023, §2.10). Interrupting is the default; this
+// flips it. (Error starts are always interrupting, so this must not be used
+// with an Error trigger.)
 func WithNonInterrupting() options.Option {
 	f := func(cfg *startConfig) error {
 		cfg.interrurpting = false

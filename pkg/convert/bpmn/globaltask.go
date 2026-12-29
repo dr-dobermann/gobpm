@@ -104,9 +104,8 @@ func parseGlobalTaskElem(p *parser, se xml.StartElement) (*assembly, error) {
 // addGlobalTaskGraph records the None Start, the task and the None End that
 // make the callable a runnable process, plus the two flows joining them.
 //
-// §13.3.4 gives a call the semantics of the called Process, and a Process is
-// entered by its None Start Event — so a callable with no flow of its own
-// needs exactly this shape to be callable at all.
+// A Process is entered by its None Start Event, so a callable with no flow of
+// its own needs exactly this shape to be callable at all (ADR-024, §2.13).
 func (p *parser) addGlobalTaskGraph(
 	asm *assembly, se xml.StartElement, innerTag, id, name string,
 	body nodeBody,

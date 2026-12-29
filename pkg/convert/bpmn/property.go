@@ -13,10 +13,10 @@ import (
 
 // propSpec is a <property> as pass 1 read it.
 //
-// It carries no container id: a property reaches its owner as a
-// CONSTRUCTION option (data.WithProperties), so it is buffered by the
-// owner being built — procBuild for the process, nodeBody for an activity
-// or an event — rather than placed afterwards (§4.6).
+// It carries no container id: a property reaches its owner as a CONSTRUCTION
+// option (data.WithProperties), so it is buffered by the owner being built —
+// procBuild for the process, nodeBody for an activity or an event — rather
+// than placed afterwards.
 type propSpec struct {
 	id, name string
 	itemRef  string
@@ -85,9 +85,9 @@ func (p *parser) parsePropertySpec(se xml.StartElement) (propSpec, error) {
 // buildProperties builds the model Property behind each spec.
 //
 // It runs in pass 2, when the document's item definitions are complete —
-// which is also why the process itself is now built there (§4.6): a
-// property's itemSubjectRef may name an <itemDefinition> declared after
-// the <process> carrying it.
+// which is also why the process itself is built there: a property's
+// itemSubjectRef may name an <itemDefinition> declared after the <process>
+// carrying it.
 func buildProperties(
 	p *parser, asm *assembly, specs []propSpec,
 ) ([]*data.Property, error) {
@@ -110,8 +110,8 @@ func buildProperties(
 		opts := append(
 			[]options.Option{foundation.WithID(s.id)}, docOptions(s.docs)...)
 
-		// The state is nil — the model's default: a <dataState> was
-		// reported above, never mapped (§4.7).
+		// The state is nil — the model's default: a <dataState> was reported above,
+		// never mapped (SAD-001, §14.1).
 		prop, err := data.NewProperty(fallbackName(s.id, s.name), item, nil, opts...)
 		if err != nil {
 			return nil, wrapErr(

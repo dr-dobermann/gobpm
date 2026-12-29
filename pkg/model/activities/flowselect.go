@@ -12,13 +12,12 @@ import (
 
 // selectOutgoing applies the BPMN activity-completion rule to the activity's
 // outgoing flows (docs/bpmn-spec/semantics/token-flow.md, "Multiple outgoing
-// sequence flows on an activity"; SRD-046): an unconditional flow always
-// fires, a conditional flow fires when its condition is true, and the default
-// flow fires only when no conditional flow fired. A single (or no) outgoing
-// flow short-circuits unfiltered — the common case pays nothing. Selecting
-// nothing (all flows conditional, all false, no default) is a classified
-// error — an engine choice mirroring the gateway rule (the extract prescribes
-// the exception for gateways only).
+// sequence flows on an activity"): an unconditional flow always fires, a
+// conditional flow fires when its condition is true, and the default flow
+// fires only when no conditional flow fired. A single (or no) outgoing flow
+// short-circuits unfiltered — the common case pays nothing. Selecting nothing
+// (all flows conditional, all false, no default) is a classified error, as at
+// an inclusive split (ADR-005, §2.13).
 func (a *activity) selectOutgoing(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
@@ -32,8 +31,8 @@ func (a *activity) selectOutgoing(
 	conditionalFired := false
 
 	for _, of := range out {
-		// The default is matched BY ID, not pointer: clone shares defaultFlow
-		// by reference while an instance clones its node graph (SRD-046 §4.2).
+		// The default is matched BY ID, not pointer: clone shares defaultFlow by
+		// reference while an instance clones its node graph.
 		if a.defaultFlow != nil && of.ID() == a.defaultFlow.ID() {
 			continue // decided after the loop
 		}
@@ -74,9 +73,9 @@ func (a *activity) selectOutgoing(
 
 // checkCondition evaluates a sequence flow's boolean condition through the
 // engine's ExpressionEngine (reached via the RuntimeEnvironment) — the
-// gateways.checkCondition idiom mirrored at the activity (SRD-046 §4.3). A
-// non-bool condition and a failed evaluation are classified errors naming the
-// activity and the flow.
+// gateways.checkCondition idiom mirrored at the activity. A non-bool
+// condition and a failed evaluation are classified errors naming the activity
+// and the flow.
 func (a *activity) checkCondition(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,

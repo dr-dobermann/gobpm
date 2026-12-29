@@ -8,12 +8,11 @@ import (
 // refIndex is the pass-1 result addressed by BPMN id: every element the
 // document declared, ready for the pass-2 references to point at.
 //
-// Nodes and flows are separate spaces even though BPMN ids are unique
-// across a document, because the *kind* of a reference is part of what
-// the file asserts. A `default` naming a start event is a modeling
-// mistake, and the resolver can only say so if it knows the id resolved
-// to something of the wrong kind rather than to nothing (SRD-089.A §6
-// T-9).
+// Nodes and flows are separate spaces even though BPMN ids are unique across
+// a document, because the *kind* of a reference is part of what the file
+// asserts. A `default` naming a start event is a modeling mistake, and the
+// resolver can only say so if it knows the id resolved to something of the
+// wrong kind rather than to nothing.
 type refIndex struct {
 	nodes map[string]flow.Node
 	flows map[string]*flow.SequenceFlow

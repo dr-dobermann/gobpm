@@ -18,7 +18,7 @@ work, and its runtime behavior.
 
 | | |
 |---|---|
-| BPMN category | Activity → Sub-Process → **Transaction** (§10.7) |
+| BPMN category | Activity → Sub-Process → **Transaction** (BPMN §10.3.5) |
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/activities` |
 | Type | `activities.SubProcess` (with `WithTransaction(...)`) |
 | Inherits | everything an embedded Sub-Process is — a nested scope, its own inner graph, boundary events, data walk-up |

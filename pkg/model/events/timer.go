@@ -22,8 +22,8 @@ func (*TimerEventDefinition) Type() flow.EventTrigger {
 }
 
 // NewTimerEventDefinition creates a TimerEventDefinition from the three timer
-// attributes BPMN defines as mutually exclusive (§10.5.5, Table 10.101), and
-// returns an error if the combination isn't one the engine can schedule.
+// attributes BPMN defines as mutually exclusive (SAD-001, §14.2), and returns
+// an error if the combination isn't one the engine can schedule.
 //
 // Exactly one of three forms is accepted:
 //
@@ -123,10 +123,10 @@ func MustTimerEventDefinition(
 // Node cloning (Event.clone) uses it so each process instance's timer catch
 // registers a DISTINCT EventHub waiter (keyed by eDef id): without it
 // concurrent instances waiting on the same timer would share one waiter and a
-// single timer occurrence would resume them all (FIX-004; the timer analog of
-// MessageEventDefinition.CloneForInstance). A timer carries no payload, so
-// there is no fire-path CloneEventDefinition to keep the id stable — only the
-// registration identity must be per-instance. Canary:
+// single timer occurrence would resume them all (ADR-006, §2.1; the timer
+// analog of MessageEventDefinition.CloneForInstance). A timer carries no
+// payload, so there is no fire-path CloneEventDefinition to keep the id
+// stable — only the registration identity must be per-instance. Canary:
 // TestTimerReceiverPerInstanceClone.
 func (ted *TimerEventDefinition) CloneForInstance() flow.EventDefinition {
 	return ted.withID(foundation.EmptyBaseElement())

@@ -46,7 +46,7 @@ func isoErr(s string, cause error) error {
 //
 // It returns an error rather than panicking through a Must* twin: those are for
 // tests and fixtures, and a library path must fail with a diagnosable error
-// (FIX-026, guarded by internal/lintcfg).
+// (guarded by internal/lintcfg).
 func constExpr[T any](id string, v T) (data.FormalExpression, error) {
 	item, err := data.NewItemDefinition(values.NewVariable(v))
 	if err != nil {

@@ -14,8 +14,8 @@ const (
 	// output, whatever order the instances completed in.
 	//
 	// For a Multi-Instance this is the standard's own `loopDataOutputRef`
-	// assembly (§13.3.7). For a Standard Loop it is an engine extension —
-	// the standard gives a loop no output aggregation at all.
+	// assembly. For a Standard Loop it is an engine extension — the standard
+	// gives a loop no output aggregation at all.
 	ResultArray ResultKind = "array"
 
 	// ResultMap keys results by a per-instance expression, evaluated in that
@@ -60,7 +60,7 @@ type ResultStrategy struct {
 	kind ResultKind
 
 	// errorOnKeyRewrite makes a duplicate map key a fault rather than an
-	// overwrite (§2.6.1).
+	// overwrite.
 	errorOnKeyRewrite bool
 }
 

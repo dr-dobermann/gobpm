@@ -116,9 +116,9 @@ func (aCfg *asscConfig) newAssociation() (*Association, error) {
 	return &a, nil
 }
 
-// WithAssignments adds from→to mappings to the Association (BPMN §10.4.2
-// rule 2, ADR-011, §2.4). Mutually exclusive with WithTransformation, which
-// the association's validation enforces.
+// WithAssignments adds from→to mappings to the Association (ADR-011, §2.4).
+// Mutually exclusive with WithTransformation, which the association's
+// validation enforces.
 func WithAssignments(assigns ...*Assignment) options.Option {
 	f := func(cfg *asscConfig) error {
 		for i, a := range assigns {
@@ -155,11 +155,11 @@ func WithTransformation(fe FormalExpression) options.Option {
 	return asscOption(f)
 }
 
-// WithDataStoreRef marks the Association as engine-store-backed (SRD-068 FR-4):
-// a DataStoreReference sets its dataStoreRef so the task reroute resolves that
-// store from the engine registry and reads/writes it (by the association's item
-// name) instead of per-instance scope. It is empty on an ordinary (DataObject /
-// activity-I/O) association.
+// WithDataStoreRef marks the Association as engine-store-backed (ADR-030,
+// §2.6): a DataStoreReference sets its dataStoreRef so the task reroute
+// resolves that store from the engine registry and reads/writes it (by the
+// association's item name) instead of per-instance scope. It is empty on an
+// ordinary (DataObject / activity-I/O) association.
 func WithDataStoreRef(ref string) options.Option {
 	f := func(cfg *asscConfig) error {
 		cfg.dataStoreRef = ref
@@ -210,10 +210,9 @@ func (o asscOption) IsNil() bool {
 // --------------------- options.Configurator interface -----------------------
 
 func (aCfg *asscConfig) Validate() error {
-	// §10.4.2 rule 3: with NEITHER expression shape exactly one source is
-	// legal — several sources are meaningful only when something combines
-	// them, which is what a transformation (or an assignment's own
-	// expression) does.
+	// With NEITHER expression shape exactly one source is legal (ADR-011, §2.4)
+	// — several sources are meaningful only when something combines them, which
+	// is what a transformation (or an assignment's own expression) does.
 	if aCfg.trans == nil && len(aCfg.assigns) == 0 && len(aCfg.src) != 1 {
 		return fmt.Errorf("association could have only 1 source " +
 			"without transformation or assignments")

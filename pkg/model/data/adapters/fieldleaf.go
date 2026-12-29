@@ -8,8 +8,8 @@ import (
 )
 
 // fieldLeaf is the writable scalar-leaf view of a non-navigable field
-// (SRD-045 §4.5 — the opaque default): whole-value reads and type-checked
-// writes through the live field, no structural navigation. Unlike the S1
+// (ADR-011, §2.9.1 — the opaque default): whole-value reads and type-checked
+// writes through the live field, no structural navigation. Unlike the
 // read-only scalarLeaf, a fieldLeaf is a live, writable window.
 type fieldLeaf[P leafPlace[P]] struct {
 	at P

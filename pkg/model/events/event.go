@@ -136,8 +136,8 @@ type Event struct {
 
 // propCollector gathers the properties supplied via data.PropertyOption during
 // event construction: it is the data.PropertyAdder those options target, so an
-// event constructor can accept data.WithProperties in its base options (FIX-018).
-// Its collected set is copied into the Event; the collector itself is discarded.
+// event constructor can accept data.WithProperties in its base options. Its
+// collected set is copied into the Event; the collector itself is discarded.
 type propCollector struct {
 	props []*data.Property
 }
@@ -158,11 +158,11 @@ func (pc *propCollector) AddProperty(p *data.Property) error {
 // Validate satisfies options.Configurator (a collector has nothing to validate).
 func (pc *propCollector) Validate() error { return nil }
 
-// NewEvent creates a new Event and returns its pointer. Properties may be
-// supplied positionally (props) or as data.PropertyOption base options
-// (FIX-018): the latter are separated from the node options, applied to a
-// collector, and merged into the event's property set. The remaining options
-// configure the BaseNode.
+// newEvent creates a new Event and returns its pointer. Properties may be
+// supplied positionally (props) or as data.PropertyOption base options: the
+// latter are separated from the node options, applied to a collector, and
+// merged into the event's property set. The remaining options configure the
+// BaseNode.
 func newEvent(
 	name string,
 	props []*data.Property,
@@ -216,10 +216,11 @@ func newEvent(
 // clone returns a per-instance copy of the Event: the properties are deep-copied
 // so the clone owns private Property objects — a later edit to the source
 // process can't leak into a registered snapshot or a running instance, and a
-// value-less property is rejected here (FIX-017). Definitions get per-instance
-// identity where supported (cloneDefsForInstance); triggers are shared by
-// reference; the BaseNode shell is fresh (empty flows, no container). Execution
-// data lives in the per-execution frame, never on the node (ADR-010, §2.4).
+// value-less property is rejected here (SAD-001, §14.1). Definitions get
+// per-instance identity where supported (cloneDefsForInstance); triggers are
+// shared by reference; the BaseNode shell is fresh (empty flows, no container).
+// Execution data lives in the per-execution frame, never on the node (ADR-010,
+// §2.4).
 func (e *Event) clone() (Event, error) {
 	props, err := data.CloneProperties(e.properties)
 	if err != nil {
@@ -235,10 +236,10 @@ func (e *Event) clone() (Event, error) {
 }
 
 // cloneDefsForInstance gives every event definition that supports per-instance
-// identity (currently the message definition — SRD-017 §4.3) a fresh-id copy so
+// identity (the message and timer definitions; ADR-006, §2.1) a fresh-id copy so
 // concurrent instances waiting on the same trigger register distinct EventHub
-// waiters instead of sharing one and all firing on a single point-to-point
-// message. Definitions without the capability are shared by reference as before.
+// waiters instead of sharing one and all firing on a single occurrence.
+// Definitions without the capability are shared by reference as before.
 func cloneDefsForInstance(defs []flow.EventDefinition) []flow.EventDefinition {
 	out := make([]flow.EventDefinition, len(defs))
 
@@ -335,32 +336,30 @@ func (e Event) owner() string {
 // *****************************************************************************
 
 type catchEvent struct {
-	// dataOutputs are the parameters the triggering element's payload lands
-	// in, one per item-bearing definition IN DEFINITION ORDER (p217) — the
-	// event's association sources (§10.4.2). Immutable configuration,
-	// shared by reference across per-instance clones.
+	// dataOutputs are the parameters the triggering element's payload lands in,
+	// one per item-bearing definition IN DEFINITION ORDER — the event's
+	// association sources (ADR-040, §2.7). Immutable configuration, shared by
+	// reference across per-instance clones.
 	dataOutputs []*data.Parameter
-	// iterCorr is the declared iteration-correlation pair (SRD-085
-	// FR-3, ADR-006, §2.9.3): immutable configuration, shared by
-	// reference across per-instance clones; nil when the catch declares
-	// none.
+	// iterCorr is the declared iteration-correlation pair (ADR-006, §2.9.3):
+	// immutable configuration, shared by reference across per-instance clones;
+	// nil when the catch declares none.
 	iterCorr *iterationCorrelation
 	Event
 	outputAssociations []*data.Association
 	parallelMultiple   bool
 }
 
-// iterationCorrelation pairs a DECLARED process-level correlation key
-// (whose payload-side retrieval the model already carries) with the
-// subscription-side expression a registering execution evaluates over
-// its own scope (SRD-085 FR-3): the two halves of one value, matched
-// at delivery.
+// iterationCorrelation pairs a DECLARED process-level correlation key (whose
+// payload-side retrieval the model already carries) with the
+// subscription-side expression a registering execution evaluates over its own
+// scope (ADR-006, §2.9.3): the two halves of one value, matched at delivery.
 type iterationCorrelation struct {
 	expr    data.FormalExpression
 	keyName string
 }
 
-// CatchOption configures a catch event at construction (SRD-085).
+// CatchOption configures a catch event at construction.
 type CatchOption func(*catchEvent) error
 
 // Option marks CatchOption as an options.Option.
@@ -403,9 +402,9 @@ func WithIterationCorrelation(
 	})
 }
 
-// IterationCorrelation returns the declared iteration-correlation pair,
-// or ("", nil) when the catch declares none — the capability the
-// registering execution probes (SRD-085 FR-3).
+// IterationCorrelation returns the declared iteration-correlation pair, or
+// ("", nil) when the catch declares none — the capability the registering
+// execution probes (ADR-006, §2.9.3).
 func (ce *catchEvent) IterationCorrelation() (string, data.FormalExpression) {
 	if ce.iterCorr == nil {
 		return "", nil
@@ -415,12 +414,11 @@ func (ce *catchEvent) IterationCorrelation() (string, data.FormalExpression) {
 }
 
 // ProcessEvent is the node's delivery notification (implements
-// eventproc.EventProcessor for every catch event). Since SRD-085 the
-// payload does NOT land here: a node is a runtime-immutable definition
-// shared by every execution of its instance (parallel MI iterations
-// included), so the delivery's item is captured by the RECEIVING
-// execution and carried to UploadData in its frame (ADR-006,
-// §2.9.1). Nothing is left to do at this seam.
+// eventproc.EventProcessor for every catch event). The payload does NOT land
+// here: a node is a runtime-immutable definition shared by every execution of
+// its instance (parallel MI iterations included), so the delivery's item is
+// captured by the RECEIVING execution and carried to UploadData in its frame
+// (ADR-006, §2.9.1). Nothing is left to do at this seam.
 func (ce *catchEvent) ProcessEvent(
 	_ context.Context,
 	_ flow.EventDefinition,
@@ -428,7 +426,7 @@ func (ce *catchEvent) ProcessEvent(
 	return nil
 }
 
-// msgOutputErr classifies a message payload output build failure (FIX-026).
+// msgOutputErr classifies a message payload output build failure.
 func msgOutputErr(med *MessageEventDefinition, err error) error {
 	return errs.New(
 		errs.M("couldn't build message payload output"),
@@ -541,10 +539,10 @@ func (ce *catchEvent) UploadData(ctx context.Context, f exec.Frame) error {
 			errs.E(err))
 	}
 
-	// THIS delivery's payload rides the frame (ADR-006, §2.9.1,
-	// SRD-085 FR-1): the receiving execution captured it from the fired
-	// definition and staged it here — never node state, so concurrent
-	// deliveries into sibling executions cannot cross payloads.
+	// THIS delivery's payload rides the frame (ADR-006, §2.9.1): the receiving
+	// execution captured it from the fired definition and staged it here — never
+	// node state, so concurrent deliveries into sibling executions cannot cross
+	// payloads.
 	received := f.Received()
 
 	outs := map[string]*data.Parameter{}
@@ -584,10 +582,9 @@ func (ce *catchEvent) UploadData(ctx context.Context, f exec.Frame) error {
 				continue
 			}
 
-			// the shared copy path (SRD-094 FR-3): the association is read
-			// for its target name, THIS instance's datum is updated; an
-			// output not Ready — a payload that did not arrive — simply
-			// does not flow (ADR-011, §2.5)
+			// the shared copy path (ADR-040, §2.7): the association is read for its
+			// target name, THIS instance's datum is updated; an output not Ready — a
+			// payload that did not arrive — simply does not flow (ADR-011, §2.5)
 			if err := dataflow.PushOutput(ctx, f, oa, out, ce.owner()); err != nil {
 				ee = append(ee, err)
 			}
@@ -613,17 +610,17 @@ func (ce *catchEvent) UploadData(ctx context.Context, f exec.Frame) error {
 // throwing of a trigger MAY be either implicit as defined by this standard or
 // an extension to it or explicit by a throw Event.
 type throwEvent struct {
-	// dataInputs are the parameters the input associations fill when the
-	// event fires and the thrown element is copied from, one per
-	// item-bearing definition IN DEFINITION ORDER (p217) — the event's
-	// association targets (§10.4.2). Immutable configuration, shared by
-	// reference across per-instance clones.
+	// dataInputs are the parameters the input associations fill when the event
+	// fires and the thrown element is copied from, one per item-bearing
+	// definition IN DEFINITION ORDER — the event's association targets (ADR-040,
+	// §2.7). Immutable configuration, shared by reference across per-instance
+	// clones.
 	dataInputs []*data.Parameter
-	// autoInputs are the item ids of the inputs newThrowEvent declared from
-	// the definitions and no option re-declared. An auto input is a slot
-	// for an association to fill: it is instantiated in the frame only when
-	// one targets it, so an untargeted one never shadows the scope datum
-	// the thrown element binds from by item id (SRD-094 FR-2).
+	// autoInputs are the item ids of the inputs newThrowEvent declared from the
+	// definitions and no option re-declared. An auto input is a slot for an
+	// association to fill: it is instantiated in the frame only when one targets
+	// it, so an untargeted one never shadows the scope datum the thrown element
+	// binds from by item id.
 	autoInputs map[string]bool
 	Event
 	inputAssociations []*data.Association
@@ -774,10 +771,10 @@ func (te *throwEvent) LoadData(ctx context.Context, f exec.Frame) error {
 			continue
 		}
 
-		// the shared copy path (SRD-094 FR-3): the association is read for
-		// its source name, THIS instance's datum fills the frame input; a
-		// required input that can't be filled fails fast — gobpm never
-		// waits for data — an optional one may stay Unavailable
+		// the shared copy path (ADR-040, §2.7): the association is read for its
+		// source name, THIS instance's datum fills the frame input; a required
+		// input that can't be filled fails fast — gobpm never waits for data — an
+		// optional one may stay Unavailable
 		if err := dataflow.FillInput(
 			ctx, f, ia, in, gating, te.owner()); err != nil {
 			ee = append(ee, err)
@@ -825,12 +822,6 @@ func missingRequiredInputs(
 	return ee
 }
 
-// emitEvent tries to evmit single event based on flow.EventDefinition ed.
-// On failure it returns error.
-//
-// The data items the definition depends on resolve through the execution
-// environment: the frame's input instances (loaded by LoadData) first, then
-// the container scopes.
 // emitDefinition routes one event definition: a message definition is published
 // to the broker (the producer choreography, ADR-014, §2.2), any other kind
 // propagates through the internal event bus. Shared by EndEvent and
@@ -841,34 +832,32 @@ func (te *throwEvent) emitDefinition(
 	ed flow.EventDefinition,
 ) error {
 	if med, ok := ed.(*MessageEventDefinition); ok {
-		// Throw-event correlation keys are not yet wired (ADR-016 phase-2c);
-		// the throw publishes name-keyed only. The payload is what the
-		// execution resolves for the message item — the input an association
-		// filled (frame-first), else the scope datum of that id; with
-		// nothing to bind, the message goes with its own item value: "sent
-		// without payload data" (§10.4.1 p216, the engine's reading for a
-		// throw — SRD-094 FR-2).
+		// Throw-event correlation keys are not yet wired (#432); the throw
+		// publishes name-keyed only. The payload is what the execution resolves for
+		// the message item — the input an association filled (frame-first), else
+		// the scope datum of that id; with nothing to bind, the message goes with
+		// its own item value (ADR-014, §2.2).
 		return msgflow.SendResolved(ctx, re, med.Message(), nil)
 	}
 
 	if eed, ok := ed.(*EscalationEventDefinition); ok {
 		// An escalation is not a broker broadcast: it climbs the throwing
-		// execution's scope chain to the innermost matching catcher (BPMN
-		// §10.5.6, ADR-006, §2.6, SRD-058 FR-1). The runtime resolves it — the
-		// throwing token continues (Intermediate Throw) or ends normally (End
-		// Event); it is never routed through the event hub.
+		// execution's scope chain to the innermost matching catcher (ADR-006,
+		// §2.2). The runtime resolves it — the throwing token continues
+		// (Intermediate Throw) or ends normally (End Event); it is never routed
+		// through the event hub.
 		re.Escalate(eed.Escalation().Code())
 
 		return nil
 	}
 
 	if ced, ok := ed.(*CompensationEventDefinition); ok {
-		// Compensation resolves directly against the engine's completion
-		// ledger (BPMN §13.5.5, ADR-026, SRD-059 FR-5) — never the hub. A
-		// wait-for-completion definition is owned entirely by the PARK path
-		// (the track parked on this throw before Exec and the runtime already
-		// swept; see CompensationWaitRef), so it is a no-op here; a
-		// fire-and-forget one triggers inline and the token continues.
+		// Compensation resolves directly against the engine's completion ledger
+		// (ADR-026, §2.2) — never the hub. A wait-for-completion definition is
+		// owned entirely by the PARK path (the track parked on this throw before
+		// Exec and the runtime already swept; see CompensationWaitRef), so it is a
+		// no-op here; a fire-and-forget one triggers inline and the token
+		// continues.
 		if ced.WaitForCompletion() {
 			return nil
 		}
@@ -882,7 +871,7 @@ func (te *throwEvent) emitDefinition(
 }
 
 // compensationRefOf extracts the definition's activityRef id ("" = the
-// default target context — compensate the enclosing scope, §13.5.5).
+// default target context — compensate the enclosing scope, ADR-026, §2.2).
 func compensationRefOf(ced *CompensationEventDefinition) string {
 	if a := ced.Activity(); a != nil {
 		return a.ID()
@@ -893,7 +882,7 @@ func compensationRefOf(ced *CompensationEventDefinition) string {
 
 // CompensationWaitRef reports whether this throw carries a wait-for-completion
 // Compensation definition, and its activityRef ("" = scope-wide). The engine
-// treats such a throw as a WAIT NODE (SRD-059 FR-5): it parks the track,
+// treats such a throw as a WAIT NODE (ADR-026, §2.2): it parks the track,
 // triggers the sweep, and resumes the token when every invoked handler
 // completes — so Exec (emitDefinition) deliberately no-ops on the definition.
 func (te *throwEvent) CompensationWaitRef() (string, bool) {
@@ -908,7 +897,7 @@ func (te *throwEvent) CompensationWaitRef() (string, bool) {
 }
 
 // ProcessEvent accepts the compensation-completion delivery that resumes a
-// track parked on a wait-for-completion Compensation throw (SRD-059 FR-5):
+// track parked on a wait-for-completion Compensation throw (ADR-026, §2.2):
 // the engine loop is the only producer for a parked throw — the delivery
 // itself IS the completion signal, so nothing binds here (the SubProcess
 // ProcessEvent precedent). Implements eventproc's EventProcessor surface.
@@ -925,6 +914,12 @@ func (te *throwEvent) ProcessEvent(
 	return nil
 }
 
+// emitEvent tries to emit single event based on flow.EventDefinition ed.
+// On failure it returns error.
+//
+// The data items the definition depends on resolve through the execution
+// environment: the frame's input instances (loaded by LoadData) first, then
+// the container scopes.
 func (te *throwEvent) emitEvent(
 	re renv.RuntimeEnvironment,
 	eProd eventproc.EventProducer,

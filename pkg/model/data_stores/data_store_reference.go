@@ -1,8 +1,8 @@
 // Package datastores provides the BPMN Data Store Reference: the flow-scope
-// handle to the engine-global Data Store (BPMN §10.4.1, ADR-030, §2.6). Unlike a
-// DataObject (a per-instance scope container), a DataStoreReference's data lives
-// in the engine-global datastore.DataStore, so it is shared across instances and
-// is never seeded into per-instance scope.
+// handle to the engine-global Data Store (ADR-030, §2.6). Unlike a DataObject (a
+// per-instance scope container), a DataStoreReference's data lives in the
+// engine-global datastore.DataStore, so it is shared across instances and is
+// never seeded into per-instance scope.
 package datastores
 
 import (
@@ -91,8 +91,8 @@ func New(
 }
 
 // DataStoreRef is the id of the engine Data Store this reference targets
-// (SRD-068 FR-4): the task reroute resolves it from the engine registry, then
-// reads/writes the store by this reference's Name().
+// (ADR-030, §2.6): the task reroute resolves it from the engine registry,
+// then reads/writes the store by this reference's Name().
 func (r *DataStoreReference) DataStoreRef() string {
 	return r.dataStoreRef
 }
@@ -109,7 +109,7 @@ func (r *DataStoreReference) ID() string {
 }
 
 // EType returns the element type so a DataStoreReference can be added to a
-// Process/SubProcess container (SRD-068 FR-3).
+// Process/SubProcess container.
 func (r *DataStoreReference) EType() flow.ElementType {
 	return flow.DataStoreReferenceElement
 }
@@ -119,17 +119,17 @@ func (r *DataStoreReference) Docs() []*foundation.Documentation {
 	return r.BaseElement.Docs()
 }
 
-// ItemAware returns the reference's item-aware element — what an
-// association names when it takes this reference as a SOURCE (SRD-097
-// FR-7), the peer of DataObject.ItemAware.
+// ItemAware returns the reference's item-aware element — what an association
+// names when it takes this reference as a SOURCE, the peer of
+// DataObject.ItemAware.
 func (r *DataStoreReference) ItemAware() *data.ItemAwareElement {
 	return &r.ItemAwareElement
 }
 
-// AssociateSource binds Node n's output (by source id) into this reference —
-// the produced value is written to the engine Data Store (Node → DataStore).
-// The association carries this reference's dataStoreRef so the task reroute writes
-// the store instead of scope (SRD-068 FR-4).
+// AssociateSource binds Node n's output (by source id) into this reference — the
+// produced value is written to the engine Data Store (Node → DataStore). The
+// association carries this reference's dataStoreRef so the task reroute writes the
+// store instead of scope (ADR-030, §2.6).
 func (r *DataStoreReference) AssociateSource(
 	n flow.AssociationSource,
 	sourceIDs []string,
@@ -188,7 +188,8 @@ func (r *DataStoreReference) AssociateSource(
 
 // AssociateTarget binds this reference as a source into Node n's input — the
 // store value fills the input (DataStore → Node). The association carries this
-// reference's dataStoreRef so the task reroute reads the store (SRD-068 FR-4).
+// reference's dataStoreRef so the task reroute reads the store (ADR-030,
+// §2.6).
 func (r *DataStoreReference) AssociateTarget(
 	n flow.AssociationTarget,
 	transformation data.FormalExpression,
@@ -207,9 +208,8 @@ func (r *DataStoreReference) AssociateTarget(
 }
 
 // AssociateTargetInput binds this reference as a source into the Node n's
-// input with id inputID — for a node whose inputs are not addressed by
-// item: an event's data input carries its definition's item (SRD-094
-// FR-7).
+// input with id inputID — for a node whose inputs are not addressed by item:
+// an event's data input carries its definition's item.
 func (r *DataStoreReference) AssociateTargetInput(
 	n flow.AssociationTarget,
 	inputID string,

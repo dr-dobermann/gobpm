@@ -92,7 +92,7 @@ Message, Signal, Compensation:
 |---|---|
 | `WithTerminateTrigger(ted)` | terminate the whole instance; the instance settles `Terminated`. |
 | `WithErrorTrigger(eed)` | end the process in error, faulting the instance with the error code (§10.5.6). |
-| `WithCancelTrigger(ced)` | abort the enclosing Transaction Sub-Process (§10.7) — valid only inside a transaction. |
+| `WithCancelTrigger(ced)` | abort the enclosing Transaction Sub-Process (BPMN §10.3.5) — valid only inside a transaction. |
 | `WithEscalationTrigger(eed)` · `WithMessageTrigger(med)` · `WithSignalTrigger(sed)` · `WithCompensationTrigger(ced)` | throw the corresponding event as the branch ends. |
 
 > Each trigger has its own guide with the definition constructor and semantics —

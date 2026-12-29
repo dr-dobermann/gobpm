@@ -24,9 +24,9 @@ type (
 		taskOpts  []options.Option
 		outputs   []*bpmncommon.ResourceParameter
 
-		// taskPriority is the BPMN instance attribute of Table 10.14. The
-		// standard defines no scale, direction or default, so the engine assigns
-		// it none either (ADR-020, §2.11).
+		// taskPriority is a BPMN instance attribute. The standard defines no scale,
+		// direction or default, so the engine assigns it none either (ADR-020,
+		// §2.11).
 		taskPriority int
 	}
 
@@ -231,14 +231,13 @@ func WithOutput(name, pType string, required bool) UsrTaskOption {
 	return UsrTaskOption(f)
 }
 
-// WithTaskPriority sets the UserTask's priority — the BPMN instance attribute
-// of Table 10.14 (§10.3.4.1).
+// WithTaskPriority sets the UserTask's priority — a BPMN instance attribute.
 //
-// The SETTER is an engine extension, registered as such in SAD-001, §14.2.
-// BPMN defines taskPriority as an instance attribute, which no XML definition
-// can set; the standard's whole normative text for it is "Returns the priority
-// of the User Task" — no scale, no direction, no default, and no behavior in
-// §13 that reads it. Camunda invented camunda:priority for the same reason.
+// The SETTER is an engine extension, registered as such in SAD-001, §14.2. BPMN
+// defines taskPriority as an instance attribute, which no XML definition can
+// set; the standard's whole normative text for it is "Returns the priority of
+// the User Task" — no scale, no direction, no default, and no behavior that
+// reads it. Camunda invented camunda:priority for the same reason.
 //
 // The engine therefore assigns the value NO meaning: it does not sort, schedule,
 // escalate or route on it, and deliberately does not feed it to an Ad-Hoc Router

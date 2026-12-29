@@ -70,7 +70,7 @@ options** (any activity):
 
 | Sub-process option | Effect |
 |---|---|
-| `WithTransaction(opts...)` | mark it a Transaction Sub-Process (BPMN §10.7); permits Cancel (End + boundary) and names the scope a Cancel aborts. Mutually exclusive with `WithTriggeredByEvent`. |
+| `WithTransaction(opts...)` | mark it a Transaction Sub-Process (BPMN §10.3.5); permits Cancel (End + boundary) and names the scope a Cancel aborts. Mutually exclusive with `WithTriggeredByEvent`. |
 | `WithTriggeredByEvent()` | mark it an Event Sub-Process (BPMN §13.5.4); entered only by its single triggered Start Event, not by a sequence flow. |
 
 | Activity option | Effect |

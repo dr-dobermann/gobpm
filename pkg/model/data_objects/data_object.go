@@ -69,9 +69,9 @@ func New(
 	}
 
 	// Name the IAE after the DataObject so an association bound to it exposes the
-	// DataObject's scope name (SRD-063 FR-5) — the runtime resolves the
+	// DataObject's scope name (ADR-030, §2.3) — the runtime resolves the
 	// per-instance DataObject in scope by this name, not by the ItemDefinition id
-	// it shares with the activity param (§10.4.2 source/target type-match).
+	// it shares with the activity param (BPMN §10.4.2 source/target type-match).
 	iae.SetName(name)
 
 	fe, err := flow.NewBaseElement(name, baseOpts...)
@@ -165,11 +165,10 @@ func (do *DataObject) AssociateTarget(
 		}, shape)
 }
 
-// AssociateTargetInput creates a new data association from the DataObject
-// as a source into the Node n's input with id inputID — for a node whose
-// inputs are not addressed by item: an event's data input carries its
-// definition's item, so a file's association names the input itself
-// (SRD-094 FR-7).
+// AssociateTargetInput creates a new data association from the DataObject as
+// a source into the Node n's input with id inputID — for a node whose inputs
+// are not addressed by item: an event's data input carries its definition's
+// item, so a file's association names the input itself.
 func (do *DataObject) AssociateTargetInput(
 	n flow.AssociationTarget,
 	inputID string,
@@ -234,7 +233,7 @@ func (do *DataObject) associateTarget(
 }
 
 // Clone returns a deep copy of the DataObject for per-instance isolation
-// (SRD-063 FR-2). The item-aware value is copied fresh, so no two instances
+// (ADR-030, §2.3). The item-aware value is copied fresh, so no two instances
 // share DataObject state; the identity (name/ID) is preserved so the snapshot
 // wiring can match the clone to the original. The data associations are left
 // empty — they are re-established against the cloned nodes by the snapshot's
@@ -287,7 +286,7 @@ func (do *DataObject) Name() string {
 
 // EType returns the element type of the DataObject (flow.Element). It MUST
 // override the panicking BaseElement.EType so a DataObject can be added to a
-// Process/SubProcess container (SRD-063 FR-1).
+// Process/SubProcess container.
 func (do *DataObject) EType() flow.ElementType {
 	return flow.DataObjectElement
 }
@@ -301,11 +300,10 @@ func (do *DataObject) Docs() []*foundation.Documentation {
 
 // -------------------- foundation.Identifyer ---------------------------------
 
-// ItemAware returns the DataObject's item-aware element — what an
-// association names when it takes this object as a SOURCE (SRD-097 FR-7).
-// A single-source association gets it from the object it is attached to;
-// several sources need it by hand, because only one of them owns the
-// attach.
+// ItemAware returns the DataObject's item-aware element — what an association
+// names when it takes this object as a SOURCE. A single-source association
+// gets it from the object it is attached to; several sources need it by hand,
+// because only one of them owns the attach.
 func (do *DataObject) ItemAware() *data.ItemAwareElement {
 	return &do.ItemAwareElement
 }
