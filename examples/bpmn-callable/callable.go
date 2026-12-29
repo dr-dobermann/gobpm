@@ -39,8 +39,8 @@ func decisions() rules.Engine {
 		func(ctx context.Context, r service.DataReader) (rules.Row, error) {
 			taxRuns.Add(1)
 
-			// The datum the CALLER passed, bound into this callable's own
-			// root scope at launch by the direct mapping §10.4 describes.
+			// The datum the CALLER passed, bound into this callable's own root scope
+			// at launch by the direct mapping of ADR-023, §2.7.
 			d, err := r.GetData("amount")
 			if err != nil {
 				return nil, fmt.Errorf("read amount: %w", err)

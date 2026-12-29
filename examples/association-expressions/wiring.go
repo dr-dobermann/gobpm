@@ -15,11 +15,10 @@ import (
 )
 
 // wireInput builds the TRANSFORMATION shape: two sources — order and rate —
-// combined by an expression whose result REPLACES the task's input
-// (BPMN §10.4.2 rule 1). Several sources are legal precisely because a
-// transformation is present, and the expression reads one of them by
-// structural path (order.total), through the same resolver a gateway
-// condition reads.
+// combined by an expression whose result REPLACES the task's input (ADR-011,
+// §2.4). Several sources are legal precisely because a transformation is
+// present, and the expression reads one of them by structural path
+// (order.total), through the same resolver a gateway condition reads.
 func wireInput(
 	order, rate *dataobjects.DataObject, charge *activities.ServiceTask,
 ) error {
@@ -50,21 +49,20 @@ func wireInput(
 
 	// order attaches the association; rate joins it as a second source.
 	//
-	// AssociateTargetInput, not AssociateTarget: the by-item form picks the
-	// node input whose itemDefinition equals the source's, and under a
-	// transformation the two ends deliberately differ — a record's field
-	// times an int, landing in an int. Naming the input directly is the
-	// attach that fits (SRD-094 FR-7 added it for events, for the same
-	// reason: the ends do not share an item).
+	// AssociateTargetInput, not AssociateTarget: the by-item form picks the node
+	// input whose itemDefinition equals the source's, and under a transformation
+	// the two ends deliberately differ — a record's field times an int, landing
+	// in an int. Naming the input directly is the attach that fits (an event's
+	// data input is attached this way for the same reason: the ends do not share
+	// an item).
 	return order.AssociateTargetInput(
 		charge, "amount-in", amount, data.WithSource(rate.ItemAware()))
 }
 
-// wireOutput builds the ASSIGNMENT shape: the task's note is written into
-// ONE FIELD of the order record (§10.4.2 rule 2). The `to` path is
-// absolute — its head names the association's target — and everything
-// after the head addresses inside it, so `status` is replaced while
-// `total` is left alone.
+// wireOutput builds the ASSIGNMENT shape: the task's note is written into ONE
+// FIELD of the order record (ADR-011, §2.4). The `to` path is absolute — its
+// head names the association's target — and everything after the head
+// addresses inside it, so `status` is replaced while `total` is left alone.
 func wireOutput(
 	quote *dataobjects.DataObject, charge *activities.ServiceTask,
 ) error {

@@ -1,4 +1,4 @@
-// Command call-activity demonstrates the Call Activity (ADR-023, SRD-050): a
+// Command call-activity demonstrates the Call Activity (ADR-023, §2.7): a
 // caller process invokes a SEPARATELY registered process as a CHILD instance —
 // the reuse boundary. The declared Input/Output parameters are the call
 // contract: "subtotal" crosses in (cloned), the child computes, and "total"

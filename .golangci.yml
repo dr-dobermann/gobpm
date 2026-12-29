@@ -11,8 +11,8 @@ linters:
     - depguard
     - dupl
     - errcheck
-    # ADR-034, §5: an unchecked assertion panics where data.As[T] returns a
-    # classified error naming both the held and the wanted type (FIX-034 §1.2).
+    # ADR-034, §2.3: an unchecked assertion panics where data.As[T] returns a
+    # classified error naming both the held and the wanted type.
     - forcetypeassert
     - funlen
     - gochecknoinits
@@ -69,11 +69,10 @@ linters:
         # would demonstrate the server, which is a different product with its
         # own examples (ADR-003, §4.4).
         #
-        # adapters/ is deliberately NOT denied here, though §4.4 as written
-        # forbids it: decision-table demonstrates adapters/dtable and
-        # script-task demonstrates adapters/lua, and an adapter nobody
-        # demonstrates is an adapter nobody can learn to wire. ADR-003, §4.4
-        # is amended to permit it (SRD-088 FR-6).
+        # adapters/ is deliberately NOT denied here: decision-table
+        # demonstrates adapters/dtable and script-task demonstrates
+        # adapters/lua, and an adapter nobody demonstrates is an adapter
+        # nobody can learn to wire.
         examples-no-runtime:
           files:
             - "**/examples/**/*.go"
@@ -83,16 +82,14 @@ linters:
         # Everything under pkg/ is a public contract an outside author must be
         # able to implement — a port, its bundled battery, or a model type — so
         # none of it may reach into internal/. That is what lets a battery serve
-        # as the reference implementation someone copies (SRD-088 FR-9).
+        # as the reference implementation someone copies (ADR-003, §4.4).
         #
         # pkg/thresher is the sole exception: it is the engine facade, wiring
-        # internals rather than implementing a port (49 such imports; every
-        # other package under pkg/ has none). It has no subpackages, so a single
-        # negation covers it — and note the pattern is `.../thresher/*.go`, not
-        # `.../thresher/**/*.go`: the latter requires an intervening directory
-        # and silently matches nothing.
-        #
-        # Supersedes model-no-internal, which this strictly contains.
+        # internals rather than implementing a port (it has many such imports;
+        # every other package under pkg/ has none). It has no subpackages, so a
+        # single negation covers it — and note the pattern is
+        # `.../thresher/*.go`, not `.../thresher/**/*.go`: the latter requires
+        # an intervening directory and silently matches nothing.
         public-api-no-internal:
           files:
             - "**/pkg/**/*.go"
@@ -114,7 +111,7 @@ linters:
             - "**/pkg/convert/*.go"
           deny:
             - pkg: "encoding/xml"
-              desc: "XML serialization belongs in a format-specific converter package (SRD-051 §NFR-1)"
+              desc: "XML serialization belongs in a format-specific converter package (ADR-024, §2.1)"
             - pkg: "encoding/json"
               desc: "JSON serialization belongs in a format-specific converter package"
     goconst:
@@ -192,7 +189,7 @@ linters:
       # struct of flow.Element (which cannot then feed flow.Link, since that
       # wants SequenceSource/SequenceTarget) or an error-accumulating builder,
       # which makes an example about BPMN spend its first screen teaching error
-      # accumulation instead (SRD-088 §4.8).
+      # accumulation instead.
       #
       # This exempts complexity, NOT length: funlen still applies, and it is
       # the check that actually measures "this function is too long to scan".
@@ -209,10 +206,10 @@ linters:
       - .*\.pb\.go$
       - .*_mock\.go$
       - _test\.go
-# Formatting is a decided rule that nothing enforced: gofmt was configured in
-# neither the linter nor CI, so 16 files had drifted unnoticed — the gofmt-lint
-# follow-up FIX-022 §8.3 spun off. It runs as a formatter (not a linter) because
-# golangci-lint v2 separates the two; `golangci-lint fmt` rewrites, `run` reports.
+# Formatting is a decided rule, enforced here: a gofmt that neither the linter nor
+# CI runs lets files drift unnoticed. It runs as a formatter (not a linter)
+# because golangci-lint v2 separates the two; `golangci-lint fmt` rewrites, `run`
+# reports.
 formatters:
   enable:
     - gofmt

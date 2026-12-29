@@ -1,14 +1,14 @@
-// Command link-events demonstrates Link events — an intra-process GOTO
-// (ADR-006, §2.8, SRD-057). A Link is a static, name-paired connector: a
-// source Intermediate Throw hands the token to the same-name target
-// Intermediate Catch within one Process level. It is not a wait — there is no
-// broadcast, no correlation, no subscription; the throw simply redirects.
+// Command link-events demonstrates Link events — an intra-process GOTO (ADR-006,
+// §2.8). A Link is a static, name-paired connector: a source Intermediate Throw
+// hands the token to the same-name target Intermediate Catch within one Process
+// level. It is not a wait — there is no broadcast, no correlation, no
+// subscription; the throw simply redirects.
 //
-// This example builds an ON-PAGE LOOP with a Link, the canonical use: instead
-// of a long sequence-flow line looping back, an initial throw "repeat" and a
+// This example builds an ON-PAGE LOOP with a Link, the canonical use: instead of
+// a long sequence-flow line looping back, an initial throw "repeat" and a
 // back-edge throw "repeat" both redirect to one catch "repeat", so the work task
-// runs each iteration until a data condition exits (§10.5.1 "looping
-// situations"). It shows the many-sources → one-target pairing and re-entrancy.
+// runs each iteration until a data condition exits. It shows the many-sources →
+// one-target pairing and re-entrancy.
 //
 // The process build lives in process.go; this file is the engine wiring + run.
 package main

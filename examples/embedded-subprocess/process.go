@@ -11,9 +11,9 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
 )
 
-// step builds an in-process task printing its name; when put is non-empty
-// the task also commits put=val — inside a sub-process the commit lands in
-// the CHILD scope and dies with it (§10.5.7).
+// step builds an in-process task printing its name; when put is non-empty the
+// task also commits put=val — inside a sub-process the commit lands in the
+// CHILD scope and dies with it (ADR-023, §2.4).
 func step(
 	saw *sightings, name, put string, val int,
 ) (*activities.ServiceTask, error) {

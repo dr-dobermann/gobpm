@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Report engine calls that reach the HOST while a lock is held.
 
-The rule this enforces is FIX-038 §1.1 / FIX-041 §1.1: what may run inside one
+The rule this enforces (ADR-002, §4.8): what may run inside one
 of the engine's locks is decided by whether the call can reach the host — a
 broker, a processor, a reporter the embedding application supplied — and not by
 whether it can re-enter the lock. A host call under a lock stalls everything
 else behind a latency the engine does not control, and "usually fast" is a
 property of the host's network rather than of this engine.
 
-The shape has now appeared four times (FIX-036 §1.5, FIX-038 §1.1 twice,
-FIX-041 §1.1). FIX-038 ran a sweep like this one and did not keep it; three
+The shape comes back easily: it appeared four times.
+A sweep like this one was once run and not kept, and three
 days later the same shape came back. So it lives here.
 
 WHAT IT CANNOT DO, stated first because a scanner that reports clean is the
@@ -20,7 +20,7 @@ dangerous failure mode:
     #320's own defect — AddEventProcessor learning to call the broker, two
     frames down from the lock — is exactly the case it would NOT have caught.
   * The pattern list below is the whole of its knowledge. A host-facing method
-    missing from it is invisible; FIX-038 lost `Report` from its list and the
+    missing from it is invisible; a list once lost `Report` and the
     sweep reported clean on a live defect.
   * It cannot tell a method that is host-facing today from the same name on an
     internal type.

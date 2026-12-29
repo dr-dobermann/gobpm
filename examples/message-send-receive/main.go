@@ -1,5 +1,5 @@
 // Command message-send-receive demonstrates broker-backed message handling
-// (SRD-013 / ADR-014): a SendTask binds a process property and publishes it
+// (ADR-014, §2.3 and §2.4): a SendTask binds a process property and publishes it
 // to the engine's MessageBroker; downstream a ReceiveTask waits for that message
 // through a MessageWaiter, and on arrival binds the payload into scope, where an
 // output association lands it in a DataObject.

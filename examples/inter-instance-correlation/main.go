@@ -1,5 +1,5 @@
 // Command inter-instance-correlation demonstrates event-triggered instantiation
-// with key-based message correlation (ADR-015 / ADR-016, SRD-015):
+// with key-based message correlation (ADR-015, §2.2 and ADR-016, §2.3):
 //
 //	process A (source)                 process B (handler, auto-instantiated)
 //	begin ─▶ send ORD-1 ─▶ send ORD-2   (order placed) ─▶ report ─▶ end
@@ -12,10 +12,10 @@
 // key when the message arrives (no instance exists before its trigger). Two
 // orders ⇒ two handler instances, disambiguated by the payload-derived key.
 //
-// The instantiation decision (phase-2b) is driven by B's consumer-side key
-// derivation from the payload; A's SendTask also stamps the key onto the
-// envelope (producer side), which keyed in-instance receivers will use in a
-// later phase (ADR-016, §2.4, phase-2c).
+// The instantiation decision is driven by B's consumer-side key derivation from
+// the payload; A's SendTask also stamps the key onto the envelope (producer
+// side), which keyed in-instance receivers use to take follow-up messages
+// (ADR-016, §2.4).
 package main
 
 import (

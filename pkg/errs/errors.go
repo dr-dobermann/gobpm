@@ -48,9 +48,9 @@ const (
 	DuplicateObject = "DUPLICATE_OBJECT_ERROR"
 	// OperationFailed represents an operation failure error code.
 	OperationFailed = "OPERATION_FAILED"
-	// ConcurrentUpdate signals a compare-and-set conflict: the record
-	// changed under the writer (SRD-070 FR-5) — the fencing vocabulary the
-	// multi-engine locking checks match on (ADR-033, §2.8).
+	// ConcurrentUpdate signals a compare-and-set conflict: the record changed
+	// under the writer — the fencing vocabulary the multi-engine locking checks
+	// match on (ADR-033, §2.8).
 	ConcurrentUpdate = "CONCURRENT_UPDATE"
 	// NotOwner says that the instance doesn't belong to this engine (ADR-033,
 	// §2.8): another one runs it or has finished it, and the store has the outcome,
@@ -78,8 +78,8 @@ const (
 type ApplicationError struct {
 	Err error `json:"error"`
 	// Details are pre-stringified diagnostic key/values. Keeping them string
-	// (not any) makes error construction allocation-lean and Error()/JSON()
-	// reflection-free — and makes JSON() infallible (FIX-019).
+	// (not any) makes error construction allocation-lean and Error()
+	// reflection-free — and makes JSON() infallible.
 	Details map[string]string `json:"details"`
 	Message string            `json:"message"`
 	Classes []string          `json:"classes"`
@@ -124,8 +124,8 @@ func (ae *ApplicationError) HasClass(class string) bool {
 // JSON returns the JSON representation of the ApplicationError ae. It neither
 // panics nor swallows the marshal error — it propagates it, as a library
 // should. With Details map[string]string and scalar/slice-of-scalar fields the
-// error is unreachable in practice (FIX-019), but surfacing it keeps the
-// contract honest rather than hiding a theoretical failure.
+// error is unreachable in practice, but surfacing it keeps the contract honest
+// rather than hiding a theoretical failure.
 func (ae *ApplicationError) JSON() ([]byte, error) {
 	return json.Marshal(ae)
 }
@@ -133,7 +133,7 @@ func (ae *ApplicationError) JSON() ([]byte, error) {
 // Error returns a string representation of the ApplicationError. It builds the
 // text with a strings.Builder and plain string writes — no fmt/reflection —
 // since every part (classes, message, details, wrapped error) is already a
-// string (FIX-019).
+// string.
 func (ae *ApplicationError) Error() string {
 	var b strings.Builder
 
@@ -215,11 +215,12 @@ func Panic(v any) {
 // armed with a definition of the wrong kind. No input produces it and no caller
 // can act on it; it means the engine wired something to itself incorrectly.
 //
-// It exists to be greppable. Its call sites are the ONLY lines the
-// diff-coverage gate excludes for unreachability (COVER_EXCLUDE in the
-// Makefile, FIX-034 §3.2.3), so `grep -rn "errs.Invariant("` lists every branch
-// the project has claimed cannot be tested — and silencing the gate requires
-// saying so in code, not in a comment.
+// It exists to be greppable. Its call sites, and those of the instance loop's
+// failInvariant wrapper, are the ONLY lines the diff-coverage gate excludes for
+// unreachability (COVER_EXCLUDE in the Makefile), so `grep -rnE
+// "errs\.Invariant\(|failInvariant\("` lists every branch the project has
+// claimed cannot be tested — and silencing the gate requires saying so in code,
+// not in a comment.
 //
 // It returns an error rather than panicking on purpose: gobpm is a library
 // embedded in someone's binary, so a faulted instance leaves the engine serving

@@ -1,5 +1,5 @@
-// Command process-data demonstrates the process data model (ADR-010 /
-// SRD-007): a process property lives in the instance's container scope, two
+// Command process-data demonstrates the process data model (ADR-010, §2.1 and
+// §2.3): a process property lives in the instance's container scope, two
 // parallel branches read it through their own execution frames, each branch
 // produces its result through its frame, and the results reach the bound
 // DataObjects when the frames commit.

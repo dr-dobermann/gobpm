@@ -1,10 +1,10 @@
--- SRD-091 FR-3 — the adapter's initial objects, mirroring the postgres
--- adapter's 0001_init.sql with the dialect deltas of SRD-091 §3.2.
+-- ADR-037, §2.1 — the adapter's initial objects, mirroring the postgres
+-- adapter's 0001_init.sql with the dialect deltas of ADR-037, §2.4.
 --
 -- Every FOREIGN KEY below is enforced only while PRAGMA foreign_keys is ON,
 -- which SQLite leaves OFF by default and applies PER CONNECTION. The adapter
--- sets it in the DSN (Open) or verifies it (New) — see §3.3. Without that,
--- this file's constraints parse and do nothing.
+-- sets it in the DSN (Open) or verifies it (New) — see ADR-037, §2.2. Without
+-- that, this file's constraints parse and do nothing.
 
 -- The engine-group registry (ADR-033, §2.8): records may reference
 -- established groups only — the FKs below turn the rule into a database
@@ -31,12 +31,12 @@ CREATE UNIQUE INDEX tenants_one_default_per_group
     ON tenants (engine_group) WHERE is_default = 1;
 
 -- Instance checkpoints. Deliberately NO CHECK constraint on status: the
--- vocabulary is append-only (SRD-079 added a non-terminal status), and DDL
--- must not reject a status a newer engine writes.
+-- vocabulary is append-only (ADR-037, §2.4), and DDL must not reject a status
+-- a newer engine writes.
 --
 -- lease_expiry is TEXT holding RFC 3339 in UTC, not an integer or a local
--- time: ListInFlight COMPARES it, and RFC 3339 in UTC is the encoding whose
--- lexicographic order matches chronological order (§3.2).
+-- time: ListInFlight COMPARES it, and fixed-width RFC 3339 in UTC is the
+-- encoding whose lexicographic order matches chronological order.
 CREATE TABLE instances (
     id                TEXT    PRIMARY KEY,
     engine_group      TEXT    NOT NULL REFERENCES groups (group_name),

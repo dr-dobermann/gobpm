@@ -24,9 +24,9 @@ func intValue(v int) data.Value { return values.NewVariable(v) }
 //
 //	start → accept → fulfill[ start → pick → pack → end ] → notify → end
 //
-// The fragment runs in its own scope: pick/pack read the parent's
-// order-id through the walk-up, their scratch data stays scoped, and the
-// parent resumes only when the fragment drains (BPMN §13.3.4).
+// The fragment runs in its own scope: pick/pack read the parent's order-id
+// through the walk-up, their scratch data stays scoped, and the parent
+// resumes only when the fragment drains (ADR-023, §2.4).
 func buildProcess(saw *sightings) (*process.Process, error) {
 	fulfill, err := activities.NewSubProcess("fulfill")
 	if err != nil {

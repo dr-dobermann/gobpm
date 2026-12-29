@@ -1,7 +1,8 @@
 // Command inclusive-join demonstrates the Inclusive (OR) gateway diamond: the
 // split forks the subset of branches whose condition is true (ADR-005, §2.9) and
 // the converging OR-join waits for exactly that subset before continuing once
-// (§2.10) — a never-taken branch is found unreachable and does not stall it.
+// (ADR-005, §2.10) — a never-taken branch is found unreachable and does not
+// stall it.
 //
 //	start → OR-split ─┬ >1000 → manager-review ┐
 //	                  ├ >500  → fraud-check     ┼→ OR-join → finalize → end

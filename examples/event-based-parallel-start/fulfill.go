@@ -60,7 +60,7 @@ func fulfill(
 }
 
 // awaitInstance polls until the gate has instantiated an instance and returns its
-// observation handle (the SRD-019 discovery API over an event-born instance).
+// observation handle (the discovery API over an event-born instance).
 func awaitInstance(
 	ctx context.Context, engine *thresher.Thresher,
 ) (*thresher.InstanceHandle, error) {

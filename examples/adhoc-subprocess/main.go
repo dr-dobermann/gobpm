@@ -1,6 +1,6 @@
-// Command adhoc-subprocess demonstrates the Ad-Hoc Sub-Process (BPMN
-// §13.3.5): inner activities with no sequence flows between them, whose order
-// is decided while the case runs.
+// Command adhoc-subprocess demonstrates the Ad-Hoc Sub-Process (ADR-035,
+// §2.2): inner activities with no sequence flows between them, whose order is
+// decided while the case runs.
 package main
 
 import (

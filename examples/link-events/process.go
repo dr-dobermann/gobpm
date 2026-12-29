@@ -11,8 +11,9 @@ import (
 // buildProcess assembles the on-page loop: start → throw"repeat", and
 // catch"repeat" → work → XOR{ count<3 → throw"repeat" (back) | default → end }.
 // The two throws (initial + back-edge) are Link sources pairing to the one
-// catch target — many sources → one target (§10.5.1) — so each iteration the
-// token redirects through the catch into the work task until the count exits.
+// catch target — many sources → one target (ADR-006, §2.8) — so each iteration
+// the token redirects through the catch into the work task until the count
+// exits.
 func buildProcess(count *int) (*process.Process, error) {
 	proc, err := process.New("link-events")
 	if err != nil {

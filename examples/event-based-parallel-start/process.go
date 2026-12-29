@@ -28,7 +28,7 @@ const (
 // buildProcess builds a fulfillment process started by a PARALLEL instantiating
 // Event-Based gateway: the gate has no incoming flow, so the FIRST of its two
 // correlated messages creates the instance and the other re-arms keyed to it;
-// the instance completes only once BOTH have arrived (BPMN §13.2).
+// the instance completes only once BOTH have arrived (ADR-005, §2.12.4).
 func buildProcess(ran *pathSet) (*process.Process, error) {
 	proc, err := process.New("order-fulfillment")
 	if err != nil {

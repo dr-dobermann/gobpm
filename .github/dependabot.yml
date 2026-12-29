@@ -8,9 +8,9 @@ updates:
       prefix: "ci"
       include: "scope"
   - package-ecosystem: "gomod"
-    # The root plus the two non-example production modules (FIX-024). The 28
-    # examples use a local `replace` and near-zero deps, so they are excluded
-    # to avoid flooding the PR queue; add one here if an example grows real deps.
+    # The root and two production modules, runtime and adapters/sqlite. The
+    # examples use a local `replace` and near-zero deps, so they are excluded to
+    # avoid flooding the PR queue; add one here if an example grows real deps.
     directories:
       - "/"
       - "/runtime"

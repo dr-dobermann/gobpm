@@ -21,7 +21,7 @@
 
   <!-- Reuse BY REFERENCE: declared once, called from anywhere, and with no
        flow of its own. The importer gives it one — a None start, this task,
-       a None end — because §13.3.4 enters a called process by its None
+       a None end — because a called process (ADR-023, §2.7) is entered by its None
        start, so a callable without one is not callable at all. -->
   <bpmn:globalBusinessRuleTask id="tax" name="Add tax"
       camunda:decisionRef="tax">

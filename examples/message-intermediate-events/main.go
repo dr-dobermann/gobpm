@@ -1,5 +1,5 @@
 // Command message-intermediate-events demonstrates BPMN message events
-// (SRD-014 / ADR-014): an IntermediateThrowEvent publishes a message to the
+// (ADR-014, §2.2): an IntermediateThrowEvent publishes a message to the
 // engine's MessageBroker, and downstream an IntermediateCatchEvent waits for it
 // (through a MessageWaiter) and binds the payload into scope — the event-shaped
 // peers of the SendTask/ReceiveTask.

@@ -1,10 +1,10 @@
 name: docs
 
-# Builds the documentation site (SRD-080) and, on master, deploys it to
-# GitHub Pages via the deployment API — no gh-pages branch, no built HTML in
-# git history. On pull requests the build job alone runs as a validation
-# check: `mkdocs build --strict` fails on any unresolved link or anchor, the
-# site-level complement of the repo's relative-link `linkcheck` gate.
+# Builds the documentation site and, on master, deploys it to GitHub Pages via
+# the deployment API — no gh-pages branch, no built HTML in git history. On
+# pull requests the build job alone runs as a validation check: `mkdocs build
+# --strict` fails on any unresolved link or anchor, the site-level complement
+# of the repo's relative-link `linkcheck` gate.
 #
 # One-time repository setting this workflow relies on:
 # Settings → Pages → Source: GitHub Actions.

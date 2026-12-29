@@ -1,11 +1,11 @@
 name: Tool pin updates
 
 # Weekly (and on-demand) check for newer releases of the dev-tool pins in the
-# Makefile — the niche Dependabot can't cover (FIX-025). The Makefile is the
-# only place a pin lives (FIX-042). On drift it opens a PR bumping the Makefile
-# and dispatches `check` and `docs` on that branch, so a breaking tool update
-# surfaces in the PR, not on trunk. The dispatch is needed because a PR opened
-# with GITHUB_TOKEN starts no `pull_request` run.
+# Makefile — the niche Dependabot can't cover. The Makefile is the only place a
+# pin lives. On drift it opens a PR bumping the Makefile and dispatches `check`
+# and `docs` on that branch, so a breaking tool update surfaces in the PR, not
+# on trunk. The dispatch is needed because a PR opened with GITHUB_TOKEN starts
+# no `pull_request` run.
 on:
   schedule:
     - cron: "0 6 * * 1" # Mondays, 06:00 UTC
@@ -27,7 +27,7 @@ jobs:
         run: bash scripts/check-tool-pins.sh
 
       # Requires: Settings → Actions → General → "Allow GitHub Actions to create
-      # and approve pull requests" (see FIX-025 §3.3).
+      # and approve pull requests".
       - name: Open a bump PR
         if: steps.check.outputs.changed == 'true'
         env:

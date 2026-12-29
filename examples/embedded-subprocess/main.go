@@ -1,8 +1,8 @@
-// Command embedded-subprocess demonstrates the embedded Sub-Process
-// (ADR-023, SRD-049): a fulfillment fragment runs as a nested scope inside
-// the same instance — its inner tasks read the parent's data through the
+// Command embedded-subprocess demonstrates the embedded Sub-Process (ADR-023,
+// §2.1 and §2.4): a fulfillment fragment runs as a nested scope inside the
+// same instance — its inner tasks read the parent's data through the
 // container walk-up, its locals die with the scope, and the parent resumes
-// when the fragment drains (BPMN §13.3.4). See README.md.
+// when the fragment drains. See README.md.
 package main
 
 import (

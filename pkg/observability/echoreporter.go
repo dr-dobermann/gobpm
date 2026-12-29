@@ -38,7 +38,7 @@ func echoMessage(ev Fact) string {
 
 // echoArgs flattens an event's identity and details into slog key/value args,
 // reusing the Attr* keys so the operator log and the observer stream correlate
-// on the same names (the one-vocabulary-two-channels point of §2.9).
+// on the same names (the one-vocabulary-two-channels point of ADR-013, §2.9).
 func echoArgs(ev Fact) []any {
 	args := make([]any, 0, 4+2*len(ev.Details))
 	if ev.NodeID != "" {

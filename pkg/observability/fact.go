@@ -26,15 +26,15 @@ const (
 	KindTaskState        Kind = "TaskState"        // user-task lifecycle
 	KindBoundary         Kind = "Boundary"         // boundary-event arm/fire/disarm
 	KindFault            Kind = "Fault"            // BPMN error / fault
-	KindEscalation       Kind = "Escalation"       // escalation throw/catch (non-fault, SRD-058)
-	KindCompensation     Kind = "Compensation"     // completion-ledger lifecycle + compensation runs (ADR-026, SRD-059)
-	KindRules            Kind = "Rules"            // decision evaluation on the Business Rule Engine (SRD-060)
-	KindScript           Kind = "Script"           // script execution on the Script Engine (SRD-064)
+	KindEscalation       Kind = "Escalation"       // escalation throw/catch (non-fault, ADR-013, §2.6)
+	KindCompensation     Kind = "Compensation"     // completion-ledger lifecycle + compensation runs (ADR-026, §2.7)
+	KindRules            Kind = "Rules"            // decision evaluation on the Business Rule Engine (ADR-013, §2.6)
+	KindScript           Kind = "Script"           // script execution on the Script Engine (ADR-031, §2.3)
 	KindDataChange       Kind = "DataChange"       // data-element change (observer-only)
-	KindScope            Kind = "Scope"            // nested-scope lifecycle (SRD-049)
-	KindCall             Kind = "Call"             // call-activity lifecycle (SRD-050)
-	KindDataObject       Kind = "DataObject"       // per-instance Data Object read/write (observer-only, SRD-063)
-	KindDataStore        Kind = "DataStore"        // engine-global Data Store read/write (SRD-068)
+	KindScope            Kind = "Scope"            // nested-scope lifecycle (ADR-013, §2.6)
+	KindCall             Kind = "Call"             // call-activity lifecycle (ADR-013, §2.6)
+	KindDataObject       Kind = "DataObject"       // per-instance Data Object read/write (observer-only, ADR-013, §2.6)
+	KindDataStore        Kind = "DataStore"        // engine-global Data Store read/write (ADR-013, §2.6)
 	KindAdHoc            Kind = "AdHoc"            // ad-hoc routing decisions (ADR-035)
 )
 
@@ -98,12 +98,12 @@ const (
 	PhaseAnnounced Phase = "Announced" // TaskState
 	PhaseTaken     Phase = "Taken"
 	PhaseWithdrawn Phase = "Withdrawn"
-	// The ownership lifecycle (ADR-020, §2.5.2, SRD-073 FR-8): a task acquires,
-	// releases and transfers an actualOwner without leaving the Active activity
-	// state — ownership is an attribute of a parked task, not a node phase, so
-	// these ride the TaskState stream alongside NodeProgress, never in place of it.
-	// Reassigned carries both parties; it cannot name the caller, since a
-	// reassignment is unguarded at the task level and the embedder authorizes it.
+	// The ownership lifecycle (ADR-020, §2.5.2): a task acquires, releases and
+	// transfers an actualOwner without leaving the Active activity state —
+	// ownership is an attribute of a parked task, not a node phase, so these ride
+	// the TaskState stream alongside NodeProgress, never in place of it. Reassigned
+	// carries both parties; it cannot name the caller, since a reassignment is
+	// unguarded at the task level and the embedder authorizes it.
 	PhaseClaimed    Phase = "Claimed"
 	PhaseUnclaimed  Phase = "Unclaimed"
 	PhaseReassigned Phase = "Reassigned"
@@ -115,64 +115,64 @@ const (
 	PhaseCaught   Phase = "Caught"
 	PhaseUncaught Phase = "Uncaught"
 	// PhaseUnresolved: an escalation reached the scope-chain root with no
-	// matching catcher (SRD-058 FR-4). Non-fault — the escalation analog of the
+	// matching catcher (ADR-006, §2.2). Non-fault — the escalation analog of the
 	// fault's Uncaught, but execution continues; logged, never silently dropped.
 	PhaseUnresolved Phase = "Unresolved" // Escalation / Compensation
 
-	// The completion-ledger lifecycle (ADR-026, §2.7, SRD-059 NFR-3): an entry is
-	// recorded Eligible at its activity's Completed, Folded when a completed
-	// child scope's ledger reparents into the enclosing scope's, and Discarded
-	// when the enclosing scope finishes with the entry never compensated — the
-	// normal end of the eligibility window. The observer stream is the ledger's
-	// audit log: recorded → folded* → consumed | discarded.
+	// The completion-ledger lifecycle (ADR-026, §2.7): an entry is recorded
+	// Eligible at its activity's Completed, Folded when a completed child scope's
+	// ledger reparents into the enclosing scope's, and Discarded when the
+	// enclosing scope finishes with the entry never compensated — the normal end
+	// of the eligibility window. The observer stream is the ledger's audit log:
+	// recorded → folded* → consumed | discarded.
 	PhaseEligible  Phase = "Eligible" // Compensation
 	PhaseFolded    Phase = "Folded"
 	PhaseDiscarded Phase = "Discarded"
-	// Compensating/Compensated fill the ADR-013 reserved slots (SRD-059
-	// FR-6): a handler invocation opens Compensating and closes Compensated —
-	// or the activity-side `Compensating → Failed` when the handler itself
-	// fails (a real Error-chain fault).
+	// Compensating/Compensated fill the ADR-013 reserved slots (ADR-026, §2.7):
+	// a handler invocation opens Compensating and closes Compensated — or the
+	// activity-side `Compensating → Failed` when the handler itself fails (a
+	// real Error-chain fault).
 	PhaseCompensating Phase = "Compensating"
 	PhaseCompensated  Phase = "Compensated"
 
-	// PhaseDeployed: a decision definition landed on a LIVE rule engine
-	// through its deploy surface (SRD-069 FR-5) — a runtime governance
-	// milestone (the ProcessLifecycle analog), echoed at Info.
+	// PhaseDeployed: a decision definition landed on a LIVE rule engine through
+	// its deploy surface (ADR-013, §2.6) — a runtime governance milestone (the
+	// ProcessLifecycle analog), echoed at Info.
 	PhaseDeployed Phase = "Deployed" // Rules
 
-	// PhaseInvoked: a Business Rule / Script Task's engine call opens
-	// (SRD-069 FR-1) — the start mark that pairs with Evaluated/Executed
-	// (or Failed), making engine-call latency derivable and a hung engine
-	// attributable. One fact per task execution, never per evaluation.
+	// PhaseInvoked: a Business Rule / Script Task's engine call opens (ADR-013,
+	// §2.6) — the start mark that pairs with Evaluated/Executed (or Failed),
+	// making engine-call latency derivable and a hung engine attributable. One
+	// fact per task execution, never per evaluation.
 	PhaseInvoked Phase = "Invoked" // Rules / Script
 
 	// PhaseEvaluated: a Business Rule Task's decision call returned and its
-	// result committed (SRD-060 FR-6). Failure reuses PhaseFailed with the
+	// result committed (ADR-013, §2.6). Failure reuses PhaseFailed with the
 	// decision-level details; the task failure itself still rides KindFault.
 	PhaseEvaluated Phase = "Evaluated" // Rules
 
-	// PhaseExecuted: a Script Task's script returned and its outputs
-	// committed (SRD-064 FR-5). Failure reuses PhaseFailed with the
-	// script-level details; the task failure itself still rides KindFault.
+	// PhaseExecuted: a Script Task's script returned and its outputs committed
+	// (ADR-031, §2.3). Failure reuses PhaseFailed with the script-level details;
+	// the task failure itself still rides KindFault.
 	PhaseExecuted Phase = "Executed" // Script
 
-	// PhaseRecovered: an instance was rebuilt from its checkpoint and
-	// resumed (SRD-070 FR-8) — the recovery milestone, echoed at Info.
+	// PhaseRecovered: an instance was rebuilt from its checkpoint and resumed
+	// (ADR-033, §2.9) — the recovery milestone, echoed at Info.
 	PhaseRecovered Phase = "Recovered" // InstanceState
 
-	// PhaseCheckpointDeferred: a checkpoint could not be captured or
-	// saved (an in-flight construct the document doesn't cover yet, an
-	// uncodable payload, a failed save) — the instance keeps running on
-	// volatile state until the next transition retries (SRD-070 FR-4).
-	// Echoed at Warn: durability is off and the operator must see it.
+	// PhaseCheckpointDeferred: a checkpoint could not be captured or saved (a
+	// value that can't be read or encoded, a failed save or lease renewal) — the
+	// instance keeps running on volatile state until the next transition retries
+	// (ADR-013, §2.6). Echoed at Warn: durability is off and the operator must
+	// see it.
 	PhaseCheckpointDeferred Phase = "CheckpointDeferred" // InstanceState
 
-	// PhaseDehydrated: a fully-idle instance released ALL its goroutines
-	// while every track parked on a held, dehydratable wait (SRD-071
-	// FR-2/FR-10) — the loop exited, its checkpoint is the wake source.
-	// PhaseHydrated: a trigger woke it — rebuilt from the checkpoint, the
-	// woken wait continued (SRD-071 FR-4). Both InstanceState, echoed at
-	// Info (the kind default) — normal-operation milestones, not degradation.
+	// PhaseDehydrated: a fully-idle instance released ALL its goroutines while
+	// every track parked on a held, dehydratable wait (ADR-033, §2.9) — the loop
+	// exited, its checkpoint is the wake source. PhaseHydrated: a trigger woke
+	// it — rebuilt from the checkpoint, the woken wait continued. Both
+	// InstanceState, echoed at Info (the kind default) — normal-operation
+	// milestones, not degradation.
 	PhaseDehydrated Phase = "Dehydrated" // InstanceState
 	PhaseHydrated   Phase = "Hydrated"
 
@@ -182,7 +182,7 @@ const (
 	// one that reports. Echoed at Warn.
 	PhaseDetached Phase = "Detached" // InstanceState
 
-	// An Ad-Hoc Sub-Process routing decision (ADR-035, §2.2, SRD-074 FR-12):
+	// An Ad-Hoc Sub-Process routing decision (ADR-035, §2.2 and §2.6):
 	// PhaseOffered names the candidate set one Router answer produced,
 	// PhaseActivated the candidate that started and who selected it. The
 	// container's own outcome reuses Completed/Canceled — a settled container is
@@ -195,9 +195,9 @@ const (
 	PhaseValueDeleted Phase = "Value_Deleted"
 
 	// A Data Object / Data Store data movement through a task's data
-	// associations (SRD-063 / SRD-068): PhaseRead is the value flowing INTO the
-	// node (DataObject/DataStore → Node), PhaseWritten is the produced value
-	// flowing OUT (Node → DataObject/DataStore).
+	// associations (ADR-013, §2.6): PhaseRead is the value flowing INTO the node
+	// (DataObject/DataStore → Node), PhaseWritten is the produced value flowing
+	// OUT (Node → DataObject/DataStore).
 	PhaseRead    Phase = "Read"    // DataObject / DataStore
 	PhaseWritten Phase = "Written" // DataObject / DataStore
 )
@@ -220,7 +220,7 @@ const (
 	AttrPrevTrackID = "prev_track_id"
 	// AttrUserID names the actor a human-task fact is about — the claimer, the
 	// releaser, or the completer. AttrFromUserID/AttrToUserID name the two parties
-	// of a reassignment, which has no single subject (SRD-073 FR-8).
+	// of a reassignment, which has no single subject (ADR-020, §2.5.2).
 	AttrUserID            = "user_id"
 	AttrFromUserID        = "from_user_id"
 	AttrToUserID          = "to_user_id"
@@ -228,10 +228,9 @@ const (
 	AttrWorkerID          = "worker_id"
 	AttrTopic             = "topic"
 	AttrEventDefinitionID = "event_definition_id"
-	// AttrEventDefinitionType and AttrEventProcessorID were canonized by
-	// ADR-022, §2.5 but had no constant, so every call site retyped them as
-	// string literals — the vocabulary unenforced in the direction opposite to
-	// the unregistered keys (FIX-035 §1.2).
+	// AttrEventDefinitionType and AttrEventProcessorID are canonical keys of
+	// ADR-022, §2.5; the constants keep call sites from retyping them as string
+	// literals.
 	AttrEventDefinitionType = "event_definition_type"
 	AttrEventProcessorID    = "event_processor_id"
 	AttrWaiterID            = "waiter_id"
@@ -241,25 +240,26 @@ const (
 	AttrCorrelationValue    = "correlation_value"
 	AttrError               = "error"
 	AttrEscalation          = "escalation"
-	// Decision evaluation on the Business Rule Engine (SRD-060 FR-6). Names
-	// and counts only — never decision payload values (the masking rule).
+	// Decision evaluation on the Business Rule Engine. Names and counts only —
+	// never decision payload values (the masking rule, ADR-013, §2.9).
 	AttrDecisionRef    = "decision_ref"
 	AttrImplementation = "implementation"
 	AttrRowCount       = "row_count"
 	AttrResultVariable = "result_variable"
-	// Script execution on the Script Engine (SRD-064 FR-5). The format and
-	// count only — never script source or output values (the masking rule).
+	// Script execution on the Script Engine. The format and count only — never
+	// script source or output values (the masking rule, ADR-031, §2.3).
 	AttrScriptFormat = "script_format"
 	AttrOutputCount  = "output_count"
-	// AttrStage (SRD-069 FR-2) qualifies a Rules/Script Failed fact: the
-	// engine call itself failed ("engine") or the call succeeded and the
-	// result commit failed ("commit") — every Invoked closes either way.
+	// AttrStage (ADR-013, §2.6) qualifies a Rules/Script Failed fact: the engine
+	// call itself failed ("engine") or the call succeeded and the result commit
+	// failed ("commit") — every Invoked closes either way.
 	AttrStage = "stage"
-	// AttrRuleCount (SRD-069 FR-5): a registered/deployed decision
-	// table's rule count — a count, never rule bodies (the masking rule).
+	// AttrRuleCount: a registered/deployed decision table's rule count — a
+	// count, never rule bodies (the masking rule, ADR-013, §2.9).
 	AttrRuleCount = "rule_count"
-	// AttrOrdinal (SRD-059): a completion-ledger entry's 0-based completion
-	// order within its scope — the reverse-compensation order's authority.
+	// AttrOrdinal (ADR-026, §2.7): a completion-ledger entry's 0-based
+	// completion order within its scope — the reverse-compensation order's
+	// authority.
 	AttrOrdinal     = "ordinal"
 	AttrChosenFlows = "chosen_flows"
 	AttrVersion     = "version"
@@ -267,29 +267,30 @@ const (
 	AttrBackoff     = "backoff"
 	AttrDataPath    = "data_path"
 	AttrScopePath   = "scope_path"
-	// AttrTransactionMethod (SRD-095): the abort coordinator a Transaction
-	// scope is bound to (ADR-028, §2.1), on the abort's Thrown fact — and on
-	// the Failed fact a scope bound to no coordinator reports instead.
+	// AttrTransactionMethod: the abort coordinator a Transaction scope is bound
+	// to (ADR-028, §2.1), on the abort's Thrown fact — and on the Failed fact a
+	// scope bound to no coordinator reports instead.
 	AttrTransactionMethod = "transaction_method"
 
-	// A Data Object / Data Store movement (SRD-063 / SRD-068). AttrDataName is
-	// the association's item name (the Data Object's scope name, or the Data
-	// Store key); AttrDataStore is the resolved dataStoreRef (engine store only).
-	// Names only — never the moved value (the masking rule).
+	// A Data Object / Data Store movement. AttrDataName is the association's item
+	// name (the Data Object's scope name, or the Data Store key); AttrDataStore
+	// is the resolved dataStoreRef (engine store only). Names only — never the
+	// moved value (the masking rule, ADR-013, §2.9).
 	AttrDataName  = "data_name"
 	AttrDataStore = "data_store"
 
-	// AttrLoopCounter (SRD-054): the 0-based iteration ordinal a looped composite
-	// activity's scope carries, so each Standard-Loop pass is individually
-	// observable on its scope facts.
+	// AttrLoopCounter (ADR-025, §2.13b.1f): the 0-based iteration ordinal a
+	// looped composite activity's scope carries, so each Standard-Loop pass is
+	// individually observable on its scope facts.
 	AttrLoopCounter = "loop_counter"
 
-	// Call-activity linkage (SRD-050): stamped on every fact a CHILD instance
-	// emits, stitching its trace back to the caller across the reuse boundary.
+	// Call-activity linkage (ADR-023, §2.7): stamped on every fact a CHILD
+	// instance emits, stitching its trace back to the caller across the reuse
+	// boundary.
 	AttrParentInstanceID   = "parent_instance_id"
 	AttrCallActivityNodeID = "call_activity_node_id"
 
-	// Ad-Hoc routing (SRD-074 §3.6). AttrCandidates is the comma-joined inner
+	// Ad-Hoc routing (ADR-035, §2.6). AttrCandidates is the comma-joined inner
 	// activity ids one Router answer offered — an EMPTY value is meaningful: the
 	// Router was consulted and chose to stop, which is not the same as never
 	// having been asked. AttrSelectedBy names who picked the activated activity
@@ -300,7 +301,7 @@ const (
 	AttrSelectedBy = "selected_by"
 	AttrStopReason = "stop_reason"
 
-	// Call-activity facts (SRD-050 FR-10): emitted by the caller — the called
+	// Call-activity facts (ADR-013, §2.6): emitted by the caller — the called
 	// process key, the RESOLVED version bound (the latest-at-launch audit
 	// point), and the launched child instance id.
 	AttrCalledKey = "called_key"
@@ -313,9 +314,9 @@ const (
 	AttrChildInstanceID = "child_instance_id"
 
 	// AttrObserverType names the concrete Go type of a host observer whose
-	// OnFact panicked (FIX-035). The type is the only handle the engine has on
-	// it: an observer is a host-supplied value the engine assigns no id, so
-	// there is nothing more specific to report it by.
+	// OnFact panicked. The type is the only handle the engine has on it: an
+	// observer is a host-supplied value the engine assigns no id, so there is
+	// nothing more specific to report it by.
 	AttrObserverType = "observer_type"
 
 	// AttrEngineID is the engine that a fact comes from, AttrOwnerEngineID the one
@@ -335,10 +336,10 @@ const (
 	AttrAction     = "action"
 	AttrReason     = "reason"
 
-	// Model elements that name a real BPMN or engine object but had no
-	// canonical key, so every call site spelled them by hand (FIX-035 §1.4).
-	// AttrAssociationSourceID is spelled in full: the bare "source_id" it
-	// replaces is meaningless away from the association it belongs to.
+	// Keys of model elements that name a real BPMN or engine object, so that no
+	// call site spells them by hand. AttrAssociationSourceID is spelled in full:
+	// the bare "source_id" it replaces is meaningless away from the association
+	// it belongs to.
 	AttrFlowID              = "flow_id"
 	AttrArmID               = "arm_id"
 	AttrAssociationID       = "association_id"

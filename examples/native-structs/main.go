@@ -1,9 +1,9 @@
 // Command native-structs demonstrates native-struct adapters (ADR-011,
-// §2.9.5, SRD-045): the host's OWN Order struct participates directly as
-// process data — adapters.Wrap returns a live view (wrap, not convert), a
-// host-side SetPath writes through it into the live struct, the gateway
-// routes on order.total reaching into it, and committed wrapped receipts
-// surface per-path DataChange facts. See README.md.
+// §2.9.5): the host's OWN Order struct participates directly as process data
+// — adapters.Wrap returns a live view (wrap, not convert), a host-side
+// SetPath writes through it into the live struct, the gateway routes on
+// order.total reaching into it, and committed wrapped receipts surface
+// per-path DataChange facts. See README.md.
 package main
 
 import (

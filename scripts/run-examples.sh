@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # run-examples.sh — execute every example module end-to-end, in parallel, and
-# report each one as its own folded group in the original order (FIX-029,
-# SRD-095 M5).
+# report each one as its own folded group in the original order.
 #
-# The sweep used to be a serial loop: 49 modules, each `go run .` under a
-# timeout, one after another. The examples are independent processes, so they
-# run N at a time here; what parallelism would otherwise cost — interleaved
-# logs, a `::group::` fold torn open by another example's lines, a failure
-# buried mid-stream — is avoided by buffering each example's output to its own
-# file and printing the groups only when everything has finished, in the order
-# the modules were given. A failed example prints its log inside its group;
-# a passing one prints nothing but the group markers, as before.
+# Each example is a `go run .` under a timeout. The examples are independent
+# processes, so they run N at a time here; what parallelism would otherwise cost
+# — interleaved logs, a `::group::` fold torn open by another example's lines, a
+# failure buried mid-stream — is avoided by buffering each example's output to
+# its own file and printing the groups only when everything has finished, in the
+# order the modules were given. A failed example prints its log inside its
+# group; a passing one prints nothing but the group markers.
 #
 # Usage: run-examples.sh <example-dir>...
 # Env:   GO (go), EXAMPLE_TIMEOUT (timeout|gtimeout), EXAMPLE_RUN_TIMEOUT (90s),

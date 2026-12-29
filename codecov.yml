@@ -1,9 +1,9 @@
 # Codecov configuration.
 #
 # Keep Codecov's measured scope aligned with the in-repo diff-coverage gate
-# (internal/covercheck.DefaultExcluded, SRD-002): CLI entry points, generated
-# mocks, and runnable examples are not unit-tested by design — their logic lives
-# in (and is covered through) internal/ packages — so Codecov ignores them too.
+# (covercheck's default exclusions): CLI entry points, generated mocks, and
+# runnable examples are not unit-tested by design — their logic lives in (and is
+# covered through) internal/ packages — so Codecov ignores them too.
 #
 # Log/observability statements are EXCLUDED from the enforced diff-coverage gate
 # (covercheck -exclude-lines, Makefile COVER_EXCLUDE). Codecov has no

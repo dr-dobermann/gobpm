@@ -3,10 +3,10 @@
 //
 // It exists because every other extension point has an in-core implementation
 // that costs no third-party dependency, and the Script Task did not. Lua
-// (adapters/lua, SRD-065) is a real script engine and the right choice when a
-// model carries interpreted source — but it brings an interpreter with it, and
-// the core holds to stdlib + uuid (SAD-001 G2). So the in-core option executes
-// the one language the core already has: Go.
+// (adapters/lua, ADR-031, §2.4) is a real script engine and the right choice
+// when a model carries interpreted source — but it brings an interpreter with
+// it, and the core holds to stdlib + uuid (SAD-001 G2). So the in-core option
+// executes the one language the core already has: Go.
 //
 // It is the same move gooper makes for Service Tasks. The host writes Go,
 // registers it under a name, and the model refers to the name:

@@ -1,5 +1,5 @@
-// Command standard-loop demonstrates a BPMN Standard Loop (§13.3.6, SRD-054):
-// an activity marked WithLoop re-runs while its loopCondition holds. Here a
+// Command standard-loop demonstrates a BPMN Standard Loop (ADR-025, §2.3): an
+// activity marked WithLoop re-runs while its loopCondition holds. Here a
 // single Service Task runs three times, reading the engine-published 0-based
 // loopCounter each pass (the condition is loopCounter < 3). See README.md.
 package main

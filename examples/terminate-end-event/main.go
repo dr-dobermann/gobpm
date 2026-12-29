@@ -1,6 +1,6 @@
-// Command terminate-end-event demonstrates a Terminate End Event (SRD-030 / BPMN
-// §13.5.6): one branch of a parallel process reaches a Terminate End Event and
-// abnormally terminates the whole instance, canceling the other in-flight branch.
+// Command terminate-end-event demonstrates a Terminate End Event (ADR-006, §2.2):
+// one branch of a parallel process reaches a Terminate End Event and abnormally
+// terminates the whole instance, canceling the other in-flight branch.
 //
 //	start → split ─┬─ fraud-check ──> terminate-end   (kills the instance)
 //	               └─ process-payment ──> payment-done

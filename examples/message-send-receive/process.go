@@ -85,8 +85,8 @@ func buildProcess(done chan struct{}, received *string) (*process.Process, error
 
 	// confirm: a trailing ServiceTask that reads the received-order DataObject
 	// from the per-instance scope by name (via its DataReader) and signals
-	// completion — so main reads the value without racing the engine and
-	// without touching the shared model object (SRD-063: a DataObject's value
+	// completion — so main reads the value without racing the engine and without
+	// touching the shared model object (ADR-030, §2.3: a DataObject's value
 	// lives in the per-instance scope, not on the definition object).
 	confirmOp, err := gooper.New("confirm-op",
 		func(ctx context.Context, r service.DataReader,

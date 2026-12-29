@@ -1,10 +1,10 @@
 // Package tasks defines the engine's external-worker execution contract: an
-// asynchronous fetch-and-lock job queue (ADR-021, §2.4, SRD-036). The engine
-// Enqueues a job and parks the ServiceTask; a worker FetchAndLocks it, executes,
-// and reports (Complete/Fail); the report re-enters the instance loop as a
-// WorkerOutcome and resumes the parked track. The in-process default lives in
-// the localdispatcher sibling subpackage; a remote adapter (HTTP/gRPC) is a
-// future extension (ADR-004).
+// asynchronous fetch-and-lock job queue (ADR-021, §2.4). The engine Enqueues a
+// job and parks the ServiceTask; a worker FetchAndLocks it, executes, and
+// reports (Complete / ReportBpmnError / ReportStatus / Fail); the report
+// re-enters the instance loop as a WorkerOutcome and resumes the parked track.
+// The in-process default lives in the localdispatcher sibling subpackage; a
+// remote adapter (HTTP/gRPC) is a future extension (ADR-004).
 package tasks
 
 import (
@@ -24,9 +24,9 @@ import (
 // a Topic can't be passed where a JobID is expected, and vice versa.
 type (
 	// JobID identifies one execution of a worker-dispatched ServiceTask; a
-	// worker treats it as an idempotency key. It embeds the owning instance's id
-	// (see MakeJobID) so a completion routes back to that instance without a
-	// separate registry (SRD-036 §4.5).
+	// worker treats it as an idempotency key (ADR-021, §2.5). It embeds the
+	// owning instance's id (see MakeJobID) so a completion routes back to that
+	// instance without a separate registry.
 	JobID string
 	// Topic is a job's type/fetch key — a worker fetches by topic, and it
 	// equals a ServiceTask's WithWorker topic.
@@ -51,8 +51,8 @@ const jobIDSep = "|"
 
 // MakeJobID composes a JobID for a worker-dispatched ServiceTask on instanceID,
 // embedding that id so ReportJobCompletion routes the outcome back to the owning
-// instance without a registry (SRD-036 §4.5). The suffix is a fresh unique id,
-// so two jobs on the same instance never collide.
+// instance without a registry. The suffix is a fresh unique id, so two jobs on
+// the same instance never collide.
 func MakeJobID(instanceID string) JobID {
 	return JobID(instanceID + jobIDSep + foundation.GenerateID())
 }
@@ -65,26 +65,27 @@ func (j JobID) InstanceID() string {
 	return instanceID
 }
 
-// Policy is a worker-dispatched ServiceTask's resolved outcome policy. Under
-// EngineAuthoritative (SRD-038) the dispatcher uses it to classify a raw fault
-// (ErrorMapper) and drive technical retries (RetryPolicy); under WorkerTrusted
-// (SRD-039) it is shipped to the worker. The instance resolves it (two-level:
-// per-service over engine-wide) at enqueue. A nil Policy = an in-process task or
-// a not-yet-populated job.
+// Policy is a worker-dispatched ServiceTask's resolved outcome policy (ADR-021,
+// §2.6). Under EngineAuthoritative the dispatcher uses it to classify a raw
+// fault (ErrorMapper) and drive technical retries (RetryPolicy); under
+// WorkerTrusted the worker runs it. A job carries it in both modes, and the
+// local dispatcher hands a worker the same Policy that it reads itself (#431).
+// The instance resolves it (two-level: per-service over engine-wide) at enqueue.
+// A job with a nil Policy gets no output mapping, classification or retry.
 type Policy struct {
 	// ErrorMapper classifies a raw fault; nil = raw faults fall through to the
 	// default Technical outcome.
 	ErrorMapper ErrorMapper
-	// RetryPolicy drives technical-fault retries; wired in SRD-038 M7 (nil when
-	// unset).
+	// RetryPolicy drives technical-fault retries. On a job of the engine it is
+	// never nil: if none is set, it is DefaultRetryPolicy.
 	RetryPolicy RetryPolicy
 	// OutputMapping shapes a completion's raw body into the final committed output;
-	// applied by the policy owner (dispatcher/worker), not the track (SRD-039 M8).
-	// Empty = the raw output is committed directly.
+	// applied by the policy owner (dispatcher/worker), not the track. Empty = the
+	// raw output is committed directly.
 	OutputMapping []OutputRule
 	// Trust selects the policy locus — the worker (WorkerTrusted) or the engine's
 	// dispatcher (EngineAuthoritative). Resolved at enqueue; never trustUnset on a
-	// shipped job (SRD-039 M9).
+	// shipped job.
 	Trust TrustMode
 }
 
@@ -108,9 +109,10 @@ type LockedJob struct {
 // WorkerDispatcher is an asynchronous fetch-and-lock job queue (ADR-021, §2.4).
 // Enqueue is engine-facing; FetchAndLock / ExtendLock and the four terminal
 // reports (Complete / ReportBpmnError / ReportStatus / Fail) are worker-facing.
-// The reports mirror the four outcome kinds (SRD-037 §2.6): a worker either
+// The reports mirror the four outcome kinds (ADR-021, §2.6): a worker either
 // self-classifies (ReportBpmnError / ReportStatus) or reports a raw Fault the
-// engine ErrorMapper classifies.
+// engine ErrorMapper classifies. The local dispatcher delivers what these two
+// self-classifying reports send under either trust mode (#431).
 type WorkerDispatcher interface {
 	// Enqueue adds a job to the queue (non-blocking); the engine then parks the
 	// ServiceTask. A queue that has a job with this ID keeps the one it has, and
@@ -164,50 +166,53 @@ type WorkerDispatcher interface {
 		value data.Value,
 	) error
 
-	// Fail reports a raw fault the engine ErrorMapper classifies (§2.6). A
+	// Fail reports a raw fault the engine ErrorMapper classifies. A
 	// pure-technical fault carries only Fault.Cause (empty code, nil body) and
-	// falls through to the default technical outcome.
+	// falls through to the default technical outcome. The local dispatcher
+	// applies the RetryPolicy to it under either trust mode (#431).
 	Fail(ctx context.Context, jobID JobID, workerID WorkerID, fault Fault) error
 }
 
 // JobCompletionSink routes a worker's terminal report to the owning instance.
-// The engine implements it; a dispatcher calls it from Complete/Fail. Keeping
-// this separate from WorkerDispatcher keeps the queue decoupled from instance
-// internals (SRD-036 §4.1).
+// The engine implements it; a dispatcher calls it with a job's terminal
+// report. Keeping this separate from WorkerDispatcher keeps the queue
+// decoupled from instance internals.
 type JobCompletionSink interface {
 	ReportJobCompletion(ctx context.Context, outcome *WorkerOutcome) error
 }
 
 // SinkBinder is an optional dispatcher capability: the engine binds its
-// completion sink at startup so the dispatcher can deliver outcomes back. A
-// dispatcher that reaches the engine another way (e.g. a remote adapter) need
-// not implement it.
+// completion sink when it is created, so the dispatcher can deliver outcomes
+// back. A dispatcher that reaches the engine another way (e.g. a remote adapter)
+// need not implement it.
 type SinkBinder interface {
 	BindSink(sink JobCompletionSink)
 }
 
 // LoggerBinder is an optional dispatcher capability: the engine binds its
-// configured logger (from the runtime config) at startup, so a dispatcher's own
-// lifecycle logging uses the embedder's logger rather than a private default. A
-// dispatcher that manages its own logging need not implement it.
+// configured logger (from the runtime config) when it is created, so a
+// dispatcher's own lifecycle logging uses the embedder's logger rather than a
+// private default. A dispatcher that manages its own logging need not implement
+// it.
 type LoggerBinder interface {
 	BindLogger(logger observability.Logger)
 }
 
 // ExpressionEngineBinder is an optional dispatcher capability: the engine binds
-// its expression engine at startup so the dispatcher can run a Job's ErrorMapper
-// (which evaluates FormalExpressions) when it classifies a raw fault engine-side
-// under EngineAuthoritative (SRD-038). A dispatcher that never classifies
+// its expression engine when it is created, so the dispatcher can run a Job's
+// ErrorMapper (which evaluates FormalExpressions) when it classifies a raw fault
+// (ADR-021, §2.6). A dispatcher that never classifies
 // engine-side (e.g. a WorkerTrusted-only remote adapter) need not implement it.
 type ExpressionEngineBinder interface {
 	BindExpressionEngine(ee expression.Engine)
 }
 
 // ReporterBinder is an optional dispatcher capability: the engine binds
-// its observable-event sink (ADR-013, §2.7) at startup so the dispatcher can
-// emit JobState events (enqueue/lock/report/retry/exhaust/reclaim) onto the one
-// engine-wide seam. A third-party dispatcher that does not implement it simply
-// does not emit — the optional-capability pattern.
+// its observable-event sink (ADR-013, §2.7) when it is created, so the
+// dispatcher can emit JobState events
+// (enqueue/lock/report/retry/exhaust/reclaim) onto the one engine-wide seam. A
+// third-party dispatcher that does not implement it simply does not emit — the
+// optional-capability pattern.
 type ReporterBinder interface {
 	BindReporter(sink observability.Reporter)
 }

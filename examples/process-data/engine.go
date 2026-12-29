@@ -53,7 +53,7 @@ func runProcess(engine *thresher.Thresher, m *demo, done <-chan string) error {
 		{m.resultB, "Welcome, dr.Dobermann!"},
 	} {
 		// Read the result from THIS instance's scope, by the DataObject's name,
-		// through the instance handle's data reader (SRD-063).
+		// through the instance handle's data reader (ADR-030, §2.3).
 		datum, readErr := h.Data().GetData(res.do.Name())
 		if readErr != nil {
 			return fmt.Errorf("read data object %q: %w", res.do.Name(), readErr)

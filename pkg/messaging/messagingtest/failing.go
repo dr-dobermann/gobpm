@@ -173,8 +173,7 @@ func (s *FailingSubscription) Added() []string {
 // Unsubscribed reports whether the subscription has been torn down. It is the
 // observable behind "the engine gave the subscription back instead of leaving
 // it partly keyed" — an assertion on the error alone would pass for code that
-// reports the failure and keeps the subscription, which is the bug (FIX-041
-// §4.3).
+// reports the failure and keeps the subscription, which is the bug.
 func (s *FailingSubscription) Unsubscribed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

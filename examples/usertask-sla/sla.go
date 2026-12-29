@@ -34,11 +34,9 @@ var slaMarks = []slaMark{
 // durationExpr builds the timer's timeDuration: a RELATIVE deadline, measured
 // from the moment the boundary arms.
 //
-// Before SRD-077 this could not be expressed at all — the constructor refused a
-// timeDuration without a timeCycle beside it — so relative timers had to be
-// faked with a date expression computing time.Now().Add(d) at evaluation time
-// (see examples/boundary-events). That workaround bypasses the engine's
-// injected Clock; this does not.
+// A date expression computing time.Now().Add(d) at evaluation time (see
+// examples/boundary-events) would bypass the engine's injected Clock; a
+// timeDuration does not.
 func durationExpr(id string, d time.Duration) data.FormalExpression {
 	return goexpr.Must(nil,
 		data.MustItemDefinition(values.NewVariable(time.Duration(0))),

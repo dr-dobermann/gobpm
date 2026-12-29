@@ -72,7 +72,7 @@ func (r *Recorder) add(s Span) {
 // liveSpan is an in-progress span. Its mutating methods may be called from
 // different goroutines than the one that started it (the observability.Span
 // contract permits concurrent use), so every access to data/ended is guarded by
-// mu (FIX-014 1.11).
+// mu.
 type liveSpan struct {
 	rec   *Recorder
 	data  Span

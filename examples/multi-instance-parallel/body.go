@@ -18,7 +18,7 @@ import (
 // all complete first.
 func buildPanel() (*activities.SubProcess, error) {
 	mi, err := activities.NewMultiInstance(
-		// no WithSequential → parallel (the §13.3.7 default).
+		// no WithSequential → parallel (the default, ADR-025, §2.5).
 		activities.WithInputCollection("reviewers", "reviewer"),
 		activities.WithOutputCollection("scores", "score"))
 	if err != nil {

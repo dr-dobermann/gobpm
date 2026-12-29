@@ -64,8 +64,8 @@ func run() error {
 		return fmt.Errorf("start process: %w", err)
 	}
 
-	// Block until the instance finishes — the handle's completion signal
-	// replaces the manual done channel and the grace sleep (SRD-018).
+	// Block until the instance finishes — the handle's completion signal makes a
+	// manual done channel and a grace sleep unnecessary (ADR-013, §2.1).
 	state, err := h.WaitCompletion(ctx)
 	if err != nil {
 		return fmt.Errorf("waiting for completion: %w", err)

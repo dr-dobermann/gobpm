@@ -78,15 +78,15 @@ func (reg *Registry) Register(name string, d rules.DecisionFunc) error {
 
 	reg.mu.Unlock()
 
-	// The registrar audit (SRD-069 FR-4): names only, successes only,
-	// silent while unbound.
+	// The registrar audit (ADR-027, §2.1): names only, successes only, silent
+	// while unbound.
 	//
 	// Reported OUTSIDE the lock, because the sink is the HOST's (BindReporter
 	// takes whatever the embedding application supplies) and a host call under
 	// the registry lock queues every other registration and every Evaluate
-	// lookup behind a latency this engine does not control — FIX-038 §1.1's
-	// shape, which Evaluate below already avoids by reading under the lock and
-	// calling outside it.
+	// lookup behind a latency this engine does not control — a shape which
+	// Evaluate below already avoids by reading under the lock and calling
+	// outside it.
 	if sink != nil {
 		sink.Report(observability.Fact{
 			Kind:  observability.KindRules,
@@ -101,9 +101,9 @@ func (reg *Registry) Register(name string, d rules.DecisionFunc) error {
 	return nil
 }
 
-// BindReporter binds the engine's observable-event sink (SRD-069 FR-3) —
-// the registrar surfaces emit KindRules facts once bound. A nil sink is
-// ignored, keeping the current silence.
+// BindReporter binds the engine's observable-event sink (ADR-027, §2.1) — the
+// registrar surfaces emit KindRules facts once bound. A nil sink is ignored,
+// keeping the current silence.
 func (reg *Registry) BindReporter(sink observability.Reporter) {
 	if sink == nil {
 		return

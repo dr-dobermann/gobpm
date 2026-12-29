@@ -16,8 +16,8 @@ coverage.*
 # Dependency directories (remove the comment below to include it)
 # vendor/
 bin/
-# generated/ mocks are committed (FIX-023) so `go test ./...` works on a clean
-# checkout; regenerate with `make gen_mock_files`. `make mock-check` guards drift.
+# generated/ mocks are committed so `go test ./...` works on a clean checkout;
+# regenerate with `make gen_mock_files`. `make mock-check` guards drift.
 
 # Editor / app artifacts
 **/.obsidian/
@@ -91,15 +91,15 @@ examples/association-expressions/association-expressions
 examples/usertask-sla/usertask-sla
 examples/incident-retry/incident-retry
 
-# the MkDocs site build output (SRD-080; built by `make docs-build` / CI)
+# the MkDocs site build output (built by `make docs-build` / CI)
 /site/
 
 # Python bytecode (scripts/mkdocs_hooks.py)
 __pycache__/
 
-# The gate's own record of itself (FIX-039): the last run's verdict and a
-# machine-local timing baseline. Not source — and a baseline from a 24-core box
-# is false on a 2-core runner, so it is never shared.
+# The gate's own record of itself: the last run's verdict and a machine-local
+# timing baseline. Not source — and a baseline from a 24-core box is false on a
+# 2-core runner, so it is never shared.
 .ci/
 
 # macOS Finder metadata

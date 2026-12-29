@@ -134,13 +134,13 @@ func testSaveWithoutGroupRejected(t *testing.T, r repository.Repository) {
 	bad.Group = ""
 
 	if err := r.Save(context.Background(), bad); err == nil {
-		t.Fatal("a group-less record must be rejected (SRD-078 FR-1)")
+		t.Fatal("a group-less record must be rejected (ADR-033, §2.8)")
 	}
 }
 
 func testSaveUnregisteredGroupRejected(t *testing.T, r repository.Repository) {
 	if err := r.Save(context.Background(), rec("i1")); err == nil {
-		t.Fatal("a record referencing an unestablished group must be rejected (SRD-078 FR-1)")
+		t.Fatal("a record referencing an unestablished group must be rejected (ADR-033, §2.8)")
 	}
 }
 
@@ -362,7 +362,7 @@ func testListGroupScoped(t *testing.T, r repository.Repository) {
 
 func testListEmptyGroupRejected(t *testing.T, r repository.Repository) {
 	if _, err := r.ListInFlight(context.Background(), "", now); err == nil {
-		t.Fatal("an empty group must be rejected (SRD-078 FR-1)")
+		t.Fatal("an empty group must be rejected (ADR-033, §2.8)")
 	}
 }
 

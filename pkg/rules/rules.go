@@ -53,13 +53,12 @@ type Deployer interface {
 	Deploy(ctx context.Context, definition []byte) error
 }
 
-// ReporterBinder is an optional rule-engine capability (SRD-069 FR-3, the
-// tasks.ReporterBinder shape): the engine binds its observable-event sink
-// at startup so the rule engine's registrar surfaces (register/deploy) can
-// emit KindRules audit facts. An engine that doesn't implement it simply
-// doesn't emit — and an implementing engine emits nothing while unbound
-// (pre-startup registrations are construction-time wiring, not runtime
-// governance).
+// ReporterBinder is an optional rule-engine capability (ADR-027, §2.1, the
+// tasks.ReporterBinder shape): the engine binds its observable-event sink when
+// it is created, so the rule engine's registrar surfaces (register/deploy) can emit
+// KindRules audit facts. An engine that doesn't implement it simply doesn't
+// emit — and an implementing engine emits nothing while unbound (registrations
+// before that are construction-time wiring, not runtime governance).
 type ReporterBinder interface {
 	BindReporter(sink observability.Reporter)
 }

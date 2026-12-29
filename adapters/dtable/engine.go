@@ -74,8 +74,8 @@ func (e *Engine) Register(t *Table) error {
 
 	e.tables[t.name] = t
 
-	// The registrar audit (SRD-069 FR-5): names and counts only,
-	// successes only, silent while unbound.
+	// The registrar audit (ADR-027, §2.1): names and counts only, successes
+	// only, silent while unbound.
 	e.reportTable(observability.PhaseRegistered, t, nil)
 
 	return nil
@@ -107,9 +107,9 @@ func (e *Engine) reportTable(
 	})
 }
 
-// BindReporter binds the engine's observable-event sink (SRD-069 FR-3) —
-// the registrar surfaces emit KindRules facts once bound. A nil sink is
-// ignored, keeping the current silence.
+// BindReporter binds the engine's observable-event sink (ADR-027, §2.1) — the
+// registrar surfaces emit KindRules facts once bound. A nil sink is ignored,
+// keeping the current silence.
 func (e *Engine) BindReporter(sink observability.Reporter) {
 	if sink == nil {
 		return

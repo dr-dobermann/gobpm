@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # ci-run.sh — run a gate phase as numbered, announced, timed steps, and record
-# the phase's own verdict (FIX-039).
+# the phase's own verdict.
 #
-# The gate used to report pass/fail through an exit code and progress through
-# unstructured log text, which made every downstream observer responsible for
-# information only the gate holds. That produced a masked exit code, a lost
-# verdict when a wrapper was killed, a fabricated pass from a truncating filter,
-# a liveness check that matched its own command line, and a step classifier that
-# ran backwards — five failures, none of them in the gate. So the gate says what
-# it is doing and records how it ended, and nobody downstream re-derives either.
+# An exit code and unstructured log text make every downstream observer
+# responsible for information only the gate holds: an exit code gets masked, a
+# verdict is lost when a wrapper is killed, a truncating filter fabricates a
+# pass, a liveness check matches its own command line and a step classifier runs
+# backwards — none of which is a failure of the gate. So the gate says what it
+# is doing and records how it ended, and nobody downstream re-derives either.
 #
 # Usage: ci-run.sh <phase-label> <step>...
 # Env:   MAKE (defaults to make), CI_DIR (defaults to .ci), CI_HEARTBEAT (30)
@@ -33,14 +32,14 @@ CI_HEARTBEAT="${CI_HEARTBEAT:-30}"
 
 # setsid is util-linux: Linux has it, macOS does not, and Homebrew's util-linux
 # is keg-only so it is absent from a default PATH there too. It is what puts
-# the heartbeat in its own process group; without it the heartbeat printed
-# nothing at all on macOS and each step emitted a `command not found` line
-# instead — the silence FIX-039 exists to break, on the platform this is
-# developed on. So the group trick is used when it is available and the
-# heartbeat is stopped by killing its `sleep` child directly when it is not.
-# SETSID is a command PREFIX, empty when the tool is absent: an unquoted empty
-# expansion disappears, which an array would not do under `set -u` on the bash
-# 3.2 macOS ships.
+# the heartbeat in its own process group; a bare call to it would print no
+# heartbeat on macOS, only a `command not found` line for each step — the
+# silence the heartbeat exists to break, on the platform this is developed on.
+# So the group trick is used when it is available and the heartbeat is stopped
+# by killing its `sleep` child directly when it is not. SETSID is a command
+# PREFIX, empty when the tool is absent: an unquoted empty expansion
+# disappears, which an array would not do under `set -u` on the bash 3.2 macOS
+# ships.
 if command -v setsid >/dev/null 2>&1; then
 	HEARTBEAT_GROUP=1
 	SETSID=setsid

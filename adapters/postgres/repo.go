@@ -17,12 +17,12 @@ import (
 // flip is_default to any other row (ADR-033, §2.7).
 const defaultTenantID = "default"
 
-// Save stores the record with compare-and-set semantics (SRD-078
-// FR-4): rec.RecVersion must equal the stored version (0 creates); the
-// stored version increments on success; a mismatch fails with
-// errs.ConcurrentUpdate. The record must carry its creator's engine
-// group; an empty Tenant resolves to the group's flag-designated
-// default tenant row, created idempotently on first use.
+// Save stores the record with compare-and-set semantics (ADR-033, §2.7):
+// rec.RecVersion must equal the stored version (0 creates); the stored
+// version increments on success; a mismatch fails with errs.ConcurrentUpdate.
+// The record must carry its creator's engine group; an empty Tenant resolves
+// to the group's flag-designated default tenant row, created idempotently on
+// first use.
 func (r *Repo) Save(ctx context.Context, rec repository.InstanceRecord) error {
 	if rec.ID == "" {
 		return errs.New(
@@ -238,8 +238,8 @@ func (r *Repo) ListInFlight(
 	return ids, nil
 }
 
-// RegisterGroup establishes the engine group in the registry (SRD-078
-// FR-1), idempotently.
+// RegisterGroup establishes the engine group in the registry (ADR-033, §2.8),
+// idempotently.
 func (r *Repo) RegisterGroup(ctx context.Context, group string) error {
 	if group == "" {
 		return errs.New(

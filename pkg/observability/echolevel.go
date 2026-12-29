@@ -27,21 +27,21 @@ var kindLevel = map[Kind]slog.Level{
 	KindScript:           slog.LevelDebug,
 	// A Data Store access is engine-global shared state — operationally
 	// significant enough to log (unlike the observer-only per-instance
-	// KindDataObject below), but flow-level, so Debug (SRD-068).
+	// KindDataObject below), but flow-level, so Debug (ADR-013, §2.6).
 	KindDataStore: slog.LevelDebug,
 	// An ad-hoc routing decision — which activities were offered, which was
 	// chosen and by whom, why the container stopped — is a human-steered
 	// milestone, so it echoes at Info beside KindScope and KindTaskState rather
-	// than at flow-tracing Debug (SRD-074 §3.6).
+	// than at flow-tracing Debug (ADR-013, §2.6).
 	KindAdHoc: slog.LevelInfo,
 }
 
 // kindNoEcho lists kinds that never reach the operator log — the observer stream
 // carries them alone. KindDataChange qualifies: its ~ten-writes-per-node volume
-// would drown flow tracing even at Debug (the §2.10 flood guard).
+// would drown flow tracing even at Debug (the ADR-013, §2.10 flood guard).
 var kindNoEcho = map[Kind]bool{
 	KindDataChange: true,
-	// KindDataObject is per-instance Data Object churn (SRD-063) — same
+	// KindDataObject is per-instance Data Object churn (ADR-013, §2.6) — same
 	// ~per-node-write volume as KindDataChange, so it too would drown flow
 	// tracing; the observer stream carries it alone.
 	KindDataObject: true,
@@ -63,22 +63,22 @@ var phaseOverride = map[phaseKey]slog.Level{
 	{KindJobState, PhaseLockReclaimed}:    slog.LevelWarn,
 	// An unresolved escalation is not a fault, but it is a likely modeling
 	// mistake (a throw with no reachable catcher) — surface it at Warn so it is
-	// logged, never silently dropped (SRD-058 FR-4).
+	// logged, never silently dropped (ADR-013, §2.6).
 	{KindEscalation, PhaseUnresolved}: slog.LevelWarn,
 	// A decision-evaluation failure is operator-relevant context for the fault
-	// that follows it (SRD-060 FR-6).
+	// that follows it (ADR-013, §2.6).
 	{KindRules, PhaseFailed}: slog.LevelWarn,
-	// A runtime deploy is a governance milestone — the ProcessLifecycle
-	// analog on the rules seam (SRD-069 FR-6).
+	// A runtime deploy is a governance milestone — the ProcessLifecycle analog
+	// on the rules seam (ADR-013, §2.6).
 	{KindRules, PhaseDeployed}: slog.LevelInfo,
-	// A deferred checkpoint means durability is OFF while the instance
-	// runs — operator-relevant degradation (SRD-070 FR-4/FR-8).
+	// A deferred checkpoint means durability is OFF while the instance runs —
+	// operator-relevant degradation.
 	{KindInstanceState, PhaseCheckpointDeferred}: slog.LevelWarn,
 	{KindInstanceState, PhaseDetached}:           slog.LevelWarn,
-	// A script-execution failure — same posture (SRD-064 FR-5).
+	// A script-execution failure — same posture (ADR-013, §2.6).
 	{KindScript, PhaseFailed}: slog.LevelWarn,
-	// Same rule for a compensation throw that resolved to nothing (SRD-059
-	// FR-8): logged at Warn, never a fault, never silent.
+	// Same rule for a compensation throw that resolved to nothing (ADR-026,
+	// §2.7): logged at Warn, never a fault, never silent.
 	{KindCompensation, PhaseUnresolved}: slog.LevelWarn,
 }
 

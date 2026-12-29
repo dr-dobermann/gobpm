@@ -33,7 +33,7 @@ type ResolvedSlot struct {
 // owner cannot lose the ability to finish work it already holds.
 //
 // Being write-once and read-only after distribution, one value is safely shared
-// by the instance's task registry and the engine-level one (SRD-073 FR-5a).
+// by the instance's task registry and the engine-level one.
 type Eligibility struct {
 	Assignee        ResolvedSlot
 	CandidateUsers  ResolvedSlot
@@ -68,16 +68,17 @@ func DeniedEligibility() Eligibility {
 // Authorize reports whether actor may act on taskID, applying ADR-020, §2.5's
 // verdict to the frozen sets:
 //
-//   - no triad member declared — the task is open to any actor (BPMN's
-//     unspecified performer);
+//   - no triad member and no role declared — the task is open to any actor
+//     (BPMN's unspecified performer);
 //   - an assignee declared — only a matching UserID is authorized, and the
 //     candidate slots are not consulted at all (the restrictive gate);
-//   - otherwise — a matching candidate user OR an intersecting candidate group.
+//   - otherwise — a matching candidate user, an intersecting candidate group or a
+//     matching role.
 //
 // A nil error means authorized. A non-nil error is the NON-TERMINAL denial: the
 // caller keeps the task parked and waits for the right actor. The denial is
 // authored here so every caller — the UserTask, the instance loop, the engine's
-// pre-hydration task gate — surfaces the identical error (SRD-073 FR-5d).
+// pre-hydration task gate — surfaces the identical error.
 func (e Eligibility) Authorize(taskID string, actor hi.Actor) error {
 	if taskID == "" {
 		return errs.New(

@@ -46,9 +46,9 @@ type EngineRuntime interface {
 	// fails loud with the wire-an-adapter message.
 	ScriptEngine() script.Engine
 	// DataStores returns the engine-global Data Store registry a
-	// DataStoreReference resolves its store from by dataStoreRef (BPMN §10.4.1,
-	// ADR-030, §2.5). Each store outlives every instance and is shared across
-	// them; a process may reference many distinct stores. Never nil — absent an
+	// DataStoreReference resolves its store from by dataStoreRef (ADR-030,
+	// §2.5). Each store outlives every instance and is shared across them; a
+	// process may reference many distinct stores. Never nil — absent an
 	// override, an empty in-memory registry is wired (an unregistered ref then
 	// fails loud).
 	DataStores() datastore.Registry
@@ -62,19 +62,19 @@ type EngineRuntime interface {
 
 	// WorkerErrorMapper is the engine-wide default ErrorMapper applied to a
 	// worker-dispatched ServiceTask's raw fault when the task carries no
-	// per-service WithErrorMapper (SRD-037 FR-3, two-level config). nil = no
+	// per-service WithErrorMapper (ADR-021, §2.6, two-level config). nil = no
 	// default (a raw fault falls through to the default technical outcome).
 	WorkerErrorMapper() tasks.ErrorMapper
 
 	// WorkerRetryPolicy is the engine-wide default RetryPolicy applied to a
 	// worker-dispatched ServiceTask's technical fault when the task carries no
-	// per-service WithRetryPolicy (SRD-038 FR-6, two-level config). nil = fall
+	// per-service WithRetryPolicy (ADR-021, §2.7, two-level config). nil = fall
 	// back to tasks.DefaultRetryPolicy at resolution.
 	WorkerRetryPolicy() tasks.RetryPolicy
 
 	// WorkerTrustDefault is the engine-wide default trust mode applied to a
 	// worker-dispatched ServiceTask that carries no per-service WithWorkerTrust
-	// (SRD-039 M9, two-level config). The zero value (trustUnset) resolves to
-	// WorkerTrusted (the ADR-021 default) at enqueue.
+	// (two-level config). The zero value (trustUnset) resolves to WorkerTrusted
+	// (the ADR-021, §2.6 default) at enqueue.
 	WorkerTrustDefault() tasks.TrustMode
 }

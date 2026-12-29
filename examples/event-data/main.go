@@ -1,11 +1,11 @@
-// Command event-data demonstrates event data attachment (ADR-040, §2.7,
-// SRD-094): a message START EVENT's output association fills a declared
-// process input from the message payload, the same payload lands in a data
-// object, and a message END EVENT's input association sources a declared
-// process output — the standard's Start/End special case (§10.4.2), which
-// lets the message route reach the same contract a Call Activity binds. The
-// host publishes "order placed" and receives "quote ready" carrying the
-// total the process computed. See README.md.
+// Command event-data demonstrates event data attachment (ADR-040, §2.7): a
+// message START EVENT's output association fills a declared process input
+// from the message payload, the same payload lands in a data object, and a
+// message END EVENT's input association sources a declared process output —
+// the standard's Start/End special case, which lets the message route reach
+// the same contract a Call Activity binds. The host publishes "order placed"
+// and receives "quote ready" carrying the total the process computed. See
+// README.md.
 package main
 
 import (

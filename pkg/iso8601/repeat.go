@@ -8,7 +8,7 @@ import (
 )
 
 // Repeat is a parsed ISO 8601 bounded repeating interval — the form BPMN's
-// timeCycle carries (Table 10.101). The engine stores the two fields
+// timeCycle carries (BPMN Table 10.101). The engine stores the two fields
 // separately, as a repetition count beside its interval, so this is exactly the
 // shape a TimerEventDefinition consumes.
 type Repeat struct {

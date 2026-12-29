@@ -18,9 +18,9 @@ import (
 //	              ├╌ 90%  → [urgent]    → end-urgent
 //	              └╌ 100% → [escalated] → end-escalated
 //
-// Each boundary carries a timeDuration ALONE — the relative one-shot timer form
-// SRD-077 unlocked. They are separate bounded timers, not one recurring timer:
-// 50/90/100 are not a uniform interval, so no cycle can express them.
+// Each boundary carries a timeDuration ALONE — the relative one-shot timer
+// form. They are separate bounded timers, not one recurring timer: 50/90/100
+// are not a uniform interval, so no cycle can express them.
 func buildProcess(rec *notices) (*process.Process, error) {
 	if err := data.CreateDefaultStates(); err != nil {
 		return nil, fmt.Errorf("default states: %w", err)

@@ -1,4 +1,4 @@
-// Command escalation-events demonstrates Escalation events (SRD-058): a
+// Command escalation-events demonstrates Escalation events (ADR-023, §2.6): a
 // non-critical signal a sub-process raises to hand a business condition to an
 // enclosing handler, without faulting the instance.
 package main

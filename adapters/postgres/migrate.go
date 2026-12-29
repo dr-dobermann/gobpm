@@ -12,9 +12,9 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 )
 
-// migrationsFS embeds the versioned SQL migrations (SRD-078 FR-5):
-// NNNN_*.sql, applied in order, each in its own transaction, recorded
-// in schema_version by number.
+// migrationsFS embeds the versioned SQL migrations (ADR-033, §2.7):
+// NNNN_*.sql, applied in order, each in its own transaction, recorded in
+// schema_version by number.
 //
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
@@ -71,12 +71,12 @@ func parseMigrations(names []string) ([]migration, error) {
 	return mm, nil
 }
 
-// Migrate creates or upgrades the adapter's objects (renv.Migrator,
-// SRD-078 FR-5): the schema itself, the schema_version ledger, then
-// every pending migration — each in one transaction that holds an
-// advisory lock and re-checks the current version, so concurrently
-// booting engines serialize instead of colliding on DDL. Re-running
-// over an up-to-date schema is a no-op.
+// Migrate creates or upgrades the adapter's objects (renv.Migrator, ADR-033,
+// §2.7): the schema itself, the schema_version ledger, then every pending
+// migration — each in one transaction that holds an advisory lock and
+// re-checks the current version, so concurrently booting engines serialize
+// instead of colliding on DDL. Re-running over an up-to-date schema is a
+// no-op.
 func (r *Repo) Migrate(ctx context.Context) error {
 	if _, err := r.db.ExecContext(ctx,
 		"CREATE SCHEMA IF NOT EXISTS "+r.schema); err != nil {

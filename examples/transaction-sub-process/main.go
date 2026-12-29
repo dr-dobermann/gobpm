@@ -1,6 +1,6 @@
 // Command transaction-sub-process demonstrates a Transaction Sub-Process
-// (SRD-061, ADR-028): a Sub-Process variant that aborts atomically on a Cancel
-// End Event — the ACID-style all-or-nothing unit in BPMN form.
+// (ADR-028, §2.1 and §2.3): a Sub-Process variant that aborts atomically on a
+// Cancel End Event — the ACID-style all-or-nothing unit in BPMN form.
 package main
 
 import (

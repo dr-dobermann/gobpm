@@ -11,11 +11,11 @@ import (
 )
 
 // OutputRule extracts a value from a Complete's raw response body into a named
-// output variable (ADR-021, §2.5, SRD-037 FR-7). Path is a body-path expression
-// (in-process binding: gobpm expressions over Go values, reading the body as the
-// "body" datum); Var is the output variable it fills — a plain name ("orderId")
-// or a structural path ("order.items[0].price", ADR-011, §2.9.3) that shapes
-// one nested output value; Required makes a path the body doesn't satisfy a fault
+// output variable (ADR-021, §2.5). Path is a body-path expression (in-process
+// binding: gobpm expressions over Go values, reading the body as the "body"
+// datum); Var is the output variable it fills — a plain name ("orderId") or a
+// structural path ("order.items[0].price", ADR-011, §2.9.3) that shapes one
+// nested output value; Required makes a path the body doesn't satisfy a fault
 // rather than a skipped mapping.
 type OutputRule struct {
 	Path     data.FormalExpression
@@ -35,12 +35,12 @@ type outputHead struct {
 // data to commit as the ServiceTask's output, one datum per Var head. A plain Var
 // ("orderId") emits its evaluated value whole; a set of structural Vars sharing a
 // head ("order.total", "order.items[0].price") assembles ONE record for that head
-// via values.SetPath (ADR-011, §2.9.3). Mixing a whole-value and a
-// structural rule on one head, or a malformed Var path, is a classified mapping
-// error; a required path that fails to evaluate is a fault (a worker response that
-// violates the contract → technical fault), an optional one is skipped. The body
-// is exposed to Path as the "body" datum through the same transient Source the
-// ErrorMapper classifier uses (SRD-037 §4.5).
+// via values.SetPath (ADR-011, §2.9.3). Mixing a whole-value and a structural rule
+// on one head, or a malformed Var path, is a classified mapping error; a required
+// path that fails to evaluate is a fault (a worker response that violates the
+// contract → technical fault), an optional one is skipped. The body is exposed to
+// Path as the "body" datum through the same transient Source the ErrorMapper
+// classifier uses (ADR-021, §2.6).
 func ApplyOutputMapping(
 	ctx context.Context,
 	ee expression.Engine,
@@ -193,8 +193,8 @@ func evalRule(
 }
 
 // outputDatum wraps an assembled value as a Ready, named output datum. It
-// errors instead of panicking on a bad name (FIX-026 — mapped output names
-// come from worker-supplied policy data).
+// errors instead of panicking on a bad name (mapped output names come from
+// the mapping rules the caller supplies).
 func outputDatum(name string, v data.Value) (data.Data, error) {
 	datum, err := data.ReadyValueParameter(name, v)
 	if err != nil {

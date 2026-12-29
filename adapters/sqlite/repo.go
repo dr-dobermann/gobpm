@@ -16,7 +16,7 @@ const defaultTenantID = "default"
 
 // timeLayout encodes an instant as TEXT so that STRING comparison is
 // CHRONOLOGICAL comparison — the property ListInFlight's `lease_expiry <= ?`
-// depends on (SRD-091 §3.2).
+// depends on (ADR-037, §2.4).
 //
 // It is fixed-width and always UTC, and both matter. time.RFC3339Nano trims
 // trailing zeros from the fraction, so "…:05.5Z" and "…:05.50Z" denote the

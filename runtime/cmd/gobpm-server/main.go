@@ -1,12 +1,12 @@
 // Package main is the placeholder for the gobpm-server binary.
 //
 // This binary will host the standalone runtime layer per ADR-004
-// (docs/design/ADR-004-runtime-environment-contract.md). At SRD-001
-// landing time it is a stub: it prints a placeholder message and exits.
+// (docs/design/ADR-004-runtime-environment-contract.md). It is a stub: it
+// prints a placeholder message and exits.
 //
-// Subsequent SRDs will fill in Phase 1 startup (Logger wiring),
-// configuration loading, engine construction, HTTP / gRPC listeners,
-// and so on — per ADR-004, §4.3.
+// Still to be filled in are Phase 1 startup (Logger wiring), configuration
+// loading, engine construction, HTTP / gRPC listeners, and so on — per
+// ADR-004, §4.3.
 package main
 
 import (
@@ -17,7 +17,7 @@ import (
 const helpText = `gobpm-server — placeholder
 
 This is the stub binary for the goBpm runtime layer. Real functionality
-will be added per the SRD sequence implementing ADR-004
+will be added to implement ADR-004
 (see docs/design/ADR-004-runtime-environment-contract.md).
 
 Usage:

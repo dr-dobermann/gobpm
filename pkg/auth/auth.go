@@ -1,9 +1,9 @@
 // Package auth defines the AuthorizationProvider extension: the engine's
 // authorization slot for sensitive operations. The default is allow-all (the
 // library delegates authorization to the host application — ADR-002, §4.2 and §6);
-// it lives in the allowall sibling subpackage. Enforcement call-sites are not
-// wired in the skeleton (SRD-004 N2), and a production authorization contract
-// is owned by its own ADR (ADR-001, §9).
+// it lives in the allowall sibling subpackage. The engine does not call Authorize
+// yet, and a production authorization contract is owned by its own ADR (ADR-001,
+// §9).
 package auth
 
 import "context"

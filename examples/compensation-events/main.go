@@ -1,5 +1,5 @@
-// Command compensation-events demonstrates BPMN compensation (SRD-059,
-// ADR-026): undoing work a completed activity already did, driven by a
+// Command compensation-events demonstrates BPMN compensation (ADR-026, §2.2
+// and §2.4): undoing work a completed activity already did, driven by a
 // compensation throw that fires each registered handler in reverse order.
 package main
 
