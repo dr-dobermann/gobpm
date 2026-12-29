@@ -139,6 +139,9 @@ start, _ := events.NewStartEvent("order-received",
     events.WithCorrelationKey(key))
 ```
 
+A message from which the key can't be read starts nothing. The engine logs an error, "an event has
+started no instance and is dropped", with the process and the cause, and serves the next message.
+
 Only the producer is started explicitly; the handler is registered and left for
 the engine to instantiate:
 

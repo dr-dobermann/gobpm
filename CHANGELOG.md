@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`EngineState/Started` comes when the recovery is done** (#429, ADR-002, §4.8), and `State()` is
+  `Starting` until then. The host can register processes meanwhile; other calls are refused.
+- **A paused engine starts no instance from a message or a signal** (#439, ADR-013, §2.5). A message
+  stays with the broker until the engine goes on.
 - **Breaking: `events.NewEndEvent` refuses an error without a code** (#427). Such an End Event ended its
   branch as if nothing had happened.
 - **Breaking: a wait for a message in the body of a parallel Multi-Instance needs an iteration
@@ -222,6 +226,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`Run` can be called again after it has failed** (#429). The event hub refused a second start for
+  the life of the engine, and the extensions that had started weren't stopped.
+- **No message is served before the engine has started** (#429). It could create an instance on a
+  store that wasn't migrated, or a second instance for a conversation that the recovery hadn't
+  reached.
+- **A wait that ends while the engine is paused gives its subscription up** (#439). It took the
+  message of another instance later. `Shutdown` that met a pause returned without stopping.
+- **`UnregisterVersion` and `UnregisterProcess` can be repeated after an error** (#438). The version
+  was gone from the registry and still started instances.
+- **One message without a readable key doesn't end the automatic start of its process.** No message
+  started an instance any more until the engine was restarted.
 - **A compensation handler that fails doesn't end the compensation** (#434, ADR-026, §2.11). The
   other activities were never compensated, no fact named them, and a Transaction left through
   its Cancel boundary as if all were undone. The rest waits for the incident now; a retry has

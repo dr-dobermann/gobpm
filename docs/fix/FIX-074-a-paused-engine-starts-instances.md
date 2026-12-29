@@ -19,12 +19,15 @@
 1. The engine is paused. `StartProcess` is refused, but a message or a signal starts an instance.
 2. An instance leaves a wait while the engine is paused, by a cancel for example. Its subscription
    stays, and later takes a message that is meant for another instance (FIX-069 for a paused engine).
+3. `Shutdown` meets a pause of another goroutine. It returns nil, and the engine isn't stopped.
 
 ---
 
 ## §2 Root Cause Analysis
 
 - The pause changes the state, and the starters don't look at it.
+- `Shutdown` changes the state it has read. If that has changed meanwhile, it takes the engine for
+  stopped by someone else.
 - `UnregisterEvent` is refused unless the engine is `Started`, as the calls are that begin something.
 - **Not caught:** the tests of the pause look at the state only.
 
@@ -42,7 +45,7 @@
 
 ### §3.2 Changes by file
 
-#### §3.2.1 `pkg/thresher/pause.go` (new), `thresher.go`
+#### §3.2.1 `pkg/thresher/starters.go` (new), `thresher.go`
 
 `UpdateState` withdraws the starters after `Paused` and subscribes them for `Started`. If they can't
 be subscribed, the engine stays paused and the error is returned. A subscription that can't be
@@ -54,9 +57,10 @@ time.
 A starter that gets an event while the engine is paused or stops doesn't take it
 (`eventproc.ErrNotTaken`), and the broker has the message again.
 
-#### §3.2.3 `pkg/thresher/thresher.go`, `UnregisterEvent`
+#### §3.2.3 `pkg/thresher/thresher.go`, `UnregisterEvent` and `Shutdown`
 
-A paused engine lets a wait be given up.
+A paused engine lets a wait be given up. `Shutdown` tries again if the state has changed between its
+two steps.
 
 #### §3.2.4 ADR-013, ADR-015, the guide `concepts/engine.md` and CHANGELOG
 
@@ -75,6 +79,8 @@ A paused engine lets a wait be given up.
 | T-5 | a starter can't be subscribed when the engine goes on | an error, the engine is paused; the next attempt succeeds |
 | T-6 | an instance that waits for a message is canceled while the engine is paused | the message goes to the next instance |
 | T-7 | an engine stops while a start message is delivered | the message is with the broker |
+| T-8 | `Shutdown` and pauses run at once | the engine is stopped when `Shutdown` returns |
+| T-9 | an instance of a paused engine begins a wait, a throw or a call | `InvalidState` |
 
 ### §4.2 The gate
 

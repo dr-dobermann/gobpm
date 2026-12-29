@@ -170,6 +170,9 @@ The rules a developer must know:
   non-latest version just drops it, leaving a gap (`Registrations` may return
   `[1 3]`). An effective rollback: unregister the latest and the previous version
   becomes latest for every subsequent `StartLatest`.
+- **A call that fails changes nothing.** If the start events of a version can't be moved, because
+  the broker refuses for example, `RegisterProcess`, `UnregisterVersion` and `UnregisterProcess`
+  return the error, and the versions are as before. Repeat the call.
 - **Running instances are unaffected** by unregistering their version — each
   keeps executing against its own frozen snapshot; stop everything via engine
   shutdown, not by unregistering.

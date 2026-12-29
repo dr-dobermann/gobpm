@@ -17,81 +17,62 @@ func regWithStarters(key string, version, n int) *ProcessRegistration {
 	}
 }
 
-// TestRemoveVersionLockedContract pins removeVersionLocked's return tuple:
-// not-found, middle removal (no promote), latest removal (promote = the new
-// latest's starters), and last-version removal (full drop + counter forgotten).
+// TestRemoveVersionLockedContract: a version that isn't there, one in the middle, the
+// latest, and the last one, with which the counter is forgotten.
 func TestRemoveVersionLockedContract(t *testing.T) {
 	th, err := New("lk-remove-version")
 	require.NoError(t, err)
 
 	const key = "p"
 
-	// Three versions whose starter-slice lengths encode their version, so a
-	// promoted slice is identifiable by length.
-	v1 := regWithStarters(key, 1, 1)
-	v2 := regWithStarters(key, 2, 2)
-	v3 := regWithStarters(key, 3, 3)
+	v1, v2, v3 := regWithStarters(key, 1, 1), regWithStarters(key, 2, 2),
+		regWithStarters(key, 3, 3)
 	th.registrations[key] = []*ProcessRegistration{v1, v2, v3}
 	th.nextVersion[key] = 3
 
-	// An unknown registration reports not-found and changes nothing.
-	found, wasLatest, promote := th.removeVersionLocked(
-		&ProcessRegistration{key: key, version: 9})
-	require.False(t, found)
-	require.False(t, wasLatest)
-	require.Nil(t, promote)
-	require.Equal(t, []*ProcessRegistration{v1, v2, v3}, th.registrations[key])
+	after := func(reg *ProcessRegistration, found bool, next *ProcessRegistration) {
+		t.Helper()
 
-	// Removing the middle version: found, not latest, nothing to promote.
-	found, wasLatest, promote = th.removeVersionLocked(v2)
-	require.True(t, found)
-	require.False(t, wasLatest)
-	require.Nil(t, promote)
-	require.Equal(t, []*ProcessRegistration{v1, v3}, th.registrations[key])
+		gotFound, gotNext := th.versionAfterLocked(reg)
+		require.Equal(t, found, gotFound)
+		require.Same(t, next, gotNext)
+	}
 
-	// Removing the latest (v3) promotes the now-newest remaining (v1, starters
-	// length 1).
-	found, wasLatest, promote = th.removeVersionLocked(v3)
-	require.True(t, found)
-	require.True(t, wasLatest)
-	require.Len(t, promote, 1)
+	unknown := &ProcessRegistration{key: key, version: 9}
+	after(unknown, false, nil)
+	require.False(t, th.removeVersionLocked(unknown))
+	require.Equal(t, []*ProcessRegistration{v1, v2, v3}, th.versionsLocked(key))
 
-	// Removing the last remaining version drops the key and forgets the counter.
-	found, wasLatest, promote = th.removeVersionLocked(v1)
-	require.True(t, found)
-	require.True(t, wasLatest)
-	require.Nil(t, promote)
-	_, hasRegs := th.registrations[key]
-	require.False(t, hasRegs)
-	_, hasCounter := th.nextVersion[key]
-	require.False(t, hasCounter)
+	after(v2, true, nil)
+	after(v3, true, v2)
+	require.True(t, th.removeVersionLocked(v2))
+	require.Equal(t, []*ProcessRegistration{v1, v3}, th.versionsLocked(key))
+
+	after(v3, true, v1)
+	require.True(t, th.removeVersionLocked(v3))
+
+	after(v1, true, nil)
+	require.True(t, th.removeVersionLocked(v1))
+	require.Empty(t, th.keysLocked())
+	require.NotContains(t, th.nextVersion, key)
 }
 
-// TestRemoveKeyLockedContract pins removeKeyLocked: unknown key reports
-// not-existed; a populated key returns the latest version's starters and drops
-// both the registrations and the version counter.
+// TestRemoveKeyLockedContract: all versions and the counter go; an unknown key is no error.
 func TestRemoveKeyLockedContract(t *testing.T) {
 	th, err := New("lk-remove-key")
 	require.NoError(t, err)
 
-	live, existed := th.removeKeyLocked("nope")
-	require.False(t, existed)
-	require.Nil(t, live)
+	th.removeKeyLocked("nope")
 
 	const key = "p"
 
-	v1 := regWithStarters(key, 1, 1)
-	v2 := regWithStarters(key, 2, 2)
-	th.registrations[key] = []*ProcessRegistration{v1, v2}
+	th.registrations[key] = []*ProcessRegistration{
+		regWithStarters(key, 1, 1), regWithStarters(key, 2, 2)}
 	th.nextVersion[key] = 2
 
-	live, existed = th.removeKeyLocked(key)
-	require.True(t, existed)
-	require.Len(t, live, 2) // the latest (v2) starters
-	_, hasRegs := th.registrations[key]
-	require.False(t, hasRegs)
-	_, hasCounter := th.nextVersion[key]
-	require.False(t, hasCounter)
+	th.removeKeyLocked(key)
+	require.Empty(t, th.keysLocked())
+	require.NotContains(t, th.nextVersion, key)
 }
 
 // TestReserveReleaseKeyLocked pins the correlation-key reservation contract:
@@ -106,37 +87,6 @@ func TestReserveReleaseKeyLocked(t *testing.T) {
 
 	th.releaseKeyLocked("k")
 	require.True(t, th.reserveKeyLocked("k"))
-}
-
-// TestWiringClaimIsExclusive pins the claim handshake directly (FIX-036 §1.8).
-// Its losing side — a second claim on an already-wired version — only happens
-// when RegisterProcess and Run's sweep reach the same registration, which is a
-// race no test can schedule; the primitive that decides it is pinned here
-// instead, and T-8 pins the behaviour it produces.
-func TestWiringClaimIsExclusive(t *testing.T) {
-	th, err := New("claim", WithoutBanner(), WithoutStartupConfig())
-	require.NoError(t, err)
-
-	reg := &ProcessRegistration{key: "k", id: "r1", version: 1}
-
-	require.True(t, th.claimWiringLocked(reg), "the first claim wins")
-	require.False(t, th.claimWiringLocked(reg),
-		"a second claim finds the wiring already owned")
-
-	th.releaseWiringLocked(reg)
-	require.True(t, th.claimWiringLocked(reg),
-		"a released claim can be taken again — promote-on-removal depends on it")
-
-	// the sweep skips a version already claimed, and claims one that is not.
-	th.registrations["k"] = []*ProcessRegistration{reg}
-	require.Empty(t, th.claimLatestRegistrationsLocked(),
-		"the sweep leaves an already-wired version alone")
-
-	th.setLatestWiredLocked("k", false)
-	require.Len(t, th.claimLatestRegistrationsLocked(), 1)
-
-	// an unknown key is a no-op, not a panic.
-	th.setLatestWiredLocked("absent", true)
 }
 
 // TestReservationIgnoresAnUntrackedOwner covers the takeover rule's other

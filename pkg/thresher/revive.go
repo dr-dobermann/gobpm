@@ -265,7 +265,7 @@ func (t *Thresher) restoreClaimed(
 		instance.WithCheckpointCursor(
 			c.rec.RecVersion, c.rec.Lease.Incarnation, c.rec.Lease.Expiry))
 
-	return instance.Restore(c.doc, c.s, scope.EmptyDataPath, &t.cfg, t,
+	return instance.Restore(c.doc, c.s, scope.EmptyDataPath, &t.cfg, instanceSide{t},
 		t.taskDist, pending, append(opts, extra...)...)
 }
 

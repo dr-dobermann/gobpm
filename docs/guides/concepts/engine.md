@@ -119,6 +119,7 @@ Starting and discovery have more entry points:
 | `Forget(ids…) error` | release terminal and detached instances from tracking (all-or-nothing; still-live id rejected). |
 | `Observe(o) *Subscription` | subscribe to the engine-wide observation stream. |
 | `State() State` | the engine's current lifecycle state (lock-free). |
+| `UpdateState(s State) error` | pause a started engine (`Paused`) or let it go on (`Started`). |
 
 > `RegisterProcess` is **not** an idempotent no-op: re-registering an existing
 > key mints a NEW version (ADR-019). The latest version supersedes for
@@ -232,8 +233,11 @@ The five core calls map to five responsibilities:
   `WithManualStart()` opts out, so the process is instantiated only via
   `StartProcess`.
 - **`Run(ctx)`** brings the engine goroutine and the event hub up; the engine's
-  lifecycle is tied to `ctx`. It transitions `NotStarted → Starting → Started`
-  (publishing `Started` only once the hub accepts). Cancelling `ctx` — here the
+  lifecycle is tied to `ctx`. It transitions `NotStarted → Starting → Started`.
+  `Started` comes last, after the extensions, the migration of the store and the recovery of the
+  instances. Until then the calls of the host are refused, except `RegisterProcess`, and a message
+  or a signal that starts an instance waits. If `Run` fails, it stops what it has started and
+  can be called again. Cancelling `ctx` — here the
   5-second timeout — cascade-terminates running instances and unblocks the hub.
 - **`StartLatest(key)`** launches one instance of the newest registered version
   and returns its handle. The instance runs its own goroutines (tracks) until an
@@ -247,6 +251,12 @@ The five core calls map to five responsibilities:
   context — cascade-terminating every running instance and unblocking the hub —
   waits (bounded by `ctx`) for each instance to settle, then drains the event
   hub. It is idempotent and returns `ctx.Err()` if the deadline hits first.
+
+**A paused engine starts no instance**, not by a call and not by an event. A message that would
+start one stays with the broker until the engine goes on. A signal is not kept: BPMN signals reach
+those who listen at that moment. A running instance goes on until it needs the engine, and what it
+begins then, a wait, a throw or a call, is refused. If a process can't get its start events back,
+`UpdateState(Started)` returns the error, and the engine stays paused.
 
 The engine's own lifecycle states are a closed set — `NotStarted`, `Starting`,
 `Started`, `Paused`, `Stopping`, `Stopped` — read via `State()`, which is a

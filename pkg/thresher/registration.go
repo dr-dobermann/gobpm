@@ -15,9 +15,7 @@ type ProcessRegistration struct {
 	version  int                // 1-based, increments per key in registration order
 	manual   bool               // registered WithManualStart
 	// wired records whether this version's starters are currently on the hub.
-	// Guarded by Thresher.m. Two paths wire starters — RegisterProcess and Run's
-	// one-time sweep — and they are not mutually exclusive, so the flag is what
-	// lets whichever arrives first claim the work.
+	// Guarded by Thresher.m; it changes only under the lock of the key.
 	wired bool
 }
 

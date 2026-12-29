@@ -136,7 +136,7 @@ func TestShutdownFromInvalidRejected(t *testing.T) {
 }
 
 // regFailHub starts cleanly and runs until its context is canceled, but fails
-// every persistent-event registration — it drives the registerAllStarters
+// every persistent-event registration — it drives the wireLatest
 // failure path in Run while leaving Start (so the engine reaches Started) and
 // Run (so the hub goroutine is live and must be torn down) intact.
 type regFailHub struct {
@@ -153,6 +153,8 @@ func (regFailHub) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
+func (regFailHub) Shutdown(context.Context) error { return nil }
+
 func (h regFailHub) RegisterPersistentEvent(
 	eventproc.EventProcessor, flow.EventDefinition,
 ) error {
@@ -160,7 +162,7 @@ func (h regFailHub) RegisterPersistentEvent(
 }
 
 // TestRunRollsBackWhenStarterRegistrationFails covers FIX-013 §1.2 (audit
-// third-pass §2.7): when registerAllStarters fails after Started is published,
+// third-pass §2.7): when a start event can't subscribe,
 // Run must roll the lifecycle back to NotStarted and stop the hub goroutine,
 // instead of stranding a half-started engine that rejects a retry and leaves
 // Shutdown to tear down a half-wired engine.
@@ -169,7 +171,7 @@ func TestRunRollsBackWhenStarterRegistrationFails(t *testing.T) {
 	require.NoError(t, err)
 
 	// Seed one registered process whose single starter will fail to subscribe,
-	// so registerAllStarters returns an error after Started is published.
+	// so Run fails at its last step.
 	th.registrations["k"] = []*ProcessRegistration{
 		{
 			key:      "k",
@@ -186,12 +188,9 @@ func TestRunRollsBackWhenStarterRegistrationFails(t *testing.T) {
 	require.Contains(t, err.Error(), "couldn't register instance-starters")
 	require.Equal(t, NotStarted, th.State())
 
-	// Re-runnable: the rollback left the CAS claim free, so a second Run is not
-	// rejected by the state machine — it reaches the hub and fails the same way.
-	err = th.Run(context.Background())
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "couldn't register instance-starters")
-	require.Equal(t, NotStarted, th.State())
+	// Run can be repeated, with a new hub
+	require.NoError(t, th.Run(t.Context()))
+	require.Equal(t, Started, th.State())
 }
 
 // TestRunRollsBackOnHubStartFailure verifies that when hub.Start fails, Run

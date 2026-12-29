@@ -71,7 +71,8 @@ instance to work while the engine is `Starting`. The same methods of `Thresher` 
 
 #### §3.2.3 `pkg/thresher/instance_starter.go`
 
-`ProcessEvent` waits for the end of the start (`awaitOpen`).
+`ProcessEvent` waits for the end of the start (`awaitOpen`). A signal waits in a goroutine of its own,
+because the instance that has thrown it goes on.
 
 #### §3.2.4 ADR-002, the guide `concepts/engine.md` and CHANGELOG
 
@@ -102,6 +103,13 @@ of the touched packages are run 15 times with the race detector.
 ## §5 Prevention
 
 One function undoes a start, whatever has failed. The order of `Run` is stated in ADR-002 v.5 §4.8.
+
+**Known limits:**
+
+- An instance whose lease is still valid at the start, after a crash for example, is recovered when the
+  lease has run out. A message with its key that comes before starts a second instance, as the engine
+  can't know the first one yet.
+- A signal that waits when the engine stops is lost, with a warning in the log.
 
 ---
 

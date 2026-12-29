@@ -2,6 +2,8 @@ package thresher
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sort"
 
 	"github.com/dr-dobermann/gobpm/internal/instance"
@@ -56,100 +58,90 @@ func (t *Thresher) appendVersionLocked(
 	return reg, prevLatest
 }
 
-// removeVersionLocked drops the single registration reg from its key. It returns
-// whether reg was found, whether it was the live latest, and the now-newest
-// remaining version's starters to promote (nil unless the latest was removed and
-// another version remains). Fully removing the last version forgets the version
-// counter so a later re-registration of the key restarts at v1.
-func (t *Thresher) removeVersionLocked(
-	reg *ProcessRegistration,
-) (found, wasLatest bool, promote []*instanceStarter) {
+// removeVersionLocked drops the single registration reg from its key and reports whether it
+// was there. Fully removing the last version forgets the version counter so a later
+// re-registration of the key restarts at v1.
+func (t *Thresher) removeVersionLocked(reg *ProcessRegistration) bool {
 	t.m.Lock()
 	defer t.m.Unlock()
 
 	regs := t.registrations[reg.key]
-	idx := -1
-	for i, r := range regs {
-		if r == reg {
-			idx = i
 
-			break
-		}
-	}
+	idx := slices.Index(regs, reg)
 	if idx < 0 {
-		return false, false, nil
+		return false
 	}
 
-	wasLatest = idx == len(regs)-1
-	regs = append(regs[:idx], regs[idx+1:]...)
+	regs = slices.Delete(regs, idx, idx+1)
 	if len(regs) == 0 {
 		delete(t.registrations, reg.key)
 		delete(t.nextVersion, reg.key)
 
-		return true, wasLatest, nil
+		return true
 	}
 
 	t.registrations[reg.key] = regs
-	if wasLatest {
-		promote = regs[len(regs)-1].starters
-	}
 
-	return true, wasLatest, promote
+	return true
 }
 
-// removeKeyLocked drops every version of key and forgets its version counter. It
-// returns the latest version's starters (the only live ones — latest-supersedes)
-// for the caller to tear down from the hub, and whether the key existed.
-func (t *Thresher) removeKeyLocked(
-	key string,
-) (liveStarters []*instanceStarter, existed bool) {
+// versionAfterLocked reports whether reg is registered, and returns the version that would
+// be the latest without it, if reg is the latest now and there is another one.
+func (t *Thresher) versionAfterLocked(
+	reg *ProcessRegistration,
+) (found bool, next *ProcessRegistration) {
 	t.m.Lock()
 	defer t.m.Unlock()
 
-	regs := t.registrations[key]
-	if len(regs) == 0 {
-		return nil, false
+	regs := t.registrations[reg.key]
+
+	idx := slices.Index(regs, reg)
+	if idx < 0 {
+		return false, nil
 	}
 
-	liveStarters = regs[len(regs)-1].starters
+	if idx == 0 || idx != len(regs)-1 {
+		return true, nil
+	}
+
+	return true, regs[idx-1]
+}
+
+// removeKeyLocked drops every version of key and forgets its version counter.
+func (t *Thresher) removeKeyLocked(key string) {
+	t.m.Lock()
+	defer t.m.Unlock()
+
 	delete(t.registrations, key)
 	delete(t.nextVersion, key)
-
-	return liveStarters, true
 }
 
-// claimLatestRegistrationsLocked claims the hub wiring of the latest version of
-// every registered key — the set Run wires at startup (only the latest
-// auto-starts; latest-supersedes) — and returns the registrations it claimed,
-// so a caller that fails can give every one of them back.
-//
-// The claim is what makes the two wiring paths idempotent against each other.
-// Run publishes Started before it sweeps, so a RegisterProcess that lands in
-// between sees a started engine and wires its own starters, while the sweep
-// still finds that version in the registry and would wire them a second time.
-// Whichever arrives first claims; the other skips that key.
-func (t *Thresher) claimLatestRegistrationsLocked() []*ProcessRegistration {
+// versionsLocked returns the versions of the key, the oldest first.
+func (t *Thresher) versionsLocked(key string) []*ProcessRegistration {
 	t.m.Lock()
 	defer t.m.Unlock()
 
-	claimed := make([]*ProcessRegistration, 0, len(t.registrations))
+	return slices.Clone(t.registrations[key])
+}
 
-	for _, regs := range t.registrations {
-		n := len(regs)
-		if n == 0 || regs[n-1].wired {
-			continue
-		}
+// keysLocked returns the keys of all processes in a fixed order.
+func (t *Thresher) keysLocked() []string {
+	t.m.Lock()
+	defer t.m.Unlock()
 
-		regs[n-1].wired = true
+	return slices.Sorted(maps.Keys(t.registrations))
+}
 
-		claimed = append(claimed, regs[n-1])
-	}
+// isWiredLocked reports whether reg's starters are on the hub.
+func (t *Thresher) isWiredLocked(reg *ProcessRegistration) bool {
+	t.m.Lock()
+	defer t.m.Unlock()
 
-	return claimed
+	return reg.wired
 }
 
 // claimWiringLocked claims the hub wiring of reg's starters, returning false if
-// they are already claimed — the RegisterProcess half of the same handshake.
+// they are already claimed.
 func (t *Thresher) claimWiringLocked(reg *ProcessRegistration) bool {
 	t.m.Lock()
 	defer t.m.Unlock()
@@ -170,18 +162,6 @@ func (t *Thresher) releaseWiringLocked(reg *ProcessRegistration) {
 	defer t.m.Unlock()
 
 	reg.wired = false
-}
-
-// setLatestWiredLocked records whether key's latest registration owns the live
-// starter set. It is how promote-on-removal claims the wiring for the version
-// it just promoted, whose registration the remover does not hold.
-func (t *Thresher) setLatestWiredLocked(key string, wired bool) {
-	t.m.Lock()
-	defer t.m.Unlock()
-
-	if regs := t.registrations[key]; len(regs) > 0 {
-		regs[len(regs)-1].wired = wired
-	}
 }
 
 // keyInFlight is the reservation's value while its instance is being launched:

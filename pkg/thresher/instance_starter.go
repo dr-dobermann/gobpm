@@ -2,11 +2,12 @@ package thresher
 
 import (
 	"context"
+	"errors"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 
+	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
-	"github.com/dr-dobermann/gobpm/pkg/eventproc"
 	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
@@ -37,12 +38,66 @@ func (s *instanceStarter) ID() string {
 	return s.id
 }
 
-// ProcessEvent is the EventProcessor entry point invoked by the persistent
-// waiter on a matching message: it derives the incoming message's correlation
-// key from the payload (ADR-016, §2.2) and asks the Thresher to resolve
-// create-or-route-or-join by that key (ADR-016, §2.3), launching a new
-// instance born from the event when the key is unseen.
+// ProcessEvent is called for every matching message or signal. It starts an instance, or
+// finds that one has the conversation already (ADR-016, §2.3). An event that can't start
+// one is logged and dropped, so that the next one is served (ADR-015, §2.2).
+//
+// While the engine is starting, the event waits. A signal waits by itself, because the
+// instance that has thrown it goes on. If the engine is paused or stops,
+// eventproc.ErrNotTaken is returned, and a message goes back to the broker.
 func (s *instanceStarter) ProcessEvent(
+	ctx context.Context,
+	eDef flow.EventDefinition,
+) error {
+	if _, signal := s.eDef.(*events.SignalEventDefinition); signal && !s.thr.isOpen() {
+		go func() {
+			// only a stop can refuse it now, and nobody keeps a signal
+			if err := s.serve(context.WithoutCancel(ctx), eDef); err != nil {
+				s.thr.cfg.logger.Warn("a signal has started no instance: the engine stops",
+					observability.AttrProcessID, s.snapshot.ProcessID,
+					observability.AttrStartNodeID, s.startNode.ID(),
+					observability.AttrEventDefinitionID, eDef.ID())
+			}
+		}()
+
+		return nil
+	}
+
+	return s.serve(ctx, eDef)
+}
+
+// serve starts the instance as soon as the engine has started.
+func (s *instanceStarter) serve(
+	ctx context.Context,
+	eDef flow.EventDefinition,
+) error {
+	if !s.thr.awaitOpen() {
+		return eventproc.ErrNotTaken
+	}
+
+	err := s.start(ctx, eDef)
+	if err == nil || errors.Is(err, eventproc.ErrNotTaken) {
+		return err
+	}
+
+	// it has been stopped in between
+	if s.thr.stopping() {
+		return eventproc.ErrNotTaken
+	}
+
+	s.thr.cfg.logger.Error("an event has started no instance and is dropped",
+		observability.AttrProcessID, s.snapshot.ProcessID,
+		observability.AttrStartNodeID, s.startNode.ID(),
+		observability.AttrEventDefinitionID, eDef.ID(),
+		observability.AttrMessageName, s.messageName(),
+		observability.AttrError, err.Error())
+
+	return nil
+}
+
+// start derives the correlation key of the event (ADR-016, §2.2) and asks the Thresher for
+// an instance.
+func (s *instanceStarter) start(
 	ctx context.Context,
 	eDef flow.EventDefinition,
 ) error {
@@ -81,6 +136,12 @@ func (s *instanceStarter) ProcessEvent(
 		observability.AttrEventDefinitionID, eDef.ID(),
 		observability.AttrCorrelationKey, keyName,
 		observability.AttrCorrelationValue, key)
+
+	// the expression of the key is the host's code, and the engine may have been paused
+	// while it ran
+	if s.thr.State() != Started {
+		return eventproc.ErrNotTaken
+	}
 
 	return s.thr.resolveAndLaunch(
 		ctx, s.snapshot, s.startNode, eDef, keyName, key)
