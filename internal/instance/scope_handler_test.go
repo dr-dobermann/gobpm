@@ -13,6 +13,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/stretchr/testify/require"
@@ -248,17 +249,20 @@ func TestScopeHandlerWatchHubFire(t *testing.T) {
 	start, def, ok := triggeredStartOf(es)
 	require.True(t, ok)
 
+	be, err := foundation.NewBaseElement()
+	require.NoError(t, err)
+
 	inst := &Instance{
-		events: make(chan trackEvent, 1), loopDone: make(chan struct{}),
+		BaseElement: *be,
+		events:      make(chan trackEvent, 1), loopDone: make(chan struct{}),
 	}
 	w := &scopeHandlerWatch{inst: inst, handler: es, start: start, def: def}
 
-	require.Equal(t, start.ID(), w.ID())
 	require.NoError(t, w.ProcessEvent(t.Context(), def))
 
 	ev := <-inst.events
 	require.Equal(t, evScopeHandlerFire, ev.kind)
-	require.Equal(t, es.ID(), ev.node.ID())
+	require.Same(t, w, ev.handler)
 }
 
 // TestArmScopeHandlersRegisterError (SRD-052 FR-5): a hub registration failure
@@ -342,7 +346,10 @@ func TestApplyRoutesScopeHandlerFire(t *testing.T) {
 	ls.stopping = true // the fire is dropped while terminating (no state touched)
 
 	require.NotPanics(t, func() {
-		ls.apply(t.Context(), trackEvent{kind: evScopeHandlerFire, node: es})
+		ls.apply(t.Context(), trackEvent{
+			kind:    evScopeHandlerFire,
+			handler: ls.scopeHandlers[scope.EmptyDataPath][0],
+		})
 	})
 	require.False(t, rec.handlerPhases()[observability.PhaseFired],
 		"a fire while stopping is dropped")
@@ -370,19 +377,21 @@ func TestScopeHandlerFireGuards(t *testing.T) {
 	}
 	ls.scopeHandlers[scope.EmptyDataPath] = []*scopeHandlerWatch{w}
 
-	// unarmed node (unknown to handlerWatchFor) — a benign no-op.
-	other := sigEventSub(t, "other", &atomic.Int32{})
-	require.NotPanics(t, func() {
-		ls.fireScopeHandler(t.Context(), trackEvent{
-			kind: evScopeHandlerFire, node: other,
+	// a watch of the same node that isn't armed, and none at all — benign no-ops.
+	late := *w
+	for _, unarmed := range []*scopeHandlerWatch{&late, nil} {
+		require.NotPanics(t, func() {
+			ls.fireScopeHandler(t.Context(), trackEvent{
+				kind: evScopeHandlerFire, handler: unarmed,
+			})
 		})
-	})
+	}
 
 	// the scope's budget is already spent — the fire is suppressed (FR-6).
 	ls.scopeInterrupted[scope.EmptyDataPath] = true
 	require.NotPanics(t, func() {
 		ls.fireScopeHandler(t.Context(), trackEvent{
-			kind: evScopeHandlerFire, node: es,
+			kind: evScopeHandlerFire, handler: w,
 		})
 	})
 	require.False(t, rec.handlerPhases()[observability.PhaseFired],

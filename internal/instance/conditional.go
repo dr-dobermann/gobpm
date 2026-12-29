@@ -21,15 +21,13 @@ type condWatch struct {
 	track *track
 	node  flow.Node
 	def   *events.ConditionalEventDefinition
-	// handler / handlerPath mark the third flavor (ADR-006, §2.7): a
-	// Conditional-start Event Sub-Process handler. When handler is non-nil the
-	// fire takes the scope-handler path (evScopeHandlerFire) directly on the
-	// loop, and clearCondScopeHandlers(handlerPath) tears it down with its
-	// scope.
-	handler     flow.Node
-	handlerPath scope.DataPath
-	deps        []string
-	last        bool
+	// handler marks the third flavor (ADR-006, §2.7): a Conditional-start Event
+	// Sub-Process handler. When it is non-nil the fire takes the scope-handler
+	// path (evScopeHandlerFire) directly on the loop, and clearCondScopeHandlers
+	// tears it down with its scope.
+	handler *scopeHandlerWatch
+	deps    []string
+	last    bool
 	// boundary marks the flavor: false — track is the parked catch/EBG track and
 	// node its event node; true — track is the HOST activity track and node the
 	// guarding flow.BoundaryEvent. A boundary fire goes through fireBoundary
@@ -220,10 +218,9 @@ func (ls *loopState) armCondScopeHandler(
 	}
 
 	w := &condWatch{
-		node:        sw.start,
-		def:         cd,
-		handler:     sw.handler,
-		handlerPath: sw.path,
+		node:    sw.start,
+		def:     cd,
+		handler: sw,
 	}
 	w.deps = condDeps(w.def)
 
@@ -248,7 +245,7 @@ func (ls *loopState) clearCondScopeHandlers(path scope.DataPath) {
 	kept := ls.conds[:0]
 
 	for _, w := range ls.conds {
-		if w.handler != nil && w.handlerPath == path {
+		if w.handler != nil && w.handler.path == path {
 			continue
 		}
 
@@ -325,8 +322,10 @@ func (ls *loopState) evalCondWatch(
 	// A scope-handler (Conditional-start) watch has no track — it evaluates at
 	// the scope it guards; a catch/boundary watch evaluates at its track's
 	// scope.
-	at := w.handlerPath
-	if w.handler == nil {
+	var at scope.DataPath
+	if w.handler != nil {
+		at = w.handler.path
+	} else {
 		at = w.track.scopePath
 	}
 
@@ -392,9 +391,9 @@ func (ls *loopState) fireCondWatch(ctx context.Context, w *condWatch) {
 		// before the event channel is drained, so an emit would deadlock (the hub
 		// path emits; this loop-local path does not).
 		ls.fireScopeHandler(ctx, trackEvent{
-			kind: evScopeHandlerFire,
-			node: w.handler,
-			eDef: w.def,
+			kind:    evScopeHandlerFire,
+			handler: w.handler,
+			eDef:    w.def,
 		})
 
 		return

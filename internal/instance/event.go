@@ -42,6 +42,9 @@ type trackEvent struct {
 	// arm names the boundary that an engine-level holder fires, when the event
 	// comes from one. nil otherwise.
 	arm *heldArm
+	// handler is the armed Event Sub-Process of an evScopeHandlerFire. Its node wouldn't
+	// say which scope it guards.
+	handler *scopeHandlerWatch
 	// err is the reason of an evGiveUp.
 	err     error
 	changes []data.Change
@@ -218,7 +221,7 @@ const (
 	// waiter and parks for a whole child instance, not one job.
 	evCallWaiting
 	// evScopeHandlerFire: a scope-armed Event Sub-Process handler's trigger fired
-	// (ev.node is the event-sub node, ev.eDef the fired definition). Emitted by a
+	// (ev.handler is its watch, ev.eDef the fired definition). Emitted by a
 	// scopeHandlerWatch off the hub goroutine (or the loop-local conditional sweep).
 	// The loop cancels the enclosing scope and runs the handler in it — the
 	// scope-level peer of evBoundary (ADR-023, §2.10).

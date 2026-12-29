@@ -32,9 +32,12 @@ type scopeHandlerWatch struct {
 	interrupting bool
 }
 
-// ID returns the hub-waiter id for this handler (its start node id).
+// ID returns the identity of the watch for the hub. The hub keeps one subscriber per
+// identity, and all instances and iterations share the nodes, so the instance and the
+// scope are parts of it.
 func (w *scopeHandlerWatch) ID() string {
-	return w.start.ID()
+	return "scope-handler:" + w.inst.ID() + ":" + string(w.path) + ":" +
+		w.start.ID() + ":" + w.def.ID()
 }
 
 // ProcessEvent is called by the hub when the handler's trigger fires: it emits
@@ -46,9 +49,9 @@ func (w *scopeHandlerWatch) ProcessEvent(
 	eDef flow.EventDefinition,
 ) error {
 	w.inst.emit(trackEvent{
-		kind: evScopeHandlerFire,
-		node: w.handler,
-		eDef: eDef,
+		kind:    evScopeHandlerFire,
+		handler: w,
+		eDef:    eDef,
 	})
 
 	return nil
@@ -215,8 +218,8 @@ func (ls *loopState) fireScopeHandler(ctx context.Context, ev trackEvent) {
 		return
 	}
 
-	w := ls.handlerWatchFor(ev.node)
-	if w == nil {
+	w := ev.handler
+	if w == nil || !slices.Contains(ls.scopeHandlers[w.path], w) {
 		return
 	}
 
@@ -415,20 +418,6 @@ func (ls *loopState) interruptScopeSiblings(
 		ls.reportScope(observability.PhaseCanceled, entry.node, p,
 			scopeLoopCounter(entry.node, entry.host))
 	}
-}
-
-// handlerWatchFor finds the armed watch for an event-sub node across every open
-// scope, or nil if it is no longer armed.
-func (ls *loopState) handlerWatchFor(node flow.Node) *scopeHandlerWatch {
-	for _, ws := range ls.scopeHandlers {
-		for _, w := range ws {
-			if w.handler.ID() == node.ID() {
-				return w
-			}
-		}
-	}
-
-	return nil
 }
 
 // disarmAllScopeHandlers tears down every armed handler across all scopes: the
