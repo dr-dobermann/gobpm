@@ -1,7 +1,7 @@
 # FIX-056 «Without a repository an incident is out of reach»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-29.
 **Author:** Ruslan Gabitov.
 **Branch:** `fix/stuck-instances` (issues #444, #440, #411 and #447, each with its own FIX).
