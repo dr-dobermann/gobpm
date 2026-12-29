@@ -53,7 +53,7 @@ type trackEvent struct {
 	ord      int
 	compWait bool
 	forks    bool
-	// owed says that the move is counted in track.movesOwed.
+	// owed says that the move or the merge is counted in track.movesOwed.
 	owed bool
 	kind trackEventKind
 }

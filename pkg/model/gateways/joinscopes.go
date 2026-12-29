@@ -11,19 +11,19 @@ import (
 
 // joinState is what a converging gateway knows of one run of an execution scope.
 type joinState struct {
-	// arrived holds the track that came by each incoming flow.
-	arrived map[string]string
+	// arrived holds the tracks that came by each incoming flow. Several may come by one
+	// before the join fires.
+	arrived map[string][]string
 	// order lists the tracks as they came.
 	order []string
 	fired bool
 }
 
-// mark records the first track that comes by the flow.
+// mark records a track that comes by the flow. The flow counts once, but the join
+// absorbs every track that has come (ADR-005, §2.10).
 func (st *joinState) mark(flowID, trackID string) {
-	if _, seen := st.arrived[flowID]; !seen {
-		st.arrived[flowID] = trackID
-		st.order = append(st.order, trackID)
-	}
+	st.arrived[flowID] = append(st.arrived[flowID], trackID)
+	st.order = append(st.order, trackID)
 }
 
 // unmarked returns the flows by which no token has come.
@@ -58,14 +58,17 @@ func (js *joinScopes) Withdraw(scopeID, trackID string) {
 		return
 	}
 
-	for flowID, id := range st.arrived {
-		if id == trackID {
+	isTrack := func(id string) bool { return id == trackID }
+
+	for flowID, ids := range st.arrived {
+		if ids = slices.DeleteFunc(ids, isTrack); len(ids) == 0 {
 			delete(st.arrived, flowID)
+		} else {
+			st.arrived[flowID] = ids
 		}
 	}
 
-	st.order = slices.DeleteFunc(st.order,
-		func(id string) bool { return id == trackID })
+	st.order = slices.DeleteFunc(st.order, isTrack)
 }
 
 // EndScope forgets the arrivals of a scope that is over. An unknown scope is ignored.
@@ -74,6 +77,38 @@ func (js *joinScopes) EndScope(scopeID string) {
 	defer js.mu.Unlock()
 
 	delete(js.states, scopeID)
+}
+
+// firingScopes is joinScopes of a gateway that fires once in a scope.
+type firingScopes struct {
+	joinScopes
+}
+
+// HasFired reports whether the gateway has fired in the scope scopeID.
+func (fs *firingScopes) HasFired(scopeID string) bool {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+
+	st := fs.states[scopeID]
+
+	return st != nil && st.fired
+}
+
+// RestoreFired says that the gateway fired in the scope scopeID before a restart
+// (ADR-005, §2.4.1). An empty scopeID is an error.
+func (fs *firingScopes) RestoreFired(scopeID string) error {
+	if strings.TrimSpace(scopeID) == "" {
+		return errs.New(
+			errs.M("RestoreFired: scopeID is empty"),
+			errs.C(errorClass, errs.InvalidParameter))
+	}
+
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+
+	fs.of(scopeID).fired = true
+
+	return nil
 }
 
 // of returns the state of a scope and creates it on the first arrival. The caller holds
@@ -87,14 +122,16 @@ func (js *joinScopes) of(scopeID string) *joinState {
 		js.states = map[string]*joinState{}
 	}
 
-	st := &joinState{arrived: map[string]string{}}
+	st := &joinState{arrived: map[string][]string{}}
 	js.states[scopeID] = st
 
 	return st
 }
 
 // checkArrival checks the parameters of an arrival; method is named in the error.
-func checkArrival(method, scopeID, trackID string) error {
+func checkArrival(
+	method string, incoming []*flow.SequenceFlow, scopeID, flowID, trackID string,
+) error {
 	for _, p := range []struct{ name, value string }{
 		{"scopeID", scopeID},
 		{"arrivingTrackID", trackID},
@@ -104,6 +141,14 @@ func checkArrival(method, scopeID, trackID string) error {
 				errs.M("%s: %s is empty", method, p.name),
 				errs.C(errorClass, errs.InvalidParameter))
 		}
+	}
+
+	if !slices.ContainsFunc(incoming, func(f *flow.SequenceFlow) bool {
+		return f.ID() == flowID
+	}) {
+		return errs.New(
+			errs.M("%s: incomingFlowID %q isn't an incoming flow", method, flowID),
+			errs.C(errorClass, errs.InvalidParameter))
 	}
 
 	return nil

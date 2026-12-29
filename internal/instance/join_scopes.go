@@ -67,20 +67,21 @@ type linkSource interface {
 	LinkTarget() flow.Node
 }
 
-// graph collects the joinGraph on the first use.
-func (ls *loopState) graph() *joinGraph {
-	if ls.joinGraph != nil {
-		return ls.joinGraph
+// joinGraph collects the joinGraph on the first use: a restore needs it before the
+// loop runs.
+func (inst *Instance) joinGraph() *joinGraph {
+	if inst.graph != nil {
+		return inst.graph
 	}
 
 	g := &joinGraph{links: linkThrows{}}
-	ls.joinGraph = g
+	inst.graph = g
 
-	if ls.inst.s == nil {
+	if inst.s == nil {
 		return g
 	}
 
-	ls.inst.s.Walk(func(n flow.Node) bool {
+	inst.s.Walk(func(n flow.Node) bool {
 		if j, ok := n.(exec.JoinScopes); ok && isJoin(n) {
 			g.joins = append(g.joins, j)
 		}
@@ -105,7 +106,7 @@ func isJoin(n flow.Node) bool {
 
 // endJoins makes every join forget a run of a scope that is over.
 func (ls *loopState) endJoins(runID string) {
-	for _, j := range ls.graph().joins {
+	for _, j := range ls.inst.joinGraph().joins {
 		j.EndScope(runID)
 	}
 }
@@ -113,7 +114,7 @@ func (ls *loopState) endJoins(runID string) {
 // withdrawArrival takes back what a canceled track has marked at a join. Without it a
 // join would count a branch that has no token (ADR-005, §2.4.1).
 func (ls *loopState) withdrawArrival(t *track) {
-	for _, j := range ls.graph().joins {
+	for _, j := range ls.inst.joinGraph().joins {
 		j.Withdraw(t.scopeID, t.ID())
 	}
 }

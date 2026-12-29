@@ -61,6 +61,18 @@ A Complex join in a parallel iteration has a guard that reads `loopCounter`. The
 not found, no triple holds, and the instance fails. A condition of an outgoing flow of the
 same gateway reads the value.
 
+### §1.6 A second token of one flow is left behind
+
+An Exclusive merge leads two tokens to an Inclusive join by one incoming flow, or to a
+Complex one. Both come before the other branch. The join fires with the first one; the
+second one waits forever, and the instance never ends (6 of 6 runs).
+
+### §1.7 An absorbed token can go on
+
+By reading, confirmed by a test that holds the moment: a token has arrived at an Inclusive
+join and hasn't noted yet that it waits, when another one completes the join. The step
+behind the join would run twice.
+
 ---
 
 ## §2 Root Cause Analysis
@@ -84,6 +96,10 @@ same gateway reads the value.
 - **§2.7** A token that waits at a Parallel join doesn't hold its scope (`evAwaiting` calls
   `decScope`). If the other branch ends elsewhere, the scope completes, and the track stays
   in the positions and in every later record, under the path of the next pass.
+- **§2.8** `Arrive` and `Record` note only the first track of a flow. The firing absorbs
+  the noted ones, so nobody wakes the second.
+- **§2.9** `updateState` overwrites any state. The loop sets `TrackMerged`, the track then
+  sets `TrackAwaitSync` over it, and is woken as if it were the survivor.
 - **Not caught:** no test has a joining gateway inside an iterated Sub-Process, and none
   retries an incident of a gateway that joins.
 
@@ -145,6 +161,8 @@ Recheck(scopeID string, eval GuardEval, fc FlowChecker) (Decision, error)
 - `ParallelGateway.Arrive` drops the state of the scope when it fires, so the join is empty
   again. The other two keep it with `fired` set until `EndScope`.
 - `Clone` starts with an empty table.
+- An Inclusive and a Complex join note every track that comes by a flow. The flow counts
+  once; the firing absorbs all of them.
 
 #### §3.2.3 `pkg/model/events`
 
@@ -205,11 +223,14 @@ Recheck(scopeID string, eval GuardEval, fc FlowChecker) (Decision, error)
   (`scopeGone`, recorded as `scope_gone`), because a later run of the scope has the same
   path: after a restart the dead letter must not hold a position there.
 
+- **`TrackMerged` is final.** `updateState` compares and sets under the lock of the track,
+  together with its history, which the loop and the track may write at once here.
+
 #### §3.2.5 Guides and CHANGELOG
 
 `docs/guides/gateways/{parallel,inclusive,complex}.md` and
 `docs/guides/concepts/process-execution.md` show the signatures. `CHANGELOG.md`: the new
-contracts under *Changed* as **breaking**, the five symptoms under *Fixed*.
+contracts under *Changed* as **breaking**, the symptoms under *Fixed*.
 
 ---
 
@@ -218,7 +239,8 @@ contracts under *Changed* as **breaking**, the five symptoms under *Fixed*.
 ### §4.1 Regression tests
 
 T-8 to T-10, T-16, T-17 and T-21 in `internal/instance/join_waits_test.go`, T-1 to T-7 and
-T-11 to T-15 in `join_scope_test.go` beside it, T-18 to T-20 in `pkg/model/gateways`.
+T-11 to T-15 in `join_scope_test.go`, T-22 and T-23 in `join_restore_test.go` beside it,
+T-18 to T-20 in `pkg/model/gateways`.
 
 | # | Test | Assertion |
 |---|---|---|
@@ -243,8 +265,10 @@ T-11 to T-15 in `join_scope_test.go` beside it, T-18 to T-20 in `pkg/model/gatew
 | T-18 | the three gateways with two scope ids: arrivals mixed, `EndScope` of one, `Withdraw` of a track | the other scope is untouched; an ended scope starts empty |
 | T-19 | `Arrive` and `Record` with an empty scope, an empty track and a foreign flow | an error that names the function and the parameter |
 | T-20 | an unknown scope in every other method | no effect and no panic |
+| T-22 | two tokens come by one flow and wait, then the other branch comes; each kind of join | one step behind the join, and the instance completes |
+| T-23 | a token is absorbed between its arrival and its note that it waits; a Parallel and an Inclusive join | it doesn't go on, and its last state is `TrackMerged` |
 
-T-1, T-2, T-8, T-10 and T-11 fail on master.
+T-1, T-2, T-8, T-10, T-11 and T-22 fail on master.
 
 ### §4.2 The gate
 
@@ -263,7 +287,7 @@ more row. The compiler finds every join that doesn't know its scope.
 - A cycle of sequence flows inside one scope still fires an Inclusive and a Complex join
   once (ADR-005 v.7 §4). That is #451.
 - A scope completes although a token waits at a Parallel join in it (§2.7), as before.
-- Two tokens on one incoming flow of one join count as one, as before (ADR-005 v.7 §4).
+- Two tokens on one incoming flow of one join count as one (ADR-005 v.7 §2.10).
 
 ---
 

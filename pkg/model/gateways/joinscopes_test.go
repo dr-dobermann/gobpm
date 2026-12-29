@@ -1,6 +1,7 @@
 package gateways_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/dr-dobermann/gobpm/pkg/errs"
@@ -219,6 +220,10 @@ func TestArrivalParameters(t *testing.T) {
 	cg, err := gateways.NewComplexGateway(conv, gateways.WithActivationThreshold(1))
 	require.NoError(t, err)
 
+	for _, g := range []any{pg, ig, cg} {
+		linkJoin(t, g)
+	}
+
 	calls := map[string]func(scopeID, trackID string) (bool, error){
 		"ParallelGateway.Arrive": func(s, id string) (bool, error) {
 			ok, _, err := pg.Arrive(s, "f", id)
@@ -250,6 +255,78 @@ func TestArrivalParameters(t *testing.T) {
 			require.True(t, ae.HasClass(errs.InvalidParameter))
 			require.False(t, done, "%s: nothing is recorded", method)
 		}
+
+		_, err := call("s", "t")
+		require.ErrorContains(t, err,
+			method+`: incomingFlowID "f" isn't an incoming flow`)
+
+		var ae *errs.ApplicationError
+		require.ErrorAs(t, err, &ae)
+		require.True(t, ae.HasClass(errs.InvalidParameter))
+	}
+}
+
+// A join that has fired before a restart consumes the late tokens of that scope only.
+func TestRestoreFired(t *testing.T) {
+	for name, p := range joinProbes(t) {
+		fj, ok := p.join.(exec.FiringJoin)
+		require.Equal(t, name != "parallel", ok, name)
+
+		if !ok {
+			continue
+		}
+
+		t.Run(name, func(t *testing.T) {
+			var ae *errs.ApplicationError
+
+			err := fj.RestoreFired(" ")
+			require.ErrorContains(t, err, "RestoreFired: scopeID is empty")
+			require.ErrorAs(t, err, &ae)
+			require.True(t, ae.HasClass(errs.InvalidParameter))
+
+			p.come(t, "waits", p.a, "t1")
+			require.False(t, fj.HasFired("waits"))
+			require.False(t, fj.HasFired("none"))
+
+			p.come(t, "waits", p.b, "t2")
+			require.True(t, fj.HasFired("waits"))
+
+			require.NoError(t, fj.RestoreFired("s"))
+			require.True(t, fj.HasFired("s"))
+			require.False(t, fj.HasFired("other"))
+
+			switch j := p.join.(type) {
+			case exec.ReachabilityJoin:
+				require.True(t, j.IsTrailing("s", "late"))
+
+			case exec.ActivationJoin:
+				already, err := j.Record("s", p.a, "late")
+				require.NoError(t, err)
+				require.True(t, already)
+			}
+
+			p.join.EndScope("s")
+			require.False(t, fj.HasFired("s"))
+		})
+	}
+}
+
+func TestRequiresFlows(t *testing.T) {
+	plain, err := gateways.NewTriple(1)
+	require.NoError(t, err)
+	named, err := gateways.NewTriple(1, gateways.WithRequired("f"))
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		triples []gateways.Triple
+		want    bool
+	}{
+		{[]gateways.Triple{plain}, false},
+		{[]gateways.Triple{plain, named}, true},
+	} {
+		cg, err := gateways.NewComplexGateway(gateways.WithActivation(tc.triples...))
+		require.NoError(t, err)
+		require.Equal(t, tc.want, cg.RequiresFlows())
 	}
 }
 
@@ -285,5 +362,34 @@ func TestUnknownScope(t *testing.T) {
 				require.Equal(t, exec.Decision{}, dec)
 			}
 		})
+	}
+}
+
+// A flow by which two tokens have come counts once, and the firing absorbs both. One of
+// them that is canceled leaves the flow to the other (FIX-059 T-22).
+func TestTwoTokensOfOneFlow(t *testing.T) {
+	for _, kind := range []string{"inclusive", "complex"} {
+		for _, canceled := range []string{"", "t1", "t2"} {
+			t.Run(kind+" "+canceled, func(t *testing.T) {
+				p := joinProbes(t)[kind]
+				want := []string{"t1", "t2"}
+
+				for _, id := range want {
+					fired, _ := p.come(t, "s", p.a, id)
+					require.False(t, fired)
+				}
+
+				if canceled != "" {
+					p.join.Withdraw("s", canceled)
+
+					want = slices.DeleteFunc(want,
+						func(id string) bool { return id == canceled })
+				}
+
+				fired, merged := p.come(t, "s", p.b, "t3")
+				require.True(t, fired)
+				require.Equal(t, want, merged)
+			})
+		}
 	}
 }

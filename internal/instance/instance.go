@@ -144,6 +144,11 @@ type Instance struct {
 	// instance, and carrying no host for a Schema ≤ 6 document, which the
 	// adoption derives instead.
 	restoredScopes []checkpoint.ScopeRecord
+	// restoredJoins are the checkpoint-recorded joins that have fired; the loop restores
+	// them at start (ADR-005, §2.4.1).
+	restoredJoins []restoredJoin
+	// graph is what the joins need of the graph of nodes (joinGraph).
+	graph *joinGraph
 	// restoredSweeps are the checkpoint-recorded resolving compensation sweeps
 	// the loop resumes at start (ADR-033, §2.10); nil for a fresh instance.
 	restoredSweeps []checkpoint.SweepRecord

@@ -48,6 +48,18 @@ type SynchronizingJoin interface {
 	) (complete bool, merged []string, err error)
 }
 
+// FiringJoin is a join that fires once in a scope and consumes the tokens that come later,
+// so a restored instance has to know that it has fired. A Parallel join is empty after it
+// has fired and isn't one of them.
+type FiringJoin interface {
+	// HasFired reports whether the join has fired in the scope scopeID.
+	HasFired(scopeID string) bool
+
+	// RestoreFired puts the join into the state "has fired, nobody waits" in the scope
+	// scopeID. An empty scopeID is an error.
+	RestoreFired(scopeID string) error
+}
+
 // FlowChecker answers reachability for a synchronizing join. It is implemented
 // by the instance package over a snapshot of the live track positions and is
 // consulted only from the instance loop, so the live-token set it reads is
@@ -67,6 +79,7 @@ type FlowChecker interface {
 // (ADR-005, §2.10).
 type ReachabilityJoin interface {
 	SynchronizingJoin
+	FiringJoin
 
 	// Recheck re-prunes the join's now-unreachable incoming flows in the scope
 	// scopeID via fc and reports completion without a new arrival. On completion
@@ -113,6 +126,7 @@ type Decision struct {
 type ActivationJoin interface {
 	NodeExecutor
 	JoinScopes
+	FiringJoin
 
 	// Record registers arrivingTrackID's arrival on incomingFlowID in the scope
 	// scopeID and reports whether the gateway has already fired there — in which case the arrival is a trailing
@@ -128,4 +142,8 @@ type ActivationJoin interface {
 	// consistent. Fires (Survivor + Merged), aborts (the rule is unsatisfiable), or
 	// neither (wait).
 	Recheck(scopeID string, eval GuardEval, fc FlowChecker) (Decision, error)
+
+	// RequiresFlows reports whether the activation rule names incoming flows that must
+	// be among the arrived ones.
+	RequiresFlows() bool
 }

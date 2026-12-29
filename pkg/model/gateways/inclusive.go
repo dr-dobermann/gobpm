@@ -23,7 +23,7 @@ import (
 // or reachability-based on Recheck (no live token can still reach an un-marked
 // incoming flow).
 type InclusiveGateway struct {
-	joinScopes
+	firingScopes
 	Gateway
 }
 
@@ -98,7 +98,8 @@ func (ig *InclusiveGateway) Arrive(
 	scopeID, incomingFlowID, arrivingTrackID string,
 ) (complete bool, merged []string, err error) {
 	if err := checkArrival(
-		"InclusiveGateway.Arrive", scopeID, arrivingTrackID); err != nil {
+		"InclusiveGateway.Arrive", ig.Incoming(),
+		scopeID, incomingFlowID, arrivingTrackID); err != nil {
 		return false, nil, err
 	}
 

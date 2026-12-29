@@ -58,6 +58,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own `Clone`. (#407)
 - **The diff and the clone of large wrapped lists cost less** (#407): a clone of 1000 plain
   items took 78 µs and takes 3 µs.
+- **The record of an instance has schema 8** (#450): it holds the state of the joining
+  gateways. An older engine refuses such a record. A record of an earlier version in which
+  tokens wait at a joining gateway is restored if their flows follow from the rest of it,
+  and refused otherwise. A token in a scope that isn't open in the record is refused too,
+  unless it was left at a Parallel join when that scope ended: it is dropped.
+- `exec.ReachabilityJoin` and `exec.ActivationJoin` have the new methods `HasFired` and
+  `RestoreFired`, and `ActivationJoin` has `RequiresFlows`. The arrival at a gateway
+  refuses a flow that isn't one of its incoming flows. It concerns only those who
+  implement or call these interfaces themselves. (#450)
 - `exec.WaitHolders.HoldSubscription` has a new parameter: the iteration that waits. It
   concerns only those who implement the interface themselves (#406).
 - **`service.BindInput` no longer writes into the message it is given** (#406). *The
@@ -206,6 +215,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waited there for ever. A given-up incident holds the join like an open one. (#448)
 - **A canceled Transaction no longer asks its joins** while it is compensated. An
   Inclusive join there fired, and a Complex one failed the instance. (#448)
+- **A joining gateway goes on after a restart.** The branches that had arrived, and the
+  fact that the gateway had fired, were lost: the instance hung, or the steps behind the
+  gateway were left out or ran twice. (#450)
+- **Two tokens that come to an Inclusive or a Complex join by one flow don't hang the
+  instance.** The second one was left waiting forever. A token that is absorbed in the
+  moment of its arrival can't go on beside the survivor any more. (#448)
 - **The guard of a Complex join reads the data of its iteration**, `loopCounter` for
   example. The instance failed with "activation rule is unsatisfiable". (#448)
 - **An instance of a process with a required input comes back** from its record: when the

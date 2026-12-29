@@ -67,7 +67,8 @@ func (pg *ParallelGateway) Arrive(
 	scopeID, incomingFlowID, arrivingTrackID string,
 ) (complete bool, merged []string, err error) {
 	if err := checkArrival(
-		"ParallelGateway.Arrive", scopeID, arrivingTrackID); err != nil {
+		"ParallelGateway.Arrive", pg.Incoming(),
+		scopeID, incomingFlowID, arrivingTrackID); err != nil {
 		return false, nil, err
 	}
 
@@ -75,15 +76,15 @@ func (pg *ParallelGateway) Arrive(
 	defer pg.mu.Unlock()
 
 	st := pg.of(scopeID)
-	st.arrived[incomingFlowID] = arrivingTrackID
+	st.arrived[incomingFlowID] = []string{arrivingTrackID}
 
 	if len(st.arrived) < len(pg.Incoming()) {
 		return false, nil, nil
 	}
 
-	for _, id := range st.arrived {
-		if id != arrivingTrackID {
-			merged = append(merged, id)
+	for _, ids := range st.arrived {
+		if ids[0] != arrivingTrackID {
+			merged = append(merged, ids[0])
 		}
 	}
 

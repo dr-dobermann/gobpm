@@ -426,17 +426,22 @@ type track struct {
 }
 
 // record appends a track-state transition to the history, copy-on-write, and
-// publishes it atomically. It runs on the track's own run goroutine, and also on
-// the loop goroutine when the loop finalizes a QUIESCENT merged track (applyMerged
-// / consumeTrailing -> updateState(TrackMerged) -> record). That track's own
-// goroutine has already returned (AwaitingMerge) or is suspended on parkCh
-// (AwaitSync), so the loop-side read of t.steps is ordered after the track's last
-// write by the emit / parkCh handoff (the single writer of a quiescent track,
-// ADR-017, §2); t.m guards that read uniformly with the track's own appends.
+// publishes it atomically. The goroutine of the track calls it, and the loop too when it
+// ends a merged track (applyMerged, consumeTrailing). The two may meet: a token that has
+// just arrived at a join may be absorbed before it has noted that it waits. So the history
+// is written under t.m, and readers load it without the lock.
 func (t *track) record(state trackState) {
-	t.m.RLock()
+	t.m.Lock()
+	node := t.noteState(state)
+	t.m.Unlock()
+
+	t.publishState(state, node)
+}
+
+// noteState appends the state to the history and returns the node of the step. The caller
+// holds t.m.
+func (t *track) noteState(state trackState) flow.Node {
 	node := t.steps[len(t.steps)-1].node
-	t.m.RUnlock()
 
 	old := t.hist.Load()
 
@@ -445,15 +450,18 @@ func (t *track) record(state trackState) {
 		base = *old
 	}
 
-	at := t.instance.now()
-
 	next := make([]stepUpdate, len(base), len(base)+1)
 	copy(next, base)
-	next = append(next, stepUpdate{node: node, state: state, at: at})
+	next = append(next, stepUpdate{node: node, state: state, at: t.instance.now()})
 
 	t.hist.Store(&next)
 
-	// Publish the transition to host observers (ADR-013, §2.2): identity + the
+	return node
+}
+
+// publishState tells the observers of a state of the track.
+func (t *track) publishState(state trackState, node flow.Node) {
+	// To host observers (ADR-013, §2.2): identity + the
 	// real node phase, never payload. Non-blocking at the sink; a no-op when no
 	// one is observing. The phase is the un-collapsed track state (ADR-013,
 	// §2.10), not the 3-value token projection — that projection stays on the
@@ -1722,27 +1730,33 @@ func (t *track) inState(ss ...trackState) bool {
 	return slices.Contains(ss, state)
 }
 
-// updateState sets new state for the track if its not in final state.
-// If track has a token, its state will be updated accordingly.
+// updateState sets a new state of the track and notes it in the history. TrackMerged is
+// final: a token that another one has absorbed at a join must not go on, even if it has yet
+// to note that it waits there.
 func (t *track) updateState(newState trackState) {
-	t.m.RLock()
-	state := t.state
-	t.m.RUnlock()
+	t.m.Lock()
 
-	if state == newState {
+	if t.state == newState || t.state == TrackMerged {
+		t.m.Unlock()
+
 		return
 	}
 
-	t.m.Lock()
 	t.state = newState
-	t.m.Unlock()
 
 	// Per-node Executing entries are recorded in prepareNodeExecution so each
 	// visited node appears even when the track stays in ExecutingStep across
 	// consecutive nodes; here we record the other (wait / terminal) states.
-	if newState != TrackExecutingStep {
-		t.record(newState)
+	if newState == TrackExecutingStep {
+		t.m.Unlock()
+
+		return
 	}
+
+	node := t.noteState(newState)
+	t.m.Unlock()
+
+	t.publishState(newState, node)
 }
 
 // currentState returns the track's state under the read lock.
@@ -2122,11 +2136,19 @@ func (t *track) synchronize(step *stepInfo) (proceed bool, err error) {
 		merged   []string
 	)
 
+	// a record that shows the survivor behind the join has to show the merge too, and
+	// the loop has yet to hear of it
+	t.movesOwed.Add(1)
+
 	arrived, err := t.arrive(func() (err error) {
 		complete, merged, err = sj.Arrive(t.scopeID, inFlowID, t.ID())
 
 		return err
 	})
+	if !complete {
+		t.movesOwed.Add(-1)
+	}
+
 	if err != nil {
 		return false, arrivalRefused(step.node, err)
 	}
@@ -2139,7 +2161,10 @@ func (t *track) synchronize(step *stepInfo) (proceed bool, err error) {
 		// the completing arrival is the survivor: declare the merge (the loop
 		// flips the absorbed tracks to Merged) and proceed. prev is not touched —
 		// see the doc comment on why convergence is not a parent edge.
-		t.instance.emit(trackEvent{kind: evMerged, track: t, mergedIDs: merged})
+		t.markSurvivor()
+		t.instance.emit(trackEvent{
+			kind: evMerged, track: t, mergedIDs: merged, owed: true,
+		})
 
 		return true, nil
 	}
@@ -2181,6 +2206,14 @@ func arrivalRefused(node flow.Node, err error) error {
 		errs.M("broken invariant: join %q has refused an arrival", node.ID()),
 		errs.C(errs.BrokenInvariant),
 		errs.E(err))
+}
+
+// markSurvivor says that the track goes on from the join at which it stands. The record
+// reads the mark, so it is written under the mutex.
+func (t *track) markSurvivor() {
+	t.m.Lock()
+	t.steps[len(t.steps)-1].joined = true
+	t.m.Unlock()
 }
 
 // arrive reports the token to a join, unless the loop has canceled the track: such a track

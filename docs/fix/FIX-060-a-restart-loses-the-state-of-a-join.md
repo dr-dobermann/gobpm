@@ -211,7 +211,7 @@ the refusal under *Changed*.
 
 ### §4.1 Regression tests
 
-T-1 to T-18 in `internal/instance/join_restore_test.go`, T-19 and T-20 in
+T-1 to T-18 and T-21 in `internal/instance/join_restore_test.go`, T-19 and T-20 in
 `pkg/thresher/join_restore_test.go`.
 
 | # | Test | Assertion |
@@ -222,7 +222,7 @@ T-1 to T-18 in `internal/instance/join_restore_test.go`, T-19 and T-20 in
 | T-4 | the survivor is recorded in the join node | it goes on, and no token waits |
 | T-5 | the survivor has an incident at the join; restart, then retry | the step runs once |
 | T-6 | a branch has an open incident when the record is written; restart | the join doesn't fire before the retry |
-| T-7 | a fired Inclusive and a fired Complex join, the late branch comes after the restart | the token is consumed |
+| T-7 | in the root scope and in an iteration: a fired Inclusive and a fired Complex join, the late branch comes after the restart | the token is consumed |
 | T-8 | the refused records of schema 8, §3.2.4 | an error that names the track or the join |
 | T-9 | records of schema 7: each cell of the second table of §3.2.4 | the outcome of the cell |
 | T-10 | a record of schema 7 where a free flow could still get a token from a boundary event, a Link or a dead-lettered incident | that flow isn't given away |
@@ -232,6 +232,7 @@ T-1 to T-18 in `internal/instance/join_restore_test.go`, T-19 and T-20 in
 | T-14 | on the loop, `Arrive` has completed the join and `evMerged` isn't applied yet, when a record is asked for | nothing is written, and the event that follows writes it |
 | T-15 | after a join that the loop has fired, the survivor forks | no record is written between the move and the fork |
 | T-16 | two tokens at one join with the same `in_flow` | restored, and the join counts one |
+| T-21 | a restored instance with a fired join is recorded and restored once more | the join still consumes its late token |
 | T-17 | a record of schema 7 has a leftover token of a closed scope; the same scope with a token at another node | the first is left out, and the instance completes; the second is refused |
 | T-18 | a record of schema 7 with the retry of FIX-059 §1.3 that waits at an Inclusive and at a Complex join | the retry goes on, and the incident is closed |
 | T-19 | an engine with a repository: the handler is a Call Activity, or calls one inside, and the child waits; the engine is restarted, with a record of schema 8 and of schema 7 | the record of the first child is `Terminated`, the handler calls one new child, the caller completes |

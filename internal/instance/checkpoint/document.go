@@ -51,7 +51,13 @@ import (
 // need: an absent HostTrack falls back to searching the restored track table,
 // precedence rule included. New documents are read by lookup, which is what
 // lets the search retire once Schema 6 leaves support.
-const CurrentSchema = 7
+//
+// 7 → 8 added the state of the joins (ADR-005, §2.4.1): the flow of a token at a
+// converging join, the mark of its survivor and the joins that have fired. An incident
+// says that its scope is gone. A Schema ≤ 7 document has none of them, and the free flows
+// are given to its waiting tokens only where that can't be wrong; otherwise it refuses to
+// restore (ADR-033, §2.10).
+const CurrentSchema = 8
 
 // Document is one instance's durable state (ADR-033, §2.1): identity + the
 // version pin, status, the scope table, conversation keys, the compensation
@@ -149,6 +155,9 @@ type Document struct {
 	// stopped flag. Running counts are NOT recorded — they derive from the track
 	// table's AdHocActivity assignments (ADR-033, §2.1).
 	AdHoc []AdHocRecord `json:"adhoc,omitempty"`
+
+	// FiredJoins are the joins that have fired in an open scope (Schema 8).
+	FiredJoins []JoinRecord `json:"fired_joins,omitempty"`
 
 	Schema  int `json:"schema"`
 	Version int `json:"version"` // the version pin (ADR-033, §2.1, item 1)
@@ -273,10 +282,25 @@ type TrackRecord struct {
 	// every other track.
 	AdHocActivity string `json:"adhoc_activity,omitempty"`
 
+	// InFlow is the flow that brought the token to a converging join (Schema 8); empty
+	// at any other node.
+	InFlow string `json:"in_flow,omitempty"`
+
 	Prev      []string `json:"prev,omitempty"`
 	MsgDefIDs []string `json:"msg_def_ids,omitempty"`
 
 	LoopCounter int `json:"loop_counter,omitempty"`
+
+	// Survivor says that the token has passed the synchronization of the join at its
+	// node and goes on into the node (Schema 8).
+	Survivor bool `json:"survivor,omitempty"`
+}
+
+// JoinRecord names a join that has fired in an open scope (Schema 8). A token that comes
+// to it later is consumed.
+type JoinRecord struct {
+	NodeID    string `json:"node_id"`
+	ScopePath string `json:"scope_path"`
 }
 
 // ResultRecord is a declared array or map that is being assembled.

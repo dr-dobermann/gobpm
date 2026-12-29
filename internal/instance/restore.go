@@ -189,6 +189,10 @@ func (inst *Instance) restoreFrom(
 		return err
 	}
 
+	if err := inst.restoreFiredJoins(doc); err != nil {
+		return err
+	}
+
 	// the parallel open sets, the resolving sweeps, the in-flight calls and the
 	// ad-hoc routing states ride to the loop's adoption (ADR-033, §2.10) — the
 	// substrates are loop-owned.
@@ -455,12 +459,17 @@ func (inst *Instance) restoreTracks(
 	legacy, ordinals := legacyLeafIterations(inst, doc)
 	inst.restoredLeafOrdinals = ordinals
 
+	arrivals, err := inst.recordedArrivals(doc)
+	if err != nil {
+		return err
+	}
+
 	for i := range doc.Tracks {
 		rec := &doc.Tracks[i]
 
 		// a Schema-5 parallel LEAF instance isn't a track — rebuilding it as one
 		// would re-decorate the activity, see legacyLeafIterations.
-		if legacy[rec.ID] {
+		if legacy[rec.ID] || arrivals.leftover[rec.ID] {
 			continue
 		}
 
@@ -487,6 +496,10 @@ func (inst *Instance) restoreTracks(
 
 		if err != nil {
 			return err
+		}
+
+		if a, atJoin := arrivals.at[rec.ID]; atJoin {
+			t.steps[0].inFlow, t.steps[0].joined = a.flow, a.survivor
 		}
 
 		inst.tracks[t.ID()] = t

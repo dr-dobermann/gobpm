@@ -297,6 +297,7 @@ func (ls *loopState) captureDocument(
 	doc.AdHoc = ls.adHocRecords()
 	doc.Boundaries = ls.boundaryRecords()
 	doc.Incidents = inst.incidentRecords()
+	doc.FiredJoins = ls.firedJoinRecords()
 
 	return doc, ""
 }
@@ -541,6 +542,14 @@ func trackRecord(
 		Prev:          append([]string{}, t.prev...),
 		MsgDefIDs:     append([]string{}, t.msgDefIDs...),
 		LoopCounter:   t.loopCounter,
+	}
+
+	if step := t.steps[len(t.steps)-1]; isJoin(step.node) {
+		rec.Survivor = step.joined
+
+		if step.inFlow != nil {
+			rec.InFlow = step.inFlow.ID()
+		}
 	}
 
 	// A released wait needs its deadline more than a live one: the last save

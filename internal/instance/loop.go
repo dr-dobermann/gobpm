@@ -102,8 +102,6 @@ type loopState struct {
 	// queue). Opened by an activity instance's executor, drained by the
 	// terminal-event accounting, closed + host-resumed at zero.
 	scopes map[scope.DataPath]*scopeEntry
-	// joinGraph is what the joins need of the graph, collected on the first use (graph).
-	joinGraph *joinGraph
 	// dueScopes are the runs of scopes whose joins have to be asked again (askJoins).
 	dueScopes map[string]struct{}
 	// ledgers is the per-scope compensation completion ledger (ADR-026, §2.1):
@@ -207,6 +205,10 @@ func (inst *Instance) adoptRestored(
 	}
 
 	err := ls.adoptRestoredScopes(initial)
+	if err == nil {
+		err = ls.adoptRestoredJoins()
+	}
+
 	if err == nil {
 		err = ls.adoptRestoredAdHoc(initial)
 	}
@@ -1568,6 +1570,10 @@ func (ls *loopState) applyMerged(ev trackEvent) {
 		// transition into AwaitSync and could miss it, hanging the instance.
 		m.parkCh <- struct{}{}
 	}
+
+	if ev.owed {
+		ev.track.movesOwed.Add(-1)
+	}
 }
 
 // recheckJoins re-evaluates every reachability join at which a token of one of the scopes
@@ -1638,7 +1644,7 @@ func (ls *loopState) recheckJoin(node flow.Node, t *track) {
 		return
 	}
 
-	fc := fixedFlowChecker{occupied: occupied, links: ls.graph().links}
+	fc := fixedFlowChecker{occupied: occupied, links: ls.inst.joinGraph().links}
 
 	switch j := node.(type) {
 	case exec.ActivationJoin:
@@ -1689,6 +1695,7 @@ func (ls *loopState) fireOrJoin(survivorID string, merged []string) {
 		observability.AttrTrackID, survivorID,
 		"merged", len(merged))
 
+	survivor.markSurvivor()
 	ls.applyMerged(trackEvent{track: survivor, mergedIDs: merged})
 
 	survivor.parkCh <- struct{}{}

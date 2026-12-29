@@ -194,7 +194,7 @@ func WithActivation(triples ...Triple) ComplexOption {
 // by the instance loop. Unlike the OR-join, a token that is lost makes it abort (the arrival
 // count is monotonic), never fire.
 type ComplexGateway struct {
-	joinScopes
+	firingScopes
 	activation []Triple
 	Gateway
 }
@@ -285,7 +285,8 @@ func (cg *ComplexGateway) Record(
 	scopeID, incomingFlowID, arrivingTrackID string,
 ) (firedAlready bool, err error) {
 	if err := checkArrival(
-		"ComplexGateway.Record", scopeID, arrivingTrackID); err != nil {
+		"ComplexGateway.Record", cg.Incoming(),
+		scopeID, incomingFlowID, arrivingTrackID); err != nil {
 		return false, err
 	}
 
@@ -300,6 +301,13 @@ func (cg *ComplexGateway) Record(
 	st.mark(incomingFlowID, arrivingTrackID)
 
 	return false, nil
+}
+
+// RequiresFlows reports whether a triple names incoming flows that must be among the
+// arrived ones.
+func (cg *ComplexGateway) RequiresFlows() bool {
+	return slices.ContainsFunc(cg.activation,
+		func(t Triple) bool { return len(t.required) != 0 })
 }
 
 // Recheck is the loop's activation decision for the scope scopeID (ADR-005, §2.11): it

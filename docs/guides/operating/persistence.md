@@ -373,6 +373,15 @@ ever re-executes, and no construct defers the capture:
 - **Parallel MI**: exactly the still-open instances re-open at their
   recorded ordinals; completed outputs (and the holes of canceled
   slots) survive.
+- A **joining gateway**: the tokens that wait there are recorded with
+  the flow that each came by, and a gateway that has fired is recorded
+  too, so the join goes on as if there had been no restart. A record of
+  an earlier engine (schema ≤ 7) has none of this. It is restored if the
+  flows follow from where the other tokens stand; otherwise the restore
+  is refused with `the record doesn't say by which flows the tokens at
+  join … came`, because a guess could skip or repeat a step. To avoid
+  that, let instances with a token at a joining gateway finish before
+  the upgrade. An older engine refuses a record of schema 8.
 - A **resolving compensation sweep**: the remaining queue resumes in
   reverse completion order; the handler that was RUNNING re-runs (a
   handler is an effect — at-least-once over its immutable snapshot);
