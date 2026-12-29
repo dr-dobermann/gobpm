@@ -157,6 +157,15 @@ host's window into one instance:
 Observation is concurrency-safe (lock-free state, data-plane lock, copied token
 snapshot); control goes through the engine's own state machine, never a back door.
 
+**The handle outlives the memory of the instance.** An instance that is released from
+memory and rebuilt (ADR-007) keeps its handle, its observers and everybody who waits
+for its completion.
+
+**A host finds instances by a query**: by process, by the instance that called them, by
+kind (a root or one started by a Call Activity) and by stage (running or over). The
+conditions apply together, and an empty query selects all. An unknown kind or stage is
+an error and not an empty condition, because that would answer with too much.
+
 ### 2.2 One lifecycle channel that nodes and tasks publish into
 
 The host registers **observers** on a single channel. v.1 sketched the event
@@ -186,7 +195,9 @@ primitive, so the engine must not wait on an observer to read.** The contract:
   is bounded; ordering is preserved (one channel + one drain goroutine); a slow
   observer drops events and **learns how many** (a surfaced `dropped` counter),
   and cannot affect the engine or other observers. A panicking observer is
-  recovered, not propagated. This is plain stdlib (`chan` + a goroutine +
+  recovered, not propagated; it is counted, and the count is readable. The first
+  panic of a subscription is logged at Warn with its stack, the later ones at Debug.
+  This is plain stdlib (`chan` + a goroutine +
   `sync/atomic`).
 - **Terminal completion is the one guaranteed, blockable signal — and only
   because the host asked for it.** `WaitCompletion(ctx)` is backed by a
@@ -239,6 +250,17 @@ breaking change — the reconciliation of §1.4.
   fixing the `snapshots` leak (2.2); rejects (or documents the policy for)
   removal with live instances.
 
+- **`Forget(ids…)`** — the engine keeps an instance that is over, with the history
+  that it has (ADR-007, §2.3), until
+  the host forgets it. `Forget` accepts only instances that are over for this engine
+  (finished, or `Detached`), and it forgets either all that it is given or none.
+- **`UpdateState`** — an operator moves the engine between `Started` and `Paused` and
+  nowhere else; starting and stopping belong to `Run` and `Shutdown`. A paused engine
+  refuses new instances and events. The instances that are running are not stopped. A
+  signal that they throw is refused as well, and so is a wait that needs the event hub.
+  Messages are still sent, and conditions and durable timers still work. A pause that
+  first brings the instances to rest is decided in ADR-033, §2.6.
+
 ### 2.6 The observable-event taxonomy (v.2) — kinds, phases, scope, log echo
 
 The canonical catalog. Each **kind** names an object class; its **phases** are
@@ -252,15 +274,24 @@ level the single producer (§2.7) writes, per the ADR-022, §2.4 semantics.
 | `EngineState` | Thresher | Starting, Started, Paused, Stopping, Stopped (⏳Resumed as a distinct phase — resuming re-emits Started meanwhile) | engine | Info |
 | `HubState` | EventHub | Started, Stopped, ⏳Paused/Resumed | engine | Info |
 | `ProcessLifecycle` | process definition | Registered, Unregistered, VersionSuperseded | engine | Info |
-| `InstanceState` | instance | Created, Active, Terminating, Completed, Terminated, Failed, Dehydrated, CheckpointDeferred, Detached (all three ADR-033), ⏳Suspended/Resumed | instance | Info (Failed → Error; CheckpointDeferred, Detached → Warn) |
-| `NodeProgress` | node on a track | Entered, Executing, Completed, Failed, Canceled, Merged, Parked (BPMN §13.3.2-aligned, un-collapsed — §2.10) | instance | Debug |
+| `InstanceState` | instance | Created, Active, Terminating, Completed, Terminated, Failed, Dehydrated, Hydrated (both ADR-007), CheckpointDeferred, Detached, Recovered (all three ADR-033), ⏳Suspended/Resumed | instance | Info (Failed → Error; CheckpointDeferred, Detached → Warn) |
+| `NodeProgress` | node on a track | Entered, Executing, Completed, Failed, Canceled, Merged, Parked, Dehydrated, Incident (BPMN §13.3.2-aligned, un-collapsed — §2.10) | instance | Debug |
 | `GatewayDecision` | gateway | BranchesChosen (the taken flow(s) in details) | instance | Debug |
-| `EventFlow` | event definition | Registered, Fired, Delivered, Dropped, Unregistered | engine | Debug |
+| `EventFlow` | event definition | Registered, Fired, Delivered, Dropped, Unregistered | both | Debug |
 | `Correlation` | conversation | KeyAssociated, Matched, Mismatched | instance | Debug |
-| `JobState` | worker job | Enqueued, Locked, Completed, TechnicalFault, BusinessError, RetryScheduled, RetriesExhausted, LockReclaimed, ⏳Incident | engine | Debug (RetriesExhausted, LockReclaimed → Warn) |
-| `TaskState` | user task | Announced, Taken, Completed, Withdrawn | both | Info |
-| `Boundary` | boundary event | Armed, Fired, Disarmed | instance | Debug |
-| `Fault` | BPMN error / fault | Thrown, Caught, Uncaught | both | Debug (Thrown, Caught — a designed path is expected behavior) / Error (Uncaught — the incident or the instance fault) |
+| `JobState` | worker job | Enqueued, Locked, Completed, TechnicalFault, BusinessError, RetryScheduled, RetriesExhausted, LockReclaimed | engine | Debug (RetriesExhausted, LockReclaimed → Warn) |
+| `TaskState` | user task | Announced, Taken, Claimed, Unclaimed, Reassigned (ADR-020, §2.5.2), Completed, Failed, Withdrawn | both | Info |
+| `Boundary` | boundary event, or the start of an Event Sub-Process | Armed, Fired, Disarmed | instance | Debug |
+| `Fault` | BPMN error / fault | Thrown, Caught, Uncaught, Incident (ADR-036, §2.7) | both | Debug (Thrown, Caught — a designed path is expected behavior; Incident) / Error (Uncaught — the incident or the instance fault) |
+| `Escalation` | escalation | Thrown, Caught, Unresolved | instance | Debug (Unresolved → Warn) |
+| `Compensation` | compensation, completion ledger | the phases of ADR-026, §2.7, and Failed | instance | Debug (Unresolved → Warn) |
+| `Rules` | decision of a Business Rule Task; the rule engine | Invoked, then Evaluated or Failed; Registered, Deployed | both | Debug (Failed → Warn, Deployed → Info) |
+| `Script` | script of a Script Task | Invoked, then Executed or Failed | instance | Debug (Failed → Warn) |
+| `Scope` | nested scope | Opened, Completed, Canceled, Terminated | instance | Info |
+| `Call` | Call Activity | Started, Completed, Failed, Terminated | instance | Info |
+| `AdHoc` | routing of an Ad-Hoc Sub-Process | Offered, Activated, Completed, Canceled (ADR-035, §2.6) | instance | Info |
+| `DataObject` | Data Object | Read, Written | instance | **none** — observer-stream only |
+| `DataStore` | Data Store | Read, Written | instance | Debug |
 | `DataChange` | data element | Value_Added, Value_Updated, Value_Deleted (the existing change-kind vocabulary) | instance | **none** — observer-stream only (§2.10 volume guard) |
 
 The table IS the listener contract: a listener implementation subscribes to
@@ -269,6 +300,20 @@ completeness rule**: every failure and every transition named here MUST be
 emitted — an unemitted catalog transition is a defect of the same class as a
 silently discarded error (ADR-022, §2.6: accidental silence is worse than
 noise).
+
+What the kinds of the constructs carry:
+
+- **`Rules` and `Script`.** Every Invoked is followed by one other fact of the same task.
+  Failed names the stage: `engine` if the evaluation failed, `commit` if its result could
+  not be written. The facts carry the reference of the decision or the format of the
+  script, the kind of the engine and the number of rows or outputs, never a value; Failed also
+  carries the text of the error.
+  Registered and Deployed come from the rule engine (ADR-027, §2.1).
+- **`Call`** names the key and the version of the process that was really started and the
+  id of the called instance. A key that is not known at that moment is left out.
+- **`Boundary`** of an Event Sub-Process carries the path of the scope that it guards.
+- **`DataObject` and `DataStore`** report each movement of data through an association:
+  Read into the node, Written out of it. They carry names, never values.
 
 ### 2.7 One Reporter, two channels
 
@@ -429,6 +474,11 @@ per-kind rules — is deliberately *not* designed here: it arrives with the
 multi-tenancy/IAM work, implemented on the same authorization extension. This
 ADR fixes the seam, its anchor, and its zero-cost default; exact interface
 names and signatures are confirmed by the wiring SRD.
+
+**A policy that panics hides.** If the redactor panics, the record is not written; if
+the filter panics, that recipient does not get the event. A mistake of a policy must
+not show what the policy was to hide. The first panic of each is logged at Warn with its
+stack, the later ones at Debug.
 
 ### 2.12 Non-goals and scope (phased core; each deferral named)
 
@@ -653,4 +703,4 @@ Advisory, not gating — for the implementing SRD(s):
 |---|---|---|---|
 | v.2 | 2026-07-11 | Ruslan Gabitov | Accepted (landed by the accompanying wiring SRD). **Observability completeness — one event seam, engine-wide.** v.1's landed form was deliberately minimal (two observer-event kinds, instance scope only); a two-channel completeness audit showed the observer stream and the ADR-022 operator logs each covering a different half of the engine, with some transitions (gateway decisions, task-taken, boundary arm/disarm, boundary-**caught** faults) silent on both. v.2 adds: the **canonical observable-event taxonomy** (§2.6 — 13 kinds across engine/hub/process/instance/node/gateway/event/correlation/job/task/boundary/fault/data, each with an open phase set, a scope, a log-echo level, and ⏳ reserved slots for pause/resume/incident/dehydration) with the **emission-completeness rule** (an unemitted catalog transition is a defect); the **single producer** — one `Report(fact)`-style call per transition that writes the log echo AND feeds the observer stream, refining ADR-022, §2.7 to *separate channels, single producer* (rejects the two-independent-emissions "mirroring rule" that let the channels drift); the **engine-scope observer registry** (receives everything, incl. all instances' events — one consistent view of gobpm) alongside v.1's instance scope; the **details map** keyed by the ADR-022, §2.5 canonical attribute vocabulary (one vocabulary across both channels; masking intact — ids/names/codes, never payload values); and three **corrections to the landed minimum** — un-collapsed node-progress phases (the 3-value token projection stays on the handle, not in the stream), first-class `Fault` (Thrown/Caught/Uncaught — a boundary-caught error becomes visible), and `DataChange` (⏳ deferred to the ADR-011 data-plane rework — its vocabulary is landed, its wiring rides that rework; observer-stream-only, no log echo when it lands). Adds the **visibility-policy seam** (§2.11): optional capabilities on the authorization extension — log redaction (working name `LogRedactor`) and per-recipient observation filtering (`ObservationFilter`), discovered by type assertion at wiring; unimplemented ⇒ pass-through (events reach the log/observers as-is, zero cost); the policy model (identities/tenants/classifications) deferred to the multi-tenancy/IAM work on the same extension. Non-goals updated (god-object split landed; OTel bridge + the policy model deferred); references updated (ADR-001, ADR-006; ADR-022 added). Conception; the taxonomy wiring rides the accompanying SRD. |
 | v.1 | 2026-06-18 | Ruslan Gabitov | Accepted. Fixes audit 2.2 by building the observation-**and-control** mechanism: a public `InstanceHandle` (state, token movement, node execution progress, read-only data via the public reader (ADR-011), `WaitCompletion`, `Cancel` now / `Suspend`·`Resume` reserved), **one lifecycle channel that nodes/tasks publish progress into** (the seam future node/task work plugs into), and the engine lifecycle (`Shutdown`, `UnregisterProcess`, fixing the snapshots leak). Reconciles the unsettled-state concern: the **mechanism** is the stable contract while the **state/node vocabulary is named per the BPMN standard but kept an open set** — align names now, extend additively as `Failing`/`Paused`/`Compensating` subsystems land (no public-API churn; consumers forward-compatible). Observers are read-only over data/flow (no mutating listeners — hidden control, ADR-011); lifecycle control is coarse, explicit, engine-mediated. **Async delivery** (stdlib): best-effort lossy per-observer buffered channel + drain goroutine + non-blocking send + drop counter — the track never blocks on an observer; only terminal completion is a guaranteed, blockable signal (a closed `done` channel via `WaitCompletion`). Phased core: deferred lifecycle states/subsystems, fine-grained step control, waiter-shutdown mechanics (2.5 → ADR-006), persistence/history, and the Instance god-object split (2.3) are out of scope. Refines ADR-002; siblings ADR-001, ADR-006 (Accepted), ADR-010, ADR-011, ADR-012, ADR-014. Accepted at v.1 with pin/standard-claim corrections at acceptance: the version of ADR-002; activity-lifecycle §13.2.2→§13.3.2 (the KB attributes it to §13.3.2, p428–429). Conception; implementation rides the SRD. |
-| v.3 | 2026-08-10 | Ruslan Gabitov | **Draft.** Adds §2.13 (numbered §2.11 at first) — the token view carries an optional **iteration view** for a token resting on an activity with loop characteristics: kind, the count fixed at activation (absent for a Standard Loop), the completed count, and one entry per live instance giving its ordinal and what it is doing (executing, waiting, or held by an incident). Absent for every non-iterated node, so a host that ignores it is unaffected. This realizes ADR-025, §2.9.1: an iterated activity holds ONE token, and iteration state is a property of it — where before, a parallel Multi-Instance over three items appeared as three tokens because the projection derived from the runtime objects executing the instances, reporting the engine's mechanism rather than the model, saying how many instances were parked but never which, and saying nothing at all for a sequential loop. The same shape is used by the durable record and by an incident's iteration section (ADR-036), so the three surfaces share one vocabulary and cannot disagree; the ordinal is the join key across them. §2.6's taxonomy is untouched — iteration state rides the snapshot, not the stream. §1.2 "What the engine has today" is re-tensed to "What the engine had at v.2's authoring": it is the baseline that motivated the v.2 taxonomy, and its complaints (two event kinds, a three-value token projection) were closed by §2.6, so a present-tense title made it read as a current gap. |
+| v.3 | 2026-08-10 | Ruslan Gabitov | **Draft.** Describes the operations of the engine and what the kinds of facts carry (§2.1, §2.2, §2.5, §2.6, §2.11). Adds §2.13 (numbered §2.11 at first) — the token view carries an optional **iteration view** for a token resting on an activity with loop characteristics: kind, the count fixed at activation (absent for a Standard Loop), the completed count, and one entry per live instance giving its ordinal and what it is doing (executing, waiting, or held by an incident). Absent for every non-iterated node, so a host that ignores it is unaffected. This realizes ADR-025, §2.9.1: an iterated activity holds ONE token, and iteration state is a property of it — where before, a parallel Multi-Instance over three items appeared as three tokens because the projection derived from the runtime objects executing the instances, reporting the engine's mechanism rather than the model, saying how many instances were parked but never which, and saying nothing at all for a sequential loop. The same shape is used by the durable record and by an incident's iteration section (ADR-036), so the three surfaces share one vocabulary and cannot disagree; the ordinal is the join key across them. §2.6's taxonomy is untouched — iteration state rides the snapshot, not the stream. §1.2 "What the engine has today" is re-tensed to "What the engine had at v.2's authoring": it is the baseline that motivated the v.2 taxonomy, and its complaints (two event kinds, a three-value token projection) were closed by §2.6, so a present-tense title made it read as a current gap. |

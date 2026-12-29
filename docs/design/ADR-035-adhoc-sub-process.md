@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.1 |
-| Date | 2026-07-30 |
+| Status | Draft (v.2 — flips back to Accepted when the changes of the comments land) |
+| Version | v.2 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-023 Sub-Process and Call Activity](ADR-023-sub-process-and-call-activity.md) |
 
@@ -219,6 +219,20 @@ Selection is addressed through a **per-scope control handle** (an instance may
 hold several Ad-Hoc scopes, including nested ones): it exposes the enabled set,
 the running instances, and the act of activating one.
 
+**What is reported.** The routing is reported by facts of the kind `AdHoc`
+(ADR-013, §2.6), so that a reader can tell why a case took its path:
+
+| Phase | When | What it carries |
+|---|---|---|
+| `Offered` | after every decision about what runs next | the ids of the candidates; none means that nothing is started now |
+| `Activated` | an activity starts | who selected it: `router` or `host` |
+| `Completed` | the container has ended by itself | why the routing ended: `router-empty` or `completion-condition` |
+| `Canceled` | the scope was canceled while activities were running: by the completion condition (§2.7), or from outside by an interrupting boundary event or a Terminate End Event | `completion-condition`; from outside the last reason recorded, otherwise `canceled` |
+
+The facts never carry the data that the Router has read. The opening and the end of the
+scope itself are facts of the kind `Scope`. If the whole instance ends, or an interrupting
+Event Sub-Process takes the place of the container, there is no fact of the routing.
+
 ### 2.7 `cancelRemainingInstances` governs the live tracks when the condition fires
 
 The standard attaches `cancelRemainingInstances` to exactly one trigger — the
@@ -253,8 +267,8 @@ end event. That omission is adopted as a permanent rejection.
 The permitted set is then admitted in two steps, because the flow-less
 selection model and the token-flow model are different mechanisms:
 
-- **First: leaf Tasks and plain embedded Sub-Processes.** A leaf task executes
-  and settles; a Sub-Process opens its own nested scope through the composite
+- **First: leaf Tasks, Call Activities and plain embedded Sub-Processes.** A leaf task executes
+  and settles, and a Call Activity settles when the called instance has ended; a Sub-Process opens its own nested scope through the composite
   machinery this ADR already inherits — so an inner Sub-Process needs no new
   execution path, and a **nested Ad-Hoc container works by construction** (the
   outer Router sees it as one selectable activity; the inner one runs its own).
@@ -272,9 +286,8 @@ selection model and the token-flow model are different mechanisms:
 
 Deferred rather than rejected, each for a stated reason: the **Event
 Sub-Process** (a scope-armed handler, not a selectable activity — its
-interaction with Router-driven completion needs deciding), the **Transaction**
-variant (a Cancel abort inside a Router-driven container is its own question),
-and the **Call Activity** (no obstacle, simply out of the first scope).
+interaction with Router-driven completion needs deciding) and the **Transaction**
+variant (a Cancel abort inside a Router-driven container is its own question).
 
 An Ad-Hoc container declared **without a Router** is refused where it is
 built, not left to fail later — an honest failure rather than a silent
@@ -452,3 +465,4 @@ None.
 | Version | Date | Author | Changes |
 |---|---|---|---|
 | v.1 | 2026-07-30 | Ruslan Gabitov | Initial decision. Containment is admitted in two steps — first leaf Tasks and plain embedded Sub-Processes (an inner Sub-Process reuses the composite park, so a **nested Ad-Hoc container works by construction**), then sequence flows, gateways and intermediate catch events, which carry the two cases the flow-less model cannot express: **partial crystallization** (a formalized branching island inside an ad-hoc container) and **external re-entry** (the Router is consulted only at open and at settle, so it cannot react while the scope idles). Start and End events are rejected outright, the standard's containment list omitting them; Event Sub-Process, Transaction and Call Activity are deferred with stated reasons. Routers are **always explicit — no default and no inference from element declaration order** (invisible in the diagram, converts a modelling omission into a plausible-looking run, and each-once-in-order is the degraded shape). The Ad-Hoc Sub-Process is a **Sub-Process variant on the existing nested scope** (not a child instance — a child instance would sever §10.5.7 data visibility and duplicate the Call Activity). Its distinguishing mechanism is the **Router**: a host-supplied answer to "what runs next" that **replaces sequence-flow succession** inside the container, consulted at scope open and after each inner activity settles; an **empty answer ends the track**, so completion is **inherited from scope drain** rather than built anew. The Router decides on **progress state and the Ad-Hoc scope's data** (read through a transient frame at that scope — a consistent snapshot, compatible with the single-writer discipline, with parent data visible by walk-up); it reads and never writes. `completionCondition` is retained as **Router sugar** for conformance; `cancelRemainingInstances` keeps the metamodel default `true`. `ordering` defaults to **`parallel`** — a registered engine choice, the metamodel declaring no default and Camunda 7 not implementing the element — with `sequential` rejecting a multi-successor answer loudly. Human selection rides the **existing wait-node park**: automatic mode takes the Router's answer, manual mode parks with the candidates offered and resumes on the host's activation through a **per-scope control handle**; the Router itself never blocks. Containment is validated at registration, and a container built without a Router is **refused outright** — an unexecutable container never reaches the engine. Batteries: standard/flow-less, expression, and fixed-sequence Routers. Non-goals: blocking Routers, child-instance containers, quantity ≠ 1, runtime mutation of a live container. |
+| v.2 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.8: a Call Activity is admitted.** **§2.6: what the routing reports.** Until now only the recommendations of §5 spoke of it. |

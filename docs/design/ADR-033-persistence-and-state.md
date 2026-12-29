@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.7 |
-| Date | 2026-12-27 |
+| Status | Draft (v.8 — flips back to Accepted when the changes of the comments land) |
+| Version | v.8 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [SAD-001](SAD-001-vision-and-architecture.md), §10 (save/restore as P0: "goroutines are the execution medium, persistence is the state of record"), [ADR-001](ADR-001-execution-model.md) (the runtime whose state this makes durable), [ADR-007](ADR-007-in-memory-long-waits.md) (the in-memory long-wait model — dehydration & wake-on-trigger — whose durable half this owns) |
 | Related | [ADR-006](ADR-006-events-and-subscriptions.md) (subscriptions), [ADR-013](ADR-013-instance-observability.md) (facts vs state), [ADR-014](ADR-014-message-handling.md) / [ADR-016](ADR-016-message-correlation.md) (correlation state), [ADR-017](ADR-017-channel-based-event-processing.md) (the loop as sole state owner), [ADR-021](ADR-021-service-task-execution-model.md) (the job queue's own durability), [ADR-023](ADR-023-sub-process-and-call-activity.md) (scopes, child instances), [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md) (iteration state), [ADR-026](ADR-026-compensation-events.md) (the completion ledger) |
@@ -130,8 +130,10 @@ is the schema, the checkpoint is the data. The document carries a
   write-through on terminal and wait transitions (the states that must
   never be lost), write-behind batching allowed for intermediate
   progress transitions. The embedder tunes durability vs throughput
-  without touching the engine; the zero-config in-memory default makes
-  every checkpoint a cheap in-process store.
+  without touching the engine. An engine without a configured
+  Repository writes no checkpoints: a record in its own memory would
+  not outlive it. Its instances stay in memory while they wait for an
+  event (ADR-007, §2.4).
 
 ### 2.3 Effects are at-least-once; state is the record
 
@@ -251,10 +253,13 @@ facade. The rule generalizes across every storage-backed module:
   legitimate; the engine core stays storage-blind (the SAD-001, §3
   G2 dependency posture — the zero-config engine keeps its in-memory
   defaults with no database anywhere).
-- **The `Migrator` capability convention** (optional, one method:
-  prepare your own objects) lets bootstrap walk the wired extensions
-  and have each create its schema — the disciplined form of "every
-  module manages its own db objects"; never a core DDL framework.
+- **The `Migrator` capability** (optional, one method: prepare your own
+  objects) lets the Repository create its schema: `Run` calls it after
+  the extensions have started and before the engine registers its group
+  and looks for instances to recover. An error aborts the start. The
+  engine calls it for the Repository only; a data store prepares its
+  objects when it is started (ADR-002, §4.8).
+  There is never a core DDL framework.
 
 - **Tenancy is recorded from day one — the tenant-linkage principle.**
   Tenants partition **data ownership**, orthogonally to §2.8's engine
@@ -394,7 +399,8 @@ with the Distribution & Scale ADR (§5). The model:
   returns the same error in both cases, since this engine cannot tell when the
   other one will finish.
 - **Claim-first wake semantics.** Recovery listing returns unowned or
-  lease-expired instances only. A trigger claims before it hydrates, and
+  lease-expired instances only, and of these only such as have not ended
+  and are not `Suspended`. A trigger claims before it hydrates, and
   the first line that fits the record decides:
 
   | The record | Outcome |
@@ -644,6 +650,7 @@ finalized); then suspend/resume and the engine pause.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
+| v.8 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.2: an engine without a configured Repository writes no checkpoints.** **§2.7: when `Migrator` is called, and for which extension.** **§2.8: the recovery listing leaves out suspended instances.** |
 | v.7 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8: a message for an instance of another engine goes back to the broker; v.6 dropped it and relied on a repetition by the sender, who isn't told. A last save that fails is repeated while the lease is valid, and an end that could not be saved is reported with an error; v.6 made one attempt and reported the end as any other. A signal is dropped, not repeated. The engines of a group share one message broker. §2.3: correlation routes a message and doesn't recognize a repeated one. §2.5 and §2.6 no longer count on a sender that repeats a message either. |
 | v.6 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8 decides what v.5 left open about the ownership of an instance: when a lease is renewed and released, what a refused save means, what happens to a lost instance and to those who wait for it (the state `Detached`), when a trigger may claim, and the second listing after a start. §2.10: a claimable child whose caller another engine holds is no failure; a trigger finishes an interrupted cancel cascade as recovery does. §4: alternatives G to J. §5: the search for orphans while an engine runs. §2.5: a recovered job is enqueued again under its id. References to other documents lose their versions. Motivated by #405: two engines on one store could run one instance at the same time. |
 | v.5 | 2026-08-09 | Ruslan Gabitov | **Accepted** (landed via SRD-087: the unconditional child rule, the transitive claim, the finished cascade; make ci green, diff-coverage 96.3%). §2.10 gains **recovery affinity**: a parent and the children it awaits are ONE recoverable unit, so an engine claiming a parent claims its recorded call tree transitively in the same sweep, and an engine meeting a child first defers it to the parent's claim. This closes the multi-engine split that left a correctly-recovered parent unable to re-link a correctly-recovered child (#308): the failure was self-inflicted by claim granularity, not by anything wrong with either instance. Affinity is a claiming rule, not a distribution policy — §2.8's claim-first semantics and group scoping are unchanged, only the granularity of one claim grows. A child whose lease is genuinely held by a live engine stays unclaimable and the loud refusal stands. Cross-engine re-link proper (remote child handles, cross-engine completion and cancel) is explicitly NOT decided here and stays a §5 distribution concern. Implementation by the accompanying SRD. |

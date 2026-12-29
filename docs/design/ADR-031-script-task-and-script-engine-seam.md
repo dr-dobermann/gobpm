@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.1 |
-| Date | 2026-07-25 |
+| Status | Draft (v.2 — flips back to Accepted when the changes of the comments land) |
+| Version | v.2 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-027](ADR-027-business-rule-task-and-rule-engine-seam.md), §2.5 (the standing decision this ADR fulfils: *the Script Engine is a pluggable seam of the same interface-plus-default shape as the rule engine — script interpreters are swappable engine services, never baked in*; everything else was deferred to this conception), [ADR-002](ADR-002-extension-architecture.md), §4.1 and §4.2 (the five-point extension pattern), [ADR-003](ADR-003-module-layout.md), §4.4 (interpreters live in adapter modules — the core stays stdlib+uuid), [ADR-029](ADR-029-decision-table-engine-adapter.md) (the adapter-tier engine precedent this mirrors), [SAD-001](SAD-001-vision-and-architecture.md), §11 |
 
@@ -73,6 +73,11 @@ between them by the standard's own `scriptFormat`.
   registers another engine** (nil rejected; format conflicts rejected);
   the `EngineRuntime` accessor exposes the routing surface; the
   startup-config line prints the table.
+
+- **The task needs both parts**: a `scriptFormat` and a script that are not empty. The
+  standard makes both optional, but without the first there is nothing to route by and
+  without the second nothing to run, so the constructor refuses the task (an engine
+  choice).
 
 ### 2.2 The default — the empty registry, loud
 
@@ -224,3 +229,4 @@ conventions.
 |---|---|---|---|
 | v.1 (Accepted) | 2026-07-25 | Ruslan Gabitov | Accepted with both landing SRDs: the multi-engine seam, registry routing, the ScriptTask semantics and the `##None` default landed first (the seam SRD); the Lua batteries adapter (`adapters/lua`) completed the conception (its SRD). Starlark remains the noted sibling. |
 | v.1 | 2026-07-25 | Ruslan Gabitov | Draft conception, fulfilling ADR-027, §2.5. The Script Engine seam: format-routed (the standard's `scriptFormat` MIME hint validates against the engine's format predicate; unsupported = loud classified error), executing an opaque script body against the read surface and returning **named outputs committed per-name** (no fold — scripts set variables). **Multiple script engines register in one gobpm engine** (repeatable `WithScriptEngine`): the core folds their enumerable `Formats()` claims into a format→engine routing map — claim conflicts are loud construction-time errors, the startup config prints the routing table, and an unclaimed format errors listing what IS registered. The default is the loud empty registry, shown as `##None` (stdlib-light core; a Go-functor default would duplicate gooper dishonestly). **Lua (`gopher-lua`, pure Go) is the batteries adapter** — real CPython rejected outright (cgo), Starlark recorded as the future Python-dialect sibling. Adapter conception: lazy fail-loud `data` table with a `has()` probe, table-return results, sandbox-by-default (safe libs only, context-honoring). A `Script` observability kind mirrors the rule engine's facts. Implementation rides the accompanying SRDs (the seam+task, then the Lua adapter). |
+| v.2 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1: a Script Task needs a format and a script.** |

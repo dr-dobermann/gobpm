@@ -2,20 +2,19 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.1 |
-| Date | 2026-06-16 |
+| Status | Draft (v.2 — flips back to Accepted when the changes of the comments land) |
+| Version | v.2 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
-> **Accepted** — the conception is decided; its first phases (2a key derivation,
-> 2b key-based instantiation-resolution) are implemented, while conversation-token
-> threading (phase-2c) and context-based correlation (phase-3) remain decided-but-
-> deferred (§2.8). Decides the **message correlation** conception in full: how an
+> The conception is decided; key derivation (phase 2a),
+> key-based instantiation (2b) and conversation-token threading (2c) are implemented,
+> while context-based correlation (phase 3) is still deferred (§2.8). Decides the **message correlation** conception in full: how an
 > incoming message is matched to the conversation/instance it belongs to, the
 > **message-to-instance resolution model** (route to an existing instance vs
 > instantiate a new one vs hold), and the **phasing** of correlation
-> (key-based now, conversation-token threading and context-based correlation
+> (key-based correlation with token threading now, context-based correlation
 > later). Carved out of [ADR-015](ADR-015-event-triggered-instantiation.md),
 > which keeps **event-triggered instantiation**; the two are siblings — ADR-015
 > owns *when a message creates an instance*, this ADR owns *which instance a
@@ -45,7 +44,7 @@ model, two non-exclusive mechanisms (key-based, context-based), a conversation
 identity model, and a single-receiver-per-key invariant — and it cross-cuts
 *all* message endpoints (tasks **and** events; §8.4.2 footnote 1), not just
 instantiation. It earns its own ADR so the conception is complete and the
-deferred parts (conversation-token threading, context-based correlation) have a
+parts that come later have a
 named conceptual home rather than living as ad-hoc narrowings of an SRD.
 
 ### 1.1 Correlation and instantiation are one algorithm, two ADRs
@@ -88,7 +87,8 @@ flowchart TD
 ```
 
 - **CorrelationKey** — a composite key out of one or more **CorrelationProperty**
-  partial keys. A key is **valid only once all** its properties are populated
+  partial keys. It has a name that is not blank: the standard makes the name optional,
+  but the engine tells the keys of a conversation apart by it (an engine choice). A key is **valid only once all** its properties are populated
   (§8.4.2; the engine MUST track per-property population state).
 - **CorrelationProperty** — a partial key; carries **one
   CorrelationPropertyRetrievalExpression per message type** in the conversation.
@@ -144,6 +144,10 @@ flowchart TD
   start triggers sharing the key **join** that instance. "New vs existing" and
   the act of creating are one atomic step keyed by the correlation key, not a
   check-then-act.
+- **A key belongs to its instance until the instance has finished**, in whichever engine.
+  After that a start message with the same key creates a new instance. An instance that
+  has left memory keeps its keys. An instance that is recovered from
+  the store takes its keys back.
 - **Specificity: a keyed receiver beats a wildcard starter.** When both an
   existing instance's keyed receiver and the engine-level instance-starter could
   accept a message, the **keyed receiver wins** (route to the existing instance);
@@ -153,7 +157,7 @@ flowchart TD
 - **No target → broker concern (§2.7).** If nothing matches and the message
   can't instantiate, disposition (hold/drop/TTL) is the broker's policy.
 
-### 2.4 Conversation-token threading (decided; implementation phased)
+### 2.4 Conversation-token threading
 
 The full conversation model is a **joint token passed back and forth** in every
 message of an exchange (§8.4.2): the key is initialized by the first
@@ -170,13 +174,9 @@ Conceptually decided here. Two consequences for the engine:
 - Lazy secondary-key initialization and multi-key layered routing are part of
   this model.
 
-**Phasing.** Routing a follow-up message to a *specific already-running*
-instance's keyed receiver (the full token-threading) is **deferred** to a later
-SRD; the first implementation lands **key-based instantiation-resolution** (the
-create-or-route-or-join decision at the starter, §2.3) which already realizes
-"two parallel instances disambiguated by key" and "subsequent start joins
-existing, no duplicate". The deferral is a decided phase of *this* model, not a
-narrowing — see §2.8.
+**Phasing.** Both parts of the model are in place: the decision of the starter (§2.3)
+and the routing of a follow-up message to the instance that is already running. What
+is still deferred is in §2.8.
 
 ### 2.5 Context-based correlation (decided; deferred)
 
@@ -248,11 +248,11 @@ flowchart LR
 - **Phase 2a (done)** — composite-key **derivation** from a payload (all
   properties required), and the producer setting the derived key on the outgoing
   message.
-- **Phase 2b (next)** — **key-based instantiation-resolution**: the starter
+- **Phase 2b (done)** — **key-based instantiation-resolution**: the starter
   derives the incoming key and does atomic create-or-route-or-join (§2.3); the
   producer carries the key. Realizes "two instances disambiguated by key" and
   "subsequent start joins existing".
-- **Phase 2c (deferred)** — **conversation-token threading** (§2.4): keyed
+- **Phase 2c (done)** — **conversation-token threading** (§2.4): keyed
   in-instance receivers + specificity-routing so a follow-up message reaches the
   *specific* running instance; lazy secondary-key init.
 - **Phase 3 (deferred)** — **context-based** correlation (§2.5).
@@ -266,8 +266,7 @@ flowchart LR
   gateway node; a gateway-implementation milestone.
 - **Context-based / predicate correlation implementation** — decided (§2.5),
   implemented after key-based.
-- **Conversation-token threading implementation** — decided (§2.4), Phase 2c.
-- **Durable correlation state across restart** — [ADR-033](ADR-033-persistence-and-state.md).
+- **How correlation state survives a restart** — [ADR-033](ADR-033-persistence-and-state.md).
 - **Cross-instance delivery guarantees, ordering, dead-letter** — broker-quality
   concerns (ADR-002 / the Distribution & Scale ADR).
 
@@ -278,8 +277,8 @@ flowchart LR
 - The resolution model (§2.3) unifies in-instance waiting (ADR-014) and
   instantiation (ADR-015): one decision tree, three outcomes (route / create /
   hold). No parallel correlation pathway per endpoint kind (§8.4.2 footnote 1).
-- The phased model lets key-based instantiation-resolution land now while
-  conversation-token threading and context-based correlation remain *decided*,
+- The phased model let key-based correlation land first, while
+  context-based correlation remains *decided*,
   not improvised, when their SRDs come.
 - The single-receiver-per-key invariant (§13.3.3) and the all-properties-required
   key validity become engine obligations the implementing SRDs must honour.
@@ -312,9 +311,9 @@ flowchart LR
 - **Treat held-message retention as an operational SLO.** The bounded inbox
   (§2.7) drops oldest under pressure; expose its depth/eviction count as a metric
   so operators see correlation backlog before it becomes silent message loss.
-- **Plan for durable correlation state.** In-memory keys/subscriptions are lost
-  on restart; a deployment that must survive restarts needs a durable repository
-  (ADR-033) before relying on long-running conversations.
+- **Plan for durable correlation state.** Without a repository the keys and
+  subscriptions are lost on restart; with one they are recovered (ADR-033). A deployment
+  with long-running conversations needs a durable repository.
 
 ## 6. References
 
@@ -344,3 +343,4 @@ None.
 |---|---|---|
 | v.1 (Accepted) | 2026-06-16 | **Accepted** — conception decided; phases 2a (key derivation) and 2b (key-based instantiation-resolution) implemented by the landing SRD; phase-2c (conversation-token threading) and phase-3 (context-based correlation) decided-but-deferred (§2.8). |
 | v.1 | 2026-06-16 | Initial draft. Carved the correlation conception out of ADR-015 (object model, key-based mechanism, resolution model, conversation-token threading, context-based correlation, Conversation-less key declaration, no-target/bounded-buffer) and added the phasing (2a/2b/2c/3). |
+| v.2 | 2026-12-29 | **Draft.** **§2.1: a CorrelationKey has a name.** **§2.3: how long a key belongs to its instance.** **§2.4, §2.8: the phases 2b and 2c are done**; the text still called them future. |

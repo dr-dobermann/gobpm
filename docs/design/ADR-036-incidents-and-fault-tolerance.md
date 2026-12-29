@@ -146,6 +146,11 @@ is deliberately conservative (retry helps transient faults, and a
 deterministic bug retried N times is N identical failures — the attempt
 count and unchanged cause make that visible rather than noisy).
 
+**A retry closes the incident when it succeeds.** The incident stays open while the new
+execution runs. It is closed as resolved once that execution has completed the failed
+node. If it fails there again, the same incident counts one more attempt; if a handler
+catches that failure, the incident is closed as overtaken (§2.4).
+
 ### 2.4 Interactions — the three contract questions
 
 **Boundary events.** An incident does not complete the activity, so armed
@@ -260,7 +265,11 @@ The engine owns the *primitives*; any operator UX composes them:
 | **Query** | Open incidents by instance, node, cause class, age; the *active with incidents* predicate at the store level |
 | **Retry now** | Spawn the re-entering track immediately (§2.3), regardless of the policy's remaining attempts |
 | **Resolve** | Close the incident as handled-outside-the-engine: a fresh track spawns from the node's **outgoing flows** — as if the node completed with the scope's current data, without re-executing it — the operator asserts the work's effect exists |
-| **Give up** | Close as dead-lettered (§2.5); the track is cancelled and the instance may then be terminated or compensated by the operator's next act |
+| **Give up** | Close as dead-lettered (§2.5); the track is cancelled, and the operator may then cancel the instance |
+
+**A dead-lettered incident still holds its scope.** Neither the scope nor the instance
+completes by itself after *Give up*. The scope ends only if it is canceled from outside,
+and the instance only if the operator cancels it.
 
 **Skip / move-token is deliberately absent** — relocating a token is an
 intervention primitive with its own semantics (where may it land, what
@@ -270,9 +279,10 @@ honest majority: the operator fixed the world and the process may proceed.
 
 ### 2.7 Observability
 
-The reserved `Incident` phase in the ADR-013 taxonomy activates:
+The phase `Incident` of the kind `Fault` (ADR-013, §2.6) reports every step of an incident:
 raised, retry-scheduled, retried, resolved, dead-lettered, overtaken — each a
-fact on the stream, carrying the incident's identity and cause class. The
+fact on the stream, carrying the incident's identity; raised also carries the cause and
+its class, if it has one. The
 stream remains announcement, not record (§2.1): a lost fact loses a
 notification, never the incident.
 
@@ -289,7 +299,7 @@ notification, never the incident.
 | One failure ⇒ one handling point ⇒ at most one log record; goroutine tops are the fault boundary | ADR-022, §2.1, §2.3 |
 | Checkpoint transitions gate persistence; a step is atomic — recovery re-enters the node; effects at-least-once, state exactly-once | ADR-033, §2.1, §2.2 and §2.3 |
 | The fact stream is best-effort, lossy, read-only by design — never load-bearing state | ADR-013 |
-| `Incident` is a reserved, unused phase in the fact taxonomy | ADR-013 (JobState catalog and reserved slots) |
+| `Incident` was a reserved, unused phase in the fact taxonomy when this was decided | ADR-013 |
 | The completion ledger records completed work only | ADR-026, §2.1 (the ledger), §2.7 (its lifecycle) |
 | Camunda alignment: incident on retries-exhausted and on uncaught error, instance stays alive, operator retries/resolves | Camunda 7 incident semantics (the project's declared alignment target) |
 

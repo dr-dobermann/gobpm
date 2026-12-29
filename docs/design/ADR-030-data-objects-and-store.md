@@ -105,7 +105,7 @@ A `DataStoreReference` is a **flow-scope `ItemAwareElement`** carrying a `dataSt
 ### 2.9 Engine notes & Enterprise-readiness recommendations
 
 - **Durability is a plug, not a rewrite.** An operator needing cross-restart persistence or HA supplies a durable `DataStore` adapter (DB-backed) behind the same interface; the in-memory adapter is the reference implementation and the test double.
-- **Observability.** A scope-resident DataObject rides the ADR-011 commit-diff `DataChange` facts for free; DataStore reads/writes are a natural future fact kind (engine-global data provenance).
+- **Observability.** A scope-resident DataObject rides the ADR-011 commit-diff `DataChange` facts for free; the reads and writes of both are reported as the kinds `DataObject` and `DataStore` (ADR-013, §2.6).
 - **Contract-test the port.** Ship a conformance test-kit for the `DataStore` interface (the in-memory adapter as the reference), so third-party durable adapters can prove parity.
 - **Isolation.** An engine-global DataStore is shared mutable state across instances; a durable adapter should document its concurrency/transaction contract (last-write-wins vs. transactional), and multi-tenant deployments should scope stores per tenant.
 

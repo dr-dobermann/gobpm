@@ -664,6 +664,10 @@ is unavailable, and closing it needs the directory/resource-query subsystem §7
 defers. An embedder that must reassign such a task can declare the individual as a
 candidate user, or resolve the group itself and reassign to a named member.
 
+**The facts name the people.** The fact of a claim or of its return names the actor
+(`user_id`). The fact of a reassignment names both sides, the former owner
+(`from_user_id`, empty if nobody owned the task) and the new one (`to_user_id`).
+
 #### 2.5.3 A single resolved assignee owns the task from distribution
 
 When the model designates **exactly one** actor, that actor becomes `actualOwner`

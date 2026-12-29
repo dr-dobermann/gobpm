@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.1 |
-| Date | 2026-07-05 |
+| Status | Draft (v.2 — flips back to Accepted when the changes of the comments land) |
+| Version | v.2 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001 Execution Model](ADR-001-execution-model.md), [ADR-011 Process Data Flow](ADR-011-process-data-flow.md), [ADR-017](ADR-017-channel-based-event-processing.md), §2, [ADR-018 Boundary Events & Activity Interruption](ADR-018-boundary-events-and-activity-interruption.md), [ADR-020 Human-Interaction Execution Model](ADR-020-human-interaction-execution-model.md), [SAD-001](SAD-001-vision-and-architecture.md), §11, §13 |
 
@@ -174,7 +174,7 @@ The `WorkerDispatcher` seam is **redefined** from a blocking `Dispatch(job) (res
   only a queued job and a parked track, both of which are **persistable state**.
 - **Worker ← queue (pull).** A worker long-polls **`FetchAndLock(topics, workerID, lockDuration) → [jobs]`**,
   executes the job, then **reports** exactly one outcome for it: `Complete(jobID, output)` /
-  `Report(jobID, status)` / `BpmnError(jobID, code)` / `Fail(jobID, code, body[, retries])`. *What* it reports —
+  `Report(jobID, status)` / `BpmnError(jobID, code)` / `Fail(jobID, code, body)`. *What* it reports —
   a classified **verdict** (`WorkerTrusted`) vs the **raw** `{code, body}` (`EngineAuthoritative`) — depends on
   `WithWorkerTrust` (§2.6).
 - **Report → loop → resume.** A report re-enters the **instance loop** (single-writer, ADR-017) as the synthetic
@@ -200,6 +200,12 @@ override), like retry (§2.7). *(Engine choice: Camunda 7's `extendLock` is effe
 operational monitoring; gobpm caps it by default — the same footgun-avoidance rationale as the backoff-over-`PT0S`
 default (§2.7). The default cap is **generous but finite**, configurable up to effectively-unbounded for callers
 who want Camunda's behaviour.)*
+
+**A canceled task leaves its job in the queue.** If the task is interrupted or its
+instance is terminated, the engine doesn't withdraw the job. A worker may still fetch
+and execute it. A technical failure is then retried like any other (§2.7). A final report
+removes the job from the queue, and the worker gets an error, since no task waits for it.
+The worker has to expect this as it expects a job that is delivered twice (§2.5).
 
 **The interface is the contract; implementations are swappable (batteries-included default).** The job-queue
 operations above (`Enqueue` / `FetchAndLock` / report / `ExtendLock`) are the **standard `WorkerDispatcher`
@@ -241,9 +247,8 @@ The policy is **resolved at enqueue** (from the per-service config, or the engin
 record** and never crosses to the worker: the **lock state** (holder, expiry, `lockDuration`, `maxLockDuration`)
 and — under `EngineAuthoritative` — the per-job **retry state** (attempt count; under `WorkerTrusted` the worker
 owns retry accounting within its lock). The security property holds: an `EngineAuthoritative` (untrusted) worker
-**never** sees the policy and cannot influence how the engine classifies or retries its outcome. The only retry
-lever a worker may supply is an optional `retries` override on a `Fail` report (the Camunda
-`handleFailure(retries)` analog, §2.4) — a report parameter, not a `Job` field.
+**never** sees the policy and cannot influence how the engine classifies or retries its outcome. A worker
+has no parameter to change the number of retries.
 
 **Output mapping — response body → `DataOutput`.** On a `Complete`, the worker's result must land in the
 ServiceTask's `DataOutput`. If the worker returns data **already shaped as the `Operation`'s `outMessage`** (e.g.
@@ -323,6 +328,10 @@ outcome = BpmnError{ code, message? }                  // Business Error  (inter
         | Status{ value }                              // Business Status (value written to the WithStatus var)
         | Technical                                    // -> retry policy (also the implicit default)
 ```
+
+An expression over the response, here and in the output mapping (§2.5), reads two data:
+**`body`**, the response, and **`code`**, the code of a fault. No other name is known to
+it. In the output mapping `code` is empty, because a success has none.
 
 `value` is a **literal** (e.g. `"NOT_FOUND"`) or **body-extracted** (a path over `body` — the same predicate
 mechanism; JSONPath for HTTP/JSON, per the deferral below). A **pluggable custom `ErrorMapper`** interface
@@ -645,3 +654,4 @@ None.
 | Version | Date | Author | Change |
 |---|---|---|---|
 | v.1 | 2026-07-05 | Ruslan Gabitov | Initial draft — two loci: in-process (default, synchronous, optional `WithTimeout` cancellation/timeout) and external workers (a wait node that **enqueues** onto an asynchronous **fetch-and-lock** job queue; workers pull, execute, report; report resumes the parked track). Redefines the `WorkerDispatcher` seam from a blocking dispatch to a job queue and **revises SAD-001, §13.2** (direct-dispatch → fetch-and-lock) for decoupling + dehydration. Outcome classification by **code + body** (worker self-classification + a first-class declarative `ErrorMapper` → BPMN Error / `WithStatus` status variable / technical), with a `WithWorkerTrust` trust knob (`WorkerTrusted` default / `EngineAuthoritative`) governing where the whole policy bundle (output mapping + classification + retry) runs — shipped to the worker (fewest round-trips, internal retries) or kept engine-side; JSONPath/HTTP binding deferred to ADR-004. Extendable retry policy (Camunda-aligned default 3× + backoff, retry = re-enqueue or worker-internal per trust). Incident-like retries-exhausted terminal. Remote transport, durable job store, first-class Incident, and worker output-validation deferred. |
+| v.2 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.4: a canceled task leaves its job in the queue**; `Fail` has no `retries` parameter, which the text promised and the interface never had (§2.5 too). **§2.6: the names that an expression over the response reads.** |

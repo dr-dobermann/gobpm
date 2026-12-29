@@ -2,9 +2,9 @@
 
 | Field   | Value                                                     |
 | ------- | --------------------------------------------------------- |
-| Status  | Accepted                                                  |
-| Version | v.5                                                       |
-| Date    | 2026-08-02                                                |
+| Status  | Draft (v.6 — flips back to Accepted when the changes of the comments land) |
+| Version | v.6 |
+| Date    | 2026-12-29 |
 | Owner   | Ruslan Gabitov                                            |
 | Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
@@ -140,6 +140,11 @@ deferred to a persistence ADR is already resolved by ADR-009.)
 The concrete protocol — the events a track sends the loop, how a track decides
 what to do at a node, and the state/rendezvous diagrams — is §2.7.
 
+**The history shows where a token went.** In the history that a host reads, the path
+of an absorbed track names the survivor (`MergedInto`). This edge points forward, from
+the absorbed track to the one that went on, so it adds no parent and makes no cycle. A
+token that is consumed after the join has fired (§2.10) joined nothing and names none.
+
 ### 2.5 Node-execution contract — a single Execute
 
 A node's responsibility is to **execute**: produce its outgoing tokens (a
@@ -164,7 +169,8 @@ hooks and relocates their logic — the concept leads, the code follows.
 ### 2.6 Token consumption stays narrow
 
 Tokens are consumed only at End Events and Terminate, as the absorbed tokens of a
-synchronizing join (§2.4), as the **trailing tokens a Complex gateway discards after
+synchronizing join (§2.4), as the tokens that reach an Inclusive join **after it has
+fired** (§2.10), as the **trailing tokens a Complex gateway discards after
 it has fired** (§2.11 — a discriminator / partial join ignores the arrivals past the
 activating one), and on withdrawal. A non-synchronizing merge never consumes tokens.
 
@@ -194,8 +200,9 @@ and only **one** question is node-specific:
 - **Fork** is driven by how many flows `Exec` returns. For **any** node the track
   continues on one activated flow and emits `spawn` for the rest. The node
   controls only the *count* (Exclusive returns one → no fork; Parallel and an
-  uncontrolled activity-split return all → fork). A Task with multiple outgoing
-  forks exactly like a Parallel split — there is no node-type-specific fork logic.
+  uncontrolled activity-split return all → fork). A Task forks
+  in the same way over the flows that §2.13 selects — there is no node-type-specific
+  fork logic.
 - **Merge** is **only** a synchronizing-join concern. A non-synchronizing merge —
   a Task, an intermediate event, or an Exclusive gateway reached by more than one
   incoming flow — is **pass-through**: each arriving token executes the node
@@ -457,6 +464,9 @@ resumes it; the rest are consumed. (Which parked token survives is immaterial to
 the result — one token leaves the join either way — so it falls out of the
 mechanism: last-in on an arrival, first-in on a death. Parallel never fires from
 the loop; the OR-join's death-trigger is the one place the engine does.)
+
+**A token that comes after the firing is consumed.** It parks like any other, and the
+next check of the join ends it. The join doesn't fire again.
 
 **Scope.** Acyclic, single-pass (§4): each incoming flow is marked once; loop
 re-arming is deferred. The Complex gateway reuses this reachability test (§2.11).
@@ -773,6 +783,19 @@ The decided model above is complete. Implementation is sliced by dependency read
   [ADR-006, §2.7](ADR-006-events-and-subscriptions.md): loop-owned (no hub
   waiter), re-evaluated on the commit-diff.*
 
+### 2.13 The outgoing flows of an activity
+
+An activity with several outgoing flows chooses among them when it completes. Apart
+from the default flow, a flow without a condition is always taken, and a flow with one is
+taken if the condition is true. The default flow is taken if none of the conditions of
+the others is true (BPMN §10.3, Table 10.3). So a flow without a condition and the
+default flow may be taken together.
+
+If nothing is selected, because every flow has a condition, all of them are false and
+there is no default, the activity fails with a classified error. BPMN §13.3.1 treats such
+flows as an inclusive split, and that one demands an exception here (BPMN §13.4.3,
+Table 13.3).
+
 ## 3. Consequences
 
 - The engine gains real fork/join: any acyclic process using Parallel split
@@ -889,3 +912,4 @@ The decided model above is complete. Implementation is sliced by dependency read
 | v.3 | 2026-06-19 | Ruslan Gabitov | Accepted. Adds **§2.11 Complex gateway** — an **activation-driven synchronizing join** (Discriminator / Partial Join, WCP-9/28/30/31; an explicit extension above the Common Executable Subclass, conformance §2.1.3). Converging Complex reuses §2.10's park/resume + reachability **wholesale**, changing only the completion rule. Activation is a disjunction of **triples** `(condition, count, requiredFlows)`: it **fires** when some triple holds — its data `condition` true, `arrived ≥ count`, and the `requiredFlows` gates all arrived; the completing arrival survives (last-in) and forks the outgoing subset (§2.8–§2.9); trailing tokens consumed. **Abort** (throw, fail the instance) when every triple is dead — count unreachable or a required gate unreachable — plus an Exclusive-style exhaustion no-match; the §2.10 anti-hang applied to the activation rule (exact, since counts are monotonic `≥` thresholds). Diverging Complex = the §2.9 split. **Engine note:** gobpm realizes §13.4.5's `activationExpression` as the structured triple form — the `count` and gate identities (`requiredFlows`) live in the triple, the `condition` stays a pure process-data expression — so per-gate `activationCount`s never enter the data namespace (no reserved names / collisions) while still covering count-thresholds, data-aware activation, and per-gate requirements; non-monotonic count rules are the omitted shape (§13.4.5 discourages them). **Validation:** per triple `1 ≤ count ≤ M`, `count ≥ |requiredFlows|`, `requiredFlows ⊆ incoming` — build + registration; out-of-range rejected. Scope: the single-pass converging activation join + the diverging split + the validation — **complete for the acyclic engine, no Complex-specific follow-up**; re-arming after a fire is the standard phase-2 *reset*, the engine-wide loop deferral identical to Parallel/OR (§4). Standard-grounded against `bpmn-spec/semantics/gateways.md` §13.4.5 + `conformance.md`. Also reconciles **§2.7** (the track→loop protocol) to document the reachability-join **block-park** (`AwaitSync` / `evParked` — the goroutine suspends and the loop resumes it) alongside the Parallel `AwaitingMerge` (goroutine returns) — a v.2 OR-join behaviour the §2.7 text had not captured. Refines ADR-001. The activation join lands in this change-set. |
 | v.4 | 2026-06-20 | Ruslan Gabitov | Accepted. Adds **§2.12 Event-Based gateway** — the **deferred choice** (WCP-16, §13.4.4): a pass-through that subscribes to all its arms (intermediate Message/Timer/Signal/Conditional catch events or Receive Tasks) and routes by **which event fires first**. Core model — **the gate is the sole subscriber and router**: the token rests at the gate (never on an arm — a catch/receive node with an outgoing flow cannot hold a token, per the process-lifecycle termination rule), and on a fire the gate routes the event into the winning arm's own catch/receive behaviour and advances the token onto that arm's path. **Exclusive** (default): first fire wins, the other subscriptions dropped — a **loop-owned** race. **Parallel** is **start-only** (an instantiation construct — no mid-flow Parallel in BPMN, §10.6.6): a **completion gate** (verified §10.6.6/§13.2) — each arm proceeds as its event fires, only the instance's completion waits for all. **Instantiation** (`instantiate=true`, message-arms only): Exclusive-start = each event a new instance; Parallel-start = first event creates one instance, subsequent events correlate to it. **Retires the `TokenWithdrawn` state** — the spec's arm `Ready→Withdrawn` is subscription bookkeeping on the gate, not a token, so there is no withdrawn-token producer (correcting the earlier §4 anticipation). **Validation** (registration, via the §2.11 per-node hook): ≥2 arms; each arm a permitted catch/receive node with exactly one incoming flow (the gate); no `conditionExpression` on arm flows; no boundary events on a Receive-Task arm; message-only arms at start; correlation on Parallel-start. The only forbidden arm mix is a **Message catch event + a Receive Task** (BPMN §10.6.6 — both consume messages, ambiguous); Timer/Signal catch arms mix freely with a Receive Task. Standard-grounded against `bpmn-spec/semantics/gateways.md` §10.6.6/§13.4.4 + `state-machines/process-lifecycle.md` (§13.2), verified against the BPMN 2.0 PDF. Resolves the §4 Event-Based deferral; the Parallel instantiator (needs ADR-016 correlation) and Conditional arms (need a conditional waiter) stay deferred (§2.12.7). Conception-ahead; the gate lands with the accompanying SRD. Refines ADR-001. |
 | v.5 | 2026-08-02 | Ruslan Gabitov | Accepted. **Correction only — no contract change.** §2.11 described the Complex gateway as "an explicit extension above the Common Executable Subclass (conformance §2.1.3)". Both halves were wrong. There is no §2.1.3: §2.1 is *General*, §2.2 is Process **Modeling** Conformance, and Process **Execution** Conformance is **§2.3** — the mis-citation traceable to §2.1's own cross-reference paragraph, which is off by one against the spec's headings. And the **Common Executable Subclass is a Process *Modeling* sub-class** (§2.2.1), intended for tools that *emit* executable models and mandating XML Schema, WSDL and XPath — never this engine's target, since gobpm uses Go types, Go operations and goexpr/Lua by design. Consequence for this ADR: the Complex gateway is **not an extension**. §13.4.5 gives it a complete operational semantics and §2.3.1 obliges a conformant tool to "fully support and interpret" that semantics, so it was required all along; the WCP-9/28/30/31 patterns are why it is *valuable*, not why it was *optional*. The gateway's behaviour, validation and runtime protocol are untouched — every §2.11 prescription stands as written, which is why incoming pins to v.4 remain valid. Corrects the same erratum family as §10.3.4.1's Table 8.49 misreference; the scope authority itself was fixed in `docs/bpmn-spec/conformance.md` and [SAD-001](SAD-001-vision-and-architecture.md), §14. |
+| v.6 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.13, new: the outgoing flows of an activity**, with an error when none is selected. **§2.4: the history names the survivor of a join.** **§2.6, §2.10: a token that reaches an Inclusive join after it has fired is consumed.** |

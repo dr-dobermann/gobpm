@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.3 |
-| Date | 2026-12-26 |
+| Status | Draft (v.4 — flips back to Accepted when the changes of the comments land) |
+| Version | v.4 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Supersedes | — |
 | Refines | [SAD-001, §11 Extension Model](SAD-001-vision-and-architecture.md) |
@@ -411,6 +411,36 @@ Once this ADR is Accepted and the interfaces are published in `pkg/`:
 
 Pre-1.0 (where we are): interface evolution is freer per Go's semver convention. The discipline above kicks in at v1.0.0.
 
+### 4.8 When the engine calls an extension
+
+**Start.** `Run` starts the extensions that implement `Starter` (§8.3), one after
+another in a fixed order: the tracer, the metrics recorder, the repository, the
+authorization provider, the data stores, the task distributor, the worker dispatcher
+and the message broker. An extension can so rely on those before it. The other
+extensions of §4.2 are not asked. The engine accepts instances and events only when
+everything that may still fail in `Run` is done, the migration, the group and the
+recovery of ADR-033, §2.7 and §2.8, included.
+
+**A failed start aborts `Run`.** This holds until `Run` returns, so also for an error
+after the last extension has started. Those that have started are stopped in the reverse
+order, and their errors are added to the first one. The engine is then not started, and
+`Run` may be called again. An extension that failed to stop may still hold its resources;
+the error names it.
+
+**Stop.** After its instances have ended, the engine stops the extensions that
+implement `Stopper`, in the reverse order. One that fails does not keep the others
+from being stopped; all errors are returned together. If `Shutdown` runs out of time
+before the instances have ended, it returns an error and stops no extension, because the
+instances still use them.
+
+**No call under a lock.** The engine calls the code of the host only while it holds
+none of its own locks. This covers the operations of the extensions, the event
+processors, the observers and the resolver of called processes. Such code may take as
+long as its network does, and it may call the engine back: under a lock the first
+would stop everything else, and the second would never return. The filter of
+observations (ADR-013, §2.11) is the exception: it runs under the lock of the delivery,
+so it must neither wait nor call the engine.
+
 ## 5. Conception vs Current Code — Deliberate Departures
 
 | Topic | Current code | This ADR | Required change |
@@ -602,8 +632,7 @@ type ClusterAware interface {
 
 When Thresher constructs and runs, it detects whether each registered extension implements one of these and integrates accordingly:
 - `UseRuntime` is called during `New`, after the engine resolves its config, on each wired adapter that implements it — passing the engine's `EngineRuntime` so the adapter can default its dependencies from the engine (§3.5 Pattern C).
-- `Start` is called during `Run` setup before instances are accepted.
-- `Stop` is called during engine shutdown after all instances are drained or terminated.
+- `Start` and `Stop` are called as §4.8 says.
 - `HealthCheck` is exposed by the runtime layer (per ADR-004) for liveness/readiness endpoints.
 - `ClusterCompatibility` is queried by the runtime layer at startup when cluster mode is active; any `(false, reason)` return is a hard startup failure. (Substantive cluster design lives in the future Distribution & Scale ADR; per [SAD-001, §13.5](SAD-001-vision-and-architecture.md).)
 
@@ -695,3 +724,4 @@ This separation lets one runtime serve both "no classification needed" (internal
 | v.1 | 2026-06-09 | Ruslan Gabitov | **Accepted.** Extension architecture landed via the one foundational extension-skeleton SRD: nine engine-level extension contracts in `pkg/` with bundled defaults, functional-options assembly, the public `EngineRuntime` / internal `RuntimeEnvironment` split, and `ExpressionEngine`/`Clock` wired into execution. Key decisions folded into this Draft before acceptance (no per-round rows): `EventHub` kept internal (not an extension point); human-interaction `TaskDistributor` deferred to its own ADR; cost-tiered telemetry defaults; bounded-in-memory-defaults principle (§4.2); cross-adapter composition via injected `EngineRuntime` (§3.5 Pattern C). §7 defaults-only acceptance suite green (`make ci`). The references to ADR-001 updated. RU twin deferred (batched). |
 | v.2 | 2026-06-16 | Ruslan Gabitov | **§4.4.1 startup logging revised.** Relax v.1's "required, not optional" stance: the startup report is now two independently opt-out blocks — `WithoutBanner()` and `WithoutStartupConfig()` — still visible by default (opt-out, never opt-in). Reconciles §4.4.1's prose with what shipped (a banner + one INFO record per extension, replacing the originally-illustrated single structured `thresher.starting` line); the separator closes the report only when a block printed, so suppressing both is fully silent. §6 decision row and §7 acceptance row updated. Landed by its accompanying implementing SRD. |
 | v.3 | 2026-12-26 | Ruslan Gabitov | **§4.4: a nil option is an error** in every constructor that takes options; one without an error result skips it. Until now each constructor decided for itself, and most of them panicked. |
+| v.4 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§4.8, new: when the engine calls an extension.** The order of start and stop, a failed start, and the rule that no code of the host runs under a lock of the engine. Until now only the recommendations of §8.3 spoke of start and stop. |

@@ -109,12 +109,13 @@ Decided properties:
   `Instance` responsibilities the 2026-06-11 audit flagged. Extracting the
   collaborator to its own package later is allowed if it grows (start hosted-in-
   Thresher; YAGNI).
-- **Subscription lifecycle: a single-shot/persistent flag, removal owned by the
-  EventHub.** The starter reuses the **existing** message waiter with a
-  **single-shot vs persistent flag** — not a new waiter type. The waiter
+- **Subscription lifecycle: single-shot or persistent, removal owned by the
+  EventHub.** The starter reuses the **existing** message waiter — not
+  a new waiter type; it is persistent because the starter never unregisters itself. The waiter
   **never removes itself**; the **EventHub is the sole remover**
   ([ADR-006, §2.5](ADR-006-events-and-subscriptions.md)). A **single-shot**
-  waiter (the in-instance receiver) is removed by the hub after it fires once; a
+  waiter (the in-instance receiver) is removed by the hub when nobody is subscribed to it
+  any more (ADR-006, §2.9.4); a
   **persistent** waiter (the instance-starter) fires for *every* matching message
   and is retained until `UnregisterProcess` (→ the hub unregisters it). This both
   fixes the current waiter self-removal and gives instantiation its long-lived
@@ -227,10 +228,10 @@ the publisher (fire-and-forget at this layer).
   instance per message. Trivial but wrong for follow-up messages that must reach
   the originating instance — the create-or-route decision is owned by
   [ADR-016, §2.3](ADR-016-message-correlation.md).
-- **A separate persistent-waiter type vs a flag** (chose the flag). The starter
+- **A separate persistent-waiter type vs a flag** (chose one type). The starter
   could be a new waiter type parallel to the in-instance waiter. Rejected as
   duplication: the existing message waiter already does the broker subscription
-  and payload reconstruction; a **single-shot/persistent flag** plus
+  and payload reconstruction; **one waiter that lives while somebody is subscribed** plus
   **EventHub-owned removal** (ADR-006, §2.5) covers both with one type and no
   parallel lifecycle path.
 

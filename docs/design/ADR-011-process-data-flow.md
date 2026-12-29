@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.12 |
-| Date | 2026-12-28 |
+| Status | Draft (v.13 — flips back to Accepted when the changes of the comments land) |
+| Version | v.13 |
+| Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
@@ -197,6 +197,10 @@ flowchart TD
   an empty `OutputSet` means "produces no data" — the common case for today's
   tasks, modelled explicitly, not as a degenerate validity result.
 
+- **One item definition once per direction.** Two inputs of an activity, or two of its
+  outputs, may not share an `ItemDefinition`, because the engine finds a parameter by the
+  id of its item. A document that does so is refused at import.
+
 The model layer is shaped (§2.7) so single-set evaluation is a small,
 self-contained component over the `IoSpec`'s parameter lists. The conception
 scopes to one set; re-introducing multiple sets would mean reintroducing a `Set`
@@ -293,7 +297,8 @@ asked for.
 **Sources follow the shape.** With neither expression shape, **exactly one**
 source is legal — the standard's own rule 3
 ([data.md](../bpmn-spec/semantics/data.md) §10.4.2, p225) — which is why a
-multi-source association is legal only in the company of a transformation.
+multi-source association is legal only in the company of a transformation or of
+assignments, whose expressions say what is taken from which source.
 Under a transformation the sources gate availability whether or not the
 expression names them (rule 1: "sources are used as scope-availability gate
 but need not be referenced inside the Expression"), and the spec body puts
@@ -527,7 +532,7 @@ assertion. v.6 mirrors it with **one new capability**:
   field names (`Keys`), field read (`Field`), structural field write
   (`SetField`) — an XSD complex type's element set;
 - **map (v.7)** — a `Value` implementing the **`Map`** capability: homogeneous
-  values under **data** keys — arbitrary strings, not identifier field-names —
+  values under **data** keys — arbitrary non-empty strings, not identifier field-names —
   with deterministic key enumeration, entry read/write, and first-class entry
   **deletion** (§2.9.7). A genuinely distinct kind from a record: a record's
   keys are its *schema*; a map's keys are *data*.
@@ -578,7 +583,9 @@ indexes a **list**, and **(v.7)** `["key"]` — a double-quoted,
 backslash-escapable string in brackets — selects a **map** entry
 (`rates["EUR"].value`). The bracket forms do not collide: a bare number is a
 list index, a quoted string is a map key (`[0]` indexes a list; `["0"]`
-addresses the map key `"0"`). Crucially this is a property of **data access** — the
+addresses the map key `"0"`). Inside the quotes a backslash forms exactly two
+escapes, `\"` and `\\`; any other is an error. A name of a datum or a field therefore
+contains none of `.`, `[` and `]`, and no `/` either (ADR-010, §2.7). Crucially this is a property of **data access** — the
 `data.Source` / scope resolver — **not** of the mapping code. So **every**
 consumer navigates through the one resolver: input mapping, output mapping,
 expressions, and **sequence-flow / gateway conditions**
@@ -710,6 +717,10 @@ A factory goes before a table whichever of them was registered first, because a 
 doesn't control the order in which its packages start. A second table for one type is
 refused. Of two factories the one registered last answers.
 
+**What `Get` returns.** `Get` of an adapted struct returns the Go struct itself, copied
+as Go assigns it, so what its pointers, slices and maps lead to is shared. `Get` of a
+dynamic `values.Record` returns a `map[string]any`.
+
 A view keeps the adapter it was built with, and so does its clone. Every new view, one
 of a nested part included, asks for the adapter anew, so a registration also reaches the
 parts of an object that was wrapped before it. Registering at the start of the program
@@ -805,9 +816,11 @@ landed whole by the accompanying maps SRD.
 
 v.6 recognized the map as a distinct, additive future kind and parked it in
 §2.8 pending a concrete driver; the driver arrived (§1.3), and this section
-decides it. **A map is a dictionary whose keys are *data*** — arbitrary strings
-produced at run time — where a record's keys are its *schema*. That one
-difference drives every choice below.
+decides it. **A map is a dictionary whose keys are *data*** — arbitrary non-empty
+strings produced at run time — where a record's keys are its *schema*. That one
+difference drives every choice below. An empty key is refused by the constructors of
+the map, by a write of one entry and in a path. A map of the host that is adapted
+(§2.9.5) is taken as it is.
 
 **The capability.** `data.Map` joins `Record` / `Collection` as the fourth kind
 (§2.9.1): key enumeration (`Keys`), entry read, entry upsert, and entry
@@ -1134,6 +1147,7 @@ Advisory, not gating — conventions the landing SRD(s) and later work should fo
 
 | Version | Date | Author | Change |
 |---|---|---|---|
+| v.13 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.4: several sources are also legal with assignments.** **§2.2: two parameters of one direction may not share an item definition.** **§2.9.2: the two escapes of a quoted key, and the characters that a name cannot contain.** **§2.9.5: what `Get` of an adapted struct returns.** **§2.9.7: a key of a map is not empty.** |
 | v.12 | 2026-12-28 | Ruslan Gabitov | **§2.9.5: a table describes a struct type to the engine without `reflect`**, checked by the compiler, and a generator writes such tables from the tags. The section now says what the adapter by reflection does: it reaches a field through `reflect` at every access. v.6–v.11 promised the opposite, which no adapter without code for the type can keep. |
 | v.11 | 2026-12-26 | Ruslan Gabitov | **§2.9.8: a list is read and written whole**, and the iteration cursor is removed. **§2.9.1: a value does not contain itself, and a clone shares nothing that a path can reach.** **§2.9.4: a diff can fail**, and the commit then applies nothing; a nil element counts as absent. Until now an element that could not be read ended the program. |
 | v.10 | 2026-08-28 | Ruslan Gabitov | **Accepted** — landed by SRD-097 across M1 (`data.Assignment`, `WithAssignments`, the shape and cardinality rules), M2 (the expression engine reachable from the execution frame), M3 (the copy path evaluating all three shapes), M4 (the legacy evaluator bounded), M5 (the importer mapping `<transformation>` and `<assignment>` and retiring the three refusals), M6 (the worked example) and M7 (the independent review's findings). §2.4's narrowing of `to` to a data path, the one-shape-at-a-time rule and the source cardinality are all enforced where the association is built. Two engine readings the landing forced, recorded in SRD-097 §10.2: the activity's data context includes the node's **own** output parameters, which win over a same-named scope datum, and an assignment whose target is a Data Store reads the record before writing it back, so the fields it does not name survive. `make ci` green. |
