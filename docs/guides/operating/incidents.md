@@ -74,6 +74,12 @@ repository there is no checkpoint: an instance with an open or dropped incident
 stays in memory, with one goroutine, until the incident is resolved, the instance
 is cancelled or the engine stops.
 
+While a retry runs, the incident is still listed and all three operations return
+an error of the class `errs.InvalidState`: the step is being executed, and a second
+retry would execute it twice. A retry that hangs is ended by `Cancel` or by an
+interrupting boundary event. A retry that is only scheduled doesn't run yet, so each
+operation is accepted and takes its place.
+
 Incidents survive restarts: they ride the checkpoint (schema 3), a scheduled
 retry re-arms its deadline on recovery, and a dead-lettered record is retained
 as the durable dead letter.

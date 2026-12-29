@@ -197,6 +197,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returned an error, and `WaitCompletion` waited for ever. It stays in memory now, with one
   goroutine, until the incident is resolved, the instance is canceled or the engine
   stops. (#440)
+- **An incident takes no operation while its retry runs.** `RetryIncident`,
+  `ResolveIncident` and `DropIncident` return an error of the class `errs.InvalidState`
+  then. A second retry executed the step twice at once, and the process went on
+  twice. (#447)
 - **The guides and the README say what an uncaught error really does.** One of an activity
   opens an incident and the instance stays alive; an uncaught Error End Event ends the
   instance in error. They said that the instance always ends. The engine has not

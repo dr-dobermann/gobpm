@@ -246,7 +246,9 @@ type IncidentView struct {
 }
 
 // RetryIncident re-enters the incident's failed node now, regardless of the
-// retry policy's remaining budget (ADR-036, §2.6).
+// retry policy's remaining budget (ADR-036, §2.6). It replaces a retry that is
+// scheduled for later. While a retry runs it returns an error of the class
+// errs.InvalidState (ADR-036, §2.3), as ResolveIncident and DropIncident do.
 func (h *InstanceHandle) RetryIncident(
 	ctx context.Context, incidentID string,
 ) error {
@@ -256,7 +258,7 @@ func (h *InstanceHandle) RetryIncident(
 // ResolveIncident closes the incident as handled outside the engine: the
 // continuation proceeds from the node's outgoing flows with the scope's
 // current data, without re-executing the node — the operator asserts the
-// work's effect exists (ADR-036, §2.6).
+// work's effect exists (ADR-036, §2.6). It is refused while a retry runs.
 func (h *InstanceHandle) ResolveIncident(
 	ctx context.Context, incidentID string,
 ) error {
@@ -266,7 +268,7 @@ func (h *InstanceHandle) ResolveIncident(
 // DropIncident closes the incident as dead-lettered: the record is retained
 // durably as the dead letter, and the instance never completes normally past
 // it — it waits for the operator's next act, a Cancel or a compensation
-// (ADR-036, §2.5 and §2.6).
+// (ADR-036, §2.5 and §2.6). It is refused while a retry runs.
 func (h *InstanceHandle) DropIncident(
 	ctx context.Context, incidentID string,
 ) error {
