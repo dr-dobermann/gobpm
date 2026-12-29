@@ -27,7 +27,7 @@ The `runtime/` submodule (scaffolded per [SAD-001 §9.2](SAD-001-vision-and-arch
 
 Out of scope for v.1 of this ADR: multi-node distribution (deferred to a future Distribution & Scale ADR, per [SAD-001 §13](SAD-001-vision-and-architecture.md) preliminary section).
 
-Current code state: `runtime/` does not exist yet. Per ADR-003, it is scaffolded as the first migration step (empty `go.mod` + `doc.go` + stub `cmd/gobpm-server/main.go`). This ADR defines what fills the scaffold.
+Current code state: `runtime/` is the scaffold of ADR-003 (`go.mod` + `doc.go` + stub `cmd/gobpm-server/main.go`). This ADR defines what fills the scaffold.
 
 ## 2. Decision
 

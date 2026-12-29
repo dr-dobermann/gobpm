@@ -172,7 +172,7 @@ func (i *Instance) loop(ctx context.Context, initial []*track) {
 A second inbound edge (`EventHub → Instance` for Message / Timer / Signal
 delivery) is added by [ADR-006](ADR-006-events-and-subscriptions.md); it is not
 part of this core. The BPMN-observable, token-worded view (split / merged /
-waiting / consumed / withdrawn) is **derived** from these events for audit (and,
+waiting / consumed) is **derived** from these events for audit (and,
 later, for persistence checkpoints) — it is not a second live channel.
 
 ### 4.4 Fork mechanics
@@ -283,10 +283,10 @@ durable-checkpoint tests belong to the Persistence & State ADR.
 - [docs/bpmn-spec/state-machines/activity-lifecycle.md](../bpmn-spec/state-machines/activity-lifecycle.md), [process-lifecycle.md](../bpmn-spec/state-machines/process-lifecycle.md) — normative lifecycles.
 - [docs/bpmn-spec/semantics/token-flow.md](../bpmn-spec/semantics/token-flow.md), [gateways.md](../bpmn-spec/semantics/gateways.md), [end-events.md](../bpmn-spec/semantics/end-events.md) — fork/join/termination semantics.
 - [ADR-005 v.4 Gateways & Joins](ADR-005-gateways-and-joins.md), [ADR-006 v.1 Events & Subscriptions](ADR-006-events-and-subscriptions.md), [ADR-007 v.1 In-Memory Long Waits](ADR-007-in-memory-long-waits.md) — concerns refining this core (see §9).
-- **Persistence & State ADR** (to be authored) — checkpoint policy, per-node state contract, long-wait durability, restart recovery, Scope/timer/compensation/error/activity state. Depends on the `Repository` interface ([ADR-002 v.1 Extension Architecture](ADR-002-extension-architecture.md)).
+- [ADR-033 Persistence & State](ADR-033-persistence-and-state.md) — checkpoint policy, per-node state contract, long-wait durability, restart recovery, Scope/timer/compensation/error/activity state. Depends on the `Repository` interface ([ADR-002 v.1 Extension Architecture](ADR-002-extension-architecture.md)).
 - Existing code: `internal/instance/instance.go`, `track.go`, `token.go` — the runtime this ADR formalizes (token type removed; event loop; lifecycle reconciled).
 
-## 9. Out of scope — owned by future ADRs
+## 9. Out of scope — owned by other ADRs
 
 This ADR is the runtime **core**. The following build on it and are specified in
 dedicated ADRs (sideways refs, hierarchy-consistent); each carries its own
@@ -296,9 +296,9 @@ acceptance gate and lands with its own SRD + code:
 |---|---|---|
 | Join/merge semantics — synchronizing join, non-synchronizing merge, OR-join, Event-Based Gateway + `Withdrawn` end-reason; fork-flow activation by gateway type | [ADR-005 v.4 Gateways & Joins](ADR-005-gateways-and-joins.md) | Accepted |
 | Event delivery (`EventHub` → Instance), Terminate End Event, interrupting boundary events, wait nodes | [ADR-006 v.1 Events & Subscriptions](ADR-006-events-and-subscriptions.md) | Accepted |
-| In-memory long-wait release model (subscription → goroutine ends → re-spawn) | [ADR-007 In-Memory Long Waits](ADR-007-in-memory-long-waits.md) | Draft |
-| Durable persistence & restart recovery; per-node state contract (fixes the shared-node `RegisterData` mutation, §6) | Persistence & State ADR (to be authored) | — |
-| Instance error states (`Failing/Failed`) and suspend (`Paused`) | future Error-Handling / Persistence ADRs | — |
+| In-memory long-wait release model (subscription → goroutine ends → re-spawn) | [ADR-007 In-Memory Long Waits](ADR-007-in-memory-long-waits.md) | Accepted |
+| Durable persistence & restart recovery; per-node state contract (fixes the shared-node `RegisterData` mutation, §6) | [ADR-033 Persistence & State](ADR-033-persistence-and-state.md) | Accepted |
+| Instance error states (`Failing/Failed`) and suspend (`Paused`) | [ADR-006](ADR-006-events-and-subscriptions.md), §2.6 (errors), [ADR-033](ADR-033-persistence-and-state.md), §2.6 (suspend) | Accepted |
 
 **Per-adapter ADR policy.** Each *substantial* extension adapter — persistence (`Repository`), observability (OpenTelemetry), messaging, authorization, worker dispatch — is specified by its **own** ADR, not fully inside [ADR-002](ADR-002-extension-architecture.md) or the skeleton SRD (trivial defaults such as no-op or slog need none). The extension skeleton ([SRD-004](../srd/SRD-004-extension-skeleton.md)) lands only the **minimal, in-memory default contracts** needed to run today's BPMN on this two-layer model; the `Repository` interface as defined in ADR-002 v.1 is **sufficient for that migration goal** (in-memory only). Each adapter's production-grade contract — for `Repository`: durable serialization, versioning/CAS, transactions, history/inbox/subscriptions, pagination — is owned by its dedicated ADR (the Persistence & State ADR above).
 

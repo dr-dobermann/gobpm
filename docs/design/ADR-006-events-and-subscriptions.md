@@ -127,7 +127,7 @@ affected**. Realization: the instance cancels its own context → every track
 observes `Done()` → each exits as canceled → the instance reaches `Terminated` —
 the exact generic cascade ADR-001 already verifies. ADR-006 adds only the
 *trigger*: the Terminate node asks the instance to cancel. At Sub-Process scope
-(future work) Terminate ends **only that scope instance** (for a multi-instance
+Terminate ends **only that scope instance** (for a multi-instance
 body, only the affected instance — §13.5.6), leaving the enclosing process
 running.
 
@@ -149,7 +149,8 @@ track runs on (§10.5.6).
 - *Error is always interrupting* (§10.5.6): there is no non-interrupting Error
   boundary. Error/Escalation use the **propagation** strategy — climb the scope
   chain to the innermost enclosing catcher (§10.5.1, §10.5.7); unresolved Error is
-  critical (abort the instance), unresolved Escalation is silent. **The Error
+  critical (abort the instance), unresolved Escalation is logged and the instance
+  goes on. **The Error
   *event* model — throw points, `errorRef` matching, scope-chain propagation,
   catch, and the unmatched→fault outcome — is detailed in §2.6.** Scope-chain
   propagation was landed by the sub-process/boundary workstream and is decided
@@ -201,8 +202,7 @@ the standard prescribes three distinct lifecycles:
   owns this **eligibility window** (the subscription-layer fact); the **handling**
   — `CompensateEventDefinition` throw resolution, reverse-order invocation,
   snapshot restore, the presumed-abort rule (§13.5.5 / §10.7) — is delegated to a
-  dedicated **Compensation ADR** (to be authored with the compensation
-  workstream).
+  dedicated decision, [ADR-026](ADR-026-compensation-events.md).
 - **The release mechanics are ADR-007's.** Whether the waiting goroutine parks or
   ends and a fresh track is spawned on the trigger (in-memory long-wait model) is
   decided in [ADR-007](ADR-007-in-memory-long-waits.md), which builds on §2.1
@@ -319,7 +319,7 @@ engine walks from the throwing scope outward to enclosing scopes, and the **firs
 matching catcher consumes the trigger (`event-handling.md`, scope-chain walk). A
 *scope* (§10.5.7) is the execution context of an activity — its data objects, its
 events available for catch/throw, its conversations; the **Process is the
-outermost scope**, and each Sub-Process / Call Activity (future) introduces a
+outermost scope**, and each Sub-Process / Call Activity introduces a
 nested one. Matching is **per Event Declaration**: a catcher for `errorRef=X` does
 not consume `errorRef=Y` (multiplicity is tracked per `(activity, EventDefinition)`
 pair — §2.2).
@@ -341,18 +341,11 @@ mandate a reaction; gobpm takes the typical one named in the spec — **log and 
 the instance** (an unresolved Error is critical). This is the engine choice that
 turns a failed track into an instance failure.
 
-**Engine note — the single-scope reality before Sub-Processes.** Until nested
-scopes exist (Sub-Process / Call Activity are post-0.1.0; [SAD-001 v.1 §15.3](SAD-001-vision-and-architecture.md)),
-the scope chain has exactly **one** level — the Process. Two consequences follow
-with no loss of standard fidelity:
-- an Error raised by an activity is catchable only by an Error Boundary **on that
-  same activity** — there is no outer scope to climb to;
-- an **Error End Event**, throwing at Process scope, has no enclosing in-process
-  catcher, so it always resolves to an **instance fault** (the end-in-error case).
-
-Cross-scope climbing and the Error-Event-Sub-Process catch path become live the
-moment a nested scope is introduced; the propagation model above already describes
-them, so no rework is needed then.
+**Engine note — the Process is the last level.** An Error that finds no catcher
+at the level of the Process, an Error Event Sub-Process of the Process included,
+has no outer scope to climb to and resolves to an **instance fault**. How an Error
+climbs through nested scopes is decided by
+[ADR-023](ADR-023-sub-process-and-call-activity.md), §2.6.
 
 ```mermaid
 flowchart TD
@@ -599,8 +592,8 @@ publication semantics quoted above.
 
 Each concurrently-waiting
 execution's subscription carries a **correlation key derived from its
-iteration's split input item** (the datum ADR-025 v.3 §2.6 binds per
-instance); the message waiter matches an envelope to **exactly one**
+iteration's split input item** (the datum ADR-025, §2.6 binds per
+iteration); the message waiter matches an envelope to **exactly one**
 subscription over the per-subscription key machinery (ADR-016 v.1;
 ADR-014 v.1 §2.6's key seam). A parallel-MI message catch that declares
 **no** iteration correlation is **refused at registration**: with N
@@ -847,11 +840,9 @@ landed it — these are delegations, not open questions.
   — §13.5.5 / §10.7 compensation eligibility (armed on `Completed`, triggered only
   by a throw, no compensation on terminate): grounds the compensation rows of §2.2
   and §2.3.
-- **Compensation ADR** (to be authored with the compensation workstream) —
-  decides compensation *handling* (throw resolution, reverse-order invocation,
-  snapshot restore, presumed-abort) and the optional `compensate-on-terminate`
-  extension whose default §2.2 fixes. Unpinned forward-reference (not yet
-  authored), like the persistence ADR referenced above.
+- [ADR-026](ADR-026-compensation-events.md) — decides compensation *handling*
+  (throw resolution, reverse-order invocation, snapshot restore, presumed-abort)
+  and the optional `compensate-on-terminate` extension whose default §2.2 fixes.
 - Architecture audit 2026-06-11 (`docs/audit/architecture-audit-2026-06-11.md`) —
   findings 2.4 (delivery semantics) and 2.5 (waiter lifecycle) decided here.
 

@@ -35,7 +35,7 @@ Every example runs end-to-end in CI and asserts its own outcome; the list below 
 | Example | Demonstrates |
 |---|---|
 | [`structural-data/`](structural-data/) | Reaching **into** a record value by path — a service task reads `order.items[0].price`, a gateway routes on `order.total` (ADR-011 v.6 §2.9). |
-| [`structural-output-mapping/`](structural-output-mapping/) | Assembling a nested value **out of** a flat worker body — output-mapping rules sharing the head `order` build one record with an auto-vivified `items` list, read back by path (ADR-011 v.6 §2.9.5 / SRD-043). |
+| [`structural-output-mapping/`](structural-output-mapping/) | Assembling a nested value **out of** a flat worker body — output-mapping rules sharing the head `order` build one record with an auto-vivified `items` list, read back by path (ADR-011, §2.9.3 / SRD-043). |
 | [`data-change/`](data-change/) | Observing **which data changed** — commit-diff at the activity boundary surfaces one `DataChange` fact per changed path: a first commit is one `Value_Added` at the root, a nested re-commit one `Value_Updated` at the leaf (ADR-011 v.6 §2.9.4 / SRD-044). |
 | [`embedded-subprocess/`](embedded-subprocess/) | **Composition** — a fulfillment fragment as an embedded Sub-Process: a nested scope in the same instance, walk-up reads of the parent's data, scoped locals disposed at close, drain-resume, and the Scope lifecycle facts (ADR-023 / SRD-049). |
 | [`call-activity/`](call-activity/) | **Composition — the reuse boundary** — a `checkout` process invokes a separately registered `tax-calc` as a **child instance**: declared I/O cloned across the boundary (isolated data plane), latest-at-launch or pinned versioning, output committed back, and the Call lifecycle facts (ADR-023 / SRD-050). |

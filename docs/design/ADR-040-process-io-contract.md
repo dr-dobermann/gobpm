@@ -14,7 +14,8 @@
 > that contract is to this engine: the model carrier, when and how inputs
 > bind and outputs are read, what the call boundary validates, and what a
 > process without a contract means. It is the model capability
-> [ADR-024 v.6](ADR-024-process-interchange-converters.md) §2.16 registers for
+> the import register of
+> [ADR-024](ADR-024-process-interchange-converters.md), §2.16 held for
 > `<ioSpecification>` on a `<process>` (#330), delivered per its second
 > rule — a capability lands before the row that consumes it — as the
 > capability's own decision record; the accompanying SRD lands it. v.2
@@ -235,7 +236,8 @@ Start Event's output associations may target the **enclosing process's
 semantics — a throw's input associations fill its inputs when it fires,
 a catch's output associations push the triggering element's data out,
 never waiting — and which the attachment capability
-([ADR-024 v.6](ADR-024-process-interchange-converters.md) §2.16's row)
+(a row of the import register,
+[ADR-024](ADR-024-process-interchange-converters.md), §2.16)
 makes reachable: a catch event is an association **source** over its data
 outputs, a throw event an association **target** over its data inputs,
 each data output/input declared one per item-bearing definition, in
@@ -395,9 +397,9 @@ None. v.1's one deferral — the event-association wiring — is decided in
   contract whose callee side this supplies.
 - [ADR-019 v.1](ADR-019-definition-versioning.md) — latest-at-launch,
   which fixes the validation moment (§2.4).
-- [ADR-024 v.6](ADR-024-process-interchange-converters.md) §2.16 — the #330
-  register row this consumes, and the attachment-API row §2.7's wiring
-  reaches the contract through.
+- [ADR-024](ADR-024-process-interchange-converters.md), §2.16 — the rule for
+  the import register, whose #330 row this consumes and whose attachment-API
+  row §2.7's wiring reaches the contract through.
 - [ADR-030 v.1](ADR-030-data-objects-and-store.md) §2.3 — the scope-routed
   copy path §2.7 makes an invariant for events.
 - [SAD-001 v.1.2](SAD-001-vision-and-architecture.md) §14.1 — the

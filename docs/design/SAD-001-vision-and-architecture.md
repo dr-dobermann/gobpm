@@ -501,30 +501,47 @@ instance-termination story in the runtime ([ADR-001 v.6](ADR-001-execution-model
 
 ### Subordinate ADRs
 
-| ID | Title | Status | Scope |
-|---|---|---|---|
-| ADR-001 | Execution Model | **Accepted v.3** | Two-layer Instance + track; one event-loop goroutine per instance; token as a projection; ctx cancellation cascade. (Joins/events/long-waits/persistence relocated to the ADRs below + the Persistence ADR.) |
-| ADR-002 | Extension Architecture | **Accepted v.2** | Interface catalog; functional-options assembly; default implementations; adapter module conventions |
-| ADR-003 | Module Layout | **Accepted v.1** | Multi-module monorepo; import directions; module evolution; future split-out path |
-| ADR-004 | Runtime Environment Contract | Draft | Tenancy, AuthN, AuthZ, observability, diagnostics, profiling — ownership and interfaces |
-| ADR-005 | Gateways & Joins | **Accepted v.2** | Synchronizing join, non-synchronizing merge, OR-join, Event-Based Gateway + `Withdrawn`; fork-flow activation by gateway type |
-| ADR-006 | Events & Subscriptions | **Accepted v.1** | EventHub delivery, Terminate End Event, interrupting boundary events, wait nodes |
-| ADR-007 | In-Memory Long Waits | Draft | Subscription → goroutine ends → re-spawn (durable version → Persistence ADR) |
-| — | Distribution & Scale | planned, unnumbered | The §13 preliminary content, when multi-node demand materializes; it takes the next free number when authored |
-| ADR-009 | Per-Instance Node Graph | **Accepted v.1** | Node-owned runtime state; each instance clones the node graph — resolves the ADR-001 §4.7 deferral and eliminates the shared-node data race |
-| ADR-010 | Process Data Model | **Accepted v.2** | Container-scope data plane + per-execution frames; §2.7 addressable data access (default scope by name + named `SOURCE/address` providers) |
-| ADR-011 | Process Data Flow | **Accepted v.12** | One input/output set per activity (per-parameter flags, no Set type); availability-gated start; polymorphic Operation (message + in-process Go kinds). v.6: **structural data** — the `Value` family gains a `Record` capability beside `Collection` (navigable `scalar｜list｜record`, schema-by-traversal); path addressing (`order.items[0].price`) in the data-access seam serving mappings/expressions/conditions; commit-diff change detection; native-struct interop via a per-type adapter registry (registration-time reflection standard, codegen upgrade). v.7: adds the **map kind** — a fourth `data.Map` capability (data-keyed dictionary, sorted enumeration, first-class delete, `["key"]` path step, per-entry commit-diff, native `map[string]V` lift; non-string keys stay opaque, an engine choice §14.2). Five slices landed (SRD-042/043/044/045/**047**): S1 read, S2 write, S3 commit-diff + DataChange, S4 native-struct adapters (`adapters.Wrap`/`Register` — the bounded-reflection engine choice, §6 Performance; codegen = additive follow-up), **S5 the map kind** (native-map writes are entry-level — Go maps aren't addressable, §14.2) |
-| ADR-012 | Execution Layering | **Accepted v.1** | Execution contracts relocated to public `pkg/exec`/`renv`/`eventproc`/`interactor`; `pkg/model` imports no `internal/*` (`model-no-internal` depguard) |
-| ADR-013 | Observability & Control | **Accepted v.2** | v.1: the InstanceHandle + one lifecycle channel nodes plug into. v.2: the observable-event taxonomy engine-wide (13 kinds, open phases, reserved slots), one producer feeding the observer stream AND the operator-log echo, the engine-scope observer registry, and the visibility-policy seam (optional capabilities on the auth extension, pass-through default) — DataChange emission landed via the ADR-011 commit-diff (SRD-044): all 13 kinds emit |
-| ADR-014 | Message Handling | **Accepted v.1** | SendTask/ReceiveTask + throw/catch message events over a pluggable `MessageBroker` via the node-agnostic `MessageWaiter`; producer/consumer seam; `Envelope` |
-| ADR-015 | Event-Triggered Instantiation | **Accepted v.1** | A message start event / instantiate ReceiveTask spawns an instance via a definition-level instance-starter; born-from-event seeding; manual-start opt-out |
-| ADR-016 | Message Correlation | **Accepted v.1** | Message-to-instance resolution (route / create / hold); key-based correlation (composite key derived from the payload); conversation-token threading (phase-2c) implemented via SRD-015/SRD-017 — multi-key, lazy secondary-key init, mismatch guard; context-based correlation (phase-3) decided-but-deferred |
-| ADR-017 | Channel-Based Event Processing | **Accepted v.1** | Per-track buffered channel park (deferred choice atomic by construction) + the loop as sole owner of delivery and token positions; removes the busy-spin and the cross-goroutine reads |
-| ADR-018 | Boundary Events & Activity Interruption | **Accepted v.1** | Loop-owned boundary watches over the guarded activity's window; per-track cancel context; interrupting/non-interrupting discrimination on fire; Error boundaries matched at the fault point |
-| ADR-019 | Definition Versioning | **Accepted v.1** | `RegisterProcess` returns a registration handle naming `(key, version)`; frozen per-version snapshots; start by handle / key+version / latest; latest-supersedes auto-start, promote-on-removal |
-| ADR-020 | Human Interaction Execution Model | **Accepted v.1** | UserTask as a wait node on the same park seam as events; Camunda-style triad authorization over an `Actor`; `TaskDistributor` announce/withdraw boundary + `TaskView`; ManualTask pass-through |
-| ADR-021 | Service Task Execution Model | **Accepted v.1** | Two execution loci: in-process (`WithTimeout`) and external workers over an asynchronous fetch-and-lock job queue; declarative outcome classification (`ErrorMapper`), retry policy, output mapping, and the worker-trust knob |
-| ADR-022 | Error Propagation & Logging Policy | **Accepted v.1** | Handle every error exactly once (log XOR return); fail-fast vs best-effort judged by the failure surface; enumerated handling boundaries; level discipline; one canonical log-attribute vocabulary; silence is opt-out |
+| ID | Title | Scope |
+|---|---|---|
+| ADR-001 | Execution Model | An instance owns tracks, one goroutine each; its event loop is the only writer of its state; a token is a projection of a track; cancellation cascades through the context. |
+| ADR-002 | Extension Architecture | The catalogue of extension interfaces, their default implementations, assembly by functional options, and the conventions for adapter modules. |
+| ADR-003 | Module Layout | One repository with several Go modules: what is public, what is internal, which module may import which, and how each is versioned. |
+| ADR-004 | Runtime Environment Contract | What the standalone server owns around the engine: startup and shutdown, API, tenancy, authentication, observability, diagnostics and health checks. |
+| ADR-005 | Gateways & Joins | What each gateway type activates and which joins synchronize: Parallel, Exclusive, Inclusive, Complex and Event-Based. |
+| ADR-006 | Events & Subscriptions | How a trigger reaches a running instance, who owns a waiter, what delivery guarantees, and how Terminate, Error, Conditional and Link events work. |
+| ADR-007 | In-Memory Long Waits | A fully idle instance releases all its goroutines, and a trigger brings it back by a continuation fork. |
+| ADR-009 | Per-Instance Node Graph | Each instance clones the node graph, so the runtime state of a node belongs to one instance and is written by its loop only. |
+| ADR-010 | Process Data Model | Data lives in container scopes, one node execution works on one frame, and data is addressed by name or through a named source. |
+| ADR-011 | Process Data Flow | How data enters and leaves an activity: one input and one output set, associations, the operation, structural values with paths, and the adapters for native Go types. |
+| ADR-012 | Execution Layering | The model implements public execution contracts and imports no `internal/*`; CI enforces the boundary. |
+| ADR-013 | Observability & Control | The handle of an instance, the taxonomy of observable events, one reporter feeding observers and the log, and the policy of what an observer may see. |
+| ADR-014 | Message Handling | Send and Receive Tasks and message events over a pluggable broker, through one producer and consumer seam. |
+| ADR-015 | Event-Triggered Instantiation | A start event or an instantiating Receive Task creates an instance through a starter that belongs to the definition. |
+| ADR-016 | Message Correlation | Which instance a message belongs to: correlation keys, conversation tokens, and what happens to a message without a target. |
+| ADR-017 | Channel-Based Event Processing | Events reach a track through its channel, and the loop alone owns delivery and the positions of tokens. |
+| ADR-018 | Boundary Events & Activity Interruption | A boundary event is a watch of the loop over the time its activity runs; interrupting cancels the activity, non-interrupting adds a track. |
+| ADR-019 | Definition Versioning | A registration has a key and a version and is frozen; how a start picks a version, and which version starts by itself. |
+| ADR-020 | Human Interaction Execution Model | A User Task is a wait with authorized reading and completion: eligibility, ownership, the distributor and the view of a task. A Manual Task passes through. |
+| ADR-021 | Service Task Execution Model | Work runs in the process or at an external worker through a job queue: how outcomes are classified, retried and timed out. |
+| ADR-022 | Error Propagation & Logging Policy | Every error is returned or logged, once; where logging is allowed, at which level, and with which attributes. |
+| ADR-023 | Sub-Process & Call Activity | Execution scopes as a tree: the embedded Sub-Process, the Event Sub-Process, the error scope chain, and the Call Activity with its child instance. |
+| ADR-024 | Process Interchange | The converter seam and the BPMN 2.0 XML converter: what import covers, the languages in a definition, and what happens to everything else. |
+| ADR-025 | Activity Iteration | Standard Loop and Multi-Instance: how iterations are counted, isolated, fed and collected, and the node executor and the decorator that carry them. |
+| ADR-026 | Compensation | Undoing completed work: the ledger of completed activities and the handlers that a throw event triggers. |
+| ADR-027 | Business Rule Task | The rule-engine seam with a function registry as its default. |
+| ADR-028 | Transaction Sub-Process | How Cancel aborts a transaction: running work is torn down and completed work is compensated. |
+| ADR-029 | Decision Table Engine | A rule-engine adapter with hit policies over rules written as Go functions. |
+| ADR-030 | Data Objects & Data Store | A Data Object is a named container of its scope; a Data Store is a port of the engine to storage outside it. |
+| ADR-031 | Script Task | The script-engine seam, routed by `scriptFormat`; Lua is an adapter. |
+| ADR-032 | Expression Engines | Several expression engines side by side, routed by `language`, with a light text evaluator in the core. |
+| ADR-033 | Persistence & State | What a checkpoint holds and when it is written, dehydration and recovery, suspension, and the lease when several engines share a store. |
+| ADR-034 | Data-Layer Generics Policy | The value interfaces stay dynamic; generics belong to the edges, such as the typed extraction of a value. |
+| ADR-035 | Ad-Hoc Sub-Process | A Router decides what runs next instead of sequence flows; how activities are selected and when the container completes. |
+| ADR-036 | Incidents | A failure that the model does not handle is durable state: what raises an incident, how it is retried, and how an operator resolves it. |
+| ADR-037 | SQL Repository Adapters | The shape shared by the SQL adapters: connections, encodings, migrations and the declaration of cluster compatibility. |
+| ADR-039 | Standard Artifacts | Association, Group and Text Annotation are carried by the model and never executed. |
+| ADR-040 | Process I/O | The declared inputs and outputs of a process: how they are bound, validated and read. |
+| — | Distribution & Scale | Planned: what §13 sketches, when a deployment on several nodes needs it. It takes the next free number then. |
 
 ### Reference material
 

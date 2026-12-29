@@ -172,7 +172,7 @@ of exactly one execution of one node by one track:
   commit); a carrier confined to one stage is per-execution by construction
   as a local. Two tracks crossing one node
   get two frames; loop iterations get one frame each; multi-instance branches
-  (future) get one frame per branch.
+  get one frame per branch.
 - **Identified by (track, node).** A track executes sequentially, so at most
   one live frame exists per (track, node) pair at any moment — the pair is a
   sufficient frame key. A loop revisiting a node reuses the key only after
@@ -256,11 +256,10 @@ accident.
   association evaluation order, availability ("unavailable") gating,
   `DataState` — the separate data-flow ADR. This ADR fixes *where* evaluation
   reads and writes; that one fixes *what* is evaluated.
-- **`DataStore`** — storage that outlives the instance is a persistence-layer
-  concern (the future Persistence & State ADR), reachable through the same
-  data-plane interface when it lands.
-- **Durable persistence / rehydration** of scopes and frames — the future
-  Persistence & State ADR; this ADR only shapes the in-memory units that
+- **`DataStore`** — storage that outlives the instance is a port of the
+  engine, decided by [ADR-030](ADR-030-data-objects-and-store.md), §2.5.
+- **Durable persistence / rehydration** of scopes and frames —
+  [ADR-033](ADR-033-persistence-and-state.md); this ADR only shapes the in-memory units that
   will be serialized (container scopes; frames of in-flight executions).
 - **Scope-change subscriptions** (conditional events, listeners) — future
   work; §2.2's single data authority is deliberately the place such hooks
@@ -314,7 +313,7 @@ any data.
   leaves no compound operation to interleave. The unlocked-read hazard goes
   with it.
 - **Same-node concurrent executions become safe**: frames are keyed by
-  execution, so the Parallel-gateway fork, loops, and (future) multi-instance
+  execution, so the Parallel-gateway fork, loops, and multi-instance
   branches stop sharing working sets. The duplicate-name scope collision
   disappears with the name-keyed registration pattern.
 - **Instance sheds its scope role** — the data plane is its own component
@@ -426,9 +425,10 @@ should follow:
 - Architecture audit 2026-06-11 (`docs/audit/architecture-audit-2026-06-11.md`)
   — the confirmed data-race findings (§1.2) and Instance-decomposition
   finding (§2.3) this ADR remediates structurally.
-- Persistence & State ADR *(future)* — durable serialization of container
-  scopes and in-flight frames; `DataStore`.
-- Data-flow ADR *(planned)* — model-layer review of `ItemDefinition` /
+- [ADR-033](ADR-033-persistence-and-state.md) — durable serialization of container
+  scopes and in-flight frames.
+- [ADR-030](ADR-030-data-objects-and-store.md) — `DataObject` and `DataStore`.
+- [ADR-011](ADR-011-process-data-flow.md) — model-layer review of `ItemDefinition` /
   `IoSpec` / `InputSet` / `OutputSet` / `DataAssociation` semantics against
   the standard.
 

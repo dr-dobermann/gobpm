@@ -55,12 +55,12 @@ Four concrete problems motivate this ADR:
    reach it. And a ServiceTask is *the* automation primitive (epic #78) — real automation calls **out-of-process
 	   workers** that finish **asynchronously**, which a blocking in-process call cannot model at all.
 
-2. **The worker seam is reserved but unconsumed — and reserved for the wrong shape.**
-   [SAD-001 v.1 §11](SAD-001-vision-and-architecture.md) reserves a `WorkerDispatcher` extension point
+2. **The worker seam was reserved but unconsumed — and reserved for the wrong shape.**
+   [SAD-001, §11](SAD-001-vision-and-architecture.md) reserved a `WorkerDispatcher` extension point
    (*"Remote-worker dispatch for ServiceTask / GlobalTask … default in-process (local execution — no
-   dispatch)"*), and §13.2 sketches a **direct-dispatch** worker model (*"dispatches direct (not via queue)"*).
-   The interface and a default in-process implementation exist and are wired into the runtime, but **nothing
-   calls them**. Moreover, direct dispatch (the engine actively *pushing* work to a worker) forces the engine to
+   dispatch)"*), and §13.2 sketched a **direct-dispatch** worker model (*"dispatches direct (not via queue)"*).
+   The interface and a default in-process implementation existed and were wired into the runtime, but **nothing
+   called them**. Moreover, direct dispatch (the engine actively *pushing* work to a worker) forces the engine to
    reach every worker and — critically — holds a **live in-flight call** it cannot persist. For a workflow engine
    that aspires to durable, dehydratable instances (ADR-009), the mature model is the opposite: an
    **asynchronous job queue** the engine only *enqueues* into, that **workers pull from** (Camunda's external
@@ -212,14 +212,14 @@ gRPC, deferred to ADR-004) for out-of-process / cross-host workers. The **engine
 three — it only ever `Enqueue`s and consumes reports. The wire protocol and durable store are out of scope here.
 
 **Engine choice — fetch-and-lock (pull), Camunda-aligned. Revises SAD-001 §13.2.** This ADR **reverses** the
-reserved direct-dispatch ("not a queue") model of
-[SAD-001 v.1 §13.2](SAD-001-vision-and-architecture.md) in favour of Camunda 7's external-task fetch-and-lock,
+direct-dispatch ("not a queue") model first reserved in
+[SAD-001, §13.2](SAD-001-vision-and-architecture.md) in favour of Camunda 7's external-task fetch-and-lock,
 because pull is strictly better for gobpm's goals: (a) **decoupling** — the engine never needs to reach or
 address a worker; (b) **dehydration** — with no held goroutine, a process waiting on a worker is fully
 persistable (the job sits in the store, the track is parked), directly enabling ADR-009 rather than fighting it;
 (c) **retry-as-re-enqueue** and **crash-resilience-as-lock-expiry** fall out for free; (d) **back-pressure** —
-workers fetch when ready, the queue buffers bursts. The parent-doc §13.2 edit is surfaced separately for
-approval (SAD is the parent; the ADR drives the change upward).
+workers fetch when ready, the queue buffers bursts. SAD-001, §13.2 records the revision
+(SAD is the parent; the ADR drove the change upward).
 
 ### 2.5 `Job` ↔ `Operation` marshalling — the operation is the contract
 
@@ -622,9 +622,9 @@ is a **durable** job store (in-memory in 0.1.x → durable with **ADR-009**) and
 
 ## 8. References
 
-- **Upward:** [SAD-001 v.1](SAD-001-vision-and-architecture.md) §11 (extension table — `WorkerDispatcher`),
-  §13.1–§13.2 (task-level remote execution, worker model — **this ADR revises §13.2** to fetch-and-lock; the
-  parent-doc edit is surfaced separately for approval).
+- **Upward:** [SAD-001](SAD-001-vision-and-architecture.md), §11 (extension table — `WorkerDispatcher`),
+  §13.1 and §13.2 (task-level remote execution, worker model — **this ADR revised
+  §13.2** to fetch-and-lock, and the parent records the revision).
 - **Sideways:** [ADR-001 v.6](ADR-001-execution-model.md) (execution model),
   [ADR-011 v.5](ADR-011-process-data-flow.md) (operation / data-flow model),
   [ADR-017 v.1](ADR-017-channel-based-event-processing.md) §2 (wait-node park/resume),

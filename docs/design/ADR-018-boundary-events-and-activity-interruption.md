@@ -119,24 +119,21 @@ Escalation (§10.5.6); **Error is never non-interrupting**.
 The Error *event* model — throw points, `errorRef` matching, scope-chain propagation, and the
 unmatched→fault outcome — is owned by [ADR-006 v.2 §2.6](ADR-006-events-and-subscriptions.md). This
 ADR adds only what the **boundary** contributes: the Error Boundary Event is the catch point, it is
-**always interrupting**, and it realizes the catch through §2.2's cooperative cancellation. Concretely
-for the 0.1.0 scope — **no Sub-Processes, so a single scope (the Process) and no chain to walk**
-([SAD-001 v.1 §15.3](SAD-001-vision-and-architecture.md)):
+**always interrupting**, and it realizes the catch through §2.2's cooperative cancellation. Concretely,
+at the level of the Process:
 
 - **The catchable error is an activity raising a `BpmnError`** (`errorCode`) — a `ServiceTask`
   operation returning a fault, a `ScriptTask` throwing, etc. (ADR-006 v.2 §2.6, throw source 2).
-  With no enclosing scope to climb to, it is caught **only by an Error Boundary on that same
-  activity** whose `errorRef` matches.
+  It is caught by an Error Boundary **on that same activity** whose `errorRef` matches; if there is
+  none, it climbs the scope chain ([ADR-023](ADR-023-sub-process-and-call-activity.md), §2.6).
 - **The catch** drives the guarded activity to `Failing` and routes a token onto the boundary's
-  **exception flow** via §2.2 (always interrupting; §10.5.6 cancel-after-flow). This is the
-  business-error path 0.1.0 delivers.
+  **exception flow** via §2.2 (always interrupting; §10.5.6 cancel-after-flow).
 - **An Error End Event** throws at Process scope with no enclosing in-process catcher, so it ends the
   instance **in error** — an instance fault (the end-in-error case). A boundary guards an *activity*,
-  not the process, so in 0.1.0 nothing catches it; it intercepts what is otherwise the
+  not the process, so no boundary catches it; it intercepts what is otherwise the
   failed-track→instance-failure path.
 - **Cross-scope propagation** (climbing nested scopes) and the **Error Event Sub-Process** catch path
-  are reachable only once Sub-Processes exist (0.2.0, §2.7); ADR-006 v.2 §2.6 already models them and
-  this ADR's mechanism extends to them unchanged.
+  use this ADR's mechanism unchanged; ADR-006, §2.6 models them and ADR-023, §2.6 and §2.10 decide them.
 
 ```mermaid
 flowchart TD
@@ -158,7 +155,7 @@ The engine enforces this per `(activity, EventDefinition)` pair. Distinct declar
 
 A boundary attaches to an **Activity** via `attachedToRef`. In 0.1.0 the host set is the **Tasks**
 that exist (`ServiceTask`, `UserTask`, `SendTask`, `ReceiveTask`); boundary-on-**Sub-Process** and
-boundary-on-**Call Activity** arrive with those structures in 0.2.0 (the mechanism here is designed to
+boundary-on-**Call Activity** came later with those structures (the mechanism here is designed to
 extend to them unchanged — a sub-process is interrupted by cancelling its scope, the same cooperative
 cancellation applied to a composite host).
 
@@ -203,8 +200,8 @@ cancellation applied to a composite host).
   §2.2 remain the stable higher-level model this refines. (The Error *event* model proper — throw,
   matching, propagation, catch — *does* live in ADR-006, detailed in **v.2 §2.6**, since events are
   ADR-006's domain; this ADR adds only the boundary catch + the cooperative interruption it needs.)
-- **Error caught by an Error Event Sub-Process** — the second standard error-catch path; deferred
-  with Sub-Processes (0.2.0). 0.1.0 catches errors only at an Error Boundary Event.
+- **Error caught by an Error Event Sub-Process** — the second standard error-catch path;
+  ADR-023, §2.10 decides it.
 - **Pre-emptive timeout via a separate timer goroutine that aborts the instance** — rejected: it
   cancels too much (the instance, not the guarded track) and bypasses the loop's single-writer
   arbitration, reintroducing the race class ADR-017 removed.
@@ -263,8 +260,8 @@ The accompanying **SRD** lands this on the ADR-017 core, in milestones (indicati
 ADR-006 §2.2 already points generically to "the boundary workstream" that this ADR fulfils. The
 boundary **interruption mechanism** is added *here*; the Error **event model** the boundary catches is
 detailed in **ADR-006 v.2 §2.6** (events are ADR-006's domain — that bump is part of this same
-change-set). ADR-006 carries **no** reference back to this ADR (hierarchy: a refined ADR must not
-reference the ADR that refines it).
+change-set). ADR-006 names this ADR only among its references (hierarchy: a refined ADR does not rest on
+the ADR that refines it).
 
 ## 8. References
 

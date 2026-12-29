@@ -10,8 +10,8 @@
 | Siblings | [ADR-022 v.1 Error Propagation and Logging Policy](ADR-022-error-propagation-and-logging-policy.md) — the log channel this ADR's single producer echoes into |
 
 > Conception, now landed by the accompanying wiring SRD; v.2 supersedes v.1 as
-> the accepted contract (DataChange emission is the one ⏳ deferral — its
-> vocabulary is landed, its wiring rides the ADR-011 data-plane rework).
+> the accepted contract. The emission of `DataChange` came with the commit-diff of
+> ADR-011, §2.9.4.
 > **v.1** fixed the
 > audit's finding 2.2 (the public API is write-only) with the
 > observation-and-control mechanism: a public `InstanceHandle`, one lifecycle
@@ -261,7 +261,7 @@ level the single producer (§2.7) writes, per the ADR-022 v.1 §2.4 semantics.
 | `TaskState` | user task | Announced, Taken, Completed, Withdrawn | both | Info |
 | `Boundary` | boundary event | Armed, Fired, Disarmed | instance | Debug |
 | `Fault` | BPMN error / fault | Thrown, Caught, Uncaught | both | Debug (Thrown, Caught — a designed path is expected behavior) / Error (Uncaught — the instance fault) |
-| `DataChange` ⏳ | data element | Value_Added, Value_Updated, Value_Deleted (the existing change-kind vocabulary) | instance | **none** — observer-stream only (§2.10 volume guard) |
+| `DataChange` | data element | Value_Added, Value_Updated, Value_Deleted (the existing change-kind vocabulary) | instance | **none** — observer-stream only (§2.10 volume guard) |
 
 The table IS the listener contract: a listener implementation subscribes to
 kinds and switches on phases; both axes grow additively. The **emission
@@ -387,18 +387,11 @@ Three defects of the landed minimum become contract-level requirements:
   with the `Error` echo (the existing instance-fault record becomes this
   kind's log echo). `Thrown` completes the triple so a listener can follow an
   error from raise to disposition.
-- **Data changes are observable — ⏳ deferred to the data-plane redesign.**
-  `DataChange` is a named kind in the taxonomy (a listener contract keeps the
-  row), but its **emission is deferred**. The intended source was the data
-  plane's existing `Value` change-notification callback (added/updated/deleted,
-  async fan-out) — but the execution model is **frame-clone-then-replace**: a
-  node works on a cloned frame copy and the frame commit *replaces* the
-  container-scope value object (`Scope.Commit`: `vv[name] = d`), so a callback
-  registered on the original value is bypassed and observes few or none of the
-  real changes. Rather than wire a mechanism against a data plane that is about
-  to be redesigned, `DataChange` observability is designed **together with** the
-  structural-data + mapping rework (ADR-011) — the change-notification mechanism
-  it depends on is itself part of that redesign. When it lands it is
+- **Data changes are observable.** The source is the commit of a frame: it compares
+  the committed value with the one in the scope, and each changed path becomes one
+  `DataChange` fact (ADR-011, §2.9.4). The change notification of a `Value` can't be
+  the source: a node works on a cloned frame and the commit *replaces* the value in
+  the scope, so a callback on the original value misses the change. `DataChange` is
   observer-stream only, **no log echo** (at the hot-path volume — roughly ten
   writes per node — even `Debug` would drown flow tracing; the lossy stream is
   the right transport, and the ADR-022 hot-path corollary stays intact).

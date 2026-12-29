@@ -118,8 +118,8 @@ node kind (and what the clone copies vs. allocates).
   again.
 - **Refines ADR-001 §4.7:** runtime-state *ownership* is now decided (per-instance,
   node-owned). **Durable** persistence — serializing that state and rehydrating it
-  across a restart — remains the separate future Persistence & State ADR; this ADR
-  is in-memory ownership only. ADR-001 §4.7 is updated accordingly when this lands.
+  across a restart — is decided by [ADR-033](ADR-033-persistence-and-state.md); this ADR
+  is in-memory ownership only.
 
 ## 4. Alternatives considered
 
@@ -143,11 +143,11 @@ node kind (and what the clone copies vs. allocates).
 
 - [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) — the two-layer
   runtime, the single event-loop writer, and §4.7 (node-immutability invariant +
-  the per-node-state deferral this ADR decides; updated when this lands).
+  the per-node-state ownership, decided by this ADR).
 - BPMN 2.0 object model — node *configuration* (events, activities, gateways and
   their definitions) is the immutable template; per-instance runtime state is the
   engine's own concern.
-- Persistence & State ADR *(future)* — durable serialization / rehydration of the
+- [ADR-033](ADR-033-persistence-and-state.md) — durable serialization / rehydration of the
   per-instance node state this ADR establishes.
 
 ## 6. Open questions

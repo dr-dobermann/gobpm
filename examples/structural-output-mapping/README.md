@@ -1,6 +1,6 @@
 # structural-output-mapping
 
-Assembling a nested value **out of** a flat worker body (ADR-011 v.6 §2.9.5 /
+Assembling a nested value **out of** a flat worker body (ADR-011, §2.9.3 /
 SRD-043 S2, the write path).
 
 The `quote` worker returns a **flat** body — `{total, price0, price1}`, no nesting

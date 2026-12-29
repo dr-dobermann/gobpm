@@ -135,7 +135,7 @@ lineage intact.
 run its `Exec` at once. The arrival state is node-local under the node's mutex and
 per-instance ([ADR-009 v.1](ADR-009-per-instance-node-graph.md)) — never raced
 across tracks or instances. (The cross-instance shared-node race an earlier draft
-deferred to a future Persistence ADR is already resolved by ADR-009.)
+deferred to a persistence ADR is already resolved by ADR-009.)
 
 The concrete protocol — the events a track sends the loop, how a track decides
 what to do at a node, and the state/rendezvous diagrams — is §2.7.

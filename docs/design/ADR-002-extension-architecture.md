@@ -161,7 +161,7 @@ The instance-level `RuntimeEnvironment` is what nodes see during execution. Per 
 | `AuthorizationProvider` | Authorize sensitive ops (start Process, claim UserTask, cancel Instance, …) | "allow all" | NEW |
 | `WorkerDispatcher` | Dispatch eligible Tasks (ServiceTask / GlobalTask) to remote workers per [SAD-001 §13.2](SAD-001-vision-and-architecture.md) | in-process local execution | NEW |
 | `EventHub` | Central event distribution (existing rich interface) | in-memory hub (current implementation) | **INTERNAL** — execution plumbing, not an extension point: no substitution use-case (distribution lives at the boundaries — `MessageBroker`/`Repository`/`WorkerDispatcher`), and its contract carries FIX-001 internal-correctness subtleties. Stays in `internal/eventproc`; a future ADR can promote it if a pluggable hub is ever needed (internal→public is non-breaking; the reverse is not). |
-| `TaskDistributor` | UserTask routing to humans (composite of `Renderer` + `Registrator` concerns) | the current `internal/interactor` impl | **DEFERRED** — the `Interactor`/`Registrator` cluster is interlocked and forces a model→tasks layering choice; promotion (and the `Registrator → TaskDistributor` rename) is owned by a dedicated **human-interaction ADR** (ADR-001 v.4 §9). Not in the skeleton's contract set; the internal cluster stays as-is. |
+| `TaskDistributor` | UserTask routing to humans (composite of `Renderer` + `Registrator` concerns) | a no-op distributor | **DECIDED** by ADR-020, §2.2: a boundary that the embedder provides; it was not in the skeleton's contract set. |
 
 **Interface-design principle.** Stick as tightly as possible to the established industry interface; only generalise further when there is no single obvious candidate.
 
@@ -213,10 +213,9 @@ type EngineRuntime interface {
     // NOTE: EventHub is NOT here — it is internal execution plumbing, not an
     // extension point (no substitution use-case; distribution lives at the
     // boundaries: MessageBroker/Repository/WorkerDispatcher). The engine builds
-    // its internal hub itself. Likewise human-task interaction (today's
-    // instance-level RenderRegistrator, the would-be engine-level
-    // TaskDistributor) is deferred to a dedicated human-interaction ADR
-    // (ADR-001 v.4 §9); the internal interactor cluster stays as-is.
+    // its internal hub itself. Human-task
+    // interaction is not here either: the TaskDistributor boundary is decided
+    // by ADR-020, §2.2.
 }
 
 // RuntimeEnvironment — instance-level execution context: engine services
@@ -372,7 +371,7 @@ Every Engine-level interface has a default that:
 - **WorkerDispatcher**: in-process local execution. The "distribution is opt-in" stance from SAD-001 §13.
 - **ExpressionEngine**: minimal Go-native evaluator supporting simple expressions; users plug in JUEL / FEEL / etc. via adapter.
 - **EventHub**: stays internal (`internal/eventproc/eventhub`) — execution plumbing, not a public extension (see §4.2).
-- **TaskDistributor**: deferred — the `internal/interactor` cluster stays internal until the human-interaction ADR (see §4.2).
+- **TaskDistributor**: a no-op distributor; the embedder provides a real one (ADR-020, §2.2).
 
 Defaults are bundled in core. Adapter modules (`adapters/*`) provide production implementations.
 
@@ -428,7 +427,7 @@ Pre-1.0 (where we are): interface evolution is freer per Go's semver convention.
 | WorkerDispatcher | Does not exist | Define in `pkg/` per [SAD-001 §13.2](SAD-001-vision-and-architecture.md) | Implement in-process dispatch default. |
 | ExpressionEngine | Partial: `data.FormalExpression` in `pkg/model/data/` | Wrap `FormalExpression` evaluation in `ExpressionEngine` interface at `pkg/` level | Promote / add ExpressionEngine. Default uses existing Go evaluator. |
 | EventHub | `internal/eventproc.EventHub` (not externally implementable) | **Stays internal** — execution plumbing, not an extension point (§4.2) | No change. |
-| TaskDistributor / RenderRegistrator | `internal/interactor.Registrator` + `Renderer` ecosystem | **Deferred** to a dedicated human-interaction ADR (ADR-001 v.4 §9) — the cluster is interlocked and forces a model→tasks layering choice | No change in the skeleton; the internal cluster and `RenderRegistrator()` stay as-is. |
+| TaskDistributor / RenderRegistrator | `internal/interactor.Registrator` + `Renderer` ecosystem | Not in the skeleton, **decided** by ADR-020, §2.2 — the cluster is interlocked and forces a model→tasks layering choice | No change in the skeleton; the internal cluster and `RenderRegistrator()` stay as-is. |
 | RuntimeEnvironment location | `internal/renv` | Move to `pkg/` (likely `pkg/renv`) | Move. Update Instance + track to import from new location. |
 | Extension docs | Scattered through code comments | Single canonical extension catalogue in this ADR | Maintain this ADR as the catalogue source of truth. |
 
@@ -644,7 +643,7 @@ Two distinct concerns are derived from the **single** in-memory runtime event st
 
 | Concern | View / source | Durability | Examples |
 |---|---|---|---|
-| **Audit events** — compliance, must-not-lose | the **BPMN-observable, token-worded view** derived from the stream (split / merged / waiting / consumed / withdrawn — ADR-001 v.4 §4.3) | Durable; persistent subscriber required | "User X claimed UserTask Y", "Process started by Z", "Authorization denied: user=A action=cancel resource=instance/123" |
+| **Audit events** — compliance, must-not-lose | the **BPMN-observable, token-worded view** derived from the stream (split / merged / waiting / consumed — ADR-001 v.4 §4.3) | Durable; persistent subscriber required | "User X claimed UserTask Y", "Process started by Z", "Authorization denied: user=A action=cancel resource=instance/123" |
 | **Ops events** — diagnostics, may-lose-acceptable | the **raw track/step transitions** (`trackEvent` + track state machine — ADR-001 v.4 §4.2/§4.3) | Best-effort; Logger/Tracer/MetricsRecorder subscribers | "track entered TrackExecutingStep", "StepPrologued completed", "fork spawned a new track" |
 
 Audit subscribers SHOULD use durable transport (DB write per event, Kafka with ack, etc.). Ops subscribers MAY use best-effort transport (in-memory channels, UDP, fire-and-forget).
