@@ -102,7 +102,9 @@ atomically per instance, containing only what cannot be re-derived:
 8. **What a synchronizing join knows** (ADR-005, §2.4.1), for every open
    scope: of each token at the join, the incoming flow that brought it,
    and whether it is the survivor, which has passed the join and goes on;
-   and of each Inclusive and Complex join, whether it has fired.
+   and of each token in the scope, for which Complex joins it is
+   trailing (ADR-005, §2.10.1). An open or a dead-lettered incident keeps this for
+   the token that has failed.
 
 Everything else is **derived at hydration by re-walking the re-cloned
 graph**: armed boundaries and event-sub-processes, routing tables,
@@ -529,8 +531,8 @@ a refusal because nothing signals it. Hence the rule set:
   | The record says | After the restore |
   |---|---|
   | the token is the survivor | it goes on into the join node and doesn't wait again; so does the retry of an incident of a survivor |
-  | any other token, and the join has fired in this scope | the token is consumed (ADR-005, §2.6) |
-  | any other token, and the join has not fired | it arrives again by its recorded flow, and the join decides by its usual rule |
+  | the token is trailing for this join | it is consumed (ADR-005, §2.10.1) |
+  | any other token | it arrives again by its recorded flow, and the join decides by its usual rule |
 
   An incident at a join node is always that of a survivor, because an
   arrival can't fail. No join decides before all tokens and incidents of
@@ -560,8 +562,8 @@ a refusal because nothing signals it. Hence the rule set:
   there the number may match and the flow still be the wrong one. Only the
   attempt of a retry can be told as a survivor: an open incident names it,
   and it takes no flow. Such a
-  record can't tell either that an Inclusive or a Complex join has fired:
-  a branch that comes later counts there as a first one, as before.
+  record can't tell either which tokens are trailing: a branch that comes
+  later counts there as a first one, as before.
 - **Child instances are durable, symmetrically linked.** Every
   instance the engine runs — root or called child — checkpoints under
   the same repository, the same engine group and the same discipline;
@@ -695,7 +697,7 @@ finalized); then suspend/resume and the engine pause.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.9 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1, item 8, and §2.10: the record keeps what a synchronizing join knows**: the incoming flow of a waiting token, the survivor, and that the join has fired. Without it a restart left steps out in silence, ran them twice, or left the instance waiting forever. §2.10 also says how a record of an earlier engine is read. |
+| v.9 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1, item 8, and §2.10: the record keeps what a synchronizing join knows**: the incoming flow of a waiting token, the survivor, and which tokens are trailing. Without it a restart left steps out in silence, ran them twice, or left the instance waiting forever. §2.10 also says how a record of an earlier engine is read. |
 | v.8 | 2026-12-29 | Ruslan Gabitov | Accepted. **§2.2: an engine without a configured Repository writes no checkpoints.** **§2.7: when `Migrator` is called, and for which extension.** **§2.8: the recovery listing leaves out suspended instances.** |
 | v.7 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8: a message for an instance of another engine goes back to the broker; v.6 dropped it and relied on a repetition by the sender, who isn't told. A last save that fails is repeated while the lease is valid, and an end that could not be saved is reported with an error; v.6 made one attempt and reported the end as any other. A signal is dropped, not repeated. The engines of a group share one message broker. §2.3: correlation routes a message and doesn't recognize a repeated one. §2.5 and §2.6 no longer count on a sender that repeats a message either. |
 | v.6 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8 decides what v.5 left open about the ownership of an instance: when a lease is renewed and released, what a refused save means, what happens to a lost instance and to those who wait for it (the state `Detached`), when a trigger may claim, and the second listing after a start. §2.10: a claimable child whose caller another engine holds is no failure; a trigger finishes an interrupted cancel cascade as recovery does. §4: alternatives G to J. §5: the search for orphans while an engine runs. §2.5: a recovered job is enqueued again under its id. References to other documents lose their versions. Motivated by #405: two engines on one store could run one instance at the same time. |
