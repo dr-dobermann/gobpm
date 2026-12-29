@@ -119,11 +119,9 @@ func (ls *loopState) armConditionals(ctx context.Context, t *track) {
 	ls.armConditionalsAt(ctx, t, ls.position[t.ID()])
 }
 
-// armConditionalsAt is armConditionals with an explicit subscribed node —
-// the evWaiting emit precedes the track's evMoved, so the loop-owned
-// position may still hold the PREVIOUS node at arm time; onWaiting passes
-// the carried wait node instead (the fact-attribution fix of the
-// TestConditionalEventsE2E investigation).
+// armConditionalsAt is armConditionals with an explicit subscribed node:
+// onWaiting passes the wait node that evWaiting carries. track.checkFlows emits
+// evMoved before it, so the loop-owned position names the same node by then.
 func (ls *loopState) armConditionalsAt(
 	ctx context.Context,
 	t *track,
@@ -405,9 +403,9 @@ func (ls *loopState) fireCondWatch(ctx context.Context, w *condWatch) {
 	if w.boundary {
 		// fireBoundary owns the boundary fire end-to-end: the armedFor race guard,
 		// the outgoing-flow fork, the KindBoundary Fired fact, and — for an
-		// interrupting one — the host cancel + disarm (which clears this entry via
-		// disarmBoundaries → clearConds). A non-interrupting entry stays armed with
-		// last=true, so a re-fire needs a fresh false→true edge (ADR-006, §2.7).
+		// interrupting one — the host cancel + disarm (interrupt, which clears this
+		// entry too). A non-interrupting entry stays armed with last=true, so a
+		// re-fire needs a fresh false→true edge (ADR-006, §2.7).
 		ls.fireBoundary(ctx, trackEvent{
 			kind:  evBoundary,
 			track: w.track,
@@ -449,13 +447,12 @@ func (ls *loopState) condArmed(w *condWatch) bool {
 	return false
 }
 
-// clearCondBoundaries removes only the BOUNDARY-flavored conditional
-// entries of trackID — the disarmBoundaries companion. The disarm fires on
-// evMoved, which checkFlows emits AFTER the evWaiting that may have just
-// armed a CATCH subscription for the same track's parked episode; clearing
-// all flavors there silently killed that fresh watch and lost its wake-up
-// (the TestConditionalEventsE2E flake). Catch entries are torn down by
-// their own lifecycle (flipNotParked on delivery/end/fail → clearConds).
+// clearCondBoundaries removes only the BOUNDARY-flavored conditional entries of
+// trackID — the disarmBoundaries companion. What closes there is the activity
+// window, and a CATCH entry of the same track doesn't belong to it: it stands for
+// the track's own wait, and without it the wait would lose its wake-up. Catch
+// entries are torn down by their own lifecycle (flipNotParked on
+// delivery/end/fail → clearConds).
 func (ls *loopState) clearCondBoundaries(trackID string) {
 	if len(ls.conds) == 0 {
 		return
@@ -476,11 +473,11 @@ func (ls *loopState) clearCondBoundaries(trackID string) {
 	ls.conds = kept
 }
 
-// clearConds removes every armed conditional belonging to track trackID — a
-// delivered catch (via flipNotParked), a closed activity window (via
-// disarmBoundaries), a track end/failure: a subscription must not outlive its
-// episode (ADR-006, §2.7). Keyed by id — the disarm sites carry the id, not
-// always the pointer. Runs on the loop goroutine.
+// clearConds removes every armed conditional belonging to track trackID, its
+// boundary entries included, when flipNotParked takes the track out of waiting: a
+// delivery, an interruption, an end, a failure. A subscription must not outlive
+// its episode (ADR-006, §2.7). A closed activity window alone clears the boundary
+// entries through clearCondBoundaries. Runs on the loop goroutine.
 func (ls *loopState) clearConds(trackID string) {
 	if len(ls.conds) == 0 {
 		return

@@ -444,8 +444,9 @@ func (es *eventSubs) deliverTo(ord int, eDef flow.EventDefinition) bool {
 	return true
 }
 
-// anyWaiting reports whether ANY iteration of this activity is parked on any
-// of its definitions — which is what decides the engine hold's lifetime.
+// anyWaiting reports whether ANY iteration of this activity is parked, on a
+// definition or on a capability — which is what decides the engine hold's
+// lifetime.
 //
 // A hold is keyed (instanceID, trackID) and `ReleaseWaits` withdraws every
 // hold taken for a track, so an activity whose iterations share a host track

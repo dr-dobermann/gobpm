@@ -35,7 +35,7 @@ type trackEvent struct {
 	condDefs  []*events.ConditionalEventDefinition
 	// iterProc names the DECORATOR a delivery arrived through, when the
 	// subscriber was an iterated activity rather than a track (ADR-006, §2.9.5).
-	// nil for every other delivery. The loop asks it which instances are waiting
+	// nil for every other delivery. The loop asks it which iterations are waiting
 	// and dispatches to them, because routing is the single writer's and stays
 	// there.
 	iterProc iterProcessor
@@ -45,11 +45,11 @@ type trackEvent struct {
 	// err is the reason of an evGiveUp.
 	err     error
 	changes []data.Change
-	// ord is the INSTANCE a capability wait belongs to, when the parking
+	// ord is the ITERATION a capability wait belongs to, when the parking
 	// activity iterates (ADR-020, §2.12). Zero for a lone activity, which is
-	// also instance 0's ordinal — the two are indistinguishable here and do
+	// also iteration 0's ordinal — the two are indistinguishable here and do
 	// not need distinguishing: a lone activity has exactly one execution, so
-	// "instance 0" names it correctly.
+	// "iteration 0" names it correctly.
 	ord      int
 	compWait bool
 	forks    bool
@@ -61,7 +61,7 @@ type trackEvent struct {
 // iterProcessor is the decorator's dispatch face, as the LOOP sees it: which
 // ordinals are parked on a definition, in the order a delivery must reach
 // them. Narrow on purpose — the loop learns which executions await something,
-// never that the activity iterates, how many instances it holds, or of what
+// never that the activity iterates, how many iterations it holds, or of what
 // kind (ADR-025, §2.13a).
 type iterProcessor interface {
 	waitingOn(defID string) []int
@@ -163,7 +163,8 @@ const (
 	// a track-less one (Message via Instance.ProcessEvent) is resolved through the
 	// msgEDef→track index and correlation-gated before the flip. The loop dispatches to the
 	// track's evtCh iff it is parked-and-undelivered, else drops it (the losing arm of an
-	// Event-Based gateway / a duplicate fire / a correlation mismatch).
+	// Event-Based gateway / a duplicate fire / a correlation mismatch). An iteration
+	// decorator's one carries its track and iterProc, for a Message too.
 	evDeliver
 	// evMoved: a track advanced onto a new node (ev.node carries it). The loop sets its own
 	// position view (position[track] = node) so reachability and joins read the loop-owned map
@@ -174,6 +175,7 @@ const (
 	// ev.track the guarded host). Emitted by a boundaryWatch off the hub goroutine; the loop
 	// arbitrates the completion-vs-fire race, cancels the host track if the boundary interrupts,
 	// and continues on the boundary's flow (ADR-018, §2.1). The boundary-watch peer of evDeliver.
+	// A holder's trigger comes through FireBoundary and carries only ev.arm.
 	evBoundary
 	// evTerminate: a Terminate End Event was reached (ADR-006, §2.2). Instance.Terminate emits
 	// it onto the loop's own channel — the single-writer lane every signal uses — and the loop

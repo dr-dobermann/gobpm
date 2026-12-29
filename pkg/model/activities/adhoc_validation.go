@@ -18,9 +18,10 @@ var adHocRejected = map[flow.NodeType]string{
 }
 
 // validateAdHocShape enforces the Ad-Hoc containment rule (ADR-035, §2.8): it
-// admits Tasks, plain embedded Sub-Processes and Call Activities; an inner
-// element the Router could not sensibly select — a gateway, an event, a
-// sequence flow — is rejected by name rather than accepted and ignored.
+// admits Tasks, Call Activities and Sub-Processes, an Ad-Hoc one too, that are
+// neither Event Sub-Processes nor Transactions; an inner element the Router could
+// not sensibly select — a gateway, an event, a sequence flow — is rejected by name
+// rather than accepted and ignored.
 //
 // That a container needs a Router (ADR-035, §2.9) is enforced earlier, at
 // construction: WithAdHoc rejects a nil Router and every refining

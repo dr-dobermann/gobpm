@@ -16,22 +16,22 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// boundaryWatch is the hub-facing processor for one interrupting boundary event
-// guarding a running activity. It is a loop-owned catch subscription over the
-// host activity's execution window — not a node a token flows into. On a fire it
-// does NOT touch instance state: it emits evBoundary to the per-instance loop
-// (the boundary peer of track.ProcessEvent), which arbitrates the
-// completion-vs-fire race and applies the interruption on its single-writer
-// goroutine (ADR-018, §2.1).
+// boundaryWatch is the hub-facing processor for one definition of a boundary
+// event, interrupting or not, that guards a running activity. It is a loop-owned
+// catch subscription over the host activity's execution window — not a node a
+// token flows into. On a fire it does NOT touch instance state: it emits
+// evBoundary to the per-instance loop (the boundary peer of track.ProcessEvent),
+// which arbitrates the completion-vs-fire race and applies the fire on its
+// single-writer goroutine (ADR-018, §2.1).
 type boundaryWatch struct {
 	host     *track
 	boundary flow.BoundaryEvent
 	def      flow.EventDefinition
 	// deadline/cycles pin a TIMER boundary's firing plan (ADR-007, §2.4).
-	// Written once at arm — either resolved from the definition, or taken from
-	// the checkpoint when the arm follows a restore — and read by the capture
-	// (on the loop) and by the waiter through TimerDeadlineHint. Zero for every
-	// non-timer boundary.
+	// Set at arm — either resolved from the definition, or taken from the
+	// checkpoint when the arm follows a restore — and advanced by each firing of a
+	// repeating timer (spendDeadline). Read by the capture (on the loop) and by the
+	// waiter through TimerDeadlineHint. Zero for every non-timer boundary.
 	deadline time.Time
 	// formerHosts are the failed tracks whose place the host has taken as a retry.
 	// A trigger that was on its way when the retry began still names one of them.
@@ -394,13 +394,14 @@ type boundaryHoster interface {
 	BoundaryEvents() []flow.BoundaryEvent
 }
 
-// armBoundaries registers a boundaryWatch for every boundary event guarding node —
-// interrupting and non-interrupting alike — once the track t has arrived on it
-// (ADR-018, §2.1). Non-activity nodes carry no boundaries and are skipped. A
-// registration failure can't honor the activity's declared boundary, so it faults
-// the instance (fail+stopAll), mirroring spawnForks' build-failure handling.
-// fireBoundary discriminates interrupting vs non-interrupting on fire. Called only
-// from the loop goroutine.
+// armBoundaries arms a boundaryWatch for every boundary event guarding node that
+// waits for a trigger — interrupting and non-interrupting alike — once the track t
+// has arrived on it (ADR-018, §2.1); armOne names the kinds that wait for none.
+// Non-activity nodes carry no boundaries and are skipped. A registration failure
+// can't honor the activity's declared boundary, so it faults the instance
+// (fail+stopAll), mirroring spawnForks' build-failure handling. fireBoundary
+// discriminates interrupting vs non-interrupting on fire. Called only from the
+// loop goroutine.
 func (ls *loopState) armBoundaries(
 	ctx context.Context,
 	t *track,
@@ -450,13 +451,15 @@ func (ls *loopState) armBoundaries(
 		}
 	}
 
-	// A boundary whose recorded deadline already passed fires NOW, for the same
-	// reason and by the same route as an arm-time-true conditional: the event
-	// has happened, so the token forks at the boundary with the guarded track as
-	// its parent — interrupting cancels that parent, non-interrupting leaves it
-	// running. Waiting for a re-armed waiter to notice a deadline that is
-	// already behind us would only add a window in which the instance could
-	// release again with the fire still pending (ADR-007, §2.3).
+	// A boundary whose event happened before the arm — its recorded deadline has
+	// passed, or the wake of the instance came for it (occurred) — fires NOW, for
+	// the same reason and by the same route as an arm-time-true conditional: the
+	// token forks at the boundary with the guarded track as its parent —
+	// interrupting cancels that parent, non-interrupting leaves it running.
+	// Waiting for a re-armed waiter to notice a deadline that is already behind us
+	// would only add a window in which the instance could release again with the
+	// fire still pending (ADR-007, §2.3), and a trigger that the wake has consumed
+	// doesn't come a second time.
 	for _, w := range ws {
 		if w.due && !ls.fireDue(ctx, t, w) {
 			return
@@ -573,8 +576,8 @@ func (ls *loopState) armOne(
 	return ws, true
 }
 
-// reportBoundaryPhase emits one KindBoundary fact for a watch — the shared
-// shape of the arm/disarm/fire reports (ADR-013, §2.6).
+// reportBoundaryPhase emits one KindBoundary fact for a watch — the shared shape
+// of the arm and disarm reports (ADR-013, §2.6). fireBoundary builds its own.
 func (ls *loopState) reportBoundaryPhase(
 	w *boundaryWatch,
 	phase observability.Phase,
@@ -590,7 +593,8 @@ func (ls *loopState) reportBoundaryPhase(
 
 // disarmBoundaries unregisters every watch armed for track trackID and drops its
 // entry — the activity's execution window has closed (the track moved off it,
-// ended, or failed), so its boundaries no longer guard anything (ADR-018, §2.1).
+// ended, was interrupted, or failed without an incident; or its incident was
+// closed), so its boundaries no longer guard anything (ADR-018, §2.1).
 // UnregisterEvent is idempotent, so a watch the hub already removed is a no-op.
 // Called only from the loop goroutine.
 func (ls *loopState) disarmBoundaries(trackID string) {

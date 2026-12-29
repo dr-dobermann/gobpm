@@ -357,15 +357,14 @@ var errTimerCompleted = errors.New("timer completed")
 //
 // The wait is driven by tw.rt.Clock().After, NOT time.NewTicker / time.After, and the
 // channel is re-armed after every fire; first is the wait that Service has set. This
-// exists for test determinism: the runtime Clock is an injectable abstraction
-// (ADR-004 — "tests inject fake"), and routing the wait through it lets a test
-// substitute a clocktest.Clock and drive the timer with Advance() instead of really
-// sleeping for tw.duration. With the default syscl Clock, After(d) is time.After(d),
-// so production wall-clock behavior is identical to a ticker's — it costs nothing in
-// production and unlocks deterministic timer tests (and any future simulation/replay
-// clock). Re-arming per iteration covers both shapes uniformly: a one-shot timer
-// (cyclesLeft == 0) exits after the first fire because processTimerEvent returns a
-// completion error, while a cyclic timer re-arms the next interval.
+// exists for test determinism: the runtime Clock is an injectable abstraction (ADR-004
+// — "tests inject fake"), and routing the wait through it lets a test substitute a
+// clocktest.Clock and drive the timer with Advance() instead of really sleeping for
+// tw.duration. With the default syscl Clock, After(d) is time.After(d), so in
+// production the timer waits on the wall clock; the next interval of a cycle is counted
+// from the end of the delivery. Re-arming per iteration covers both shapes uniformly: a
+// one-shot timer (cyclesLeft == 0) exits after the first fire because processTimerEvent
+// returns a completion error, while a cyclic timer re-arms the next interval.
 //
 // Do NOT "simplify" this to time.NewTicker / time.After: it would silently break
 // every fake-clock timer test (the goroutine would sleep on real time while
@@ -556,7 +555,8 @@ func TimerPlan(
 // DeadlineHinter is an optional EventProcessor capability (ADR-033, §2.1,
 // item 5): a RESTORED track hints the checkpoint-recorded firing plan for its
 // timer definition, and the waiter arms at that absolute deadline instead of
-// re-evaluating the expressions. ok=false means "no hint — evaluate normally"
+// re-evaluating the expressions (only the interval of a cycle is evaluated again).
+// ok=false means "no hint — evaluate normally"
 // (every non-restored processor).
 type DeadlineHinter interface {
 	TimerDeadlineHint(eDefID string) (deadline time.Time, cyclesLeft int, ok bool)

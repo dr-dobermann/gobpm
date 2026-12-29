@@ -25,9 +25,9 @@ const (
 	StatusCompleted
 	// StatusTerminated marks an Instance that was canceled/terminated.
 	StatusTerminated
-	// StatusSuspended marks an operator-suspended Instance (ADR-033, §2.6;
-	// reserved until suspend and resume are implemented): dehydrated state that
-	// refuses triggers until resume.
+	// StatusSuspended marks an operator-suspended Instance (ADR-033, §2.6).
+	// Recovery skips such a record; the engine writes none until suspend and
+	// resume are implemented.
 	StatusSuspended
 	// StatusActiveIncidents marks an in-flight Instance with at least one OPEN
 	// incident (ADR-036, §2.5) — alive, not terminal, and waiting for a retry or

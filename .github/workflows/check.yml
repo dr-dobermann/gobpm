@@ -129,7 +129,7 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  # The examples sweep (tidy + lint + build over the examples/* modules) —
+  # The examples sweep (tidy + lint + build + run over the examples/* modules) —
   # split out of the required job because it dominated PR wall time while the
   # examples carry no tests and share the library's dependency graph. Runs in
   # PARALLEL on every PR and on master pushes (the post-merge safety net). It

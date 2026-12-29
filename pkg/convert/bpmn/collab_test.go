@@ -276,7 +276,7 @@ func TestCollabFamilyIDsJoinTheLedger(t *testing.T) {
 }
 
 // TestParticipantOutsideACollaboration is T-12 (§4.5): still refused —
-// and since #334 the refusal carries the spec text's own §9.2.1, the
+// and since #334 the refusal carries the standard's own BPMN §9.3.1, the
 // pin the extract could not supply.
 func TestParticipantOutsideACollaboration(t *testing.T) {
 	_, err := importEventDoc(t, propDoc("",
@@ -286,7 +286,7 @@ func TestParticipantOutsideACollaboration(t *testing.T) {
 	}
 
 	if !strings.Contains(err.Error(), "§9.3.1") {
-		t.Errorf("error = %v, want the spec text's §9.2.1 (#334)", err)
+		t.Errorf("error = %v, want the standard's BPMN §9.3.1 (#334)", err)
 	}
 }
 

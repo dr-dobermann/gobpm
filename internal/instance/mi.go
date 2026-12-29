@@ -478,12 +478,11 @@ func fansOut(node flow.Node) bool {
 	return mi != nil && !mi.IsSequential()
 }
 
-// drivesOwnIteration reports whether a looped composite drives its OWN iteration
-// off the loop (the iteration decorator, ADR-025, §2.12): a Standard-Loop
-// composite (a loopDecorator) or ANY Multi-Instance composite — sequential
-// (await-each) or parallel (fan-out-then-await-all), both an iterDecorator.
-// A plain (non-looped) composite does NOT — it parks for the loop-driven scope
-// re-entry.
+// drivesOwnIteration reports whether an activity, leaf or composite, has an
+// iteration decorator, which drives its iterations off the loop (ADR-025, §2.12):
+// a loopDecorator for a Standard Loop, an iterDecorator for ANY Multi-Instance —
+// sequential (await-each) or parallel (fan-out-then-await-all). A plain activity
+// has none.
 func drivesOwnIteration(node flow.Node) bool {
 	if standardLoopOf(node) != nil {
 		return true
@@ -508,7 +507,9 @@ func drivesOwnIteration(node flow.Node) bool {
 // exists from activation, so what is outstanding is what is running and both
 // clauses hold. A SEQUENTIAL caller passes what is actually running — 1
 // during a pass (bindIteration), 0 between passes and at the end — which
-// honors the cap and makes the sum exact at every terminal state.
+// honors the cap and makes the sum exact at every terminal state. The one
+// exception is seedSequentialStart, which passes 0 for both kinds, because
+// nothing runs while the restored condition is evaluated.
 //
 // Deriving it here would publish BOTH readings within one pass: bindIteration
 // sets 1, and this function would then set n − completed, so a behavior event

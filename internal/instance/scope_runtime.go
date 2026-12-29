@@ -133,12 +133,13 @@ type scopeEntry struct {
 	instance bool
 }
 
-// scopeDoneTrigger is the internal trigger of the scope-completion
-// delivery — not a BPMN trigger; it never leaves the engine.
+// scopeDoneTrigger is the internal trigger of scopeDone — not a BPMN trigger;
+// it never leaves the engine.
 const scopeDoneTrigger flow.EventTrigger = "gobpm:scope-done"
 
-// scopeDone is the synthetic completion the loop delivers to a parked
-// composite host when its scope drains (the task/job completion idiom).
+// scopeDone is a synthetic scope completion, a definition without a payload.
+// Only the tests of the scope runtime use it: the loop tells an executor that
+// its scope has drained by closing the drain channel of the entry.
 type scopeDone struct {
 	foundation.BaseElement
 }
@@ -768,7 +769,8 @@ func (ls *loopState) incScope(t *track) {
 
 // decScopePinned releases one incident scope pin (ADR-036, §2.2): the count
 // the failing track's exit deliberately skipped, released when the incident is
-// resolved or overtaken or its next attempt takes over the pin. The track
+// resolved or overtaken, when its next attempt takes over the pin, or when a
+// further failed attempt would be a second pin (raiseIncident). The track
 // object may be gone (a post-restore incident), so the ad-hoc settle — which
 // needs the live track — is skipped; an ad-hoc scope re-routes on its next
 // natural settle. Runs on the loop goroutine.
@@ -1111,13 +1113,14 @@ func scopeLoopCounter(node flow.Node, host *track) int {
 
 // scopeFactOrdinal is the ordinal a scope's lifecycle fact carries.
 //
-// A FANNED-OUT instance reports its OWN (ADR-025, §2.13b.1f), which is the
+// A FANNED-OUT iteration reports its OWN (ADR-025, §2.13b.1f), which is the
 // one on its entry: the host's loopCounter is shared by all N and stands
 // still for the whole fan-out, so it cannot name any of them. Every serial
-// scope reads the host's pass counter as before.
+// scope reads the host's pass counter.
 //
-// The facts that close a scope — completed, canceled, terminated — ask this
-// one question, so that they report the ordinal its opening fact reports.
+// completeScope and cancelScope ask this one question, so that a closing fact
+// reports the ordinal of the opening one. interruptScopeSiblings doesn't: it
+// reports the host's pass counter for a fanned-out iteration too.
 func scopeFactOrdinal(entry *scopeEntry) int {
 	if entry.instance {
 		return entry.ordinal

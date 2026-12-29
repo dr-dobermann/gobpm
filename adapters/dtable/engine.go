@@ -108,8 +108,8 @@ func (e *Engine) reportTable(
 }
 
 // BindReporter binds the engine's observable-event sink (ADR-027, §2.1) — the
-// registrar surfaces emit KindRules facts once bound. A nil sink is ignored,
-// keeping the current silence.
+// registrar surfaces emit KindRules facts once bound. A nil sink leaves
+// the current binding unchanged.
 func (e *Engine) BindReporter(sink observability.Reporter) {
 	if sink == nil {
 		return

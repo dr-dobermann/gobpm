@@ -16,7 +16,7 @@ import (
 // goroutine at evMoved (a leaf) and completeScope (a composite), folded
 // child→parent at scope completion, discarded when the enclosing scope finishes.
 // Activities that never completed never enter — the presumed-abort principle.
-// Models without compensation handlers allocate nothing.
+// Models without compensation handlers keep no entries.
 
 // ledgerEntry is one compensable completion.
 type ledgerEntry struct {
@@ -232,8 +232,9 @@ func (ls *loopState) appendLedgerEntry(
 
 // discardLedgers drops the ledgers of path and every scope under it — the
 // normal end of the eligibility window (the enclosing scope finished or was
-// canceled; ADR-006, §2.3). Every never-compensated entry is reported Discarded
-// so the observer stream accounts for where it went (ADR-026, §2.7).
+// canceled; ADR-006, §2.3). Every entry left in them is reported Discarded, so the
+// observer stream accounts for where it went (ADR-026, §2.7). The entries folded
+// into one go with it and aren't reported separately.
 func (ls *loopState) discardLedgers(path scope.DataPath) {
 	for p, book := range ls.ledgers {
 		if !underScope(p, path) {

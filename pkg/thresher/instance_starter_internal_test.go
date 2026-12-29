@@ -865,10 +865,6 @@ func TestCorrelationKeyReleasedAfterInstanceEnds(t *testing.T) {
 	require.NotEqual(t, keyInFlight, owner)
 }
 
-// TestForgetReleasesKeyAndSettled is FIX-036 T-3: Forget is the package's
-// reaping path and now reaps everything the engine holds for the instance —
-// its registration, its terminal signal and its correlation reservation — so
-// neither map grows for the engine's lifetime.
 // TestForgetCancelsInstanceContext is FIX-036 M8 (found by the independent
 // pre-merge review, §8.2): every launch path derives the instance's context
 // from the engine's and retains the cancel in instanceReg.stop. Nothing in the
@@ -921,6 +917,10 @@ func TestForgetCancelsInstanceContext(t *testing.T) {
 		"Forget must release the instance's context, not only its registration")
 }
 
+// TestForgetReleasesKeyAndSettled is FIX-036 T-3: Forget is the package's
+// reaping path and now reaps everything the engine holds for the instance —
+// its registration, its terminal signal and its correlation reservation — so
+// neither map grows for the engine's lifetime.
 func TestForgetReleasesKeyAndSettled(t *testing.T) {
 	broker := membroker.New()
 

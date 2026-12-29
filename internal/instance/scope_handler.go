@@ -204,11 +204,12 @@ func (ls *loopState) reportHandler(
 	})
 }
 
-// fireScopeHandler applies an interrupting Event Sub-Process fire on the loop
-// goroutine (ADR-023, §2.10) — the scope-level peer of fireBoundary. A late fire
-// whose handler already disarmed (its scope closed, the budget spent) is void,
-// the armedFor race guard one scope up. Otherwise it arbitrates the fire against
-// the scope's shared interrupting budget and runs the cancel-and-run.
+// fireScopeHandler applies an Event Sub-Process fire on the loop goroutine
+// (ADR-023, §2.10) — the scope-level peer of fireBoundary. A late fire whose
+// handler already disarmed (its scope closed, the budget spent) is void, the
+// armedFor race guard one scope up. Otherwise a non-interrupting fire forks a
+// concurrent handler, and an interrupting one is arbitrated against the scope's
+// shared interrupting budget and runs the cancel-and-run.
 func (ls *loopState) fireScopeHandler(ctx context.Context, ev trackEvent) {
 	if ls.stopping {
 		return
@@ -285,13 +286,13 @@ func (ls *loopState) runNonInterruptingHandler(
 }
 
 // runScopeHandler executes the interrupting cancel-and-run for a fired handler
-// (ADR-023, §2.10), shared by the trigger-fire path (fireScopeHandler) and the
-// Error-chain catch (matchErrorScopeChain). It spends the scope's interrupting
-// budget, binds the trigger's payload into the enclosing scope (the handler
-// reads it by walk-up), spawns the handler as a track in that scope BEFORE
-// canceling the siblings — so the enclosing scope's drain counter never
-// prematurely hits zero — then closes the scope's remaining handlers. Runs on
-// the loop goroutine.
+// (ADR-023, §2.10), shared by the trigger-fire path (fireScopeHandler), the
+// Error-chain catch (matchErrorScopeChain) and the Escalation catch
+// (catchEscalationHandler). It spends the scope's interrupting budget, binds the
+// trigger's payload into the enclosing scope (the handler reads it by walk-up),
+// spawns the handler as a track in that scope BEFORE canceling the siblings — so
+// the enclosing scope's drain counter never prematurely hits zero — then closes
+// the scope's remaining handlers. Runs on the loop goroutine.
 func (ls *loopState) runScopeHandler(
 	ctx context.Context,
 	w *scopeHandlerWatch,
@@ -300,8 +301,7 @@ func (ls *loopState) runScopeHandler(
 	ls.scopeInterrupted[w.path] = true
 
 	// the handler's own child scope (E/sp-handler): kept out of the sibling
-	// cancel. spawn opens it synchronously for a born-parked composite, so it
-	// can already be open by the time interruptScopeSiblings runs.
+	// cancel. The handler's executor opens it later, by a request to this loop.
 	childPrefix, err := w.path.Append(scopeSegment(w.handler))
 	if err != nil {
 		ls.inst.fail(err)
@@ -325,9 +325,9 @@ func (ls *loopState) runScopeHandler(
 	// spawn the handler as a track in the enclosing scope; it reaches its
 	// composite node and its executor opens the child scope (handleScopeOpen
 	// → seedScope → handlerSeeds, the triggered start treated as fired).
-	// spawn's incScope
-	// counts it into the enclosing scope before the canceled siblings decrement
-	// it, so the scope stays open until the handler itself drains.
+	// spawn's incScope counts it into the enclosing scope before the canceled
+	// siblings decrement it, so the scope stays open until the handler itself
+	// drains.
 	ht, err := newTrack(w.handler, ls.inst, nil)
 	if err != nil {
 		ls.inst.fail(errs.New(
@@ -356,7 +356,7 @@ func (ls *loopState) runScopeHandler(
 // interruptScopeSiblings stops every live track under path except the handler
 // track keepID and its own child subtree keepPrefix, and closes the nested
 // scopes among the canceled siblings — leaving the enclosing scope's own data
-// plane and entry (and the handler's freshly-opened scope) intact (ADR-023,
+// plane and entry (and the handler's own scope) intact (ADR-023,
 // §2.10). It mirrors cancelScope but preserves the scope itself: the handler
 // runs on in it, and the stopped siblings decrement the scope's drain counter
 // through their own evEnded (each goroutine returns and emits it), so the scope
@@ -431,9 +431,9 @@ func (ls *loopState) handlerWatchFor(node flow.Node) *scopeHandlerWatch {
 	return nil
 }
 
-// disarmAllScopeHandlers tears down every armed handler across all scopes — the
-// instance is terminating (drop), so no handler guards anything (ADR-023,
-// §2.10).
+// disarmAllScopeHandlers tears down every armed handler across all scopes: the
+// instance is finishing (finish), or it is terminating or doesn't belong to this
+// engine any more (forget), so no handler here guards anything (ADR-023, §2.10).
 func (ls *loopState) disarmAllScopeHandlers() {
 	for path := range ls.scopeHandlers {
 		ls.disarmScopeHandlers(path)

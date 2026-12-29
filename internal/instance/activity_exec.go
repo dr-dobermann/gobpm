@@ -632,8 +632,8 @@ func (d *iterDecorator) fansOutLeaves() bool {
 	return !d.composite && d.mi != nil && !d.mi.IsSequential()
 }
 
-// subscriber returns the decorator itself: it holds ONE subscription per definition for the
-// whole activity, across every pass (ADR-006, §2.9.5).
+// subscriber returns the decorator itself: it holds ONE subscription per
+// definition for the whole activity, across every pass (ADR-006, §2.9.5).
 func (d *iterDecorator) subscriber() activitySubscriber { return d }
 
 // runParallel drives every iteration of a parallel activity at once and
@@ -706,11 +706,11 @@ func (d *iterDecorator) runParallel(
 	}
 
 	// the set is posted BEFORE the first iteration starts, and the roundtrip is
-	// what fences it. Until then nothing has told the capture which ordinals are
-	// live: a checkpoint landing in that window would record an EMPTY set, which
-	// restores as "all N still to run" — so an activity interrupted mid-fan-out
-	// would re-run the iterations a restore had already found complete (ADR-033,
-	// §2.10).
+	// what fences it. Until then the capture has only the position a restore
+	// brought (track.iterRecord). There is none for a fresh activity, nor for one
+	// restored from an old MIGroupRecord: a record without a set restores as "all N
+	// still to run", and the second would re-run the iterations that the restore
+	// had found complete (ADR-033, §2.10).
 	if err := d.postPosition(ctx, n-len(insts), states); err != nil {
 		return nil, err
 	}
@@ -835,9 +835,14 @@ type parallelRun struct {
 	launched int
 }
 
-// stopRemaining ends the iterations still running when the
-// completionCondition fires (ADR-025, §2.7): it cancels their shared context,
-// then tears down the scopes that context cannot close for them.
+// stopRemaining stops the launched iterations when the completionCondition fires
+// (ADR-025, §2.7) or the barrier fails: it cancels their shared context, then
+// tears down the scopes that context cannot close for them.
+//
+// The leaf iterations of a fan-out that holds waits aren't launched and don't run
+// under that context (applyParallel), so nothing of theirs ends here. After the
+// completionCondition has fired, the activity still waits for the delivery of
+// each of them.
 func (d *iterDecorator) stopRemaining(
 	ctx context.Context, run parallelRun,
 ) error {
@@ -1748,8 +1753,8 @@ func (e *nodeExec) state() iterationState {
 // decorator OWNS the iteration (ADR-025, §2.13) — leaving it on the track
 // would split the driver across both types, the decorator delegating back to
 // the track. The pass: bind, run the iteration, take its output, post the
-// pass to the loop's iteration mirror, publish the counts, throw the behavior
-// event, and evaluate the completionCondition. stop reports a fired
+// pass of a leaf to the loop's iteration mirror, publish the counts, throw the
+// behavior event, and evaluate the completionCondition. stop reports a fired
 // condition, posted to the mirror over the protocol.
 //
 // The pass is the same for a leaf and a composite except in what happens

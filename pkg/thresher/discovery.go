@@ -33,7 +33,7 @@ const (
 	// StageAny matches every lifecycle state (the zero value).
 	StageAny InstanceStage = iota
 	// StageRunning matches the non-terminal instances
-	// (Created/Active/Terminating).
+	// (Created/Active/Dehydrated/Terminating).
 	StageRunning
 	// StageSettled matches the instances that are over for this engine
 	// (Completed/Terminated/Detached) — the ones Forget can release.
@@ -182,7 +182,7 @@ func (t *Thresher) Registrations(key string) []*ProcessRegistration {
 type StarterInfo struct {
 	ProcessID string // the process a matching event instantiates
 	StartNode string // the start node fired on a match
-	Trigger   string // the message the starter waits on
+	Trigger   string // the name of the message or the signal the starter waits on
 }
 
 // Starters lists the registered event-start registrations.

@@ -271,11 +271,12 @@ type sweepRun struct {
 }
 
 // compensationTrackEnded advances the sweep when a handler track finishes
-// (ADR-026, §2.7): a normal end reports Compensated and runs the next entry;
-// a failure aborts the sweep (#434) — the handler's fault travels the
-// ordinary Error chain (`Compensating → Failed`), and the thrower is resumed
-// either way (its wait is over). Returns false when the track is not a sweep
-// handler. Runs on the loop goroutine.
+// (ADR-026, §2.7): an end reports Compensated, also for a handler that was
+// canceled, and runs the next entry unless the instance is stopping; a failure
+// aborts the sweep (#434) — the handler's fault travels the ordinary Error chain
+// (`Compensating → Failed`). When the sweep is over either way, finishSweep
+// resumes the thrower. Returns false when the track is not a sweep handler. Runs
+// on the loop goroutine.
 func (ls *loopState) compensationTrackEnded(
 	ctx context.Context,
 	t *track,
@@ -425,8 +426,9 @@ func (ls *loopState) scopeCanceled(path scope.DataPath) bool {
 }
 
 // reportUnresolvedCompensation logs a throw that resolved to nothing — an
-// unknown or never-completed activityRef, or a scope-wide sweep over an empty
-// ledger (ADR-026, §2.6). It is NOT a fault — execution continues; the fact
+// unknown or never-completed activityRef, one whose entry has no handler of its
+// own, or a scope-wide sweep over a ledger that is empty or has no entry with a
+// handler (ADR-026, §2.6). It is NOT a fault — execution continues; the fact
 // echoes at Warn (the cross-cutting uncaught-events-always-log rule).
 func (ls *loopState) reportUnresolvedCompensation(ev trackEvent) {
 	details := map[string]string{

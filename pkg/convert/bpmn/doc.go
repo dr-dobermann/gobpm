@@ -41,5 +41,5 @@
 // Implementor (the converter is not an execution engine, and nothing binds an
 // implementor to the imported operation later, so it cannot run in process, ADR-024,
 // §2.9). Export writes <serviceTask> with operationRef and the interface catalog, read
-// from ServiceTask.Operation() (structural operationCarrier).
+// from ServiceTask.Operation().
 package bpmn

@@ -433,8 +433,9 @@ type newConfig struct {
 	// fast with a classified no-invoker error.
 	invoker exec.ProcessInvoker
 	// waitHolders is the engine's durable wait-holder registry: a dehydratable
-	// timer registers its deadline here at arm time. nil for a library embedder
-	// or a volatile instance — every wait then stays resident.
+	// wait — a timer's deadline, a message or signal subscription, a human task —
+	// is registered with it when it is armed. nil for a library embedder or a
+	// volatile instance — every wait then stays resident.
 	waitHolders exec.WaitHolders
 	// callReattach re-finds a recorded child instance through the engine at
 	// restore (ADR-033, §2.10); nil without an engine seam.
@@ -460,13 +461,13 @@ type newConfig struct {
 }
 
 // newOption tunes New. The born-event / conversation-key options are exposed
-// publicly via NewFromEvent rather than the bare option; WithInvoker is the one
-// option the engine passes directly, via the exported Option alias below.
+// publicly via NewFromEvent rather than the bare option; the options that the
+// engine passes directly have the exported Option type below.
 type newOption func(*newConfig)
 
 // Option is the exported handle for a New option the engine passes across the
-// package boundary (WithInvoker). It aliases the internal option type so the
-// public constructors keep a single option shape.
+// package boundary. It aliases the internal option type so the public
+// constructors keep a single option shape.
 type Option = newOption
 
 // withBornEvent makes New build a born-from-event instance: the instantiating
@@ -542,7 +543,8 @@ func WithChildRelease(f func(childID string, reason error)) Option {
 }
 
 // WithWaitHolders sets the engine's durable wait-holder registry (ADR-007,
-// §2.4): a dehydratable timer registers its deadline with it at arm time so the
+// §2.4): a dehydratable wait — a timer's deadline, a message or signal
+// subscription, a human task — is registered with it when it is armed, so the
 // engine can wake the instance after it releases its goroutines. The engine
 // (thresher) passes itself; left unset (nil), every wait stays resident and no
 // instance ever dehydrates (a library embedder without a thresher, or
@@ -886,8 +888,9 @@ func seedableEntry(n, bornStart flow.Node) bool {
 	return len(n.Incoming()) == 0 && n.NodeType() != flow.GatewayNodeType
 }
 
-// createTracks builds the initial tracks of the instance, one for each
-// seedable entry of the process graph.
+// createTracks builds the initial tracks of the instance: one for each seedable
+// entry of the process graph and, for an instance born from an event, those that
+// follow the fired start.
 func (inst *Instance) createTracks(
 	bornStart flow.Node, bornEvent flow.EventDefinition,
 ) error {
@@ -939,10 +942,10 @@ func (inst *Instance) createTracks(
 // §2.12.4): the arm whose event instantiated the process (resolved via the gate's ArmFor
 // over the born event) is pre-fired — tracks on its outgoing target(s), its payload
 // already bound at root — while every OTHER arm is seeded as a track AT the arm node,
-// which run()->checkNodeType arms as a waiter keyed to the seeded conversation key. The
-// waiting arms keep the instance active until they fire, so BPMN's "completes only once
-// all events have occurred" (ADR-005, §2.12.3) is automatic — no explicit completion
-// counter.
+// which newTrack->checkNodeType arms at construction as a waiter keyed to the seeded
+// conversation key. The waiting arms keep the instance active until they fire, so
+// BPMN's "completes only once all events have occurred" (ADR-005, §2.12.3) is
+// automatic — no explicit completion counter.
 func (inst *Instance) seedParallelStart(
 	gate flow.Node, bornEvent flow.EventDefinition,
 ) error {

@@ -823,8 +823,9 @@ func missingRequiredInputs(
 }
 
 // emitDefinition routes one event definition: a message definition is published
-// to the broker (the producer choreography, ADR-014, §2.2), any other kind
-// propagates through the internal event bus. Shared by EndEvent and
+// to the broker (the producer choreography, ADR-014, §2.2), an escalation and a
+// compensation go to the runtime, and any other kind propagates through the
+// internal event bus. Shared by EndEvent and
 // IntermediateThrowEvent.
 func (te *throwEvent) emitDefinition(
 	ctx context.Context,

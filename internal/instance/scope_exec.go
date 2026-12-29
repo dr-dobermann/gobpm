@@ -94,12 +94,12 @@ func newPlainScopeExec(t *track, step *stepInfo) *scopeExec {
 	return e
 }
 
-// run opens this instance's child scope and awaits its drain.
+// run opens the child scope of this execution and awaits its drain.
 //
-// It returns NO flows. A composite activity is one token's step however many
-// instances run it, and the flows are followed once by whatever drives the
-// instances — the decorator on exit, or executeStep for the single instance
-// of a non-iterated composite.
+// One iteration of N returns NO flows. A composite activity is one token's step
+// however many iterations it runs, and the decorator follows the flows once, on
+// exit. The whole activity (exits) has no decorator, so it re-runs its node
+// after the drain and returns the flows that the node selects.
 func (e *scopeExec) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	if _, err := e.t.instance.scopeRoundtrip(ctx, scopeRequest{
 		op: scopeOpen, host: e.t, node: e.step.node, drain: e.drain,

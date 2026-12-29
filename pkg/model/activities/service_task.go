@@ -163,9 +163,9 @@ func (sc *srvTaskConfig) validate(name string, operation service.Operation) erro
 			errs.D("worker_topic", string(sc.workerTopic)))
 	}
 
-	// WithErrorMapper / WithStatus / WithOutputMapping govern the worker outcome —
-	// meaningless on an in-process ServiceTask, so require WithWorker (ADR-021,
-	// §2.2).
+	// WithErrorMapper / WithRetryPolicy / WithWorkerTrust / WithStatus /
+	// WithOutputMapping govern the worker outcome — meaningless on an in-process
+	// ServiceTask, so require WithWorker (ADR-021, §2.2).
 	if sc.workerTopic == "" &&
 		(sc.errorMapper != nil || sc.retryPolicy != nil || sc.trustSet ||
 			sc.statusVar != "" || len(sc.outputMapping) > 0) {

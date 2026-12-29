@@ -54,8 +54,8 @@ type adHocProgress struct {
 	// terminal fact — the audit half of the decision trail (ADR-035, §2.6). It
 	// is rewritten at each empty answer and read when the scope ends. A container
 	// cut short from outside reports the last reason recorded; if there is none,
-	// this is empty and the fact says `canceled`. Declared before offered to keep the pointer-scannable prefix minimal
-	// (fieldalignment).
+	// this is empty and the fact says `canceled`. Declared before offered to keep
+	// the pointer-scannable prefix minimal (fieldalignment).
 	stopReason string
 	// offered are the candidates a manual container is waiting on: the Router
 	// answered, and the container now holds them until a host activates one
@@ -608,9 +608,8 @@ func (ls *loopState) adoptRestoredAdHoc(initial []*track) error {
 // completion condition fired and cancelScope ran, but the canceled tracks
 // settled before the capture — restores with no live work, no offer and no
 // further routing, so nothing will ever call completeScope. The seedAdHoc
-// empty-first- answer rule applied at adoption: the drain condition is
-// already met. Runs on the loop goroutine, after the spawns counted tracks
-// in.
+// empty-first-answer rule applied at adoption: the drain condition is already
+// met. Runs on the loop goroutine, after the spawns counted tracks in.
 func (ls *loopState) completeRestoredAdHoc(ctx context.Context) {
 	for path, entry := range ls.scopes {
 		if entry.adHoc == nil || !entry.adHoc.stopped {

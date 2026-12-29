@@ -10,13 +10,13 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 )
 
-// This file holds every t.m-confined registry operation. Each helper acquires
-// t.m, touches ONLY the registry maps (registrations, nextVersion, instances,
-// settled, seenKeys), and returns plain data — it never takes a callback or
-// runs an EventHub / launchInstance call. Callers do the hub/launch work AFTER
-// the helper has returned (and the lock released), so it is impossible by
-// construction to hold t.m across an engine-subsystem call, which would
-// deadlock on a call that comes back into the engine.
+// This file holds every t.m-confined registry operation. Each helper acquires t.m, or
+// says that its caller holds it, touches ONLY the registry maps (registrations,
+// nextVersion, instances, settled, seenKeys), and returns plain data — it never takes a
+// callback or runs an EventHub / launchInstance call. Callers do the hub/launch work
+// AFTER the helper has returned (and the lock released), so it is impossible by
+// construction to hold t.m across an engine-subsystem call, which would deadlock on a
+// call that comes back into the engine.
 
 // appendVersionLocked records a new version of s under its process key: it mints
 // the next monotonic version, builds the registration, and appends it. It
@@ -383,8 +383,9 @@ func (t *Thresher) forgetLocked(
 
 		// Forget everything the engine holds for the instance, not just its
 		// registration: its terminal signal and any correlation reservation it
-		// owns. Both are safe here precisely because the loop above proved the
-		// instance over — nothing can rebuild it and wait on a channel we dropped.
+		// owns. Both are safe here because the loop above proved the instance over
+		// for this engine: a finished one is never rebuilt, and a detached one that
+		// recovery brings back gets a new signal.
 		delete(t.settled, id)
 		t.releaseKeysOfLocked(id)
 	}

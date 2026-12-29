@@ -92,9 +92,9 @@ func (inst *Instance) LastErr() error {
 
 // Done returns a channel closed when the instance's loop exits: at a terminal
 // state (Completed or Terminated), or when the instance leaves memory before it
-// has finished. A closed channel is a non-blocking, broadcast completion signal
-// — never dropped, unlike the lossy observation stream. The loop closes it on
-// exit.
+// has finished. A closed channel is a non-blocking, broadcast end-of-loop signal
+// — never dropped, unlike the lossy observation stream — and State says which
+// of the two it was.
 func (inst *Instance) Done() <-chan struct{} {
 	return inst.loopDone
 }
@@ -166,11 +166,11 @@ func (inst *Instance) Cancel() {
 }
 
 // Terminate abnormally ends the instance for a Terminate End Event
-// (renv.RuntimeEnvironment, ADR-006, §2.2) or for a caller that ends its child
-// instance: it emits an evTerminate trackEvent onto the loop's own channel —
-// the single-writer lane every signal uses — and the loop tears the instance
-// down (stopAll). Once the loop has exited the call does nothing; idempotent —
-// repeat events hit stopAll's stopping guard.
+// (renv.RuntimeEnvironment, ADR-006, §2.2): it emits an evTerminate trackEvent
+// onto the loop's own channel — the single-writer lane every signal uses — and
+// the loop tears the instance down (stopAll). Once the loop has exited the call
+// does nothing; idempotent — repeat events hit stopAll's stopping guard. A
+// caller ends its child instance through Cancel, not through this.
 func (inst *Instance) Terminate() {
 	inst.emit(trackEvent{kind: evTerminate})
 }

@@ -37,12 +37,12 @@ func (inst *Instance) RegisterEvent(
 
 	// Event registration is legitimate while the instance is being built
 	// (Created — start-event nodes register here) or running (Active — boundary
-	// / intermediate catch events); it is refused only on a terminal instance
-	// that can no longer act on a fired event.
+	// / intermediate catch events); it is refused in every other state: such an
+	// instance is ending or has no loop to act on a fired event.
 	is := inst.State()
 	if is != Created && is != Active {
 		return errs.New(
-			errs.M("instance is terminal, can't register events (state: %s)",
+			errs.M("the instance can't register events in the state %s",
 				is),
 			errs.C(errorClass, errs.InvalidState),
 			errs.D(observability.AttrRequesterID, proc.ID()))

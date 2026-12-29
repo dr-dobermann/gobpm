@@ -37,7 +37,8 @@ type loopState struct {
 	// waiting holds tracks parked on their evtCh and not yet delivered: presence ⟺
 	// parked-and-undelivered. evWaiting adds a track; the first evDeliver for it removes
 	// it and sends the event (the winner); a later evDeliver for it finds it absent and
-	// drops (a losing arm of an Event-Based gateway, or a duplicate fire).
+	// drops (a losing arm of an Event-Based gateway, or a duplicate fire). The track of an
+	// iterated activity stays until none of its iterations waits (dispatchToIterations).
 	waiting map[string]struct{}
 	// msgIdx maps a waited Message catch-definition id → the ORDERED subscription list of
 	// parked tracks: one keyless entry routes directly (the single-waiter case); several
@@ -48,8 +49,9 @@ type loopState struct {
 	// it flips out of waiting or ends, so an index entry never outlives its track.
 	msgIdx map[string][]msgSub
 	// position is the loop-owned token-position view (ADR-017, §2): live trackID → its current
-	// node. Seeded at spawn, advanced by evMoved, and cleared when a track dies (evEnded/evFailed/
-	// evMerged-absorbed). The reachability and join machinery read THIS map, never another track's
+	// node. Seeded at spawn, advanced by evMoved, and cleared when a track ends, is merged away,
+	// or fails without opening an incident: the node of an open incident keeps its position
+	// (ADR-036, §2.2). The reachability and join machinery read THIS map, never another track's
 	// currentStep cross-goroutine (Rule 2).
 	position map[string]flow.Node
 	// parked is the loop-owned parked-at-join view (ADR-017, §2): trackID → join node, for tracks
@@ -186,9 +188,10 @@ func newLoopState(inst *Instance) *loopState {
 
 // adoptRestored applies the checkpoint-rebuilt state the loop adopts at start
 // (ADR-033, §2.10): the compensation ledger, the derived composite scope
-// entries (BEFORE the spawns count tracks into them) and the re-linked
-// in-flight calls. False means the adoption failed loud and the loop must not
-// start.
+// entries (BEFORE the spawns count tracks into them), the routing states of the
+// Ad-Hoc containers, the re-linked in-flight calls and the human tasks of an
+// iterated activity. False means the adoption failed loud: the instance is
+// abandoned and none of its tracks is spawned.
 func (inst *Instance) adoptRestored(
 	ctx context.Context, ls *loopState, initial []*track,
 ) bool {
@@ -707,7 +710,7 @@ func (ls *loopState) forget() {
 		ls.disarmBoundaries(id)
 	}
 	// unregister every armed Event Sub-Process handler's hub waiter — the
-	// instance is terminating.
+	// instance is terminating, or it does not belong to this engine any more.
 	ls.disarmAllScopeHandlers()
 }
 
@@ -945,8 +948,7 @@ func (ls *loopState) onWaiting(ctx context.Context, ev trackEvent) {
 
 	// arm the track's conditional subscriptions AFTER it is recorded parked, so
 	// an arm-time fire can deliver through the normal parked-dispatch contract.
-	// The subscribed node rides the emit — the loop-owned position may still
-	// hold the previous node here (evWaiting precedes evMoved).
+	// The subscribed node rides the emit.
 	ls.armConditionalsAt(ctx, ev.track, ev.node)
 }
 
@@ -1093,16 +1095,16 @@ func (ls *loopState) dispatchToParked(ctx context.Context, ev trackEvent) {
 	tr.evtCh <- ev.eDef
 }
 
-// dispatchToIterations routes one occurrence to the instances of an iterated
+// dispatchToIterations routes one occurrence to the iterations of an iterated
 // activity waiting for it (ADR-006, §2.9.2 and §2.9.5).
 //
 // The multiplicity is the KIND's, stated as contract rather than left to
-// mechanism: a Signal reaches every waiting instance (publication fan-out),
-// a Timer and a Conditional likewise since each instance's trigger is its
+// mechanism: a Signal reaches every waiting iteration (publication fan-out),
+// a Timer and a Conditional likewise since each iteration's trigger is its
 // own, and a Message reaches exactly ONE — it is point-to-point, so serving
-// N would let N instances consume one envelope and all complete.
+// N would let N iterations consume one envelope and all complete.
 //
-// Ordinal order is normative where the instances are otherwise
+// Ordinal order is normative where the iterations are otherwise
 // indistinguishable: nothing else can decide which receives an envelope, and
 // two runs of one model must not disagree about it.
 func (ls *loopState) dispatchToIterations(tr *track, ev trackEvent) {
@@ -1111,7 +1113,7 @@ func (ls *loopState) dispatchToIterations(tr *track, ev trackEvent) {
 		return // nobody waits on it any more — drop, as a losing arm does
 	}
 
-	// EXACTLY ONE INSTANCE, the first still waiting in ordinal order.
+	// EXACTLY ONE ITERATION, the first still waiting in ordinal order.
 	//
 	// A Message is point-to-point (ADR-006, §2.9.2), and a Message is the
 	// only trigger an iterated leaf can carry: `ReceiveTask` is the sole
@@ -1121,16 +1123,16 @@ func (ls *loopState) dispatchToIterations(tr *track, ev trackEvent) {
 	// cannot iterate at all — loop characteristics belong to activities.
 	//
 	// So the broadcast half of the rule — a Signal or Timer serving EVERY
-	// waiting instance — has no expressible case today. It stays decided in that
-	// section rather than written here as code nothing can exercise.
+	// waiting iteration — has no expressible case. It stays decided in ADR-006,
+	// §2.9.2 rather than written here as code nothing can exercise.
 	//
 	// Ordinal order is what makes "the first" reproducible: with nothing to tell
-	// the instances apart, two runs of one model must not disagree about which
+	// the iterations apart, two runs of one model must not disagree about which
 	// received an envelope. A declared iteration correlation does not tell them
 	// APART here: the key is per track, not per iteration (#430).
 	ev.iterProc.deliverTo(ords[0], ev.eDef)
 
-	// the TRACK leaves the parked set only once no instance of its activity
+	// the TRACK leaves the parked set only once no iteration of its activity
 	// waits: it is one entry standing for N waiters, so flipping it on the
 	// first delivery would drop every later occurrence at the gate above
 	// (the same reason the activity's hold outlives all but the last).
@@ -1627,13 +1629,21 @@ func (ls *loopState) dehydrateTrack(t *track) {
 }
 
 // maybeDehydrate releases the instance's goroutines when it is FULLY IDLE
-// (ADR-007, §2.2): every live track is parked on a Dehydratable wait whose kind
-// has an engine holder, no short-lived internal work is outstanding, and the
-// capture guards are clear. It flips each parked track to TrackDehydrated
-// (releasing its goroutine); the loop drains the resulting evDehydrated events
-// to ls.active == 0 and the tail parks the instance. A non-armed instance, an
-// un-held or non-dehydratable wait, an executing or join-parked track, or a
-// busy iteration, or an in-flight call or sweep keeps the instance resident.
+// (ADR-007, §2.2): every live track is parked on a Dehydratable wait that an
+// engine holder has taken, or hosts a scope whose body is, no short-lived
+// internal work is outstanding, and the capture guards are clear. It releases
+// the goroutine of each such track, which ends in TrackDehydrated; the loop
+// drains the resulting evDehydrated events to ls.active == 0 and the tail parks
+// the instance.
+//
+// Any of these keeps the instance resident:
+//   - it has no checkpointing, or an interaction pins it;
+//   - a wait or a boundary is un-held, or a wait is non-dehydratable;
+//   - a track executes, is parked at a join or has a trigger on its way, or an
+//     iteration is busy;
+//   - a fork, a call or a compensation sweep is in flight;
+//   - an Event Sub-Process handler is armed that only this loop can fire;
+//   - it has an open or a dead-lettered incident, which parks it in its own way.
 func (ls *loopState) maybeDehydrate(ctx context.Context) {
 	inst := ls.inst
 	if inst.cpOwner == "" || ls.dehydrating || ls.stopping ||
@@ -1753,15 +1763,15 @@ func (ls *loopState) dehydratableParked(ctx context.Context) []*track {
 			// or escalate" would simply never escalate. This is the same per-arm rule
 			// an Event-Based Gateway already applies to its arms, at the granularity a
 			// boundary needs. The kinds that resolve directly — Error, Escalation,
-			// Compensation, Cancel — never enter this map at all (armBoundaries skips
+			// Compensation, Cancel — never enter this map at all (armOne skips
 			// them), so they cost no residency; a loop-owned Conditional watch is
 			// never holdable and correctly keeps its instance resident.
 			if !ls.boundariesHeld(t.ID()) {
 				return nil
 			}
 
-			// AN INSTANCE OF A FAN-OUT IS WORKING. The track reads
-			// WaitForEvent because its other instances are parked, and its
+			// AN ITERATION OF A FAN-OUT IS WORKING. The track reads
+			// WaitForEvent because its other iterations are parked, and its
 			// single `waiting` entry stands for all N — so neither says that
 			// one of them has just been handed a completion and is running.
 			//

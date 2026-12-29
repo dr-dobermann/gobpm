@@ -20,12 +20,13 @@ type InstantiatingStart struct {
 }
 
 // discoverInstantiatingStarts walks the snapshot's cloned node graph once and
-// builds an InstantiatingStart for every instantiating start trigger: a StartEvent
-// (or instantiate ReceiveTask) carrying a message or signal definition with no
-// incoming sequence flow (ADR-015, §2.4; signal starts: BPMN §13.5.1). It is
-// computed in New after wireClonedGraph (so each clone's Incoming() is populated)
-// and stored on the snapshot, so registration needs no second scan. Only the engine
-// binding (the *Thresher and a fresh id) is left for the caller.
+// builds an InstantiatingStart for every instantiating start trigger: a message or
+// signal definition of a StartEvent, an instantiate ReceiveTask or an instantiating
+// Event-Based gateway with no incoming sequence flow (ADR-015, §2.4; ADR-005,
+// §2.12.4; signal starts: BPMN §13.5.1). It is computed in New after
+// flow.WireClonedGraph (so each clone's Incoming() is populated) and stored on the
+// snapshot, so registration needs no second scan. Only the engine binding (the
+// *Thresher and a fresh id) is left for the caller.
 func discoverInstantiatingStarts(nodes map[string]flow.Node) []InstantiatingStart {
 	var starts []InstantiatingStart
 
@@ -89,9 +90,10 @@ func discoverInstantiatingStarts(nodes map[string]flow.Node) []InstantiatingStar
 }
 
 // isInstantiatingStartNode reports whether n is an instantiating start trigger: a
-// StartEvent, or an instantiate ReceiveTask (ADR-015, §2.4). The incoming-flow
-// check is the caller's. The ReceiveTask is matched structurally (Instantiate()
-// bool) to avoid coupling the snapshot to the activities package.
+// StartEvent, an instantiate ReceiveTask (ADR-015, §2.4) or an instantiating
+// Event-Based gateway (ADR-005, §2.12.4). The incoming-flow check is the caller's.
+// The last two are matched structurally (Instantiate() bool): one check serves
+// both, and the snapshot stays free of the gateways package.
 func isInstantiatingStartNode(n flow.Node) bool {
 	if en, ok := n.(flow.EventNode); ok &&
 		en.EventClass() == flow.StartEventClass {
@@ -107,8 +109,8 @@ func isInstantiatingStartNode(n flow.Node) bool {
 
 // correlationKeyOf returns the CorrelationKey a start node declares, read
 // structurally so the snapshot needn't depend on the concrete node package
-// (StartEvent / instantiate ReceiveTask both expose CorrelationKey()). nil =
-// name-match only.
+// (a StartEvent and an Event-Based gateway expose CorrelationKey(), a ReceiveTask
+// doesn't). nil = name-match only.
 func correlationKeyOf(n flow.Node) *bpmncommon.CorrelationKey {
 	if ck, ok := n.(interface {
 		CorrelationKey() *bpmncommon.CorrelationKey

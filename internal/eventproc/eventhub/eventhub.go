@@ -45,8 +45,8 @@ const (
 type (
 	// EventHub processes all registration requests from EventProcessors
 	// for specific eventDefinition.
-	// On every pair EventProcessor - eventDefinition EventHub creates
-	// personal eventWaiter and runs its Service in separate go-routine.
+	// It keeps one eventWaiter per eventDefinition; the processors that are
+	// registered for the definition share it.
 	EventHub struct {
 		ctx     context.Context
 		rt      renv.EngineRuntime
@@ -105,10 +105,11 @@ func (eh *EventHub) setState(s hubState) {
 	eh.state.Store(uint32(s))
 }
 
-// reportEventFlow announces an event-definition's flow through the hub
-// (EventFlow, ADR-013, §2.6): registration, delivery, drop, or unregistration.
-// The event_definition_id (and waiter/signal identity, where the caller has it)
-// travels in details; the hub's failure logs stay Logger() diagnostics.
+// reportEventFlow announces an event-definition's flow through the hub (EventFlow,
+// ADR-013, §2.6): registration, delivery, fire, drop, or unregistration. The
+// event_definition_id (for a signal broadcast, the signal name) and the waiter id,
+// where the caller has it, travel in details; the hub's failure logs stay Logger()
+// diagnostics.
 func (eh *EventHub) reportEventFlow(
 	phase observability.Phase,
 	details map[string]string,
@@ -258,7 +259,7 @@ func checkProcessor(ep eventproc.EventProcessor, method string) error {
 // waiterBuilder builds the waiter a registration installs — either the
 // single-shot waiters.CreateWaiter or the persistent
 // waiters.CreatePersistentWaiter. Extracting it lets RegisterEvent and
-// RegisterPersistentEvent share the one critical section below.
+// RegisterPersistentEvent share registerWaiter below.
 type waiterBuilder func(
 	eventproc.EventHub,
 	eventproc.EventProcessor,
@@ -269,10 +270,11 @@ type waiterBuilder func(
 // registerWaiter is the shared lookup→build→start→insert path for both
 // RegisterEvent and RegisterPersistentEvent.
 //
-// The lookup and the insert run under ONE critical section so two concurrent
-// registrations of the same eDef.ID() can't both miss the existence check and
-// both create a waiter — the second insert would orphan the first waiter and its
-// serving goroutine.
+// The lookup and the insert are two critical sections, because the waiter is built
+// and started between them, unlocked. Two concurrent registrations of the same
+// eDef.ID() may therefore both build one; publishWaiter installs the first, and
+// the other registration joins it and stops its own, so that no waiter and no
+// serving goroutine is orphaned.
 //
 // What may run under eh.m is decided by ONE property: whether the call is
 // FOREIGN — whether it can reach the host (a broker, a processor, a logger the
@@ -827,8 +829,9 @@ func (eh *EventHub) PropagateEvent(
 // matches by name (not eDef.ID(): throw and catch are distinct nodes) via the
 // O(1) signal-name index (ADR-017, §2) instead of scanning the waiter registry.
 // No catcher in reach is a logged no-op, not an error (ADR-006, §2.4). Each
-// fired catcher self-unregisters as it resumes (track.ProcessEvent), so the hub
-// removes the emptied waiters (and their index entries).
+// catching track self-unregisters as it resumes (track.deliver), so the hub
+// removes the emptied waiters (and their index entries); an instance-starter
+// stays subscribed.
 func (eh *EventHub) broadcastSignal(eDef flow.EventDefinition) error {
 	name, ok := signalName(eDef)
 	if !ok {
@@ -855,7 +858,7 @@ func (eh *EventHub) broadcastSignal(eDef flow.EventDefinition) error {
 	})
 
 	// Fan out off the lock: each delivery resumes a catcher's track, which
-	// self-unregisters (track.ProcessEvent) — that removal needs eh.m. Process
+	// self-unregisters (track.deliver) — that removal needs eh.m. Process
 	// is best-effort and logs per catcher, so it returns nil today; the
 	// defensive branch keeps a would-be future error visible instead of silent,
 	// without stopping the broadcast (it must reach every catcher). ADR-022,
@@ -945,9 +948,9 @@ func (eh *EventHub) remapUnstopped(eDefID string, w eventproc.EventWaiter) {
 	}
 }
 
-// removeWaiterFromIndex drops a signal waiter from signalIdx in step with its removal from the
-// registry; a non-signal waiter is a no-op. Called under eh.m by every path that deletes from
-// eh.waiters, so the name index never outlives the registry.
+// removeWaiterFromIndex drops a signal waiter from signalIdx in step with its removal
+// from the registry; a non-signal waiter is a no-op. Called under eh.m by every path
+// that deletes from eh.waiters, so the name index never outlives the registry.
 func (eh *EventHub) removeWaiterFromIndex(w eventproc.EventWaiter) {
 	if name, ok := signalName(w.EventDefinition()); ok {
 		eh.signalIdxRemove(name, w)

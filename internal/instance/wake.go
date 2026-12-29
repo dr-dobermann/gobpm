@@ -9,9 +9,10 @@ import (
 // instance's live loop (ADR-007, §2.4): the holder (e.g. the engine timer
 // service) fired while the instance still holds its loop — it dehydrated only
 // some of its tracks, or none yet — so the parked track resumes exactly as an
-// in-hub waiter's ProcessEvent would, via evDeliver. The track is resolved by
-// id from the lock-free snapshot; an unknown or already-moved track is a stale
-// fire and a no-op (the wait moved on before the deadline). A DEHYDRATED
+// in-hub waiter's ProcessEvent would, via evDeliver. For a signal or a timer the
+// track is resolved by id from the lock-free snapshot; an unknown or already-moved
+// track is a stale fire and a no-op (the wait moved on before the deadline). A
+// message goes without a track to the loop's correlation gate. A DEHYDRATED
 // instance never reaches here — the engine rebuilds it from its checkpoint
 // instead (the wake fork, ADR-007, §2.3).
 func (inst *Instance) WakeParkedTrack(

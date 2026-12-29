@@ -12,13 +12,15 @@ import (
 // loop records what the decorator protocol already shows it. The runner stays
 // authoritative at runtime; the mirror exists for capture only.
 //
-// n and staging are copied once at the first scopeOpen — the runner is
-// parked in its roundtrip then, so the read is fenced; staging is
-// loop-written thereafter (captureSequentialOutput), which makes the
-// capture's read loop-serialized. completed advances on each serial
-// drain (completeScope, before the runner is resumed — the same fence
-// scopeLoopCounter relies on). conditionMet arrives over the protocol
-// (scopeNote) when the runner's completionCondition fires.
+// n and staging are copied once, at the decorator's first request — the runner is
+// parked in its roundtrip then, so the read is fenced. For a sequential composite
+// the loop writes staging thereafter (captureSequentialOutput) and advances
+// completed on each serial drain (completeScope, before the runner is resumed —
+// the same fence scopeLoopCounter relies on). For a sequential leaf and for a
+// fan-out the decorator's goroutine writes staging, so the array's own lock guards
+// the capture's read, and completed comes with the decorator's post
+// (scopeIterPost). conditionMet arrives over the protocol (scopeNote) when a
+// sequential runner's completionCondition fires.
 type iterMirror struct {
 	staging *values.Array[any]
 	// node is the activity whose position this is.
@@ -27,7 +29,7 @@ type iterMirror struct {
 	// with the decorator's request (ensureIterMirror): the loop does not ask the
 	// node what kind of iteration it drives.
 	kind string
-	// iterations describe the activity's executor set (ADR-025, §2.13), posted
+	// instances describe the activity's executor set (ADR-025, §2.13), posted
 	// by the decorator (scopeIterPost). It is the decorator's to report for
 	// every fanned-out shape: a leaf opens no scope and spawns no track, so
 	// nothing else can see its iterations at all, and a composite fan-out is
@@ -51,9 +53,9 @@ const (
 )
 
 // ensureIterMirror registers (or returns) the mirror for a host whose
-// activity drives its own iteration. Runs on the loop goroutine, from
-// handleScopeOpen — the runner is parked awaiting the reply, so the
-// miState reads are fenced by the request channel.
+// activity drives its own iteration. Runs on the loop goroutine, for a scope
+// open, a re-attach or a position post — the runner is parked awaiting the
+// reply, so the miState reads are fenced by the request channel.
 //
 // The kind comes from the REQUEST rather than from the node: deriving it here
 // would make the loop ask what kind of iteration a node drives, which is the

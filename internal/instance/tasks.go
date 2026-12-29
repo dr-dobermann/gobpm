@@ -256,8 +256,8 @@ func (ls *loopState) handleTaskRequest(ctx context.Context, req taskRequest) {
 	ls.completeTask(ctx, req, entry)
 }
 
-// completeTask validates the outputs and, on success, resumes the parked task by
-// delivering a synthetic completion event to its evtCh, then withdraws it.
+// completeTask validates the outputs and, on success, hands a synthetic completion
+// event to the execution that waits for the task, then withdraws the task.
 func (ls *loopState) completeTask(
 	ctx context.Context,
 	req taskRequest,
@@ -288,11 +288,10 @@ func (ls *loopState) completeTask(
 
 	ls.inst.recordCompletedBy(entry.node, req.actor)
 
-	// A task in the registry is always still parked: onTaskWaiting adds it to both
-	// the registry and the waiting set, and completeTask removes it from both — all
-	// on this loop goroutine. So flip it out and deliver on its own evtCh, where the
-	// loop is the sole sender and it is parked-and-undelivered. The track wakes,
-	// ProcessEvent binds the outputs, Exec advances.
+	// The task leaves the registry here. deliverCompletion hands the completion to
+	// the execution that owns it and takes the track out of the waiting set when
+	// nothing else of it waits. A restored fan-out's task is registered before its
+	// iteration has parked, so its completion is held for the decorator.
 	delete(ls.tasks, req.taskID)
 
 	if entry.adopted {
@@ -497,7 +496,8 @@ func (ls *loopState) addTask(
 			observability.AttrInstanceID, inst.ID(), observability.AttrTaskID, taskID, observability.AttrError, err.Error())
 	}
 
-	// The task is parked and announced to the distributor.
+	// Reported also if the distributor refused the announcement: the task is
+	// parked anyway.
 	inst.report(observability.Fact{
 		Kind:     observability.KindTaskState,
 		Phase:    observability.PhaseAnnounced,
@@ -508,18 +508,18 @@ func (ls *loopState) addTask(
 }
 
 // adoptRestoredTasks re-registers a restored FAN-OUT's parked-work identities,
-// one per instance that still holds work (ADR-020, §2.12). Runs at loop start,
+// one per iteration that still holds work (ADR-020, §2.12). Runs at loop start,
 // on the loop goroutine, before the loop serves its first request.
 //
 // The timing is the whole point. What hydrates a dehydrated instance is
 // usually an action ON one of these tasks, and that action is answered out of
-// ls.tasks. A fan-out's instances re-park on their own goroutines when the
+// ls.tasks. A fan-out's iterations re-park on their own goroutines when the
 // decorator runs, which is far too late: the registry is still empty when the
 // request arrives, and a Complete on a task somebody is holding in their inbox
 // comes back "not found or already completed".
 //
 // Only a fan-out is adopted here. A track carrying no iteration seed has no
-// per-instance identities to restore, and its own wait re-registers on the
+// per-iteration identities to restore, and its own wait re-registers on the
 // path it always did.
 func (ls *loopState) adoptRestoredTasks(ctx context.Context, initial []*track) {
 	for _, t := range initial {
@@ -686,7 +686,7 @@ func (ls *loopState) onTaskWaiting(ctx context.Context, ev trackEvent) {
 
 // withdrawAllTasks withdraws every parked task and clears the registry, used on
 // instance teardown when tasks are no longer completable. A fresh context is
-// used since the instance context is already canceled at that point.
+// used, since the instance context may be canceled at that point.
 func (ls *loopState) withdrawAllTasks() {
 	for id := range ls.tasks {
 		ls.inst.withdrawTask(context.Background(), id)
@@ -736,8 +736,8 @@ func (inst *Instance) withdrawTask(ctx context.Context, taskID string) {
 			observability.AttrInstanceID, inst.ID(), observability.AttrTaskID, taskID, observability.AttrError, err.Error())
 	}
 
-	// The task was retracted from the distributor — on completion, cancellation,
-	// or instance teardown.
+	// Reported on completion, cancellation or instance teardown, also if the
+	// distributor failed: for the engine the task is gone.
 	inst.report(observability.Fact{
 		Kind:    observability.KindTaskState,
 		Phase:   observability.PhaseWithdrawn,

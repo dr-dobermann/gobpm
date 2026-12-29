@@ -1,8 +1,9 @@
 // Package tasks defines the engine's external-worker execution contract: an
 // asynchronous fetch-and-lock job queue (ADR-021, §2.4). The engine Enqueues a
 // job and parks the ServiceTask; a worker FetchAndLocks it, executes, and
-// reports (Complete / ReportBpmnError / ReportStatus / Fail); the report
-// re-enters the instance loop as a WorkerOutcome and resumes the parked track.
+// reports (Complete / ReportBpmnError / ReportStatus / Fail). A final outcome
+// re-enters the instance loop as a WorkerOutcome and resumes the parked track; a
+// fault that is retried leaves it parked.
 // The in-process default lives in the localdispatcher sibling subpackage; a
 // remote adapter (HTTP/gRPC) is a future extension (ADR-004).
 package tasks
@@ -167,9 +168,9 @@ type WorkerDispatcher interface {
 	) error
 
 	// Fail reports a raw fault the engine ErrorMapper classifies. A
-	// pure-technical fault carries only Fault.Cause (empty code, nil body) and
-	// falls through to the default technical outcome. The local dispatcher
-	// applies the RetryPolicy to it under either trust mode (#431).
+	// fault that no rule matches is technical; one with only Fault.Cause (empty
+	// code, nil body) matches a rule that asks for neither. The local dispatcher
+	// applies the RetryPolicy to a technical fault under either trust mode (#431).
 	Fail(ctx context.Context, jobID JobID, workerID WorkerID, fault Fault) error
 }
 

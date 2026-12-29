@@ -19,8 +19,8 @@ import (
 // the moment the wait is armed, so it outlives the instance's goroutines: a
 // trigger arriving after the instance released them reaches the holder, never
 // a vanished loop. On fire it drives the shared wake path, which forks on
-// residency (resident → deliver into the live loop; dehydrated → gate
-// correlation, then rebuild and continue).
+// residency (resident → deliver into the live loop; dehydrated →
+// rebuild from the checkpoint, which applies the correlation rule, and continue).
 type subHolder struct {
 	th   *Thresher
 	eDef flow.EventDefinition

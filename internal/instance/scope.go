@@ -108,10 +108,11 @@ func (sc *instanceScope) load(
 }
 
 // openFrame opens a fresh execution frame at the data plane's open root scope for
-// track trackID executing node nodeID. A root frame reads live (it sees committed
+// track trackID and node nodeID. A root frame reads live (it sees committed
 // process data plus runtime vars) — it backs the observe reader, the Complex
-// gateway guard, and per-node execution. A transient frame is Discarded by its
-// caller; the observe frame is kept for the instance's lifetime.
+// gateway guard and the seeding of a born start; a node executes in a frame of its
+// track's scope (openFrameAt). A transient frame is Discarded by its caller; the
+// observe frame is kept for the instance's lifetime.
 func (sc *instanceScope) openFrame(
 	trackID, nodeID string,
 ) (*scope.Frame, error) {

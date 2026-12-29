@@ -17,9 +17,10 @@ type dataFinder func(data.Data) bool
 
 // Scope is the per-instance data plane: the container-scope tree and the
 // single authority for persistent process data (ADR-010, §2.2). Every
-// operation runs atomically under the plane's own mutex — no compound
-// operation spans lock acquisitions, so concurrent tracks cannot interleave
-// inside one logical operation.
+// operation on the container tree runs atomically under the plane's own mutex —
+// no compound operation spans lock acquisitions, so concurrent tracks cannot
+// interleave inside one logical operation. Named sources and runtime variables are
+// read without it.
 //
 // The name resolution (GetData / GetDataByID) walks parent-ward from the
 // requested container scope up to the plane's root — the structural
@@ -110,21 +111,22 @@ func (p *Scope) GetData(from DataPath, name string) (data.Data, error) {
 }
 
 // SnapshotAt returns value-copies of every scope datum visible from `from` (the
-// walk-up surface), for the compensation completion ledger (ADR-026, §2.5): a
-// handler later reads the world as the completed activity saw it, immune to
-// subsequent scope mutation. Runtime-source variables are not snapshotted —
-// they are engine-owned, not scope state.
+// walk-up surface), immune to subsequent scope mutation. The compensation
+// completion ledger keeps them, so that a handler later reads the world as the
+// completed activity saw it (ADR-026, §2.5); an incident keeps them, so that the
+// operator sees what the failed attempt saw (ADR-036, §2.1). Runtime-source
+// variables are not snapshotted — they are engine-owned, not scope state.
 func (p *Scope) SnapshotAt(from DataPath) ([]data.Data, error) {
 	if err := p.checkContained("SnapshotAt", from); err != nil {
 		return nil, err
 	}
 
-	// ONE acquisition for the whole walk. Reading the names, releasing, then
-	// reading each datum would let another goroutine mutate the plane in between
-	// — and this runs on the TRACK goroutine, where commits bypass the loop
-	// (instance/track.go). The result would be a snapshot of a world that never
-	// existed at any instant, which is exactly what it exists to prevent, or a
-	// spurious failure when a datum is removed mid-walk.
+	// ONE acquisition for the whole walk. Reading the names, releasing, then reading
+	// each datum would let another goroutine mutate the plane in between — tracks
+	// commit on their own goroutines, past the loop (instance/track.go). The result
+	// would be a snapshot of a world that never existed at any instant, which is
+	// exactly what it exists to prevent, or a spurious failure when a datum is removed
+	// mid-walk.
 	p.m.Lock()
 	defer p.m.Unlock()
 

@@ -178,7 +178,7 @@ func (d *loopDecorator) bindPassData(pass int) error {
 	return nil
 }
 
-// run drives the passes and follows the composite's outgoing flow once, on
+// run drives the passes and follows the activity's outgoing flow once, on
 // exit — the activity is one token's step however many times its body ran.
 //
 // Each pass publishes its 0-based ordinal (track field + host-scope datum) so
@@ -285,14 +285,11 @@ func (d *loopDecorator) deliverTo(_ int, eDef flow.EventDefinition) bool {
 // activity, held across its passes (ADR-006, §2.9.5).
 func (d *loopDecorator) subscriber() activitySubscriber { return d }
 
-// runPass runs one pass as its own iteration: the executor opens that pass's
-// child scope and parks for its drain.
+// runPass runs one pass as its own iteration: a composite's executor opens that
+// pass's child scope and parks for its drain, a leaf's executes the node.
 func (d *loopDecorator) runPass(ctx context.Context, pass int) error {
-	// the field says "nil between passes" and now is: the loop asks what
-	// this activity awaits at any moment, and a finished pass is not what
-	// it is awaiting. Harmless today — a finished executor already reports
-	// awaitNothing — but the doc and the code disagreeing is how the next
-	// reader gets it wrong.
+	// nil between passes: the loop asks what this activity awaits at any
+	// moment, and a finished pass is not what it is awaiting.
 	defer d.live.Store(nil)
 
 	if d.composite {

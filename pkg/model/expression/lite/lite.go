@@ -120,9 +120,9 @@ func packResult(
 		// guard matters: ±Inf and any float64 beyond the int range PASS the Trunc
 		// identity, and Go defines an out-of-range float→int conversion as
 		// implementation-dependent — a silently wrong number where the caller
-		// declared a precise type. Strict `<` on the upper bound: MaxInt is not
-		// float64-representable and the constant rounds UP to 2^63, which is itself
-		// out of range; MinInt (-2^63) is exact.
+		// declared a precise type. Strict `<` on the upper bound: where int
+		// has 64 bits, MaxInt is not float64-representable and the constant rounds
+		// UP to 2^63, which is itself out of range; MinInt (-2^63) is exact.
 		if expr.ResultType() == "int" && x == math.Trunc(x) &&
 			x >= math.MinInt && x < math.MaxInt {
 			return checkedResult(values.NewVariable(int(x)), "int", expr)

@@ -1109,11 +1109,6 @@ func (h *armHookHub) RegisterEvent(
 	return h.EventHub.RegisterEvent(ep, eDef)
 }
 
-// RegisterPersistentEvent counts the arms of the instance-STARTER path, which
-// is the one T-8 watches: a starter subscription is persistent by nature.
-// failArms makes the next n starter arms fail, so a test can break the hub
-// under a RUNNING engine without racing the eventHub field. n < 0 fails every
-// later arm; n == 0 clears the fault.
 // armedStarters returns the starter ids armed so far, in order.
 func (h *armHookHub) armedStarters() []string {
 	h.mu.Lock()
@@ -1122,6 +1117,9 @@ func (h *armHookHub) armedStarters() []string {
 	return append([]string{}, h.armedIDs...)
 }
 
+// failArms makes the next n starter arms fail, so a test can break the hub
+// under a RUNNING engine without racing the eventHub field. n < 0 fails every
+// later arm; n == 0 clears the fault.
 func (h *armHookHub) failArms(err error, n int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1130,6 +1128,8 @@ func (h *armHookHub) failArms(err error, n int) {
 	h.armFails = n
 }
 
+// RegisterPersistentEvent counts the arms of the instance-STARTER path, which
+// is the one T-8 watches: a starter subscription is persistent by nature.
 func (h *armHookHub) RegisterPersistentEvent(
 	ep eventproc.EventProcessor, eDef flow.EventDefinition,
 ) error {

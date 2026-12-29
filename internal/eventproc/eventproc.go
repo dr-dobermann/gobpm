@@ -208,9 +208,11 @@ type KeyedWaiter interface {
 	// the broker work after the lock is released. A processor that is not a
 	// KeyedProcessor is a no-op.
 	//
-	// On failure the waiter has discarded its subscription and is WSFailed: the
-	// port cannot un-apply a key, so a partly-applied key-set can only be thrown
-	// away, never repaired (ADR-006, §2.5).
+	// If the first new key is refused, the subscription is as it was and the waiter
+	// goes on serving the others. If a later one is, the waiter has discarded its
+	// subscription and is WSFailed: the port cannot un-apply a key, so a
+	// partly-applied key-set can only be thrown away, never repaired (ADR-006,
+	// §2.5). The caller tells the two apart by State.
 	ApplyProcessorKeys(ep EventProcessor) error
 }
 

@@ -307,7 +307,8 @@ func (ts *timerService) run(ctx context.Context) {
 // wake is never re-entered — then released on success or deferred on failure.
 //
 // The wake runs inline on the service goroutine: it rebuilds and continues the
-// instance, so a slow wake serializes the next fire.
+// instance, so a slow wake delays the next fire. That is acceptable while the service
+// wakes the instances of one engine only.
 func (ts *timerService) fireDue(ctx context.Context) {
 	now := ts.clk.Now()
 

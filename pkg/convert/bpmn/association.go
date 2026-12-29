@@ -49,7 +49,7 @@ func parseAssociationElem(p *parser, asm *assembly, se xml.StartElement) error {
 	}
 
 	// The id stays optional — an Artifact, not a flow element — but a declared
-	// one joins the document's one ledger like every other without this claim,
+	// one joins the document's one ledger like every other: without this claim,
 	// an association could silently reuse a task's id.
 	id := strings.TrimSpace(attrValue(se, "id"))
 	if id != "" {

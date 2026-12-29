@@ -44,15 +44,15 @@ func (ls *loopState) reportEscalationThrown(ev trackEvent) {
 }
 
 // matchEscalationScopeChain walks the throwing track's enclosing composites,
-// innermost first (ADR-023, §2.6): at each open scope an Escalation boundary on the composite host whose
-// escalationRef code matches catches. Escalation is non-critical, so a catch
-// never faults the instance; and it is non-interrupting-capable (ADR-018): an
-// interrupting boundary cancels the scope as a unit and the exception flow
-// replaces the host's continuation (the Error idiom), while a non-interrupting
-// one spawns a parallel token on the boundary's outgoing and the scope runs on.
-// An empty escalationRef code on the boundary catches ANY escalation
-// (catch-all, BPMN §8.4.4). Returns false when the chain misses up to the root.
-// Runs on the loop goroutine.
+// innermost first (ADR-023, §2.6): at each open scope an Escalation boundary on
+// the composite host whose escalationRef code matches catches. Escalation is
+// non-critical, so a catch never faults the instance; and it is
+// non-interrupting-capable (ADR-018): an interrupting boundary cancels the
+// scope as a unit and the exception flow replaces the host's continuation (the
+// Error idiom), while a non-interrupting one spawns a parallel token on the
+// boundary's outgoing and the scope runs on. An empty escalationRef code on the
+// boundary catches ANY escalation (catch-all, BPMN §8.4.4). Returns false when
+// the chain misses up to the root. Runs on the loop goroutine.
 func (ls *loopState) matchEscalationScopeChain(
 	ctx context.Context,
 	t *track,

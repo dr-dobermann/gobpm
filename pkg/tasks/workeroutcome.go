@@ -24,9 +24,9 @@ const (
 	// OutcomeStatus is a worker-declared Business Status — write StatusValue to the
 	// WithStatus variable, complete normally.
 	OutcomeStatus
-	// OutcomeFault is a technical fault: the ErrorMapper has made no business
-	// outcome of it. The dispatcher retries it; one that reaches the ServiceTask
-	// fails it.
+	// OutcomeFault is a technical fault: no business outcome has been made of it.
+	// Whether it is retried is decided before it is delivered; one that reaches
+	// the ServiceTask fails the task.
 	OutcomeFault
 )
 

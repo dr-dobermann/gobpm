@@ -31,7 +31,10 @@ import (
 )
 
 // thresherConfig holds the resolved engine-level extensions (ADR-002, §4.3).
-// EventHub is NOT here — it stays internal and the Thresher builds it itself.
+// It is the engine's renv.EngineRuntime: the Thresher shares it with instances and
+// the EventHub, so that node executors and event waiters reach the wired
+// extensions. EventHub is NOT here — it stays internal and the Thresher builds it
+// itself.
 type thresherConfig struct {
 	exprEngines       []expression.Engine
 	callableResolver  exec.CallableResolver
@@ -450,10 +453,6 @@ func WithoutStartupConfig() Option {
 		return nil
 	}
 }
-
-// thresherConfig is the engine's resolved EngineRuntime (renv.EngineRuntime):
-// the Thresher shares it with instances and the EventHub so node executors and
-// event waiters reach the wired extensions.
 
 func (c *thresherConfig) Logger() observability.Logger                   { return c.logger }
 func (c *thresherConfig) Tracer() observability.Tracer                   { return c.tracer }

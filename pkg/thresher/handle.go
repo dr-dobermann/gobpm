@@ -29,11 +29,11 @@ type residence struct {
 	moved chan struct{}
 }
 
-// InstanceHandle is a read-only window onto one running process instance
-// (ADR-013, §2.1). It is returned by StartProcess and found by
-// Thresher.Instance. It wraps the engine's internal instance by reference but
-// exposes only observation — never the instance object itself nor any mutating
-// method, so a host cannot corrupt a running instance.
+// InstanceHandle is the host's window onto one process instance (ADR-013, §2.1).
+// It is returned by StartProcess and found by Thresher.Instance. It wraps the
+// engine's internal instance by reference and never exposes it: a host observes
+// the instance, and controls it only by requests that the engine carries out
+// (Cancel, the incident operations, the selection in an Ad-Hoc Sub-Process).
 type InstanceHandle struct {
 	// at is the instance object the handle currently speaks for. It is SWAPPED
 	// when the engine rebuilds a dehydrated instance (ADR-013, §2.1): an
@@ -49,15 +49,15 @@ type InstanceHandle struct {
 	// op on a PARKED instance (its loop exited on an incident park or a
 	// dehydration) can rebuild it from its checkpoint first.
 	th *Thresher
+	// observers are the handle's own observer registrations. They live HERE, not
+	// on the instance object, because the object is replaced on every rebuild:
+	// registering on h.current() alone would stop a host observer receiving facts
+	// after the first dehydration, silently, while its Subscription still reported
+	// itself live. The handle owns identity across rebuilds, so it owns these too.
+	observers map[uint64]*handleObserver
 	// parentID/callNodeID cache the call linkage — immutable identity, captured
 	// at adopt so a handle answers correctly even before or after the instance
-	// object itself is reachable. observers are the handle's own observer
-	// registrations. They live HERE, not on the instance object, because the
-	// object is replaced on every rebuild: registering on h.current() alone
-	// would stop a host observer receiving facts after the first dehydration,
-	// silently, while its Subscription still reported itself live. The handle
-	// owns identity across rebuilds, so it owns these too.
-	observers  map[uint64]*handleObserver
+	// object itself is reachable.
 	parentID   string
 	callNodeID string
 	// processID answers ProcessID() without reaching the instance object, the

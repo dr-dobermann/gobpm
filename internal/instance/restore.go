@@ -435,9 +435,9 @@ func trackRecordByID(
 }
 
 // restoreTracks rebuilds the live tracks at their recorded nodes for the loop
-// to spawn — the re-enter respawn. When pending names a track, that one
-// becomes a wake-on-trigger continuation fork (fires through its wait node)
-// while its siblings re-arm normally (ADR-007, §2.3).
+// to spawn — the re-enter respawn. When pending names a track, and isn't a
+// boundary's (takeFiredArm), that one becomes a wake-on-trigger continuation fork
+// (fires through its wait node) while its siblings re-arm normally (ADR-007, §2.3).
 func (inst *Instance) restoreTracks(
 	doc *checkpoint.Document, pending *PendingTrigger,
 ) error {

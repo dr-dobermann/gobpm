@@ -80,7 +80,9 @@ var liveTrackStates = map[trackState]bool{
 // whose task or job is known outside from then on. Persistence never faults
 // execution: an uncodable payload or a failed save degrade to the
 // CheckpointDeferred fact at Warn and the instance runs on volatile until the next
-// transition retries.
+// transition retries; the renewal of the lease retries a failed save too. A save
+// that finds the instance claimed by another engine detaches it instead
+// (saveLost), and its tracks stop.
 func (ls *loopState) maybeCheckpoint(ctx context.Context, kind trackEventKind) {
 	if checkpointTransitions[kind] {
 		ls.saveDue = true
@@ -560,10 +562,12 @@ func trackRecord(
 
 	rec.Results = results
 
-	// the own-iteration position: the mirror exists exactly while the host's
-	// iteration is in flight (dropped on the host's end), whatever step-state
-	// the host shows between passes. The mirror is loop-owned and staging is
-	// loop-written, so both reads are loop-serialized.
+	// the own-iteration position. Until the host has a mirror, it is the position
+	// a restore brought (iterRecord). The mirror stays, whatever step-state the
+	// host shows between passes, until the host moves on or ends. It is
+	// loop-owned, so its read is loop-serialized. The staging it points to is
+	// written by the loop for a composite pass, and by the decorator's goroutine
+	// for a leaf and for a fan-out: there the array's own lock guards the read.
 	rec.Iteration = t.iterRecord
 
 	if mirror != nil && mirror.node == t.steps[len(t.steps)-1].node {

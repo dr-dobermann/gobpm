@@ -211,7 +211,8 @@ func buildDataElements(p *parser, asm *assembly) error {
 			return err
 		}
 
-		// A reference contributes no element of its own (SAD-001, §14.1).
+		// A <dataObjectReference> contributes no element of its own (SAD-001,
+		// §14.1).
 		if elem == nil {
 			continue
 		}

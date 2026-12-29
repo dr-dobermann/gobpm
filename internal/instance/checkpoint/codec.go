@@ -113,9 +113,9 @@ func EncodeData(
 	return raw, nil
 }
 
-// EncodeValue encodes ONE canonical value — the staged iteration outputs of
-// an own-iteration composite (ADR-033, §2.1, item 5). where names the owner
-// in error context, the EncodeData discipline.
+// EncodeValue encodes ONE canonical value — the staged outputs or the declared
+// result of an iterated activity (ADR-033, §2.1, item 5). where names the owner in
+// error context, the EncodeData discipline.
 func EncodeValue(
 	ctx context.Context, where string, v data.Value,
 ) (json.RawMessage, error) {

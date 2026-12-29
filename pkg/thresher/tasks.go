@@ -392,7 +392,8 @@ func (t *Thresher) Reassign(
 
 // setOwner applies guard to the task's record and, if it passes, writes owner. The
 // registry lookup, the guard and the write happen in ONE critical section, so
-// concurrent claims on the same task cannot both succeed (ADR-020, §2.1.1).
+// concurrent claims of different actors on one task cannot both succeed (ADR-020,
+// §2.1.1).
 func (t *Thresher) setOwner(
 	taskID, owner string,
 	actor hi.Actor,

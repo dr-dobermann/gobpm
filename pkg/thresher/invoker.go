@@ -83,9 +83,9 @@ func (t *Thresher) InvokeProcess(
 		return nil, err
 	}
 
-	// NewChild only fails on a malformed snapshot or linkage; the registry
-	// hands a validated snapshot and the linkage is checked above, so this is a
-	// defensive wrap (the launchInstance pattern).
+	// NewChild refuses inputs that break the contract of the callee (ADR-040,
+	// §2.2). The snapshot is validated by the registry and the linkage is checked
+	// above.
 	settled := make(chan struct{})
 
 	// the child receives the SAME engine-supplied option set as every other

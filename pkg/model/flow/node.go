@@ -99,7 +99,7 @@ type Node interface {
 // flows are held per direction in a declaration-ordered slice, so
 // Incoming()/Outgoing() return them in the order they were added — the gateway
 // routing depends on that stable order: the Exclusive gateway takes the first
-// true flow (ADR-005, §2.8).
+// true flow (ADR-005, §2.8), and the Inclusive split returns its subset in it.
 type BaseNode struct {
 	flows map[data.Direction][]*SequenceFlow
 	BaseElement

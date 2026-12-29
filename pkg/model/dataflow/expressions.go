@@ -95,12 +95,6 @@ func shaped(a *data.Association) bool {
 	return a.Transformation() != nil || len(a.Assignments()) != 0
 }
 
-// evaluate runs one of the association's expressions against the frame.
-//
-// The engine rides the frame and is nil on a transient evaluation frame; an
-// association carrying an expression cannot execute there, and says so naming
-// itself rather than dereferencing nothing.
-
 // sourceFor builds the data context one association evaluates against: the
 // frame, plus the engine Data Store when the association is backed by one. A
 // store the registry cannot produce is left nil rather than failing here —
@@ -120,6 +114,11 @@ func sourceFor(f exec.Frame, a *data.Association) frameSource {
 	return src
 }
 
+// evaluate runs one of the association's expressions against the frame.
+//
+// The engine rides the frame and is nil on a transient evaluation frame; an
+// association carrying an expression cannot execute there, and says so naming
+// itself rather than dereferencing nothing.
 func evaluate(
 	ctx context.Context,
 	f exec.Frame,

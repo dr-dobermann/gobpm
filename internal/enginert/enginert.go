@@ -225,7 +225,7 @@ func (r *Runtime) Reporter() observability.Reporter {
 }
 
 // WithReporter overrides the observable-event sink and returns the Runtime
-// for chaining. A nil sink is ignored (the echo-only default is kept).
+// for chaining. A nil sink leaves the current one unchanged.
 func (r *Runtime) WithReporter(s observability.Reporter) *Runtime {
 	if s != nil {
 		r.reporter = s

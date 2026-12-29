@@ -72,12 +72,13 @@ type UserTask struct {
 //
 //   - UsrTaskOption — WithRenderer, WithOutput, WithAssignee / WithAssigneeExpr,
 //     WithCandidateUsers / WithCandidateUsersExpr,
-//     WithCandidateGroups / WithCandidateGroupsExpr
+//     WithCandidateGroups / WithCandidateGroupsExpr, WithTaskPriority
 //
 //   - taskOption — WithMultyInstance
 //
 //   - ActivityOption — WithLoop, WithCompensation, WithStartQuantity,
-//     WithCompletionQuantity, WithParameters, WithoutParams
+//     WithCompletionQuantity, WithParameters, WithoutParams,
+//     WithIncidentRetryPolicy
 //
 //   - data.PropertyOption — the process-data property options
 //
@@ -223,10 +224,11 @@ func (ut *UserTask) TaskType() flow.TaskType {
 // ----------------------exec.NodeExecutor interface --------------------------
 
 // Exec binds the outputs of the completion that was delivered to this execution
-// (ADR-006, §2.9.1) into the execution frame, then advances onto the outgoing flow(s). A UserTask is a wait node: it parked
-// (checkNodeType marks it a human task), was announced to the TaskDistributor,
-// and resumed only on an authorized, validated Complete (ADR-020, §2.1, §2.4). So
-// Exec is reached exactly once, after acceptance; it never blocks.
+// (ADR-006, §2.9.1) into the execution frame, then advances onto the outgoing flow(s).
+// A UserTask is a wait node: it parked (checkNodeType marks it a human task), was
+// announced to the TaskDistributor, and resumed only on an authorized, validated
+// Complete (ADR-020, §2.1, §2.4). So Exec is reached exactly once, after acceptance; it
+// never blocks.
 func (ut *UserTask) Exec(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,

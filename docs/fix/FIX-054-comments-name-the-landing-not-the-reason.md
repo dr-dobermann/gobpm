@@ -313,7 +313,50 @@ documents and the changelog are not compared.
 
 ## §8 Implementation summary
 
-Filled before the PR is created.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| M1 | `daae13f3` | the search for references, `TestLandingReferences`, `TestCodeFiles` |
+| M2, M3 | `99c48625` | the missing decisions in 28 documents |
+| M4 | `b0417ee9` | the Russian texts |
+| M5 | `457e3f1e` | `internal/instance` |
+| M6 | `fba6f558` | `pkg/thresher`, the other packages of `internal` |
+| M7 | `3bf3c2b5` | `pkg/model`, `pkg/convert`, the printed texts |
+| M8 | `5cc7b4da` | the other packages, the adapters, the runtime, the examples, files that are not Go |
+| M9 | `d5883b76` | `TestCodeNamesTheReason`, `CLAUDE.md` |
+| review | the next commit | comments that the branch review found untrue |
+
+2094 comments and texts were read with the code that they stand at. A comparison of
+the files without their comments shows no change of code apart from the texts of
+§3.3.4, the table of sections and the tests.
+
+### §8.2 Where the work differs from §3
+
+- **Many comments were untrue.** They are corrected or removed, and comments that
+  stood above another declaration are moved. The branch review read every changed
+  comment against the body of its code and found about 130 more, most of them older
+  than this change: a list that misses a case, a promise that an error path breaks, a
+  wrong caller or goroutine. They are corrected in the same way.
+- **Code that differs from its ADR** keeps its behaviour. The document keeps the
+  rule, and an issue describes the difference: #429–#442. A comment at such a place
+  names the issue.
+- **The table `sections` of the converter named wrong sections** for a lane, a
+  participant, a message flow, a boundary event, an Ad-Hoc Sub-Process and a Call
+  Activity. They follow the text of BPMN 2.0.2 now, as do four places of the guides
+  that named §10.7 for a transaction.
+- **`TestAdHocRunsACallActivity` is new.** ADR-035, §2.8 now states that a Router can
+  select a Call Activity; the code admitted it, and no test did.
+- **The Russian texts of ADR-013, ADR-020 and ADR-036** were older than their base text
+  and are complete now, as is the glossary of SAD-001.
+
+### §8.3 Backlog
+
+The Russian text of ADR-025 is at v.2, and its base text at v.5.1. It got only the
+paragraph that this change added; the rest is a separate translation.
+
+The review also found defects of the engine, which stay as they are here and go to
+issues of their own.
 
 ## §9 Open questions
 

@@ -99,10 +99,10 @@ func newActivity(
 // source process (removing or re-valuing a property) can't leak into a
 // registered snapshot or a running instance, and a value-less property is
 // rejected here (SAD-001, §14.1). The other configuration fields (loop
-// characteristics, roles, default flow, IoSpec, data associations, quantities,
-// flags) are shared by reference; the BaseNode shell is fresh (empty flows, no
-// container). Execution data lives in the per-execution frame, never on the node
-// (ADR-010, §2.4).
+// characteristics, roles, default flow, IoSpec, data associations, incident
+// retry policy, quantities, flags) are shared by reference; the BaseNode shell is
+// fresh (empty flows, no container). Execution data lives in the per-execution
+// frame, never on the node (ADR-010, §2.4).
 //
 // boundaryEvents is deliberately left empty: a boundary's cross-references (host
 // ↔ boundary) must point at the instance's own cloned nodes, not the shared

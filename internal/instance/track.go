@@ -913,14 +913,6 @@ func (t *track) activityOwner() activitySubscriber {
 	return t.resolveExec(step).subscriber()
 }
 
-// ownerIfResolved is activityOwner without the resolution: it answers only
-// when an executor already exists, and never builds one.
-//
-// The LOOP uses it. activityOwner resolves lazily and STORES what it built,
-// so calling it off the track's own goroutine mutates the track's executor
-// handle — which once handed an advancing track the previous node's executor
-// and re-ran a node. A reader that only wants to know whether an activity
-// owns waits must not be able to cause that.
 // seededTaskIDs returns the parked-work identities a RESTORED fan-out recorded
 // for the instances that still hold work, keyed by ordinal (ADR-020, §2.12).
 //
@@ -1134,6 +1126,14 @@ func (t *track) taskIDRegister() map[int]string {
 	return out
 }
 
+// ownerIfResolved is activityOwner without the resolution: it answers only
+// when an executor already exists, and never builds one.
+//
+// The LOOP uses it. activityOwner resolves lazily and STORES what it built,
+// so calling it off the track's own goroutine mutates the track's executor
+// handle — which once handed an advancing track the previous node's executor
+// and re-ran a node. A reader that only wants to know whether an activity
+// owns waits must not be able to cause that.
 func (t *track) ownerIfResolved() activitySubscriber {
 	h := t.exec.Load()
 	if h == nil {
@@ -1223,18 +1223,18 @@ func (t *track) holdTask(flow.Node) bool {
 // releaseHolds withdraws every engine-level hold this track's wait registered —
 // its timer deadline, its subscriptions, the whole set an Event-Based Gateway
 // armed (ADR-007, §2.4). It is the ONE place that withdrawal happens, and every
-// path a wait can exit by calls it: the wait fired (applyWaitPlane), the track
-// ended or failed without delivery (the loop's evEnded/evFailed — an
-// interrupting boundary canceling its host lands here), or the instance tore
-// down (stopAll). The one path that deliberately does NOT call it is
-// dehydration: there the hold is the wake source and must outlive the
+// path a wait can exit by calls it: the wait fired (deliver), the track ended or
+// failed without delivery (the loop's evEnded/evFailed — an interrupting boundary
+// canceling its host lands here), the track was dropped before it started (spawn),
+// or the instance tore down (stopTracks). The one path that deliberately does NOT
+// call it is dehydration: there the hold is the wake source and must outlive the
 // goroutine.
 //
 // Idempotent — the flag is swapped, so a teardown following a delivery is a
 // no-op. A hold that outlives its wait is never benign: a stale deadline or
 // subscription wakes a later cycle for a wait that no longer exists.
 func (t *track) releaseHolds() {
-	// The hold belongs to the ACTIVITY, not to the instance that just delivered.
+	// The hold belongs to the ACTIVITY, not to the iteration that just delivered.
 	// ReleaseWaits withdraws every hold taken for this track, so releasing while
 	// a sibling still waits would leave that sibling with nothing able to wake a
 	// released instance — the sibling-teardown failure ADR-006, §2.9.5 names,
@@ -1761,8 +1761,6 @@ func (t *track) stop() {
 	t.stopIt.Store(true)
 }
 
-// run start execution loop of the track which ends by ctx's cancel or
-// when there is no outgoing flows from the processing nodes.
 // errStopped unwinds a unit whose track was taken away while it waited — a
 // cancellation, a terminate, or the loop closing its channel. awaitTrigger
 // has already set the terminal state; the goroutine's remaining job is to
@@ -1922,6 +1920,10 @@ func (t *track) applyTrigger(
 	return true
 }
 
+// run is the execution loop of the track. It ends when no flow leads on from the
+// node, when the track is stopped or ctx is canceled, when a step fails, when the
+// loop releases the track (dehydration), or at a synchronizing join that this token
+// doesn't complete or that has consumed it.
 func (t *track) run(
 	ctx context.Context,
 ) {
@@ -2779,9 +2781,9 @@ func (t *track) deliver(
 
 	// An Event-Based gateway subscribes on behalf of its arms (ADR-005, §2.12.1): the
 	// fired event belongs to one of those arm nodes, not the gate. Advance the track
-	// onto the winning arm so run() executes the arm — its payload was just bound by
-	// the gate's delegated ProcessEvent and it is not re-registered as a waiter, so it
-	// continues straight to its outgoing flow; the gate itself is never executed. A
+	// onto the winning arm so run() executes the arm — its payload is in t.delivery,
+	// which the arm takes (parkForDelivery), and it is not re-registered as a waiter, so
+	// it continues straight to its outgoing flow; the gate itself is never executed. A
 	// plain catch event (no ArmFor) is executed in place, as before.
 	if er, ok := n.(eventRouter); ok {
 		t.advanceToArm(n, er, eDef)
@@ -2799,10 +2801,10 @@ type eventRouter interface {
 }
 
 // advanceToArm appends a step for the gate's winning arm so the run loop executes the
-// arm (its event already bound, the arm not re-registered as a waiter) rather than the
-// gate; the gate→arm sequence flow becomes the step's inFlow. It runs on the waiter
-// goroutine, so the t.steps append is guarded by t.m (the run goroutine reads
-// currentStep under the same lock).
+// arm (its event already in t.delivery, the arm not re-registered as a waiter) rather
+// than the gate; the gate→arm sequence flow becomes the step's inFlow. It runs on the
+// track's own goroutine; the t.steps append is guarded by t.m, because the loop reads
+// t.steps too (currentStep).
 func (t *track) advanceToArm(
 	gate flow.Node,
 	er eventRouter,
@@ -2811,7 +2813,7 @@ func (t *track) advanceToArm(
 	arm, ok := er.ArmFor(eDef)
 	if !ok {
 		// Unreachable in practice: the gate's ProcessEvent (called just above)
-		// already resolved and bound this arm, so ArmFor cannot miss here. If it
+		// already resolved this arm, so ArmFor cannot miss here. If it
 		// somehow did, append nothing — the loop re-enters the gate, whose Exec
 		// fails loudly, rather than advancing onto a nil arm.
 		return

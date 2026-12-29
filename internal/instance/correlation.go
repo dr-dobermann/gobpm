@@ -18,8 +18,8 @@ import (
 // protocol (ADR-016, §2.4). It has its own lock because it is touched from
 // three goroutine contexts — track goroutines via the msgflow recorder
 // (AssociateConversationKey on a keyed send), the message waiter's structural
-// CorrelationKeys() read, and the loop (validateAndAssociate in dispatch) — the
-// one Instance concern besides observation that is NOT loop-confined.
+// CorrelationKeys() read, and the loop (validateAndAssociate in dispatch). So it is
+// NOT loop-confined, like the registers of performers and of iterations.
 type correlator struct {
 	inst *Instance
 	keys map[string]string
@@ -92,11 +92,11 @@ func (c *correlator) associate(name, value string) bool {
 	return true
 }
 
-// values returns a snapshot of the instance's conversation key values
-// (ADR-016, §2.4): the keys its in-instance message receivers subscribe on so
-// a follow-up message routes to this instance. An instance with no established
-// key returns nil (a wildcard subscription). Taken under c.m — forked tracks
-// run on concurrent goroutines.
+// values returns a snapshot of the instance's conversation key values (ADR-016,
+// §2.4) and of the keys of its waiting iterations (ADR-006, §2.9.3): the keys its
+// in-instance message receivers subscribe on so a follow-up message routes to this
+// instance. An instance with neither returns nil (a wildcard subscription). Taken
+// under c.m — forked tracks run on concurrent goroutines.
 func (c *correlator) values() []string {
 	vals := c.conversation()
 
@@ -183,7 +183,8 @@ func MessageKey(
 var _ eventproc.EventProcessor = (*Instance)(nil)
 
 // ProcessEvent (eventproc.EventProcessor) is the hub-facing entry for a Message catch: the
-// Instance is the registered processor, because message correlation state is instance-owned.
+// Instance is the registered processor, because message correlation state is instance-owned
+// (an iterated activity registers its decorator instead: ADR-006, §2.9.5).
 // It does NOT touch track state — it emits the fired event to its own loop carrying NO
 // track; the loop resolves the parked track via its msgEDef→track index and runs
 // validateAndAssociate before dispatch. Returns once enqueued, not once applied.
@@ -204,17 +205,19 @@ func (inst *Instance) ProcessEvent(
 }
 
 // CorrelationKeys returns the conversation key values this instance has established
-// (ADR-016, §2.4). The message waiter reads it structurally (the "declared filter") to
-// subscribe this receiver keyed to its conversation; an instance with no keys yields
-// none, leaving a wildcard subscription. The Instance owns them as it is the message
-// processor — only the message path is keyed.
+// (ADR-016, §2.4) and the keys of its waiting iterations (ADR-006, §2.9.3). The message
+// waiter reads it structurally (the "declared filter") to subscribe this receiver keyed to
+// its conversation; an instance with no keys of either kind yields none, leaving a wildcard
+// subscription. The Instance owns them as it is the message processor — only the message
+// path is keyed.
 func (inst *Instance) CorrelationKeys() []string {
 	return inst.corr.values()
 }
 
 // validateAndAssociate applies the conversation-token rules on a received
-// message (ADR-016, §2.4). It derives every declared correlation key from the
-// message payload in two passes: first it checks for a mismatch — a key this
+// message (ADR-016, §2.4). It derives every declared conversation key from the
+// message payload, passing over the keys of iterations (ADR-006, §2.9.3), and works
+// in two passes: first it checks for a mismatch — a key this
 // instance already holds whose derived value differs — and, if any, reports
 // mismatch=true and associates nothing (the message isn't for this conversation,
 // so the caller rejects it); otherwise it associates each not-yet-held value

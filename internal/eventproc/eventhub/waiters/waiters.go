@@ -68,8 +68,8 @@ func CreateWaiter(
 
 	case flow.TriggerSignal:
 		// Signal: a passive broadcast waiter, fired by an in-process throw via
-		// EventHub.Process (no broker, no goroutine). Catchers share one waiter by
-		// shared eDef.ID().
+		// EventHub.PropagateEvent (no broker, no goroutine). Catchers share one
+		// waiter by shared eDef.ID().
 		w, err = NewSignalWaiter(eh, ep, eDef, "", rt)
 
 	default:

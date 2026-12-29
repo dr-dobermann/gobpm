@@ -666,11 +666,11 @@ func (t *Thresher) Run(ctx context.Context) error {
 	// registered after Run wire their starters in RegisterProcess.
 	if err := t.registerAllStarters(); err != nil {
 		// Reached Started but cannot auto-start the registered processes — roll the
-		// lifecycle back so a half-started engine is never observable and a retry
-		// stays possible (the hub-Start path above does the same). The engine
-		// context is canceled to stop the live hub goroutine and the state returns
-		// to NotStarted. registerStarters is all-or-nothing, so no partial
-		// subscriptions linger to unwind here.
+		// lifecycle back, so that a retry stays possible (the hub-Start path above
+		// does the same). The engine context is canceled to stop the live hub
+		// goroutine and the state returns to NotStarted; an observer may have seen
+		// Started meanwhile. registerStarters has undone its subscriptions, or its
+		// error says which undo failed.
 		ec.cancel()
 		t.state.Store(uint32(NotStarted))
 
@@ -1129,8 +1129,8 @@ func (t *Thresher) RegisterProcess(
 func (t *Thresher) rollbackRegistration(
 	reg, prevLatest *ProcessRegistration, cause error,
 ) error {
-	// registerStarters is all-or-nothing, so nothing of this version reached the
-	// hub: only the bookkeeping needs undoing.
+	// registerStarters undoes its own subscriptions, so only the bookkeeping is
+	// left to undo here.
 	t.releaseWiringLocked(reg)
 	t.removeVersionLocked(reg)
 
@@ -1244,7 +1244,7 @@ func (t *Thresher) UnregisterProcess(key string) error {
 
 	// removeKeyLocked takes the key's versions out and forgets its counter. The
 	// latest version's starters are the only live ones (latest-supersedes); tear
-	// them down OUTSIDE the lock.
+	// them down outside t.m, still under the lock of the key.
 	liveStarters, existed := t.removeKeyLocked(key)
 	if !existed {
 		return errs.New(
@@ -1267,9 +1267,9 @@ func (t *Thresher) UnregisterProcess(key string) error {
 // on the engine EventHub. Called at the later of RegisterProcess (auto mode,
 // engine already Started) and Run (for processes registered before Run).
 //
-// It is all-or-nothing: if any subscription fails, the ones this call already
-// subscribed are best-effort unsubscribed before the error returns, so a partial
-// subscription set never persists.
+// If any subscription fails, the ones this call already subscribed are
+// unsubscribed before the error returns. A failure of that joins the error: then a
+// part of the subscriptions is still there.
 func (t *Thresher) registerStarters(starters []*instanceStarter) error {
 	applied := make([]*instanceStarter, 0, len(starters))
 
@@ -1302,9 +1302,9 @@ func (t *Thresher) registerStarters(starters []*instanceStarter) error {
 // on the engine EventHub. Shared by UnregisterProcess and the latest-supersedes
 // teardown in RegisterProcess.
 //
-// It is all-or-nothing: if any teardown fails, the ones this call already
-// unsubscribed are best-effort re-subscribed before the error returns, so a
-// partial teardown never persists.
+// If any teardown fails, the ones this call already unsubscribed are subscribed
+// again before the error returns. A failure of that joins the error: then a part of
+// the subscriptions is gone.
 func (t *Thresher) unregisterStarters(starters []*instanceStarter) error {
 	applied := make([]*instanceStarter, 0, len(starters))
 
@@ -1345,7 +1345,7 @@ func (t *Thresher) registerAllStarters() error {
 	}
 
 	if err := t.registerStarters(starters); err != nil {
-		// Give every claim back. registerStarters is all-or-nothing and Run rolls
+		// Give every claim back. registerStarters undoes its subscriptions and Run rolls
 		// the whole start back, so leaving these versions marked wired would make
 		// the RETRY wire nothing — an engine that starts cleanly with no auto-start
 		// at all, which is worse than the double-wiring the claim exists to

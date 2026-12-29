@@ -111,8 +111,9 @@ func (ls *loopState) onCallWaiting(ctx context.Context, ev trackEvent) {
 
 // watchCall blocks until the child instance ends, then reports it to the loop so
 // the parked caller track resumes on the single-writer goroutine. Started once
-// per call by onCallWaiting; it only waits and reports. A stopped instance
-// (loopDone) drops the report.
+// per call by onCallWaiting, or by adoptRestoredCalls after a restore; it only
+// waits and reports. A stopped instance (loopDone) drops the report, and so does a
+// ctx canceled before the child ends.
 func (inst *Instance) watchCall(ctx context.Context, child exec.ChildProcess) {
 	select {
 	case <-child.Done():
@@ -331,7 +332,8 @@ func (ls *loopState) cleanupCall(tr *track) {
 
 // reportCall emits a KindCall lifecycle fact (ADR-013, §2.6) carrying the called
 // key, the RESOLVED version bound (the latest-at-launch audit point), and the
-// child instance id.
+// child instance id. For a re-attached child that isn't resident yet the key is
+// left out and the version is 0.
 func (ls *loopState) reportCall(
 	phase observability.Phase,
 	node flow.Node,

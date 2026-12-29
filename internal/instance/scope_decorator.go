@@ -19,8 +19,8 @@ import (
 type scopeOp int
 
 const (
-	// scopeOpen opens one child scope for a serial pass and parks the host for
-	// its drain (Standard Loop, sequential MI).
+	// scopeOpen opens one child scope — for a plain composite, a serial pass or
+	// a fanned-out iteration — and records the host as parked for its drain.
 	scopeOpen scopeOp = iota
 	// scopeNote informs the loop's iteration mirror that the runner's
 	// completionCondition fired — the one decorator decision the loop cannot
@@ -31,13 +31,15 @@ const (
 	// the per-ordinal states. The roundtrip is the fence that makes the miState
 	// reads safe.
 	//
-	// It serves every shape the decorator drives, leaf and composite. A leaf has
-	// no choice — it opens no scope, so the mirror cannot ride the open/drain
-	// protocol at all. A parallel COMPOSITE could in principle be derived from
+	// It serves a parallel Multi-Instance, leaf and composite, and a sequential
+	// leaf one. A sequential composite's position rides the drain
+	// (markIterDrain), and a Standard Loop doesn't post. A leaf has no choice —
+	// it opens no scope, so its mirror cannot ride the open/drain protocol at
+	// all. A parallel COMPOSITE could in principle be derived from
 	// its open scopes, but only between its first open and its last drain: the
 	// window before the fan-out has opened anything is indistinguishable from a
 	// finished activity, and it is exactly where a restore would lose the set.
-	// One authority for both is the simpler contract.
+	// One authority for both parallel realizations is the simpler contract.
 	scopeIterPost
 	// scopeCancelInstances tears down the still-open iteration scopes of one
 	// host and reports how many. It is asked by whoever CANCELED rather than by
@@ -316,20 +318,21 @@ func (ls *loopState) seedOpenedScope(
 	return nil
 }
 
-// handleScopeOpen opens one iteration's child scope on the loop goroutine and
-// replies to the decorator (ADR-025, §2.12). It performs the single-writer mutations
-// the off-loop decorator must not do — open the data-plane child scope, register the
-// entry, mark the host parked-for-drain, seed the inner tracks, and arm the scope
-// handlers. The pass ordinal is already bound as loopCounter by the decorator (off
-// the loop) before this request, so the seeded body reads it by walk-up. Scope close
-// stays on the existing drain path (completeScope), so no close request is needed
-// here.
+// handleScopeOpen opens one child scope — of a plain composite, a serial pass or a
+// fanned-out iteration — on the loop goroutine and replies to its executor (ADR-025,
+// §2.12). It performs the single-writer mutations the off-loop executor must not do —
+// open the data-plane child scope, register the entry, mark the host
+// parked-for-drain, seed the inner tracks, and arm the scope handlers. Scope close
+// stays on the drain path (completeScope), so no close request is needed here.
+//
+// The ordinal of a serial pass is already bound as loopCounter by the decorator (off
+// the loop) before this request, and the seeded body reads it by walk-up; that of a
+// fanned-out iteration comes in req.binds and is bound at the child scope here.
 func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
-	// a terminating iteration opens nothing (the loop-driven path returned
-	// early here too). The requester is REFUSED rather than dropped: it is
-	// parked in its roundtrip, and while loopDone would eventually free it,
-	// an answer names the reason instead of leaving it to a race between
-	// two shutdown signals.
+	// a terminating instance opens nothing. The requester is REFUSED rather
+	// than dropped: it is parked in its roundtrip, and while loopDone would
+	// eventually free it, an answer names the reason instead of leaving it to a
+	// race between two shutdown signals.
 	if ls.stopping {
 		req.reply <- scopeReply{err: errs.New(
 			errs.M("instance %q is terminating — scope open refused for %q",
@@ -356,7 +359,7 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 
 	sh, ok := req.node.(scopeHost)
 	if !ok {
-		// checkNodeType only routes scopeHost nodes to the decorator; a mismatch
+		// execFor builds a scope executor only for a scopeHost node; a mismatch
 		// is a corrupt graph.
 		req.reply <- scopeReply{err: errs.New(
 			errs.M("scope open requested for a non-composite node %q",

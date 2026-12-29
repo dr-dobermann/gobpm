@@ -559,8 +559,6 @@ func TestMapShape(t *testing.T) {
 		})
 }
 
-// TestParsePath covers the write-side path parser (SRD-043 T-1): the leading
-// segment is itself a step — a field OR an index — and an empty path is nil.
 func TestPathsOverlap(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -598,6 +596,8 @@ func TestPathsOverlap(t *testing.T) {
 	}
 }
 
+// TestParsePath covers the write-side path parser (SRD-043 T-1): the leading
+// segment is itself a step — a field OR an index — and an empty path is nil.
 func TestParsePath(t *testing.T) {
 	tests := []struct {
 		name    string

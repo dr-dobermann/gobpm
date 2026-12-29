@@ -55,8 +55,10 @@ const CurrentSchema = 7
 
 // Document is one instance's durable state (ADR-033, §2.1): identity + the
 // version pin, status, the scope table, conversation keys, the compensation
-// ledger and the live-track table. Everything derivable (arming, routing,
-// subscriptions) is rebuilt at restore by re-entering the nodes.
+// ledger, the live-track table, the registers of completed work, and the records
+// of armed boundaries, incidents, in-flight calls, compensation sweeps and Ad-Hoc
+// containers. Everything derivable (arming, routing, subscriptions) is rebuilt at
+// restore by re-entering the nodes.
 type Document struct {
 	ConvKeys map[string]string `json:"conv_keys,omitempty"`
 
@@ -114,9 +116,10 @@ type Document struct {
 	Scopes  []ScopeRecord  `json:"scopes"`
 	Ledgers []LedgerRecord `json:"ledgers,omitempty"`
 	Tracks  []TrackRecord  `json:"tracks"`
-	// Boundaries are the boundary events armed over the captured tracks (Schema
-	// 2, ADR-007, §2.4). Absent in a Schema-1 document, which is why the field
-	// is optional rather than a migration.
+	// Boundaries are the boundary events armed over the captured tracks (Schema 2,
+	// ADR-007, §2.4) and over the activities of incidents (ADR-036, §2.4). Absent
+	// in a Schema-1 document, which is why the field is optional rather than a
+	// migration.
 	Boundaries []BoundaryRecord `json:"boundaries,omitempty"`
 	// Incidents is the incident table (Schema 3) — open AND closed: a
 	// dead-lettered incident's record is the durable dead letter (ADR-036,
@@ -240,9 +243,9 @@ type TrackRecord struct {
 	// It is still READ from a document of an older schema.
 	MI *MIRecord `json:"mi,omitempty"`
 
-	// Iteration is an iterated activity's executor set (Schema 6, ADR-025,
-	// §2.13): the iterations that are live, keyed by ordinal. A leaf iteration
-	// is not a track and opens no scope of its own.
+	// Iteration is an iterated activity's executor set (Schema 6, ADR-025, §2.13):
+	// how many iterations are done, and for a fan-out the state of each by its
+	// ordinal. A leaf iteration is not a track and opens no scope of its own.
 	Iteration *IterationRecord `json:"iteration,omitempty"`
 
 	// Pass is the running pass of a task whose passes follow one another. For a
@@ -297,11 +300,11 @@ type MIRecord struct {
 	ConditionMet bool            `json:"condition_met,omitempty"`
 }
 
-// IterationEntry is ONE live instance of an iterated activity (Schema 6,
-// ADR-025, §2.13): its 0-based ordinal, which identifies it in the record, and
-// what it is doing. The token view and an incident don't report iterations
-// (#339). ChildID is meant
-// for the called instance of an iteration; nothing writes it (#336).
+// IterationEntry is ONE iteration of an iterated activity (Schema 6, ADR-025,
+// §2.13): its 0-based ordinal, which identifies it in the record, and whether it is
+// running or completed. The token view and an incident don't report iterations
+// (#339). ChildID is meant for the called instance of an iteration; nothing writes
+// it (#336).
 //
 // Frames are deliberately absent: the split item is the collection
 // element at the ordinal and the counter IS the ordinal, both recomputed
@@ -323,16 +326,16 @@ type IterationEntry struct {
 	// did, resolving at the host's scope, which is all it ever recorded.
 	Eligible *TaskEligibility `json:"eligible,omitempty"`
 
-	State   string `json:"state"` // running | waiting | completed
+	State   string `json:"state"` // running | completed
 	ChildID string `json:"child_id,omitempty"`
 
-	// TaskID is this instance's parked-work identity, when it is waiting on
+	// TaskID is this iteration's parked-work identity, when it is waiting on
 	// a capability rather than an event — a human task, an external worker
 	// (ADR-020, §2.12).
 	//
-	// Recorded per INSTANCE because the identity is per instance: a fan-out
+	// Recorded per iteration because the identity is per iteration: a fan-out
 	// holds N of them, and the track's single slot can carry only one. The id
-	// outlives the instance's residency in the distributor's inbox, so a restore
+	// outlives the iteration's residency in the distributor's inbox, so a restore
 	// that minted fresh ones would invalidate every reference a person or a UI
 	// is holding — the same rule as for a lone task (ADR-033, §2.1, item 5), at
 	// iteration granularity.
@@ -372,13 +375,15 @@ type TaskEligibility struct {
 	RolesDeclared           bool `json:"roles_declared,omitempty"`
 }
 
-// IterationRecord is an iterated activity's live instances (Schema 6,
-// ADR-025, §2.13): the executor set. Kind names the iteration shape, N the
-// count frozen at activation (0 for a Standard Loop, whose bound is its
-// condition), Completed the instances fully done, Staging their assembled
-// outputs, and ConditionMet whether the completionCondition already fired.
+// IterationRecord is the position of an iterated activity (Schema 6, ADR-025,
+// §2.13): the executor set. Kind names the iteration shape, N the count frozen at
+// activation (0 for a Standard Loop, whose bound is its condition), Completed the
+// iterations fully done, Staging their assembled outputs, and ConditionMet whether
+// the completionCondition already fired. Instances has every iteration of a
+// fan-out, the completed ones too, and is empty for passes that run in turn: for
+// them Completed is the position.
 type IterationRecord struct {
-	Kind         string           `json:"kind"` // loop | mi_sequential | mi_parallel
+	Kind         string           `json:"kind"` // std_loop | mi_sequential | mi_parallel
 	Staging      json.RawMessage  `json:"staging,omitempty"`
 	Instances    []IterationEntry `json:"instances,omitempty"`
 	N            int              `json:"n,omitempty"`
@@ -439,9 +444,10 @@ type AdHocRecord struct {
 	Stopped    bool           `json:"stopped,omitempty"`
 }
 
-// BoundaryRecord is one ARMED boundary event guarding a captured track
-// (ADR-007, §2.4). A boundary is not a track — it has no token and no lineage
-// — so it rides its host's record set rather than becoming one.
+// BoundaryRecord is one ARMED boundary event guarding a captured track (ADR-007,
+// §2.4) or the activity of an incident (ADR-036, §2.4), whose track isn't captured.
+// A boundary is not a track — it has no token and no lineage — so it has a record
+// of its own that names its host.
 //
 // Re-arming reconstructs everything about a boundary from the model EXCEPT
 // when it fires: a duration-based timer re-evaluated at restore would restart

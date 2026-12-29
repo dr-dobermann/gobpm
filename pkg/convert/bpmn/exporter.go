@@ -34,7 +34,7 @@ type exporter struct{}
 // feedback on unsupported elements" requirement (SAD-001, §5).
 //
 // Sequence-flow conditions are written back only when the condition carries
-// its source text (the converter's own *formalExpression does, via Body); a
+// its source text (a *data.TextExpression, which the importer builds, does); a
 // compiled condition without source text aborts the export with a classified
 // error rather than silently dropping the condition (ADR-024, §2.6).
 func (exporter) Export(ctx context.Context, w io.Writer, p *process.Process) error {
@@ -233,7 +233,7 @@ type xmlCondition struct {
 }
 
 // bodyCarrier is implemented by conditions that keep their source text —
-// the converter's own formalExpression and any compatible expression.
+// data.TextExpression and any compatible expression.
 type bodyCarrier interface {
 	Body() string
 }

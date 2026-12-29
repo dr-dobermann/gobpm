@@ -357,11 +357,6 @@ gen_mock_files:
 	mockery
 .PHONY: gen_mock_files
 
-# CI drift-guard: regenerate the mocks and fail if the committed tree differs
-# from what the current interfaces produce (a changed interface not regenerated
-# + committed). Deterministic output + a pinned mockery make git diff a reliable
-# signal.
-
 # Documentation link gate: every RELATIVE Markdown link must resolve to a file
 # that exists. Blocking, because dead references accumulate precisely where
 # nothing fails. Offline and repository-local: the checker is a pinned Go tool
@@ -384,6 +379,10 @@ ref-check:
 	./scripts/refcheck.sh $(COVER_BASE)
 .PHONY: ref-check
 
+# CI drift-guard: regenerate the mocks and fail if the committed tree differs
+# from what the current interfaces produce (a changed interface not regenerated
+# + committed). Deterministic output + a pinned mockery make git diff a reliable
+# signal.
 mock-check:
 	$(call require-go-tool,mockery,github.com/vektra/mockery/v3,$(MOCKERY_VERSION))
 	rm -rf generated/
