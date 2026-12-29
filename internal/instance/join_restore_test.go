@@ -202,6 +202,12 @@ func asSchema7(doc *checkpoint.Document) *checkpoint.Document {
 		old.Tracks[i].Trailing = nil
 	}
 
+	old.Incidents = append([]checkpoint.IncidentRecord{}, doc.Incidents...)
+
+	for i := range old.Incidents {
+		old.Incidents[i].Trailing, old.Incidents[i].ScopeGone = nil, false
+	}
+
 	return &old
 }
 
@@ -716,11 +722,13 @@ func TestASecondRestartKeepsTheJoins(t *testing.T) {
 	n := 0
 
 	for _, doc := range again.saved() {
-		if len(trailingAt(doc)) == 0 {
-			continue // the token is consumed
+		if recordedAt(doc, "c") == 0 {
+			continue // the token has left c
 		}
 
 		n++
+
+		require.Equal(t, []string{"c"}, trailingAt(doc))
 
 		require.Equal(t, Completed, ended(t, afterRestart(t, doc, s)))
 		require.EqualValues(t, 1, m.after.calls.Load())
@@ -1246,6 +1254,8 @@ func TestTwoTokensOfOneFlowAfterARestart(t *testing.T) {
 	// a second token of the other flow
 	i := slices.IndexFunc(doc.Tracks,
 		func(r checkpoint.TrackRecord) bool { return r.NodeID == "b" })
+	require.GreaterOrEqual(t, i, 0)
+
 	second := doc.Tracks[i]
 	second.ID = "second-b"
 	doc.Tracks = append(doc.Tracks, second)

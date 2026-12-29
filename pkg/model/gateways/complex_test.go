@@ -63,8 +63,18 @@ func TestNewTriple(t *testing.T) {
 	_, err = gateways.NewTriple(2, gateways.WithGuard(nil)) // nil guard
 	require.Error(t, err)
 
-	_, err = gateways.NewTriple(2, gateways.WithRequired("")) // empty id
-	require.Error(t, err)
+	for _, id := range []string{"", " \t"} { // blank id
+		_, err = gateways.NewTriple(2, gateways.WithRequired(id))
+		require.ErrorContains(t, err, "an empty flow id")
+	}
+
+	for _, twice := range [][]gateways.TripleOption{ // one flow twice
+		{gateways.WithRequired("a", "a")},
+		{gateways.WithRequired("a"), gateways.WithRequired("a")},
+	} {
+		_, err = gateways.NewTriple(2, twice...)
+		require.ErrorContains(t, err, `the flow "a" is named twice`)
+	}
 
 	_, err = gateways.NewTriple(2, gateways.WithRequired()) // no ids
 	require.Error(t, err)
@@ -136,6 +146,13 @@ func TestComplexFiresAtThreshold(t *testing.T) {
 	d, err = cg.Recheck("s", guardTrue, stubChecker{reachable: flows[:1]})
 	require.NoError(t, err)
 	require.Equal(t, exec.Decision{}, d)
+
+	record(t, cg, flows[0].ID(), "t4")
+	d, err = cg.Recheck("s", guardTrue, stubChecker{})
+	require.NoError(t, err)
+	require.True(t, d.Fired)
+	require.Equal(t, "t4", d.Survivor)
+	require.Equal(t, []string{"t3"}, d.Merged)
 }
 
 func TestComplexGuardGatesFire(t *testing.T) {

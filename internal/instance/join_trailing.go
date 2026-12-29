@@ -69,6 +69,10 @@ func (t *track) keepCommonTrailing(m *track) {
 // before the merge is applied; a token on the join itself is on neither way. Loop
 // goroutine only.
 func (ls *loopState) markTrailing(join flow.Node, runID string, dec exec.Decision) {
+	if len(dec.Flows) == len(join.Incoming()) {
+		return // every flow has brought its token
+	}
+
 	served, open := map[string]bool{}, map[string]bool{}
 
 	links := ls.inst.joinGraph().links

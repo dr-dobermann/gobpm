@@ -286,6 +286,57 @@ func TestATrailingTokenForks(t *testing.T) {
 	require.EqualValues(t, 1, after.calls.Load())
 }
 
+// The tokens of a fork each have marks of their own.
+func TestAForkCopiesTheTrailingMarks(t *testing.T) {
+	ls, join, _ := joinLoop(t, "complex 1")
+	tr := runningAt(t, ls, join, ls.inst.sc.root)
+	tr.trailing = newTrailingJoins([]string{"j"})
+
+	ls.stopping = true // the new track doesn't run
+	ls.spawnForks(t.Context(), trackEvent{track: tr, succs: succsOf(join.Outgoing())})
+
+	n := 0
+
+	for _, nt := range ls.inst.tracks {
+		if nt != tr {
+			n++
+
+			require.Equal(t, []string{"j"}, nt.trailing.ids())
+			nt.trailing.with("k")
+		}
+	}
+
+	require.Equal(t, 1, n)
+	require.Equal(t, []string{"j"}, tr.trailing.ids())
+}
+
+// FIX-061 T-6: an interrupting boundary event takes the place of a trailing token.
+func TestTheInterruptingBoundaryEventOfATrailingToken(t *testing.T) {
+	b, late, after := holdCalls(1), holdCalls(), holdCalls()
+	tb, tLate := b.task(t, "b"), late.task(t, "late")
+	join, merge := newJoin(t, "complex 1"), xorGate(t)
+
+	sig, err := events.NewSignal("late",
+		data.MustItemDefinition(values.NewVariable(1)))
+	require.NoError(t, err)
+
+	be, err := events.NewBoundaryEvent(
+		"boundary", tb, events.MustSignalEventDefinition(sig), true)
+	require.NoError(t, err)
+
+	inst, cp := startJoins(t, discriminator(t,
+		holdCalls().task(t, "a"), tb, join, after,
+		[2]flow.Element{tb, merge}, [2]flow.Element{be, tLate},
+		[2]flow.Element{tLate, merge}, [2]flow.Element{merge, join}))
+
+	runs(t, "the join has fired", after, 1)
+	runs(t, "b", b, 1)
+	overtake(t, cp)
+	requireJoinsCompleted(t, inst)
+	require.EqualValues(t, 1, late.calls.Load())
+	require.EqualValues(t, 1, after.calls.Load())
+}
+
 // FIX-061 T-6: a trailing token sits in an activity, and its boundary event comes twice.
 func TestTheBoundaryEventOfATrailingToken(t *testing.T) {
 	b, late, after := holdCalls(1), holdCalls(), holdCalls()
@@ -361,19 +412,31 @@ func TestATrailingTokenWithAnIncident(t *testing.T) {
 // FIX-061 T-9: the token that goes on from another join is trailing only for the joins for
 // which all merged tokens were.
 func TestAMergeKeepsTheCommonTrailing(t *testing.T) {
-	for name, tc := range map[string]struct{ survivor, merged, want []string }{
-		"both":           {[]string{"j", "k"}, []string{"j", "l"}, []string{"j"}},
-		"survivor alone": {[]string{"j"}, nil, nil},
-		"merged alone":   {nil, []string{"j"}, nil},
+	for name, tc := range map[string]struct {
+		survivor []string
+		merged   [][]string
+		want     []string
+	}{
+		"both":           {[]string{"j", "k"}, [][]string{{"j", "l"}}, []string{"j"}},
+		"survivor alone": {[]string{"j"}, [][]string{nil}, nil},
+		"merged alone":   {nil, [][]string{{"j"}}, nil},
+		"of three": {
+			[]string{"j", "k"}, [][]string{{"j", "k"}, {"j"}}, []string{"j"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ls, join, _ := joinLoop(t, "parallel")
 			goesOn := runningAt(t, ls, join, ls.inst.sc.root)
-			ends := runningAt(t, ls, join, ls.inst.sc.root)
 			goesOn.trailing = newTrailingJoins(tc.survivor)
-			ends.trailing = newTrailingJoins(tc.merged)
 
-			ls.applyMerged(trackEvent{track: goesOn, mergedIDs: []string{ends.ID()}})
+			var merged []string
+
+			for _, ids := range tc.merged {
+				ends := runningAt(t, ls, join, ls.inst.sc.root)
+				ends.trailing = newTrailingJoins(ids)
+				merged = append(merged, ends.ID())
+			}
+
+			ls.applyMerged(trackEvent{track: goesOn, mergedIDs: merged})
 			require.Equal(t, tc.want, goesOn.trailing.ids())
 		})
 	}
@@ -487,6 +550,8 @@ func TestATrailingIncidentAfterARestart(t *testing.T) {
 
 				return ok
 			})
+			require.GreaterOrEqual(t, i, 0)
+
 			split, isElement := nodes[i].(flow.Element)
 			require.True(t, isElement)
 			wireTo(t, p, split, tick.flows(t, split)...)
@@ -508,6 +573,27 @@ func TestATrailingIncidentAfterARestart(t *testing.T) {
 			require.Equal(t, Completed, ended(t, restored))
 			require.EqualValues(t, 1, after.calls.Load())
 		})
+	}
+}
+
+// A dead letter that is trailing can't bring the flow that the join still needs.
+func TestATrailingDeadLetterIsNotWaitedFor(t *testing.T) {
+	for _, trailing := range []bool{false, true} {
+		ls, join, ff := joinLoop(t, "complex 2")
+		root := ls.inst.sc.root
+		first := runningAt(t, ls, join, root)
+		require.False(t, arriveAt(t, ls, join, ff[0], first))
+		ls.parked[first.ID()] = join
+
+		dead := runningAt(t, ls, ff[1].Source().Node(), root)
+		dead.running = false
+
+		if trailing {
+			dead.trailing = newTrailingJoins([]string{join.ID()})
+		}
+
+		ls.recheckJoin(join, first)
+		require.Equal(t, trailing, ls.stopping)
 	}
 }
 
@@ -535,10 +621,64 @@ func TestATokenOnItsWayToAComplexJoin(t *testing.T) {
 
 // A token that the loop has canceled before it hears of the arrival isn't noted.
 func TestAnInterruptedTokenIsNotNoted(t *testing.T) {
-	ls, join, _ := joinLoop(t, "complex 1")
+	ls, join, ff := joinLoop(t, "complex 1")
 	tr := runningAt(t, ls, join, ls.inst.sc.root)
+	tr.currentStep().inFlow = ff[0]
 	tr.interrupted = true
 
 	require.False(t, ls.takeArrival(tr, join))
 	require.NoError(t, ls.inst.LastErr())
+
+	dec, err := join.(*gateways.ComplexGateway).Recheck(tr.scopeID, nil,
+		fixedFlowChecker{})
+	require.NoError(t, err)
+	require.False(t, dec.Fired || dec.Aborted, "nothing is noted")
+}
+
+// FIX-061 T-16: two tokens have come by one flow and one by the other. The token that
+// waits isn't given up while nobody knows where the one that goes on turns: it brings the
+// other flow again.
+func TestATokenWaitsForTheOneThatGoesOn(t *testing.T) {
+	for _, kind := range []string{"inclusive", "complex 2"} {
+		t.Run(kind, func(t *testing.T) {
+			ls, join, ff := joinLoop(t, kind)
+			root := ls.inst.sc.root
+			at := func(f *flow.SequenceFlow) *track {
+				tr := runningAt(t, ls, join, root)
+				tr.currentStep().inFlow = f
+
+				return tr
+			}
+			come := func(tr *track) {
+				if kind == "inclusive" {
+					complete, merged, err := join.(*gateways.InclusiveGateway).Arrive(
+						tr.scopeID, tr.currentStep().inFlow.ID(), tr.ID())
+					require.NoError(t, err)
+
+					if complete {
+						ls.applyMerged(trackEvent{track: tr, mergedIDs: merged})
+
+						return
+					}
+				}
+
+				ls.applyParked(trackEvent{track: tr, node: join})
+				ls.askJoins()
+			}
+
+			first, second := at(ff[0]), at(ff[0])
+			last := at(ff[1])
+			come(first)
+			come(second)
+			come(last)
+			ls.askJoins()
+			ls.askJoins()
+
+			require.False(t, ls.stopping, "%v", ls.inst.LastErr())
+			require.True(t, first.inState(TrackMerged))
+			require.False(t, second.inState(TrackMerged))
+			require.False(t, second.currentStep().joined,
+				"the second round waits for the token of the first one")
+		})
+	}
 }

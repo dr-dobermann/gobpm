@@ -899,13 +899,15 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 // so that it never outlives the track. Called only from apply.
 func (ls *loopState) applyAwaiting(ctx context.Context, t *track) {
 	ls.active--
-	ls.decScope(ctx, t)
-	ls.clearMsgIdx(t)
 
+	// before the scope is asked what is left in it
 	if t.interrupted {
 		cancelAtJoin(t)
 		ls.clearPosition(t)
 	}
+
+	ls.decScope(ctx, t)
+	ls.clearMsgIdx(t)
 }
 
 // applyStop ends the work of the whole instance.
@@ -1687,6 +1689,9 @@ func (ls *loopState) fireOrJoin(survivorID string, merged []string) {
 		"merged", len(merged))
 
 	survivor.markSurvivor()
+	// until it leaves the join nobody knows where it goes, so the tokens that stay there
+	// wait for it as for one that is on its way (joinPositions)
+	delete(ls.parked, survivorID)
 	ls.applyMerged(trackEvent{track: survivor, mergedIDs: merged})
 
 	survivor.parkCh <- struct{}{}

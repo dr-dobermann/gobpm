@@ -89,8 +89,8 @@ func (ig *InclusiveGateway) Exec(
 // Arrive records that arrivingTrackID reached the join on incomingFlowID and
 // reports completion in the scope scopeID via the **count fast path** only: the join completes when
 // every incoming flow has delivered a token (the live arriving track is then the
-// survivor — last-in — and merged holds the other arrived tracks). A subset
-// arrival is recorded and parks (returns false, nil); the reachability decision
+// survivor, and merged holds the earliest track of every other flow; further ones stay
+// for the next firing). A subset arrival is recorded and parks (returns false, nil); the reachability decision
 // for a subset is the loop's, via Recheck. Atomic under the gateway's own mutex.
 // An empty scopeID or arrivingTrackID is an error.
 func (ig *InclusiveGateway) Arrive(

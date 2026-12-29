@@ -138,8 +138,8 @@ func cancelAtJoin(t *track) {
 // §2.4.1). Nil if there is no such token. Loop goroutine only.
 func (ls *loopState) leftAtJoins(path scope.DataPath) error {
 	runID := ls.runIDOf(path)
-	came := map[string]map[string]bool{} // join id -> the flows that have a token
 	joins := map[string]flow.Node{}
+	came := map[string]map[string]bool{} // join id -> the flows that have a token
 
 	for id, node := range ls.position {
 		t := ls.inst.tracks[id]

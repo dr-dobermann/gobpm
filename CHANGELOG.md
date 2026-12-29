@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that has brought no token.
 - **A late token at an Inclusive join fires it once more** (#451), as BPMN §13.4.3 says. It
   was consumed.
+- **`gateways.WithRequired` refuses a blank id and a flow that is named twice.** A flow that was
+  named twice raised the count that the rule had to have.
 - **Error texts name the document of a section** (#409). `UnsupportedElementError` prints
   `BPMN §13.3.4` where it printed `spec §13.3.4`, and other errors of the BPMN converter
   and of the model name BPMN or an ADR before the section. The sections of a lane, a

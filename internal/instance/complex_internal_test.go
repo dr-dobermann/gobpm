@@ -226,10 +226,9 @@ func TestComplexAbortInstance(t *testing.T) {
 	runToFailure(t, p, "unsatisfiable")
 }
 
-// TestComplexTrailingInstance: a threshold-1 join with an asymmetric diamond — A
-// reaches the join directly while B goes through an extra pass-through gateway — so A
-// fires the join and B arrives afterwards, deterministically exercising
-// the consumption of a trailing token (takeArrival).
+// TestComplexTrailingInstance: a threshold-1 join with an asymmetric diamond. A reaches
+// the join directly, B goes through one more gateway, and whichever comes first, the join
+// fires once. join_rounds_test.go holds a branch back until the join has fired.
 func TestComplexTrailingInstance(t *testing.T) {
 	_ = data.CreateDefaultStates()
 
@@ -253,8 +252,8 @@ func TestComplexTrailingInstance(t *testing.T) {
 	}
 
 	link(t, start, split)
-	link(t, split, join) // branch A: direct (fires the threshold-1 join)
-	link(t, split, mid)  // branch B: one hop longer → arrives after the fire
+	link(t, split, join) // branch A: direct
+	link(t, split, mid)  // branch B: one hop longer
 	link(t, mid, join)
 	link(t, join, end)
 

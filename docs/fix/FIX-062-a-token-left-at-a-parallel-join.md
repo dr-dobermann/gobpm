@@ -69,7 +69,8 @@ names the node, the path of the scope and the incoming flows without a token:
 `parallel join "J" in scope "/p/sp-1" can't fire: no token waits at flow "f2"`
 
 A set that is complete fires at once, so at least one flow has no token then. Every other end
-of a scope still drops the tokens quietly (`cancelLeftovers`).
+of a scope still drops the tokens quietly (`cancelLeftovers`). A token that was interrupted on its
+way into the join is canceled before the scope is asked (`applyAwaiting`).
 
 #### §3.2.2 `pkg/model/gateways/parallel.go`
 
@@ -123,8 +124,9 @@ their state in one function only (FIX-061 §3.2.1), so none of them can drop a s
 
 ### Known limits
 
-- A scope that something else holds doesn't come to this check: a token at a Parallel join and
-  one at an Inclusive join that wait for each other still wait for good.
+- A scope that something else holds doesn't come to this check. A token at an Inclusive or a
+  Complex join waits for the one that is left at a Parallel join before it, because nothing
+  tells it that this one can't go on, and both wait for good.
 
 ---
 

@@ -50,9 +50,8 @@ func addLeft(
 func requireLeft(t *testing.T, inst *Instance, scope string) {
 	t.Helper()
 	require.Equal(t, Terminated, ended(t, inst))
-	require.ErrorContains(t, inst.LastErr(), `parallel join "join" in scope "`+scope)
-	require.ErrorContains(t, inst.LastErr(),
-		`can't fire: no token waits at flow "f-b"`)
+	require.ErrorContains(t, inst.LastErr(), `parallel join "join" in scope "`+scope+
+		`" can't fire: no token waits at flow "f-b"`)
 	require.Zero(t, inst.OpenIncidents())
 }
 
@@ -104,7 +103,13 @@ func TestATokenLeftAtAParallelJoin(t *testing.T) {
 				[2]flow.Element{startEvent(t, "ps"), sub},
 				[2]flow.Element{sub, tBehind},
 				[2]flow.Element{tBehind, endEvent(t, "pe")}))
-			requireLeft(t, inst, "/joins/")
+
+			path := "/joins/" + scopeSegment(sub)
+			if name == "in one of three iterations" {
+				path += "-1"
+			}
+
+			requireLeft(t, inst, path)
 			require.Zero(t, behind.calls.Load(), "the process doesn't go on")
 
 			if tc.steps >= 0 {
@@ -383,4 +388,31 @@ func TestATokenAtAJoinWaitsForAnIncident(t *testing.T) {
 		require.Equal(t, Active, inst.State())
 		require.Equal(t, 1, atJoin(inst))
 	})
+}
+
+// FIX-062 T-9: an interrupted token has told the join of itself, and the loop hears of it
+// when nothing else is left in the scope.
+func TestAnInterruptedTokenIsNotLeftAtAJoin(t *testing.T) {
+	ls, join, ff := joinLoop(t, "parallel")
+	host := runningAt(t, ls, join, ls.inst.sc.root)
+
+	path, err := ls.inst.sc.root.Append("sub")
+	require.NoError(t, err)
+	require.NoError(t, ls.inst.sc.plane.OpenScope(path))
+
+	ls.scopes[path] = &scopeEntry{
+		host: host, node: join, parent: ls.inst.sc.root, runID: "run", active: 1,
+	}
+
+	tr := runningAt(t, ls, join, path)
+	require.Equal(t, "run", tr.scopeID)
+	require.False(t, arriveAt(t, ls, join, ff[0], tr))
+	tr.updateState(TrackAwaitingMerge)
+
+	ls.interrupt(tr)
+	ls.applyAwaiting(t.Context(), tr)
+
+	require.NoError(t, ls.inst.LastErr())
+	require.NotContains(t, ls.scopes, path, "the scope is over")
+	require.True(t, tr.inState(TrackCanceled))
 }

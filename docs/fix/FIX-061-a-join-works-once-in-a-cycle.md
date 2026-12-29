@@ -101,6 +101,9 @@ The track only parks (`evParked`). On this event the loop
 - **A merge** at another join (`applyMerged`) leaves the survivor with the ids that the sets
   of all tokens of this firing have in common, its own included. This too happens before it
   goes on, so what it forks gets the reduced set.
+- **The token that goes on isn't parked any more** from the firing on (`fireOrJoin`), though it
+  still stands on the join. So `joinPositions` sees it as one that is about to arrive, and the
+  tokens that are left there wait until it has moved.
 - `joinPositions` leaves out the tokens that are trailing for the join it is asked for, also
   where it looks for a token that is about to arrive.
 
@@ -131,7 +134,7 @@ entry of FIX-059 says that two tokens of one flow are consumed together and is c
 | T-3 | a Discriminator, and the token of the second round overtakes the slow branch of the first | the slow one is consumed, C runs once in each round |
 | T-4 | a fork is reached twice, and its branches lead to a Discriminator, which fires before the second token has passed the fork; that token is in a slow step, or has an incident; and both tokens have passed the fork before the firing | the step behind it runs twice |
 | T-5 | a trailing token forks, and both tokens come to the join | both are consumed |
-| T-6 | a trailing token sits in an activity with a boundary event that comes twice | both tokens of the event are consumed |
+| T-6 | a trailing token sits in an activity with a boundary event that comes twice, or that interrupts it | every token of the event is consumed |
 | T-7 | a token fails, the join fires, and then its incident is retried or resolved | the token is consumed |
 | T-8 | as T-7, but the incident is dead-lettered, and a cycle leads to a second round | the join fires in the second round while the incident holds the scope |
 | T-9 | a trailing token and one that isn't meet at another join; each of them is the survivor once | the token that goes on counts at the first join |
@@ -141,6 +144,7 @@ entry of FIX-059 says that two tokens of one flow are consumed together and is c
 | T-13 | a record with a trailing id that isn't in the process, or is a task, an Inclusive join or a diverging Complex gateway; on a track and on an incident | refused, the error names the track or the incident and the id |
 | T-14 | the loop asks a Complex join while a token is on it and hasn't parked yet | the join waits for it, unless it is trailing |
 | T-15 | the guard of a triple can't be evaluated: its count isn't reached, or it is | the join waits, or another triple fires; then the join returns the error |
+| T-16 | two tokens have come by one flow and one by the other, and the token that goes on still stands on the join | the token that is left waits; the join neither fires nor gives up before the other one has moved |
 
 T-1 to T-3, T-4 and T-15 fail on master.
 
