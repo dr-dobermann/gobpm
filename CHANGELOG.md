@@ -222,6 +222,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instances of a process, and all parallel iterations of a Sub-Process, were one subscriber,
   so a signal started the handler of one of them only, and the end of one took the others'
   subscription away.
+- **A condition isn't asked any more after another one has interrupted its activity or
+  scope.** If two conditions were true at the start, the second one was still evaluated, and an
+  error in it failed the instance.
+- **An Event Sub-Process that can't subscribe leaves no neighbour behind**: the handlers
+  that had subscribed before it stayed in the hub after the instance had failed.
 - **A dead letter of an earlier pass doesn't hold the present one after a restart.** The pass
   has the same path, and it never ended.
 - **A Sub-Process whose data couldn't be set at the start can be retried.** Its data scope

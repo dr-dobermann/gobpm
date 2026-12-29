@@ -124,6 +124,9 @@ func (ls *loopState) armScopeHandlers(
 					errs.M("arm event sub-process handler %q failed", n.ID()),
 					errs.C(errorClass, errs.OperationFailed),
 					errs.E(err)))
+
+				// the stop withdraws what was armed before the failure
+				ls.scopeHandlers[path] = append(ls.scopeHandlers[path], ws...)
 				ls.stopAll()
 
 				return
@@ -144,9 +147,9 @@ func (ls *loopState) armScopeHandlers(
 
 	// Arm the Conditional-start subscriptions AFTER the watch list landed, so
 	// an arm-time-true edge that fires immediately sees a consistent registry
-	// (the armCondBoundary discipline).
+	// (the armCondBoundary discipline). One that has fired may have disarmed the rest.
 	for _, w := range ws {
-		if w.loopOwned {
+		if w.loopOwned && slices.Contains(ls.scopeHandlers[path], w) {
 			ls.armCondScopeHandler(ctx, w)
 		}
 	}

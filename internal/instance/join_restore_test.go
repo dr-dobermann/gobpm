@@ -1180,7 +1180,10 @@ func received[T any](t *testing.T, ch <-chan T) (v T) {
 	t.Helper()
 
 	select {
-	case v = <-ch:
+	case got, open := <-ch:
+		require.True(t, open, "closed without a value")
+
+		v = got
 	case <-time.After(joinWait):
 		t.Fatal("nothing is received")
 	}
@@ -1288,7 +1291,9 @@ func TestAnAbsorbedTokenStaysAbsorbed(t *testing.T) {
 			require.Equal(t, evEnded, trackEndKind(first))
 
 			if kind == "inclusive" {
-				require.Same(t, first, received(t, events).track)
+				ev := received(t, events)
+				require.Equal(t, evParked, ev.kind)
+				require.Same(t, first, ev.track)
 			}
 
 			hist := *first.hist.Load()

@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"slices"
 
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
@@ -242,17 +243,9 @@ func (ls *loopState) armCondScopeHandler(
 // the scope path — the scope-handler twin of clearCondBoundaries, called when
 // the scope disarms.
 func (ls *loopState) clearCondScopeHandlers(path scope.DataPath) {
-	kept := ls.conds[:0]
-
-	for _, w := range ls.conds {
-		if w.handler != nil && w.handler.path == path {
-			continue
-		}
-
-		kept = append(kept, w)
-	}
-
-	ls.conds = kept
+	ls.conds = slices.DeleteFunc(ls.conds, func(w *condWatch) bool {
+		return w.handler != nil && w.handler.path == path
+	})
 }
 
 // sweepConditionals re-evaluates the armed conditionals against one committed

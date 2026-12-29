@@ -22,13 +22,14 @@ import (
 
 // scopeTask is a task that runs f.
 func scopeTask(
-	t *testing.T, name string, f func(ctx context.Context) error,
+	t *testing.T, name string,
+	f func(ctx context.Context, r service.DataReader) error,
 ) *activities.ServiceTask {
 	t.Helper()
 
-	op, err := gooper.New(name, func(ctx context.Context, _ service.DataReader,
+	op, err := gooper.New(name, func(ctx context.Context, r service.DataReader,
 		_ *data.ItemDefinition) (*data.ItemDefinition, error) {
-		return nil, f(ctx)
+		return nil, f(ctx, r)
 	})
 	require.NoError(t, err)
 
@@ -69,7 +70,10 @@ func TestASignalReachesTheHandlerOfEveryScope(t *testing.T) {
 		"non-interrupting": {events.WithNonInterrupting()},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var working, handled atomic.Int32
+			var (
+				working, handled, canceled atomic.Int32
+				byIteration                [iterations]atomic.Int32
+			)
 
 			sig, err := events.NewSignal("handle", nil)
 			require.NoError(t, err)
@@ -79,7 +83,13 @@ func TestASignalReachesTheHandlerOfEveryScope(t *testing.T) {
 			handler, err := activities.NewSubProcess("handler",
 				activities.WithTriggeredByEvent())
 			require.NoError(t, err)
-			inARow(t, handler, scopeTask(t, "handle", func(context.Context) error {
+			inARow(t, handler, scopeTask(t, "handle", func(ctx context.Context, r service.DataReader) error {
+				d, err := r.GetData("loopCounter")
+				if err != nil {
+					return err
+				}
+
+				byIteration[d.Value().Get(ctx).(int)].Add(1)
 				handled.Add(1)
 
 				return nil
@@ -93,13 +103,15 @@ func TestASignalReachesTheHandlerOfEveryScope(t *testing.T) {
 
 			done := make(chan struct{})
 
-			inARow(t, body, scopeTask(t, "work", func(ctx context.Context) error {
+			inARow(t, body, scopeTask(t, "work", func(ctx context.Context, _ service.DataReader) error {
 				working.Add(1)
 
 				select {
 				case <-done:
 					return nil
 				case <-ctx.Done():
+					canceled.Add(1)
+
 					return ctx.Err()
 				}
 			}))
@@ -137,6 +149,19 @@ func TestASignalReachesTheHandlerOfEveryScope(t *testing.T) {
 			require.Eventually(t, func() bool {
 				return handled.Load() == instances*iterations
 			}, 3*time.Second, time.Millisecond, "every scope that is open has its handler")
+
+			for i := range byIteration {
+				require.EqualValues(t, instances, byIteration[i].Load(), "iteration %d", i)
+			}
+
+			stopped := iterations // those of the canceled instance
+			if start == nil {
+				stopped += instances * iterations
+			}
+
+			require.Eventually(t, func() bool {
+				return int(canceled.Load()) == stopped
+			}, 3*time.Second, time.Millisecond, "an interrupting handler stops its scope")
 
 			close(done)
 

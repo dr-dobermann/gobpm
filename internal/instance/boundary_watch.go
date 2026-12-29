@@ -444,9 +444,14 @@ func (ls *loopState) armBoundaries(
 
 	// Arm the conditional boundary subscriptions AFTER the watch list landed in
 	// ls.watchers: an arm-time-true fire goes through fireBoundary, whose
-	// armedFor guard reads that list (ADR-006, §2.7).
+	// armedFor guard reads that list (ADR-006, §2.7). One that has fired may have
+	// disarmed the rest.
 	for _, w := range ws {
-		if w.loopOwned && !ls.armCondBoundary(ctx, w) {
+		if !w.loopOwned || !armedFor(ls.watchers[t.ID()], w.boundary) {
+			continue
+		}
+
+		if !ls.armCondBoundary(ctx, w) {
 			return // evaluation failure — the instance is stopping
 		}
 	}

@@ -95,7 +95,7 @@ type heldCalls struct {
 	hold  map[int32]chan struct{}
 	calls atomic.Int32
 	mu    sync.Mutex
-	iters map[int]int // calls by loopCounter
+	iters map[int]int // calls by loopCounter, noIteration for a call outside
 }
 
 func holdCalls(nn ...int32) *heldCalls {
@@ -109,22 +109,25 @@ func holdCalls(nn ...int32) *heldCalls {
 
 func (h *heldCalls) release(n int32) { close(h.hold[n]) }
 
+const noIteration = -1
+
 func (h *heldCalls) count(ctx context.Context, r service.DataReader) {
-	d, err := r.GetData("loopCounter")
-	if err != nil {
-		return // not in an iteration
-	}
+	iter := noIteration
 
-	if n, ok := d.Value().Get(ctx).(int); ok {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-
-		if h.iters == nil {
-			h.iters = map[int]int{}
+	if d, err := r.GetData("loopCounter"); err == nil {
+		if n, ok := d.Value().Get(ctx).(int); ok {
+			iter = n
 		}
-
-		h.iters[n]++
 	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.iters == nil {
+		h.iters = map[int]int{}
+	}
+
+	h.iters[iter]++
 }
 
 // perIteration tells how many calls every iteration has made.

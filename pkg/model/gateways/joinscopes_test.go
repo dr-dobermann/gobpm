@@ -213,7 +213,9 @@ func TestInclusiveRecheckScopes(t *testing.T) {
 func TestArrivalParameters(t *testing.T) {
 	for name, p := range joinProbes(t) {
 		method, call := arrivalOf(t, p.join)
-		refused := func(scopeID, flowID, trackID, msg string) {
+		refused := func(t *testing.T, scopeID, flowID, trackID, msg string) {
+			t.Helper()
+
 			done, err := call(scopeID, flowID, trackID)
 			require.ErrorContains(t, err, method+": "+msg)
 
@@ -224,11 +226,11 @@ func TestArrivalParameters(t *testing.T) {
 		}
 
 		t.Run(name, func(t *testing.T) {
-			refused("", p.b, "t", "scopeID is empty")
-			refused(" ", p.b, "t", "scopeID is empty")
-			refused("s", p.b, "", "arrivingTrackID is empty")
-			refused("s", p.b, " ", "arrivingTrackID is empty")
-			refused("s", "f", "t",
+			refused(t, "", p.b, "t", "scopeID is empty")
+			refused(t, " ", p.b, "t", "scopeID is empty")
+			refused(t, "s", p.b, "", "arrivingTrackID is empty")
+			refused(t, "s", p.b, " ", "arrivingTrackID is empty")
+			refused(t, "s", "f", "t",
 				`incomingFlowID "f" isn't an incoming flow`)
 
 			fired, _ := p.come(t, "s", p.a, "t1")
