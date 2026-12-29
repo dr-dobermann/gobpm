@@ -263,7 +263,8 @@ breaking change — the reconciliation of §1.4.
   Messages are still sent, and conditions and durable timers still work. A pause that
   first brings the instances to rest is decided in ADR-033, §2.6. A subscription that can't be
   withdrawn is reported by an error, and the engine is paused all the same. If one can't be made
-  when the engine goes on, the engine stays paused.
+  when the engine goes on, the engine stays paused, and no instance has started meanwhile. One
+  `UpdateState` runs at a time; another one is refused.
 
 ### 2.6 The observable-event taxonomy (v.2) — kinds, phases, scope, log echo
 

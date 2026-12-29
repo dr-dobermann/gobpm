@@ -447,8 +447,12 @@ none of its own locks. This covers the operations of the extensions, the event
 processors, the observers and the resolver of called processes. Such code may take as
 long as its network does, and it may call the engine back: under a lock the first
 would stop everything else, and the second would never return. The filter of
-observations (ADR-013, §2.11) is the exception: it runs under the lock of the delivery,
-so it must neither wait nor call the engine.
+observations (ADR-013, §2.11) is an exception: it runs under the lock of the delivery,
+so it must neither wait nor call the engine. The other one is the lock of one process key.
+Registering or removing a version, a pause and its end hold it while the broker subscribes the
+start events of this process, because its versions and its subscriptions must change together. So the
+broker must not register or remove a process, or change the state of the engine, from within
+`Subscribe` and `Unsubscribe`.
 
 ## 5. Conception vs Current Code — Deliberate Departures
 

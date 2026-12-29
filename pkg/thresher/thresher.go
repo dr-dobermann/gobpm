@@ -150,6 +150,9 @@ type instanceReg struct {
 //     lock, never under m). State() never takes a per-key lock, so it adds no
 //     deadlock risk.
 type Thresher struct {
+	// goingOn is there while a paused engine is about to go on (goOn). It is closed when
+	// that is decided.
+	goingOn atomic.Pointer[chan struct{}]
 	// engine holds the engine's own context and its cancel as ONE immutable
 	// pair, published atomically by Run and loaded by every user. It is
 	// deliberately NOT guarded by m — like state, and for the same reason: the
@@ -214,9 +217,9 @@ type Thresher struct {
 	m       sync.Mutex
 	wakeMu  sync.Mutex
 	subMu   sync.Mutex
-	// opMu lets one pause or resumption run at a time. It is taken before a per-key lock.
-	opMu  sync.Mutex
-	state atomic.Uint32 // a State; lock-free, NEVER accessed under m
+	// moving says that an UpdateState is at work.
+	moving atomic.Bool
+	state  atomic.Uint32 // a State; lock-free, NEVER accessed under m
 	// hubOpen says that the hub takes registrations although the engine is still Starting.
 	hubOpen atomic.Bool
 }
@@ -494,7 +497,8 @@ func (t *Thresher) State() State {
 // UpdateState pauses the engine or lets a paused one go on (ADR-013, §2.5). A paused
 // engine has no subscriptions for the start events of its processes. If they can't be made
 // when the engine goes on, it stays paused and the error says why. If one can't be withdrawn
-// at the pause, the engine is paused all the same, and the error names it.
+// at the pause, the engine is paused all the same, and the error names it. While one call is
+// at work, another one is refused.
 func (t *Thresher) UpdateState(ns State) error {
 	if err := ns.Validate(); err != nil {
 		return errs.New(
@@ -503,37 +507,27 @@ func (t *Thresher) UpdateState(ns State) error {
 			errs.E(err))
 	}
 
-	t.opMu.Lock()
-	defer t.opMu.Unlock()
+	// a lock would be held while the broker is asked to subscribe (ADR-002, §4.8)
+	if !t.moving.CompareAndSwap(false, true) {
+		return errs.New(
+			errs.M("couldn't move the Thresher to %q: another UpdateState is at work", ns),
+			errs.C(errorClass, errs.InvalidState))
+	}
+	defer t.moving.Store(false)
 
-	// Claim the transition with a CAS, for the same reason Run and Shutdown
-	// claim theirs: between reading the current state and writing the new one, a
-	// concurrent Shutdown may have moved the engine on, and a plain Store would
-	// resurrect the state it left behind.
-	//
-	// A lost CAS re-reads and re-judges rather than failing. The question this
-	// method answers is "may the engine go there from where it IS", so the
-	// answer must be computed from where it is now — if a concurrent Shutdown
-	// moved it to Stopping, the retry refuses with that state named, which is
-	// the useful error; if another operator merely resumed it, pausing it again
-	// is a legitimate request that has no reason to fail.
-	for {
-		cur := t.State()
-		if !operatorTransitions[stateChange{from: cur, to: ns}] {
-			return errs.New(
-				errs.M("couldn't move the Thresher from %q to %q: UpdateState"+
-					" admits only the operator transitions (Started↔Paused);"+
-					" starting and stopping belong to Run and Shutdown",
-					cur.String(), ns.String()),
-				errs.C(errorClass, errs.InvalidState))
-		}
+	cur := t.State()
 
-		if t.state.CompareAndSwap(uint32(cur), uint32(ns)) {
-			break
-		}
+	move, ok := operatorTransitions[stateChange{from: cur, to: ns}]
+	if !ok {
+		return errs.New(
+			errs.M("couldn't move the Thresher from %q to %q: UpdateState"+
+				" admits only the operator transitions (Started↔Paused);"+
+				" starting and stopping belong to Run and Shutdown",
+				cur.String(), ns.String()),
+			errs.C(errorClass, errs.InvalidState))
 	}
 
-	return t.moveStarters(ns)
+	return move(t)
 }
 
 // stateChange is one from→to pair of the engine lifecycle.
@@ -551,9 +545,9 @@ type stateChange struct {
 // would open RegisterEvent's `State() != Started` guard onto a hub that was
 // never started. Paused is a real operator state — Shutdown accepts it as a
 // live one.
-var operatorTransitions = map[stateChange]bool{
-	{from: Started, to: Paused}: true,
-	{from: Paused, to: Started}: true,
+var operatorTransitions = map[stateChange]func(*Thresher) error{
+	{from: Started, to: Paused}: (*Thresher).pause,
+	{from: Paused, to: Started}: (*Thresher).goOn,
 }
 
 // enginePhase maps a Thresher state to its observable phase (ADR-013, §2.6). A

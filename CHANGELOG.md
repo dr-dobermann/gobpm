@@ -230,6 +230,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`Run` can be called again after it has failed** (#429). The event hub refused a second start for
   the life of the engine. If the migration, the group or a start event failed, the extensions that had
   started weren't stopped.
+- **The in-memory broker delivers every message that it has kept** (ADR-014, §2.1). A subscriber got
+  the first 16 of them at once, and the others only when somebody else subscribed. After a pause the
+  17th order started no instance.
 - **No message is served before the engine has started** (#429). It could create an instance on a
   store that wasn't migrated, or a second instance for a conversation that the recovery hadn't
   reached.

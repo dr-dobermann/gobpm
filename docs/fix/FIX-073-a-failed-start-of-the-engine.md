@@ -72,7 +72,8 @@ instance to work while the engine is `Starting`. The same methods of `Thresher` 
 #### §3.2.3 `pkg/thresher/instance_starter.go`
 
 `ProcessEvent` waits for the end of the start (`awaitOpen`). A signal waits in a goroutine of its own,
-because the instance that has thrown it goes on.
+because the instance that has thrown it goes on. A starter whose version has been removed or superseded
+meanwhile doesn't take the event.
 
 #### §3.2.4 ADR-002, the guide `concepts/engine.md` and CHANGELOG
 
@@ -92,6 +93,7 @@ because the instance that has thrown it goes on.
 | T-6 | the host starts a process, registers or propagates an event during the start | `InvalidState` |
 | T-7 | a process is registered while `Run` works | it has its starter once |
 | T-8 | the start fails after a message has come | the message starts an instance after the second `Run` |
+| T-9 | a message waits for the end of the start, and its version is removed or superseded | it starts nothing, and a later version takes it |
 
 ### §4.2 The gate
 
@@ -124,7 +126,7 @@ One function undoes a start, whatever has failed. The order of `Run` is stated i
 
 ## §7 Related
 
-- FIX-074: a paused engine. FIX-076: a start that fails.
+- FIX-074: a paused engine. FIX-079: all messages that have waited are served. FIX-076: a start that fails.
 
 ---
 

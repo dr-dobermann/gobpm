@@ -46,7 +46,8 @@ type Subscription interface {
 // correlation key) is preferred over a wildcard subscription (ADR-016, §2.3).
 type MessageBroker interface {
 	// Publish submits an incoming message for delivery or buffering. A message that
-	// no subscription matches is buffered, and that is no error.
+	// no subscription matches is buffered, and that is no error. One whose subscriber has
+	// no room at the moment is delivered to it as soon as it has.
 	Publish(ctx context.Context, msg Envelope) error
 	// Subscribe returns a subscription for messages named name. With no keys (or
 	// only empty keys) it is a wildcard, matching any key for name; otherwise it

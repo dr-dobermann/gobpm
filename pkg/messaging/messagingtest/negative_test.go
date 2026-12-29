@@ -186,6 +186,11 @@ func TestAssertionsRejectBrokenBrokers(t *testing.T) {
 			broker: func() messaging.MessageBroker { return silentBroker{} },
 			want:   "no delivery",
 		},
+		"what a busy subscriber had no room for is kept back": {
+			test:   testManyMessagesAllArrive,
+			broker: func() messaging.MessageBroker { return silentBroker{} },
+			want:   "no delivery",
+		},
 		"AddKey does not drain": {
 			test:   testAddKeyExtendsAndDrains,
 			broker: func() messaging.MessageBroker { return silentBroker{} },

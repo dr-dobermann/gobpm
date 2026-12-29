@@ -9,11 +9,15 @@
 // subscription, so a follow-up message routes to the conversation that owns it
 // rather than to the engine-level instance-starter. A subscription's key-set can
 // grow at runtime via AddKey (lazy secondary-key association).
+//
+// A message whose subscriber is busy, because its channel is full, waits in the inbox and
+// follows as soon as the subscriber has room. The messages of a subscription keep their order.
 package membroker
 
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/dr-dobermann/gobpm/pkg/errs"
@@ -46,6 +50,11 @@ type Broker struct {
 type subscription struct {
 	ch   chan messaging.Envelope
 	keys map[string]struct{}
+	// over is closed when the subscription ends.
+	over chan struct{}
+	// fed is open while a goroutine of feed brings messages from the inbox, and nil if
+	// there is none. Guarded by Broker.mu.
+	fed  chan struct{}
 	name string
 }
 
@@ -110,20 +119,32 @@ func (h brokerSub) AddKey(key string) error {
 // already dropped it) finds nothing and is a no-op. Envelopes still buffered on
 // the subscription channel stay there for the subscriber to publish again.
 func (h brokerSub) Unsubscribe() error {
-	h.b.mu.Lock()
-	defer h.b.mu.Unlock()
-
-	for i, s := range h.b.subs {
-		if s == h.sub {
-			h.b.subs = append(h.b.subs[:i], h.b.subs[i+1:]...)
-
-			h.b.logger.Debug("membroker: unsubscribed", observability.AttrMessageName, h.sub.name)
-
-			break
-		}
+	// after this nothing comes into the channel, so the subscriber can empty it
+	if fed := h.b.remove(h.sub); fed != nil {
+		<-fed
 	}
 
 	return nil
+}
+
+// remove takes sub out of the broker. It returns what to wait for if messages are still
+// being brought to sub.
+func (b *Broker) remove(sub *subscription) <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	i := slices.Index(b.subs, sub)
+	if i < 0 {
+		return nil
+	}
+
+	b.subs = slices.Delete(b.subs, i, i+1)
+
+	close(sub.over)
+
+	b.logger.Debug("membroker: unsubscribed", observability.AttrMessageName, sub.name)
+
+	return sub.fed
 }
 
 // Option configures a Broker.
@@ -158,8 +179,8 @@ func New(opts ...Option) *Broker {
 // Publish delivers the message most-specifically: to a keyed subscriber whose
 // key-set contains the message key if one exists, else to a wildcard subscriber,
 // else it is buffered in the bounded inbox. A message claimed by a keyed
-// subscriber whose channel is momentarily full is buffered (for that
-// subscriber's later drain), never handed to a wildcard subscriber.
+// subscriber whose channel is momentarily full is buffered until that
+// subscriber has room, never handed to a wildcard subscriber.
 func (b *Broker) Publish(ctx context.Context, msg messaging.Envelope) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -168,49 +189,64 @@ func (b *Broker) Publish(ctx context.Context, msg messaging.Envelope) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	keyedMatched := false
-
-	for _, s := range b.subs {
-		if !s.keyed() || !s.matches(msg) {
-			continue
-		}
-
-		keyedMatched = true
-
-		if trySend(s.ch, msg) {
-			b.logger.Debug("membroker: routed (keyed)",
-				observability.AttrMessageName, msg.Name, observability.AttrCorrelationValue, msg.CorrelationKey)
-
-			return nil
-		}
-	}
-
-	if keyedMatched {
-		b.logger.Debug("membroker: buffered (keyed subscriber busy)",
-			observability.AttrMessageName, msg.Name, observability.AttrCorrelationValue, msg.CorrelationKey)
-		b.bufferLocked(msg)
-
-		return nil
-	}
-
-	for _, s := range b.subs {
-		if s.keyed() || !s.matches(msg) {
-			continue
-		}
-
-		if trySend(s.ch, msg) {
-			b.logger.Debug("membroker: routed (wildcard)",
-				observability.AttrMessageName, msg.Name, observability.AttrCorrelationValue, msg.CorrelationKey)
-
-			return nil
-		}
-	}
-
-	b.logger.Debug("membroker: buffered (no subscriber)",
-		observability.AttrMessageName, msg.Name, observability.AttrCorrelationValue, msg.CorrelationKey)
-	b.bufferLocked(msg)
+	b.routeLocked(msg)
 
 	return nil
+}
+
+// routeLocked gives msg to a subscriber or puts it into the inbox. Caller holds mu.
+func (b *Broker) routeLocked(msg messaging.Envelope) {
+	subs := b.receiversLocked(msg)
+
+	outcome := "buffered (no subscriber)"
+	if len(subs) > 0 {
+		outcome = "buffered (subscriber busy)"
+	}
+
+	i := slices.IndexFunc(subs, func(s *subscription) bool {
+		return s.fed == nil && trySend(s.ch, msg)
+	})
+	if i >= 0 {
+		outcome = "routed (wildcard)"
+		if subs[i].keyed() {
+			outcome = "routed (keyed)"
+		}
+	}
+
+	b.logger.Debug("membroker: "+outcome,
+		observability.AttrMessageName, msg.Name, observability.AttrCorrelationValue, msg.CorrelationKey)
+
+	if i >= 0 {
+		return
+	}
+
+	b.bufferLocked(msg)
+
+	for _, s := range subs {
+		b.feedLocked(s)
+	}
+}
+
+// receiversLocked returns the subscriptions that msg may go to: those with its key, or, if
+// there are none, the wildcards. Caller holds mu.
+func (b *Broker) receiversLocked(msg messaging.Envelope) []*subscription {
+	var keyed, wild []*subscription
+
+	for _, s := range b.subs {
+		switch {
+		case !s.matches(msg):
+		case s.keyed():
+			keyed = append(keyed, s)
+		default:
+			wild = append(wild, s)
+		}
+	}
+
+	if len(keyed) > 0 {
+		return keyed
+	}
+
+	return wild
 }
 
 // Subscribe registers interest in messages named name. With no keys (or only
@@ -227,6 +263,7 @@ func (b *Broker) Subscribe(
 	sub := &subscription{
 		ch:   make(chan messaging.Envelope, subBuffer),
 		keys: keySet(keys),
+		over: make(chan struct{}),
 		name: name,
 	}
 
@@ -242,20 +279,77 @@ func (b *Broker) Subscribe(
 	return brokerSub{b: b, sub: sub}, nil
 }
 
-// drainInboxLocked delivers buffered envelopes matching sub to its channel,
-// keeping the rest in the inbox. Caller holds mu.
+// drainInboxLocked delivers the envelopes of the inbox that match sub, in their order.
+// Those that sub has no room for follow later. Caller holds mu.
 func (b *Broker) drainInboxLocked(sub *subscription) {
-	kept := b.inbox[:0]
-
-	for _, e := range b.inbox {
-		if sub.matches(e) && trySend(sub.ch, e) {
-			continue
+	for sub.fed == nil {
+		i := slices.IndexFunc(b.inbox, sub.matches)
+		if i < 0 {
+			return
 		}
 
-		kept = append(kept, e)
+		if !trySend(sub.ch, b.inbox[i]) {
+			b.feedLocked(sub)
+
+			return
+		}
+
+		b.inbox = slices.Delete(b.inbox, i, i+1)
+	}
+}
+
+// feedLocked starts to bring sub what the inbox has for it, unless that is going on
+// already. Caller holds mu.
+func (b *Broker) feedLocked(sub *subscription) {
+	if sub.fed != nil {
+		return
 	}
 
-	b.inbox = kept
+	sub.fed = make(chan struct{})
+
+	go b.feed(sub, sub.fed)
+}
+
+// feed brings sub the envelopes of the inbox one by one, each when there is room for it,
+// until none is left or the subscription ends.
+func (b *Broker) feed(sub *subscription, fed chan struct{}) {
+	defer close(fed)
+
+	for {
+		e, ok := b.nextFor(sub)
+		if !ok {
+			return
+		}
+
+		select {
+		case sub.ch <- e:
+		case <-sub.over:
+			b.mu.Lock()
+			b.routeLocked(e)
+			b.mu.Unlock()
+
+			return
+		}
+	}
+}
+
+// nextFor takes the first envelope for sub out of the inbox. If there is none, sub isn't
+// fed any more.
+func (b *Broker) nextFor(sub *subscription) (messaging.Envelope, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	i := slices.IndexFunc(b.inbox, sub.matches)
+	if i < 0 {
+		sub.fed = nil
+
+		return messaging.Envelope{}, false
+	}
+
+	e := b.inbox[i]
+	b.inbox = slices.Delete(b.inbox, i, i+1)
+
+	return e, true
 }
 
 // bufferLocked appends to the bounded inbox, evicting the oldest past the cap.

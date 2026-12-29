@@ -49,8 +49,10 @@
 
 `UpdateState` withdraws the starters after `Paused` and subscribes them for `Started`. If they can't
 be subscribed, the engine stays paused and the error is returned. A subscription that can't be
-withdrawn is reported by the error too, but the engine is paused. One pause or resumption runs at a
-time.
+withdrawn is reported by the error too, but the engine is paused. The engine is `Started` only when all
+starters have subscribed; a message that comes to one of them before waits for the outcome. One call
+of `UpdateState` runs at a time, and another one is refused, because a lock would be held while the
+broker subscribes (ADR-002 v.5 §4.8).
 
 #### §3.2.2 `pkg/thresher/instance_starter.go`
 
@@ -76,11 +78,12 @@ two steps.
 | T-2 | a message is being delivered to a starter at the moment of the pause | as T-1 |
 | T-3 | a signal is thrown while the engine is paused | the throw is refused, no instance |
 | T-4 | a version is registered or removed while the engine is paused | after it goes on, the latest version starts, once |
-| T-5 | a starter can't be subscribed when the engine goes on | an error, the engine is paused; the next attempt succeeds |
+| T-5 | a starter can't be subscribed when the engine goes on | an error, the engine is paused, and nothing has started; the next attempt succeeds |
 | T-6 | an instance that waits for a message is canceled while the engine is paused | the message goes to the next instance |
 | T-7 | an engine stops while a start message is delivered | the message is with the broker |
 | T-8 | `Shutdown` and pauses run at once | the engine is stopped when `Shutdown` returns |
 | T-9 | an instance of a paused engine begins a wait, a throw or a call | `InvalidState` |
+| T-10 | the broker calls `UpdateState` while it is asked to subscribe | `InvalidState`, no hang |
 
 ### §4.2 The gate
 
@@ -102,7 +105,7 @@ ADR-015 v.2 §2.2 says when a starter works. The end of a wait is never refused.
 
 ## §7 Related
 
-- FIX-069: a subscription ends with its wait.
+- FIX-069: a subscription ends with its wait. FIX-079: all messages of a pause are served.
 
 ---
 

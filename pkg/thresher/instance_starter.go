@@ -3,7 +3,7 @@ package thresher
 import (
 	"context"
 	"errors"
-	"github.com/dr-dobermann/gobpm/pkg/observability"
+	"sync/atomic"
 
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
@@ -13,6 +13,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/msgflow"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
 // instanceStarter is the definition-level collaborator that turns an
@@ -30,6 +31,9 @@ type instanceStarter struct {
 	eDef      flow.EventDefinition // message (optionally correlated) or signal (never)
 	corrKey   *bpmncommon.CorrelationKey
 	id        string
+	// live says that the starter has its subscription. An event may have waited while its
+	// version was removed or superseded (ADR-019, §2.5).
+	live atomic.Bool
 }
 
 // ID returns the starter id (a fresh foundation id, distinct from any node or
@@ -43,17 +47,18 @@ func (s *instanceStarter) ID() string {
 // one is logged and dropped, so that the next one is served (ADR-015, §2.2).
 //
 // While the engine is starting, the event waits. A signal waits by itself, because the
-// instance that has thrown it goes on. If the engine is paused or stops,
-// eventproc.ErrNotTaken is returned, and a message goes back to the broker.
+// instance that has thrown it goes on. If the engine is paused or stops, or the version has
+// lost its automatic start, eventproc.ErrNotTaken is returned, and a message goes back to
+// the broker.
 func (s *instanceStarter) ProcessEvent(
 	ctx context.Context,
 	eDef flow.EventDefinition,
 ) error {
 	if _, signal := s.eDef.(*events.SignalEventDefinition); signal && !s.thr.isOpen() {
 		go func() {
-			// only a stop can refuse it now, and nobody keeps a signal
+			// nobody keeps a signal
 			if err := s.serve(context.WithoutCancel(ctx), eDef); err != nil {
-				s.thr.cfg.logger.Warn("a signal has started no instance: the engine stops",
+				s.thr.cfg.logger.Warn("a signal has started no instance: the engine or the process doesn't start any now",
 					observability.AttrProcessID, s.snapshot.ProcessID,
 					observability.AttrStartNodeID, s.startNode.ID(),
 					observability.AttrEventDefinitionID, eDef.ID())
@@ -139,7 +144,7 @@ func (s *instanceStarter) start(
 
 	// the expression of the key is the host's code, and the engine may have been paused
 	// while it ran
-	if s.thr.State() != Started {
+	if s.thr.State() != Started || !s.live.Load() {
 		return eventproc.ErrNotTaken
 	}
 
