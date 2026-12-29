@@ -225,6 +225,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A message boundary and an Event Sub-Process take part in the conversation of their instance**
   (#416). The message of another order could interrupt this one.
 - **The steps behind a message boundary can read the message** (#416). It was lost.
+- **An interrupting boundary event can lead back to a Receive Task that it guards**, for a retry
+  or a reminder. The instance failed, because the new token waited for the message before the old
+  one had left.
 - **A signal that fires a boundary event gives its item to the steps behind it too.** It is
   written into the scope of the guarded activity.
 - **A datum keeps the id of its item definition in the record of an instance.** After an

@@ -347,6 +347,33 @@ func TestAHeldBoundaryNamesItsIteration(t *testing.T) {
 	require.Nil(t, (&messageAddress{}).iteration())
 }
 
+// FIX-066 T-9: the holder of a boundary brings a message of another conversation, and the
+// boundary goes on waiting.
+func TestAHeldBoundaryKeepsToItsConversation(t *testing.T) {
+	inst, err := New(watchedItems(t, false, make(chan string, 1), itemExpr()),
+		scope.EmptyDataPath, enginert.Default(), &recordingProducer{}, nil)
+	require.NoError(t, err)
+	inst.corr.associate("orderKey", "ORD-1")
+
+	ls := newLoopState(inst)
+	w := keyedWatch(t, inst, bareTrack(t, inst, nil))
+	w.held = true
+	ls.watchers[w.host.ID()] = []*boundaryWatch{w}
+
+	bring := func(order string) {
+		ls.fireHeldBoundary(t.Context(), heldArm{
+			trackID: w.host.ID(), defID: w.def.ID(),
+			eDef: firedConfirm(t, w.def.ID(), "b/"+order),
+		})
+	}
+
+	bring("ORD-2")
+	require.NotEmpty(t, ls.watchers)
+
+	bring("ORD-1")
+	require.Empty(t, ls.watchers)
+}
+
 // FIX-066 T-2: a wake for a boundary keeps the message for it, and one of another
 // conversation is refused.
 func TestAWakeForABoundaryKeepsItsMessage(t *testing.T) {

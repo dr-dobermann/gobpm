@@ -122,12 +122,16 @@ among those of catch events, and gives the message to the boundary.
 | T-5 | the key of a watch can't be evaluated | the instance fails |
 | T-6 | the hold of a boundary | it has the keys, the value and the ordinals; one that nobody takes fails the instance |
 | T-7 | the item of a boundary can't be bound | the instance fails |
+| T-8 | an interrupting boundary event (message, signal, error, escalation) leads back to its activity, which another message boundary guards too | the activity runs again and the instance completes |
+| T-9 | a holder brings a message of another conversation to an armed boundary | it doesn't fire, and the next message fires it |
 
 T-1 and T-2 are in `pkg/thresher/message_watch_test.go`, and without an engine in
 `internal/instance/message_watch_test.go`, with T-5 to T-7. T-3 is
 `internal/instance/snapshot/parallel_body_test.go`, and by registration
 `TestKeylessConcurrentWaitersRefused` in `pkg/thresher`; T-4 is
-`TestTwoTokensAtOneMessageAreRefused` in `internal/instance/msg_routing_test.go`.
+`TestTwoTokensAtOneMessageAreRefused` in `internal/instance/msg_routing_test.go`. T-8 is
+`pkg/thresher/boundary_back_test.go`, and T-9 is `TestAHeldBoundaryKeepsToItsConversation` in
+`internal/instance/message_watch_test.go`.
 
 ### §4.2 The gate
 
@@ -152,6 +156,11 @@ of the touched packages are run 15 times with the race detector.
   §2.9.3).
 - A key declared on an arm of an Event-Based Gateway isn't used.
 - An Error or Escalation boundary gives no data to its flow, as before.
+- A non-interrupting message boundary without a key that leads back to its own activity fails the
+  instance: two tokens then wait for one message.
+- Two messages with one key may come together while the engine holds the boundaries of two
+  iterations with that key. Both are then given to the first iteration, and the second message is
+  lost.
 
 ---
 
@@ -180,7 +189,23 @@ of the touched packages are run 15 times with the race detector.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| Documents | `32735c0e` | with FIX-065 |
+| Code | `8d0538c0` | T-1 to T-7 |
+| Review of the documents | `5f8b16ed` | the ADR, the guides and this document |
+| Review of the code | the next commit | the flow back to an activity; T-8, T-9 |
+
+### §8.2 Where the work differs from the first draft
+
+**A flow back to the guarded activity failed the instance.** An interrupting boundary event may lead
+back to its own activity, for a retry or a reminder. The engine started the new token before the old
+one had left, so for a moment two tokens waited for one message without a key. The refusal of
+§3.2.1 then failed the instance. The same had happened before this fix to a Receive Task whose
+boundary event led back to it. `leaveBy` ends the waits of the activity first now, for every
+interrupting boundary event.
 
 ---
 
