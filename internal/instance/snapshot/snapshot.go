@@ -27,9 +27,9 @@ type Snapshot struct {
 	Flows       map[string]*flow.SequenceFlow
 	Properties  []*data.Property
 	// DataObjects are the Process-level Data Objects, cloned per instance so no
-	// two instances share DataObject state (SRD-063 FR-2). Seeded into the root
-	// scope at instance start; their task associations are re-pointed at these
-	// clones by wireClonedDataObjects.
+	// two instances share DataObject state (ADR-030, §2.3). Seeded into the root
+	// scope at instance start; a task's association resolves the Data Object
+	// there by name.
 	DataObjects []*dataobjects.DataObject
 	// IOSpec is the process's declared I/O contract (ADR-040), nil for a
 	// contract-less process. Shared by reference across clones: a
@@ -39,7 +39,7 @@ type Snapshot struct {
 	// CorrelationKeys are the process's declared correlation keys (the Key of
 	// each CorrelationSubscription). An in-instance receiver derives them from
 	// an incoming message's payload to grow the instance's conversation key-set
-	// (lazy association — SRD-017 §4.5). Immutable config, shared by Clone.
+	// (lazy association — ADR-016, §2.4). Immutable config, shared by Clone.
 	CorrelationKeys []*bpmncommon.CorrelationKey
 	// IterationKeys names the correlation keys by which the catches of the process,
 	// at any depth, tell their iterations apart (ADR-006, §2.9.3). They say nothing
@@ -52,22 +52,22 @@ type Snapshot struct {
 	// node graph. Engine-agnostic descriptors only; immutable, shared by Clone.
 	InstantiatingStarts []InstantiatingStart
 	// Version is the registered process version this snapshot belongs to
-	// (SRD-070 FR-1): the thresher stamps it at registration, clones carry
-	// it, and a checkpoint pins (ProcessID, Version) so recovery re-clones
-	// exactly the version the instance started from. Zero means
-	// "unregistered" (a snapshot built outside the registry).
+	// (ADR-033, §2.1): the thresher stamps it at registration, clones carry it,
+	// and a checkpoint pins (ProcessID, Version) so recovery re-clones exactly
+	// the version the instance started from. Zero means "unregistered" (a
+	// snapshot built outside the registry).
 	Version int
 
 	// HasConditionals reports whether any node carries a Conditional event
-	// definition (catch, boundary, or event-based-gateway arm), precomputed
-	// once by New (SRD-048): a track emits the commit-diff signal to the
-	// instance loop only when true, so a conditional-free process never pays
-	// for it. Immutable, shared by Clone.
+	// definition (catch, boundary, or event-based-gateway arm), precomputed once
+	// by New: a track emits the commit-diff signal to the instance loop only
+	// when true, so a conditional-free process never pays for it. Immutable,
+	// shared by Clone.
 	HasConditionals bool
 }
 
 // cloneProcessData deep-copies a process's properties and data objects for the
-// snapshot template (FIX-016; SRD-063 FR-2), so the frozen snapshot owns private
+// snapshot template (ADR-019, §2.3), so the frozen snapshot owns private
 // instances a later process edit can't reach.
 func cloneProcessData(
 	p *process.Process,
@@ -111,7 +111,7 @@ func New(
 	// Clone the process properties and data objects into the snapshot so the
 	// frozen template owns private instances — like the node graph cloned below
 	// — and a process edit after registration can't reach the registered version
-	// (FIX-016, ADR-019, §2.3; SRD-063 FR-2 for data objects).
+	// (ADR-019, §2.3).
 	props, dobjs, err := cloneProcessData(p)
 	if err != nil {
 		return nil, err
@@ -149,8 +149,8 @@ func New(
 		s.Nodes[n.ID()] = cn
 
 		// An instantiate ReceiveTask with no incoming flow is a valid process
-		// instantiation point on its own (BPMN §13.3.3) — the task-shaped peer
-		// of a message start event.
+		// instantiation point on its own (ADR-015, §2.4) — the task-shaped peer of
+		// a message start event.
 		if isInstantiatingTask(n) {
 			instStartExists = true
 		}
@@ -180,9 +180,9 @@ func New(
 		}
 	}
 
-	// BPMN requires that, if there is an EndEvent, the process has an
-	// instantiation point: a StartEvent or a no-incoming instantiate
-	// ReceiveTask (§13.3.3).
+	// BPMN requires a StartEvent if there is an EndEvent (BPMN §10.5.2). A
+	// no-incoming instantiate ReceiveTask counts as one here, because it
+	// instantiates the process too (ADR-015, §2.4).
 	if !hasInstantiationPoint(seExists, eeExists, instStartExists) {
 		return nil,
 			errs.New(
@@ -197,7 +197,7 @@ func New(
 
 	// Wire the cloned graph the same way Clone does — relink flows between the
 	// clones, remap default flows, rebind boundary events — so the snapshot is
-	// born isolated in a single pass over the definition (SRD-031.A §3.3).
+	// born isolated in a single pass over the definition.
 	flows, err := flow.WireClonedGraph(s.Nodes, srcNodes, srcFlows)
 	if err != nil {
 		return nil, err
@@ -217,9 +217,8 @@ func New(
 
 // hasConditionals reports whether any event node — an intermediate catch, a
 // boundary event, or an event-based-gateway arm — carries a Conditional
-// definition at ANY nesting depth (SRD-048; deep per SRD-049 FR-5: an inner
-// conditional must arm too). One walk at snapshot build; the flag gates the
-// per-commit evDataCommit emit.
+// definition at ANY nesting depth (an inner conditional must arm too). One
+// walk at snapshot build; the flag gates the per-commit evDataCommit emit.
 func hasConditionals(nodes map[string]flow.Node) bool {
 	found := false
 
@@ -265,10 +264,9 @@ type nodeLister interface {
 	Nodes() []flow.Node
 }
 
-// NodeByID resolves a node anywhere in the snapshot's graph — the
-// top-level index first, then a deep walk into nested containers: a
-// mid-composite checkpoint records INNER nodes, which the top-level
-// index does not carry (SRD-082 FR-5).
+// NodeByID resolves a node anywhere in the snapshot's graph — the top-level
+// index first, then a deep walk into nested containers: a mid-composite
+// checkpoint records INNER nodes, which the top-level index does not carry.
 func (s *Snapshot) NodeByID(id string) (flow.Node, bool) {
 	if n, ok := s.Nodes[id]; ok {
 		return n, true
@@ -301,7 +299,7 @@ func (s *Snapshot) Walk(visit func(flow.Node) bool) bool {
 }
 
 // walkNodesDeep visits every node of the graph and, recursively, of every
-// nested container (SRD-049 FR-5). visit returning false stops the walk.
+// nested container. visit returning false stops the walk.
 func walkNodesDeep(nodes map[string]flow.Node, visit func(flow.Node) bool) bool {
 	for _, n := range nodes {
 		if !visit(n) {
@@ -326,7 +324,7 @@ func walkNodesDeep(nodes map[string]flow.Node, visit func(flow.Node) bool) bool 
 }
 
 // correlationKeys extracts the process's declared correlation keys — the Key of
-// each non-nil CorrelationSubscription — for the snapshot (SRD-017 §4.5). An
+// each non-nil CorrelationSubscription — for the snapshot (ADR-016, §2.4). An
 // in-instance receiver derives these from an incoming message to grow its
 // conversation key-set.
 func correlationKeys(p *process.Process) []*bpmncommon.CorrelationKey {
@@ -360,7 +358,7 @@ func cloneAfterCheck(n flow.Node) (flow.Node, error) {
 // checkUncorrelatedParallelMessage refuses the ONE iterated waiting shape
 // that is ambiguous in the model rather than merely unimplemented: a PARALLEL
 // Multi-Instance over a Message catch that declares no iteration correlation
-// (SRD-090.B FR-4, ADR-006, §2.9.5).
+// (ADR-006, §2.9.5).
 //
 // A Message is point-to-point — one envelope reaches one receiver (ADR-006,
 // §2.9.2) — so N instances waiting at once need something that says which
@@ -370,17 +368,15 @@ func cloneAfterCheck(n flow.Node) (flow.Node, error) {
 // instance waits at a time and each pass consumes one envelope, and it is a
 // coin toss where N wait together.
 //
-// Every other iterated waiting shape now builds: a sequential Multi-Instance,
+// Every other iterated waiting shape builds, except a parallel fan-out over
+// an external-worker task, refused below (#355): a sequential Multi-Instance,
 // a Standard Loop, and a parallel Multi-Instance over a Signal, Timer or
 // Conditional — those fan out to every waiting instance, which is their own
 // semantics rather than a fallback.
 //
-// This replaces the blanket refusal of any activity that both iterates and
-// waits. That guard existed because a wait was armed on ARRIVAL and an
-// in-place iteration never re-arrives, so passes after the first ran without
-// waiting; the decorator owning the subscription removes the arrival
-// dependency entirely (SRD-090.B FR-1/FR-2), so the construct is correct and
-// there is nothing left to refuse but the ambiguity.
+// The decorator owns the subscription, so a wait does not depend on ARRIVAL:
+// an in-place iteration never re-arrives, and a wait armed only on arrival
+// lets the passes after the first run without waiting.
 func checkUncorrelatedParallelMessage(n flow.Node) error {
 	if _, ok := parallelMultiInstance(n); !ok {
 		return nil
@@ -497,7 +493,7 @@ func parksOnWorker(n flow.Node) bool {
 
 // declaresIterationCorrelation reports whether the node says how a
 // concurrently-waiting iteration of it is addressed by an arriving message
-// (SRD-085 FR-3) — the declaration that makes a parallel fan-out over a
+// (ADR-006, §2.9.3) — the declaration that makes a parallel fan-out over a
 // Message unambiguous.
 func declaresIterationCorrelation(n flow.Node) bool {
 	_, ok := iterationKeyOf(n)
@@ -520,25 +516,25 @@ func iterationKeyOf(n flow.Node) (string, bool) {
 	return name, name != "" && expr != nil
 }
 
-// isInstantiatingTask reports whether n is a no-incoming instantiate
-// ReceiveTask — a valid process instantiation point on its own (BPMN §13.3.3).
-// Matched structurally to avoid coupling the snapshot to the activities package.
+// isInstantiatingTask reports whether n is a no-incoming instantiate ReceiveTask
+// — a valid process instantiation point on its own (ADR-015, §2.4). Matched
+// structurally to avoid coupling the snapshot to the activities package.
 func isInstantiatingTask(n flow.Node) bool {
 	rt, ok := n.(interface{ Instantiate() bool })
 
 	return ok && rt.Instantiate() && len(n.Incoming()) == 0
 }
 
-// hasInstantiationPoint reports whether the process can be instantiated for
-// BPMN's rule that a process containing an EndEvent must have an instantiation
-// point — a StartEvent or a no-incoming instantiate ReceiveTask (§13.3.3).
+// hasInstantiationPoint reports whether a process with an EndEvent has an
+// instantiation point: a StartEvent (BPMN §10.5.2) or a no-incoming instantiate
+// ReceiveTask (ADR-015, §2.4).
 func hasInstantiationPoint(seExists, eeExists, instStartExists bool) bool {
 	return !eeExists || seExists || instStartExists
 }
 
 // cloneNode returns a clone of process node n, wrapping a clone failure with the
 // node's identity. A node clone fails when a property is value-less and thus
-// unclonable (FIX-017); a node without properties never errors.
+// unclonable; a node without properties never errors.
 func cloneNode(n flow.Node) (flow.Node, error) {
 	cn, err := n.Clone()
 	if err != nil {
@@ -555,9 +551,9 @@ func cloneNode(n flow.Node) (flow.Node, error) {
 // immutable configuration shared by reference, its runtime state fresh) and the
 // flow graph is relinked between the clones, so an instance built from the clone
 // mutates only its own nodes. Properties are cloned too — they carry per-instance
-// mutable runtime state, so each instance owns its own (FIX-016). The genuinely
-// immutable header — process id/name, correlation-key definitions and
-// instantiating-start descriptors — is shared by reference. See ADR-009.
+// mutable runtime state, so each instance owns its own. The genuinely immutable
+// header — process id/name, correlation-key definitions and instantiating-start
+// descriptors — is shared by reference. See ADR-009.
 func (s *Snapshot) Clone() (*Snapshot, error) {
 	props, err := data.CloneProperties(s.Properties)
 	if err != nil {

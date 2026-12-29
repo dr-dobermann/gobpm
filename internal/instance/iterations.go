@@ -8,9 +8,9 @@ import (
 
 // iterationFact is what an activity's iteration reports about itself: the
 // shape, the frozen total, and how the iterations ended. It is the durable
-// half of §2.9's attributes — the counts themselves stay at the activity's
-// own scope, where a completionCondition and a composite body read them by
-// walk-up, and end with the activation.
+// half of ADR-025, §2.9's attributes — the counts themselves stay at the
+// activity's own scope, where a completionCondition and a composite body read
+// them by walk-up, and end with the activation.
 type iterationFact struct {
 	Kind       string `json:"kind"`
 	Total      int    `json:"total"`

@@ -13,12 +13,12 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// The compensation sweep (ADR-026, §2.2 and §2.4, SRD-059 FR-5/FR-6/FR-8): a
-// Compensation throw resolves DIRECTLY against the completion ledger — never
-// the hub. Targeted (activityRef) or scope-wide (reverse completion order),
-// handlers run SEQUENTIALLY as spawned tracks; a wait-for-completion thrower
-// parks and resumes when the sweep drains. Unresolved compensation is logged,
-// never silent, never a fault. All state is loop-owned.
+// The compensation sweep (ADR-026, §2.2, §2.4 and §2.6): a Compensation throw
+// resolves DIRECTLY against the completion ledger — never the hub. Targeted
+// (activityRef) or scope-wide (reverse completion order), handlers run
+// SEQUENTIALLY as spawned tracks; a wait-for-completion thrower parks and
+// resumes when the sweep drains. Unresolved compensation is logged, never
+// silent, never a fault. All state is loop-owned.
 
 // compensationDoneTrigger is the internal trigger of the sweep-completion
 // sentinel the loop delivers to a parked wait-throw (the scopeDone pattern).
@@ -37,8 +37,8 @@ func newCompensationDone() *compensationDone {
 
 // GetItemsList reports no payload: the sentinel embeds a nil
 // flow.EventDefinition, so without this override the promoted method
-// nil-derefs the moment anything asks — and since SRD-085 the delivery
-// path asks every definition for its item (track.deliver's capture).
+// nil-derefs the moment anything asks — and the delivery path asks every
+// definition for its item (track.deliver's capture).
 func (*compensationDone) GetItemsList() []*data.ItemDefinition { return nil }
 
 // Type implements flow.EventDefinition for the sentinel.
@@ -54,7 +54,7 @@ func (*compensationDone) ID() string { return "gobpm-compensation-done" }
 // fire-and-forget throw), and the scope context handlers spawn in.
 type compSweep struct {
 	thrower *track
-	// txHost tags a Transaction-abort sweep (SRD-061 FR-5): when set, the sweep
+	// txHost tags a Transaction-abort sweep (ADR-028, §2.3): when set, the sweep
 	// drives finalizeTransaction (terminate residuals, exit via the Cancel
 	// boundary) once it drains, instead of resuming a parked compensation thrower.
 	txHost *track
@@ -63,12 +63,12 @@ type compSweep struct {
 	wait   bool
 }
 
-// applyCompensate resolves a Compensation throw (SRD-059 FR-6): report Thrown,
-// collect the targeted entry or the scope's whole ledger in reverse completion
-// order (consuming them — a compensated entry leaves the ledger), and start
-// the sequential sweep. A wait-for-completion thrower is registered
-// parked-and-undelivered so the drain can resume it. Runs on the loop
-// goroutine.
+// applyCompensate resolves a Compensation throw (ADR-026, §2.2 and §2.4):
+// report Thrown, collect the targeted entry or the scope's whole ledger in
+// reverse completion order (consuming them — a compensated entry leaves the
+// ledger), and start the sequential sweep. A wait-for-completion thrower is
+// registered parked-and-undelivered so the drain can resume it. Runs on the
+// loop goroutine.
 func (ls *loopState) applyCompensate(ctx context.Context, ev trackEvent) {
 	if ev.compWait {
 		ls.waiting[ev.track.ID()] = struct{}{}
@@ -143,7 +143,7 @@ func (ls *loopState) collectCompensation(
 
 // extractLedgerEntry removes and returns the entry with activityID == ref,
 // searching folded children recursively (a targeted throw may address an
-// activity inside a completed Sub-Process — SRD-059 FR-6).
+// activity inside a completed Sub-Process — ADR-026, §2.2).
 func extractLedgerEntry(
 	book []*ledgerEntry,
 	ref string,
@@ -211,9 +211,9 @@ func (ls *loopState) runNextCompensation(ctx context.Context, sweep *compSweep) 
 
 	ht.scopePath = sweep.path
 	if le.handlerEventSub {
-		// the handler is a compensation Event Sub-Process: it parks as a
-		// scope host and its fresh child scope is seeded with the snapshot at
-		// open (shadowing reads; SRD-059 FR-4 for the composite form).
+		// the handler is a compensation Event Sub-Process: it parks as a scope host
+		// and its fresh child scope is seeded with the snapshot at open (shadowing
+		// reads).
 		ht.compScopeSeed = le.snapshot
 	} else {
 		// a boundary-handler activity reads the snapshot through its frame
@@ -271,11 +271,11 @@ type sweepRun struct {
 }
 
 // compensationTrackEnded advances the sweep when a handler track finishes
-// (SRD-059 FR-6): a normal end reports Compensated and runs the next entry; a
-// failure aborts the sweep — the handler's fault travels the ordinary Error
-// chain (`Compensating → Failed`), and the thrower is resumed either way (its
-// wait is over). Returns false when the track is not a sweep handler. Runs on
-// the loop goroutine.
+// (ADR-026, §2.7): a normal end reports Compensated and runs the next entry;
+// a failure aborts the sweep (#434) — the handler's fault travels the
+// ordinary Error chain (`Compensating → Failed`), and the thrower is resumed
+// either way (its wait is over). Returns false when the track is not a sweep
+// handler. Runs on the loop goroutine.
 func (ls *loopState) compensationTrackEnded(
 	ctx context.Context,
 	t *track,
@@ -318,8 +318,8 @@ func (ls *loopState) compensationTrackEnded(
 func (ls *loopState) finishSweep(ctx context.Context, sweep *compSweep) {
 	// a Transaction-abort sweep: the ACID-like compensation barrier drained, so
 	// finalize the abort — terminate the residual tracks and exit via the Cancel
-	// boundary (SRD-061 FR-5 steps 2–3). Skipped while stopping: a tearing-down
-	// instance abandons the exit.
+	// boundary (ADR-028, §2.3). Skipped while stopping: a tearing-down instance
+	// abandons the exit.
 	if sweep.txHost != nil {
 		if !ls.stopping {
 			ls.finalizeTransaction(ctx, sweep)
@@ -341,14 +341,13 @@ func (ls *loopState) finishSweep(ctx context.Context, sweep *compSweep) {
 	sweep.thrower = nil // resume once
 }
 
-// adoptRestoredSweeps resumes the checkpoint-recorded compensation
-// sweeps (SRD-082 FR-6): the queue rebuilds from the records with the
-// RUNNING entry prepended — its handler re-runs (an effect;
-// at-least-once per ADR-033, §2.3, well-defined over the immutable
-// snapshot) — the parked thrower re-registers for the drain's
-// sentinel, and a Transaction-abort sweep re-marks its scope aborting
-// so residual drains keep deferring to finalizeTransaction. Runs on
-// the loop goroutine, after the initial spawns.
+// adoptRestoredSweeps resumes the checkpoint-recorded compensation sweeps
+// (ADR-033, §2.10): the queue rebuilds from the records with the RUNNING
+// entry prepended — its handler re-runs (an effect; at-least-once per
+// ADR-033, §2.3, well-defined over the immutable snapshot) — the parked
+// thrower re-registers for the drain's sentinel, and a Transaction-abort
+// sweep re-marks its scope aborting so residual drains keep deferring to
+// finalizeTransaction. Runs on the loop goroutine, after the initial spawns.
 func (ls *loopState) adoptRestoredSweeps(ctx context.Context) error {
 	for i := range ls.inst.restoredSweeps {
 		rec := &ls.inst.restoredSweeps[i]
@@ -427,7 +426,7 @@ func (ls *loopState) scopeCanceled(path scope.DataPath) bool {
 
 // reportUnresolvedCompensation logs a throw that resolved to nothing — an
 // unknown or never-completed activityRef, or a scope-wide sweep over an empty
-// ledger (SRD-059 FR-8). It is NOT a fault — execution continues; the fact
+// ledger (ADR-026, §2.6). It is NOT a fault — execution continues; the fact
 // echoes at Warn (the cross-cutting uncaught-events-always-log rule).
 func (ls *loopState) reportUnresolvedCompensation(ev trackEvent) {
 	details := map[string]string{
@@ -445,7 +444,7 @@ func (ls *loopState) reportUnresolvedCompensation(ev trackEvent) {
 }
 
 // seedFrameInputs loads a compensation snapshot into an execution frame's
-// INPUT side (SRD-059 FR-4): reads resolve frame-first, and Commit pushes
+// INPUT side (ADR-026, §2.5): reads resolve frame-first, and Commit pushes
 // only outputs and puts — so the snapshot is a pure read surface. Runs on the
 // handler track's goroutine.
 func seedFrameInputs(f *scope.Frame, seed []data.Data) error {
@@ -467,8 +466,8 @@ func seedFrameInputs(f *scope.Frame, seed []data.Data) error {
 }
 
 // applyThrowPropagation routes the non-fault throw propagations — Escalation
-// (SRD-058) and Compensation (SRD-059) — keeping the loop's apply dispatch
-// under its complexity budget.
+// and Compensation — keeping the loop's apply dispatch under its complexity
+// budget.
 func (ls *loopState) applyThrowPropagation(ctx context.Context, ev trackEvent) {
 	if ev.kind == evEscalate {
 		ls.applyEscalate(ctx, ev)

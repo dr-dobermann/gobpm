@@ -49,16 +49,16 @@ const (
 
 // DataReader returns the instance's read-only root data reader — process
 // properties plus the runtime variables (StartedAt/CurrState/TracksCount). For
-// host observation (SRD-018): the returned value exposes only the read-only
-// service.DataReader surface, never a mutating method. Built once in New (an
-// empty frame at the process-root scope), so this getter cannot fail.
+// host observation (ADR-013, §2.1): the returned value exposes only the
+// read-only service.DataReader surface, never a mutating method. Built once in
+// New (an empty frame at the process-root scope), so this getter cannot fail.
 func (inst *Instance) DataReader() service.DataReader {
 	return inst.sc.reader
 }
 
 // RuntimeVar implements scope.RuntimeVarsSupplier: the data plane delegates
 // reads under the reserved RUNTIME subtree here, so every read observes the
-// live engine state (SRD-007 FR-9).
+// live engine state (ADR-010, §2.7).
 func (inst *Instance) RuntimeVar(name string) (data.Data, error) {
 	var d data.Value
 

@@ -11,8 +11,8 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// scopeHandlerWatch is one armed Event Sub-Process handler (SRD-052 FR-5): the
-// scope-level twin of boundaryWatch. It carries the event-sub node, its
+// scopeHandlerWatch is one armed Event Sub-Process handler (ADR-023, §2.10):
+// the scope-level twin of boundaryWatch. It carries the event-sub node, its
 // triggered start, and the start's trigger definition; on a hub fire its
 // ProcessEvent emits evScopeHandlerFire to the loop (the boundaryWatch idiom).
 // A Conditional-start handler is loopOwned — no hub waiter; its condWatch is
@@ -26,9 +26,9 @@ type scopeHandlerWatch struct {
 	loopOwned bool                 // Conditional — armed via a condWatch, not the hub
 	// registered says that the hub delivers the trigger to this watch.
 	registered bool
-	// interrupting is the triggered start's isInterrupting (SRD-053): an
-	// interrupting fire runs cancel-and-run; a non-interrupting fire forks a
-	// concurrent handler instance and leaves the watch armed.
+	// interrupting is the triggered start's isInterrupting: an interrupting fire
+	// runs cancel-and-run; a non-interrupting fire forks a concurrent handler
+	// instance and leaves the watch armed.
 	interrupting bool
 }
 
@@ -39,7 +39,7 @@ func (w *scopeHandlerWatch) ID() string {
 
 // ProcessEvent is called by the hub when the handler's trigger fires: it emits
 // evScopeHandlerFire to the loop, where the fire is arbitrated against the
-// scope's interrupting budget and run (SRD-052 FR-7; M3). Runs off the hub
+// scope's interrupting budget and run (ADR-023, §2.10). Runs off the hub
 // goroutine — it only emits, never mutates loop state.
 func (w *scopeHandlerWatch) ProcessEvent(
 	_ context.Context,
@@ -55,11 +55,11 @@ func (w *scopeHandlerWatch) ProcessEvent(
 }
 
 // armScopeHandlers arms every Event Sub-Process declared directly in nodes at
-// the scope path (SRD-052 FR-5): the boundary-watch pattern lifted from an
+// the scope path (ADR-023, §2.10): the boundary-watch pattern lifted from an
 // activity's window to a scope's window. Called when a scope opens (the
 // enclosing composite's inner nodes) and at instance start (the process's
 // top-level nodes at the root path). A scope with no event sub-processes arms
-// nothing (NFR-3). Runs on the loop goroutine.
+// nothing. Runs on the loop goroutine.
 func (ls *loopState) armScopeHandlers(
 	ctx context.Context,
 	nodes []flow.Node,
@@ -83,9 +83,8 @@ func (ls *loopState) armScopeHandlers(
 			continue
 		}
 
-		// the triggered start's mode drives the fire (SRD-053); default
-		// interrupting if the node somehow doesn't expose it (unreachable for a
-		// validated StartEvent).
+		// the triggered start's mode drives the fire; default interrupting if the
+		// node somehow doesn't expose it (unreachable for a validated StartEvent).
 		interrupting := true
 		if si, ok := start.(interface{ IsInterrupting() bool }); ok {
 			interrupting = si.IsInterrupting()
@@ -97,13 +96,13 @@ func (ls *loopState) armScopeHandlers(
 		}
 
 		// A Conditional, Error, Escalation, or Compensation start is not a hub
-		// waiter: the Conditional is loop-owned (armed as a condWatch below);
-		// an Error is caught by the §2.6 scope-chain walk at the throw site
+		// waiter: the Conditional is loop-owned (armed as a condWatch below); an
+		// Error is caught by the scope-chain walk (ADR-023, §2.6) at the throw site
 		// (matchErrorScopeChain), an Escalation likewise
-		// (matchEscalationScopeChain, SRD-058 FR-6), and a Compensation start
-		// is its enclosing Sub-Process's own compensation handler — recorded
-		// into the parent's completion ledger at scope completion
-		// (recordScopeCompletion, SRD-059 FR-7) — never hub-armed.
+		// (matchEscalationScopeChain), and a Compensation start is its enclosing
+		// Sub-Process's own compensation handler — recorded into the parent's
+		// completion ledger at scope completion (recordScopeCompletion, ADR-026,
+		// §2.3) — never hub-armed.
 		switch def.Type() {
 		case flow.TriggerConditional:
 			w.loopOwned = true
@@ -165,7 +164,7 @@ func (ls *loopState) handlersArmed() bool {
 	return false
 }
 
-// disarmScopeHandlers tears down every handler armed at path (SRD-052 FR-5):
+// disarmScopeHandlers tears down every handler armed at path (ADR-023, §2.10):
 // the scope drained, was canceled, or its interrupting budget closed, so its
 // handlers no longer guard anything. Best-effort hub unregister (a miss is the
 // idempotent case). Runs on the loop goroutine.
@@ -187,7 +186,7 @@ func (ls *loopState) disarmScopeHandlers(path scope.DataPath) {
 }
 
 // reportHandler emits one Boundary-family fact for a scope handler's
-// arm/disarm/fire lifecycle (SRD-052 FR-10) — the event-sub node, its trigger
+// arm/disarm/fire lifecycle (ADR-013, §2.6) — the event-sub node, its trigger
 // definition, and the scope path.
 func (ls *loopState) reportHandler(
 	w *scopeHandlerWatch,
@@ -206,10 +205,10 @@ func (ls *loopState) reportHandler(
 }
 
 // fireScopeHandler applies an interrupting Event Sub-Process fire on the loop
-// goroutine (SRD-052 FR-7) — the scope-level peer of fireBoundary. A late fire
+// goroutine (ADR-023, §2.10) — the scope-level peer of fireBoundary. A late fire
 // whose handler already disarmed (its scope closed, the budget spent) is void,
 // the armedFor race guard one scope up. Otherwise it arbitrates the fire against
-// the scope's shared interrupting budget (FR-6) and runs the cancel-and-run.
+// the scope's shared interrupting budget and runs the cancel-and-run.
 func (ls *loopState) fireScopeHandler(ctx context.Context, ev trackEvent) {
 	if ls.stopping {
 		return
@@ -221,8 +220,8 @@ func (ls *loopState) fireScopeHandler(ctx context.Context, ev trackEvent) {
 	}
 
 	// non-interrupting: fork a concurrent handler instance and leave the watch
-	// armed to fire again — no budget, no sibling-cancel, no disarm (SRD-053
-	// FR-3/FR-5), the scope-level twin of a non-interrupting boundary.
+	// armed to fire again — no budget, no sibling-cancel, no disarm, the
+	// scope-level twin of a non-interrupting boundary.
 	if !w.interrupting {
 		ls.reportHandler(w, observability.PhaseFired)
 		ls.runNonInterruptingHandler(ctx, w, ev.eDef)
@@ -232,7 +231,7 @@ func (ls *loopState) fireScopeHandler(ctx context.Context, ev trackEvent) {
 
 	if ls.scopeInterrupted[w.path] {
 		// an interrupting handler (event-sub or boundary) already fired in this
-		// scope — the budget is spent, this fire is suppressed (FR-6).
+		// scope — the budget is spent, this fire is suppressed.
 		return
 	}
 
@@ -241,14 +240,14 @@ func (ls *loopState) fireScopeHandler(ctx context.Context, ev trackEvent) {
 }
 
 // runNonInterruptingHandler forks a concurrent handler instance for a
-// non-interrupting fire (SRD-053 FR-3/FR-4): it spawns the handler as a track in
+// non-interrupting fire (ADR-023, §2.10): it spawns the handler as a track in
 // the enclosing scope with a UNIQUE child-scope segment (so concurrent fires of
 // the same handler open distinct scopes instead of serializing through the
-// re-entry queue) and that fire's own payload bound into its own scope — and it
-// does NOT touch the scope's sibling tracks, the interrupting budget, or the
+// re-entry queue) and that fire's payload bound into the enclosing scope — and
+// it does NOT touch the scope's sibling tracks, the interrupting budget, or the
 // watch (which stays armed, multi-shot). The enclosing scope's drain accounting
-// holds it open until every live handler instance also drains (FR-6). Runs on
-// the loop goroutine.
+// holds it open until every live handler instance also drains. Runs on the loop
+// goroutine.
 func (ls *loopState) runNonInterruptingHandler(
 	ctx context.Context,
 	w *scopeHandlerWatch,
@@ -267,8 +266,8 @@ func (ls *loopState) runNonInterruptingHandler(
 
 	// bind the trigger payload into the enclosing scope, read by the handler's
 	// inner nodes via walk-up (as the interrupting handler does). Concurrent
-	// non-interrupting instances share this binding; per-instance payload
-	// isolation is a deferred refinement (SRD-053 §4.3).
+	// non-interrupting handlers share this binding: the payload of a later
+	// trigger replaces that of an earlier one (ADR-023, §2.10).
 	if payload != nil {
 		if err := ls.inst.sc.bindEventPayloadAt(w.path, payload); err != nil {
 			ls.inst.fail(err)
@@ -286,11 +285,11 @@ func (ls *loopState) runNonInterruptingHandler(
 }
 
 // runScopeHandler executes the interrupting cancel-and-run for a fired handler
-// (SRD-052 FR-7), shared by the trigger-fire path (fireScopeHandler) and the
-// Error-chain catch (matchErrorScopeChain, FR-8). It spends the scope's
-// interrupting budget, binds the trigger's payload into the enclosing scope (the
-// handler reads it by walk-up), spawns the handler as a track in that scope
-// BEFORE canceling the siblings — so the enclosing scope's drain counter never
+// (ADR-023, §2.10), shared by the trigger-fire path (fireScopeHandler) and the
+// Error-chain catch (matchErrorScopeChain). It spends the scope's interrupting
+// budget, binds the trigger's payload into the enclosing scope (the handler
+// reads it by walk-up), spawns the handler as a track in that scope BEFORE
+// canceling the siblings — so the enclosing scope's drain counter never
 // prematurely hits zero — then closes the scope's remaining handlers. Runs on
 // the loop goroutine.
 func (ls *loopState) runScopeHandler(
@@ -313,7 +312,7 @@ func (ls *loopState) runScopeHandler(
 
 	// bind the trigger's payload into the enclosing scope, so the handler's
 	// inner nodes observe the event data by walking up from their own child
-	// scope (FR-7; one scope down from a born-from-event instance's root bind).
+	// scope (one scope down from a born-from-event instance's root bind).
 	if payload != nil {
 		if err = ls.inst.sc.bindEventPayloadAt(w.path, payload); err != nil {
 			ls.inst.fail(err)
@@ -345,22 +344,22 @@ func (ls *loopState) runScopeHandler(
 	ls.spawn(ctx, ht)
 
 	// cancel the enclosing scope's other tracks — its data plane STAYS OPEN, so
-	// the handler runs in the parent's data context (FR-7 step 1); the handler
-	// track and its own child scope are kept.
+	// the handler runs in the parent's data context; the handler track and its
+	// own child scope are kept.
 	ls.interruptScopeSiblings(ctx, w.path, ht.ID(), childPrefix)
 
 	// the scope is interrupted — its other handlers no longer guard it, and the
-	// fired handler's own waiter is one-shot (FR-6).
+	// fired handler's own waiter is one-shot.
 	ls.disarmScopeHandlers(w.path)
 }
 
 // interruptScopeSiblings stops every live track under path except the handler
 // track keepID and its own child subtree keepPrefix, and closes the nested
 // scopes among the canceled siblings — leaving the enclosing scope's own data
-// plane and entry (and the handler's freshly-opened scope) intact (SRD-052
-// FR-7). It mirrors cancelScope but preserves the scope itself: the handler runs
-// on in it, and the stopped siblings decrement the scope's drain counter through
-// their own evEnded (each goroutine returns and emits it), so the scope
+// plane and entry (and the handler's freshly-opened scope) intact (ADR-023,
+// §2.10). It mirrors cancelScope but preserves the scope itself: the handler
+// runs on in it, and the stopped siblings decrement the scope's drain counter
+// through their own evEnded (each goroutine returns and emits it), so the scope
 // completes only once the handler also drains. A canceled nested track's later
 // evEnded finds its entry already gone and no-ops, so no stray host-resume
 // fires. Runs on the loop goroutine.
@@ -433,7 +432,8 @@ func (ls *loopState) handlerWatchFor(node flow.Node) *scopeHandlerWatch {
 }
 
 // disarmAllScopeHandlers tears down every armed handler across all scopes — the
-// instance is terminating (drop), so no handler guards anything (SRD-052 FR-5).
+// instance is terminating (drop), so no handler guards anything (ADR-023,
+// §2.10).
 func (ls *loopState) disarmAllScopeHandlers() {
 	for path := range ls.scopeHandlers {
 		ls.disarmScopeHandlers(path)
@@ -457,8 +457,8 @@ func rootNodes(inst *Instance) []flow.Node {
 
 // handlerSeeds returns the seed nodes for an Event Sub-Process scope: the
 // targets of its triggered start's outgoing flows — the start is treated as
-// already fired, so its successors run (SRD-052 FR-7). Empty when the start has
-// no outgoing (a degenerate handler).
+// already fired, so its successors run (ADR-023, §2.10). Empty when the start
+// has no outgoing (a degenerate handler).
 func handlerSeeds(sh scopeHost) []flow.Node {
 	start, _, ok := triggeredStartOf(sh)
 	if !ok {

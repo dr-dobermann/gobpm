@@ -22,7 +22,7 @@ func (inst *Instance) RegisterEvent(
 ) error {
 	// Validate the arguments BEFORE the state-specific branch below builds a
 	// diagnostic from proc.ID() — a nil processor must not panic the terminal
-	// path (FIX-010).
+	// path.
 	if proc == nil {
 		return errs.New(
 			errs.M("empty EventProcessor"),
@@ -38,7 +38,7 @@ func (inst *Instance) RegisterEvent(
 	// Event registration is legitimate while the instance is being built
 	// (Created — start-event nodes register here) or running (Active — boundary
 	// / intermediate catch events); it is refused only on a terminal instance
-	// that can no longer act on a fired event (FIX-002 RC1).
+	// that can no longer act on a fired event.
 	is := inst.State()
 	if is != Created && is != Active {
 		return errs.New(

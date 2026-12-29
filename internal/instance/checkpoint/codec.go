@@ -1,8 +1,7 @@
-// Package checkpoint owns the instance checkpoint document (ADR-033,
-// SRD-070): the canonical value codec in this file turns committed
-// process data into a tagged, schema-stable JSON form and back. The
-// codec is private to the checkpoint layer on purpose — the public
-// value API carries no wire format (SRD-070 §4.4).
+// Package checkpoint owns the instance checkpoint document (ADR-033, §2.1):
+// the canonical value codec in this file turns committed process data into a
+// tagged, schema-stable JSON form and back. The codec is private to the
+// checkpoint layer on purpose — the public value API carries no wire format.
 package checkpoint
 
 import (
@@ -50,10 +49,10 @@ const (
 	kindRecord = "record"
 	kindMap    = "map"
 	kindTime   = "time"
-	// kindNil is an explicit hole: a parallel Multi-Instance stages into
-	// a slice PRE-SIZED to N, so unfilled and canceled slots are nil —
-	// in the staging record and in the published output alike (SRD-082
-	// FR-4; before it, one nil poisoned every later checkpoint).
+	// kindNil is an explicit hole: a parallel Multi-Instance stages into a slice
+	// PRE-SIZED to N, so unfilled and canceled slots are nil — in the staging
+	// record and in the published output alike. Without this kind one nil would
+	// fail every later checkpoint.
 	kindNil = "nil"
 )
 
@@ -76,9 +75,8 @@ const (
 	kindFloat64 = "float64"
 )
 
-// EncodeData encodes one scope's committed data set. The scopePath
-// rides only into error context — an unencodable payload must name
-// where it lives (SRD-070 FR-2).
+// EncodeData encodes one scope's committed data set. The scopePath rides only
+// into error context — an unencodable payload must name where it lives.
 func EncodeData(
 	ctx context.Context,
 	scopePath string,
@@ -115,9 +113,9 @@ func EncodeData(
 	return raw, nil
 }
 
-// EncodeValue encodes ONE canonical value — the staged iteration
-// outputs of an own-iteration composite (SRD-082 FR-1). where names
-// the owner in error context, the EncodeData discipline.
+// EncodeValue encodes ONE canonical value — the staged iteration outputs of
+// an own-iteration composite (ADR-033, §2.1, item 5). where names the owner
+// in error context, the EncodeData discipline.
 func EncodeValue(
 	ctx context.Context, where string, v data.Value,
 ) (json.RawMessage, error) {

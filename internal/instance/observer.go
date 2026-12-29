@@ -9,9 +9,9 @@ type obsReg struct {
 }
 
 // AddObserver registers a sink on the instance's observation stream and returns
-// a cancel func that deregisters it (SRD-018). The sink receives the canonical
-// observability.Fact — one event type from emitter to delivery (SRD-041
-// FR-1). It MUST NOT block: it is called on the execution hot path (every
+// a cancel func that deregisters it. The sink receives the canonical
+// observability.Fact — one event type from emitter to delivery (ADR-013,
+// §2.7a). It MUST NOT block: it is called on the execution hot path (every
 // instance/track transition) under a read lock, so the public thresher handle
 // wraps it with a buffered, lossy, separately-drained delivery. A nil sink is
 // ignored.
@@ -47,13 +47,13 @@ func (inst *Instance) removeObserver(id uint64) {
 	}
 }
 
-// observe is the single emission point for an instance-scope observable event
-// (SRD-041 FR-4). It stamps the event's timestamp and instance_id, fans it out
-// to the instance's local handle observers (the v.1 path — built only when
-// someone listens, preserving the notify hot-path guard, NFR-1), and forwards it
-// to the engine sink, which writes the operator-log echo and fans out to the
-// engine-scope observers. The engine fan-out/echo runs off the obsMu lock, so a
-// slow producer never stalls the local dispatch.
+// report is the single emission point for an instance-scope observable event
+// (ADR-013, §2.7). It stamps the event's timestamp and instance_id, fans it out
+// to the instance's local handle observers (built only when someone listens,
+// preserving the notify hot-path guard), and forwards it to the engine sink,
+// which writes the operator-log echo and fans out to the engine-scope observers.
+// The engine fan-out/echo runs off the obsMu lock, so a slow producer never
+// stalls the local dispatch.
 func (inst *Instance) report(ev observability.Fact) {
 	inst.obsMu.RLock()
 	hasLocal := len(inst.observers) > 0
@@ -66,9 +66,9 @@ func (inst *Instance) report(ev observability.Fact) {
 		sink = inst.Reporter()
 	}
 
-	// The hot-path guard (NFR-1): with no local observer AND no engine sink,
-	// nobody listens and nothing echoes, so skip building the event entirely —
-	// and never touch the (possibly absent) runtime.
+	// The hot-path guard: with no local observer AND no engine sink, nobody
+	// listens and nothing echoes, so skip building the event entirely — and
+	// never touch the (possibly absent) runtime.
 	if !hasLocal && sink == nil {
 		return
 	}
@@ -88,7 +88,7 @@ func (inst *Instance) report(ev observability.Fact) {
 		ev.Details[observability.AttrInstanceID] = inst.ID()
 	}
 
-	// Call linkage (SRD-050 FR-4): a child instance stamps its caller's ids on
+	// Call linkage (ADR-023, §2.7): a child instance stamps its caller's ids on
 	// every fact so the trace stitches across the reuse boundary. Empty for a
 	// top-level instance — the stamp then adds nothing.
 	if inst.parentInstanceID != "" {
@@ -118,9 +118,9 @@ func (inst *Instance) fanoutLocal(ev observability.Fact) {
 	}
 }
 
-// Report emits one instance-scoped fact through the standard emission
-// point (SRD-070 FR-7: the engine announces Recovered on the restored
-// instance's own stream, stamped like every other instance fact).
+// Report emits one instance-scoped fact through the standard emission point
+// (ADR-033, §2.9: the engine announces Recovered on the restored instance's
+// own stream, stamped like every other instance fact).
 func (inst *Instance) Report(ev observability.Fact) {
 	inst.report(ev)
 }

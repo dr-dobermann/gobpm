@@ -17,8 +17,8 @@ type execEnv struct {
 	*Instance
 
 	frame *scope.Frame
-	// track is the executing track (nil for transient evaluation frames):
-	// the scoped Terminate routes by ITS scope path (SRD-049 FR-11).
+	// track is the executing track (nil for transient evaluation frames): the
+	// scoped Terminate routes by ITS scope path (ADR-023, §2.5).
 	track *track
 }
 
@@ -33,11 +33,10 @@ func newExecEnv(inst *Instance, f *scope.Frame, t *track) *execEnv {
 	}
 }
 
-// ReceivedItem returns THIS delivery's captured payload for the
-// executing node (ADR-006, §2.9.1, SRD-085 FR-1) — the capability a
-// message-consuming executor (ReceiveTask) probes to bind the payload
-// of ITS OWN delivery, never a node-resident slot. nil when this
-// execution carries none.
+// ReceivedItem returns THIS delivery's captured payload for the executing
+// node (ADR-006, §2.9.1) — the capability a message-consuming executor
+// (ReceiveTask) probes to bind the payload of ITS OWN delivery, never a
+// node-resident slot. nil when this execution carries none.
 func (e *execEnv) ReceivedItem() *data.ItemDefinition {
 	if e.frame == nil {
 		return nil
@@ -62,21 +61,21 @@ type reporterFunc func(observability.Fact)
 func (f reporterFunc) Report(ev observability.Fact) { f(ev) }
 
 // Reporter overrides the embedded engine-level reporter with the instance's
-// single emission point (SRD-041 FR-4): a node-side fact (e.g. the Business
-// Rule Task's KindRules audit, SRD-060 FR-6) gets the instance_id stamp and
-// the handle observers' local fan-out IN ADDITION to the engine echo/fan-out
-// — exactly what every internal emitter gets. Without this override a node
-// would reach the raw engine sink and its facts would silently skip the
-// instance's own observers.
+// single emission point (ADR-013, §2.8): a node-side fact (e.g. the Business
+// Rule Task's KindRules audit) gets the instance_id stamp and the handle
+// observers' local fan-out IN ADDITION to the engine echo/fan-out — exactly
+// what every internal emitter gets. Without this override a node would reach
+// the raw engine sink and its facts would silently skip the instance's own
+// observers.
 func (e *execEnv) Reporter() observability.Reporter {
 	return reporterFunc(e.report)
 }
 
-// Terminate overrides the instance-level Terminate with the scoped
-// semantics (BPMN §13.5.6, ADR-023, §2.5): a Terminate End Event reached
-// INSIDE a sub-process terminates only its enclosing scope — the loop
-// discards that scope's tokens and the parent continues; at the root (or
-// from a track-less frame) it keeps the whole-instance behavior.
+// Terminate overrides the instance-level Terminate with the scoped semantics
+// (ADR-023, §2.5): a Terminate End Event reached INSIDE a sub-process
+// terminates only its enclosing scope — the loop discards that scope's tokens
+// and the parent continues; at the root (or from a track-less frame) it keeps
+// the whole-instance behavior.
 func (e *execEnv) Terminate() {
 	if e.track == nil || e.track.scopePath == e.sc.root {
 		e.Instance.Terminate()
@@ -88,11 +87,11 @@ func (e *execEnv) Terminate() {
 }
 
 // Escalate raises a non-critical escalation on the executing track (an
-// Escalation Intermediate Throw or End Event, BPMN §10.5.6, ADR-006, §2.6): it
-// hands the loop an evEscalate carrying the escalation code, and the loop walks
-// the track's scope chain to the innermost matching catcher (SRD-058 FR-2).
-// Unlike Terminate the throwing token is not torn down — the loop only resolves
-// (or logs) the escalation; the token continues or ends on its own. A track-less
+// Escalation Intermediate Throw or End Event, ADR-006, §2.6): it hands the loop
+// an evEscalate carrying the escalation code, and the loop walks the track's
+// scope chain to the innermost matching catcher (ADR-023, §2.6). Unlike
+// Terminate the throwing token is not torn down — the loop only resolves (or
+// logs) the escalation; the token continues or ends on its own. A track-less
 // frame has no scope to escalate from, so it is a no-op.
 func (e *execEnv) Escalate(code string) {
 	if e.track == nil {
@@ -103,13 +102,12 @@ func (e *execEnv) Escalate(code string) {
 }
 
 // Compensate triggers compensation of completed work (a Compensation throw,
-// BPMN §13.5.5, ADR-026, SRD-059 FR-5): it hands the loop an evCompensate
-// carrying the target ref ("" = the enclosing scope, reverse completion
-// order) and the wait flag; the loop resolves it directly against the
-// completion ledger. Used by the fire-and-forget path (wait=false) — a
-// wait-for-completion throw parks instead (parkCompensationThrow) and its
-// evCompensate is emitted by the park. A track-less frame has no scope to
-// compensate from, so it is a no-op.
+// ADR-026, §2.2): it hands the loop an evCompensate carrying the target ref
+// ("" = the enclosing scope, reverse completion order) and the wait flag; the
+// loop resolves it directly against the completion ledger. Used by the
+// fire-and-forget path (wait=false) — a wait-for-completion throw parks
+// instead (parkCompensationThrow) and its evCompensate is emitted by the
+// park. A track-less frame has no scope to compensate from, so it is a no-op.
 func (e *execEnv) Compensate(activityRef string, wait bool) {
 	if e.track == nil {
 		return
@@ -124,13 +122,12 @@ func (e *execEnv) Compensate(activityRef string, wait bool) {
 }
 
 // Cancel aborts the Transaction Sub-Process enclosing this execution (a Cancel
-// End Event, BPMN §10.7, ADR-028, §2.3): it hands the loop an evTransactionCancel
-// carrying the aborting track, and the loop compensates the Transaction scope,
-// terminates its residual tracks, and exits through the Cancel boundary (SRD-061
-// FR-4/FR-5). Unlike Terminate there is no root check — a Cancel End Event is
-// legal only inside a Transaction (model validation), so it never targets the
-// instance root. A track-less frame has no Transaction to abort, so it is a
-// no-op.
+// End Event, ADR-028, §2.3): it hands the loop an evTransactionCancel carrying
+// the aborting track, and the loop compensates the Transaction scope, terminates
+// its residual tracks, and exits through the Cancel boundary. Unlike Terminate
+// there is no root check — a Cancel End Event is legal only inside a Transaction
+// (model validation), so it never targets the instance root. A track-less frame
+// has no Transaction to abort, so it is a no-op.
 func (e *execEnv) Cancel() {
 	if e.track == nil {
 		return

@@ -15,8 +15,8 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
 )
 
-// datumErr classifies a runtime datum build failure at path (FIX-026 —
-// commit paths fail with an error, never panic).
+// datumErr classifies a runtime datum build failure at path (a commit path
+// fails with an error, never panics).
 func datumErr(what, name string, path scope.DataPath, err error) error {
 	return errs.New(
 		errs.M("couldn't build %s datum", what),
@@ -29,17 +29,17 @@ func datumErr(what, name string, path scope.DataPath, err error) error {
 // instanceScope owns an instance's data-plane wiring: the scope tree rooted at
 // the process scope (plane), the root container data path commits target (root),
 // and the read-only observe reader host observation reads through (reader). It
-// groups what the architecture audit (§2.3) called the Instance's "Scope role"
-// into one value, so instance.go no longer carries the data-plane fields and
-// their setup inline. The runtime-variable supplier stays the Instance itself
-// (RuntimeVar / RuntimeVarNames), passed into load, so instanceScope holds no
-// back-reference to the Instance.
+// groups the Instance's data-plane role into one value (ADR-010, §2.2), so
+// instance.go carries neither the data-plane fields nor their setup. The
+// runtime-variable supplier stays the Instance itself (RuntimeVar /
+// RuntimeVarNames), passed into load, so instanceScope holds no back-reference
+// to the Instance.
 type instanceScope struct {
 	plane      *scope.Scope
 	reader     service.DataReader
 	dataStores datastore.Registry
-	// exprEngine is wired onto every frame this scope opens, so an
-	// association's transformation or assignment can evaluate (SRD-097 FR-2).
+	// exprEngine is wired onto every frame this scope opens, so an association's
+	// transformation or assignment can evaluate.
 	exprEngine expression.Engine
 	root       scope.DataPath
 }
@@ -78,8 +78,9 @@ func (sc *instanceScope) load(
 	}
 
 	// Build the read-only root data reader once (it backs host observation via
-	// the InstanceHandle, SRD-018): an empty frame at the open root scope reads
-	// live, so it sees the properties committed just below plus runtime vars.
+	// the InstanceHandle, ADR-013, §2.1): an empty frame at the open root scope
+	// reads live, so it sees the properties committed just below plus runtime
+	// vars.
 	reader, ferr := sc.openFrame("observe", "observe")
 	if ferr != nil {
 		return fmt.Errorf("couldn't build instance data reader: %w", ferr)
@@ -88,8 +89,8 @@ func (sc *instanceScope) load(
 	sc.reader = reader
 
 	// Seed the process Properties and the Process-level Data Objects into the
-	// root scope: a DataObject is a scope-resident named container (SRD-063
-	// FR-3), resolvable by name via the walk-up exactly like a Property.
+	// root scope: a DataObject is a scope-resident named container (ADR-030,
+	// §2.2), resolvable by name via the walk-up exactly like a Property.
 	dd := make([]data.Data, 0, len(props)+len(dobjs))
 	for _, p := range props {
 		dd = append(dd, p)
@@ -99,8 +100,8 @@ func (sc *instanceScope) load(
 		dd = append(dd, do)
 	}
 
-	// A birth-init commit is initial state, not a change — its changed-path
-	// set is dropped, no DataChange facts (SRD-044 §4.4).
+	// A birth-init commit is initial state, not a change — its changed-path set
+	// is dropped, no DataChange facts (ADR-013, §2.10).
 	_, err = sc.plane.Commit(sc.root, dd...)
 
 	return err
@@ -119,8 +120,8 @@ func (sc *instanceScope) openFrame(
 
 // openFrameAt opens an execution frame at a specific container scope — a
 // track executing inside a sub-process resolves and commits at ITS scope
-// (SRD-049 FR-7): reads walk child → parent (§10.4/§10.5.7), Put-produced
-// locals land in the child scope and die with it at close.
+// (ADR-010, §2.1): reads walk child → parent, Put-produced locals land in the
+// child scope and die with it at close.
 func (sc *instanceScope) openFrameAt(
 	trackID, nodeID string,
 	at scope.DataPath,
@@ -131,9 +132,9 @@ func (sc *instanceScope) openFrameAt(
 	}
 
 	// wire the engine-global Data Store registry so a DataStoreReference
-	// association resolves its store at read/write (SRD-068 FR-4), and the
-	// expression engine an association's transformation or assignment
-	// evaluates through (SRD-097 FR-2).
+	// association resolves its store at read/write (ADR-030, §2.6), and the
+	// expression engine an association's transformation or assignment evaluates
+	// through (ADR-011, §2.4).
 	f.SetDataStores(sc.dataStores)
 	f.SetExpressionEngine(sc.exprEngine)
 
@@ -143,16 +144,17 @@ func (sc *instanceScope) openFrameAt(
 // bindEventPayload binds the payload carried by a born-from-event start into the
 // instance root scope: each item the fired event definition carries is committed
 // as a Ready datum keyed by its item id (the msgflow.Bind shape, at root), so a
-// downstream node reading that item observes the message payload (SRD-015 §4.4).
+// downstream node reading that item observes the message payload (ADR-014,
+// §2.2).
 func (sc *instanceScope) bindEventPayload(eDef flow.EventDefinition) error {
 	return sc.bindEventPayloadAt(sc.root, eDef)
 }
 
 // bindEventPayloadAt binds a fired event's payload into the scope at path — the
 // generalization behind bindEventPayload (root) and the Event Sub-Process fire
-// (the handler's enclosing scope, SRD-052 FR-7): the handler's inner nodes read
-// the trigger's data by walking up from their own scope. An event with no items
-// binds nothing.
+// (the handler's enclosing scope, ADR-023, §2.10): the handler's inner nodes
+// read the trigger's data by walking up from their own scope. An event with no
+// items binds nothing.
 func (sc *instanceScope) bindEventPayloadAt(
 	path scope.DataPath,
 	eDef flow.EventDefinition,
@@ -174,9 +176,9 @@ func (sc *instanceScope) bindEventPayloadAt(
 	}
 
 	// Commit returns a self-classifying errs error (container/writable/name
-	// checks); pass it through rather than re-wrapping at this internal seam.
-	// A birth-init commit is initial state, not a change — its changed-path
-	// set is dropped, no DataChange facts (SRD-044 §4.4).
+	// checks); pass it through rather than re-wrapping at this internal seam. A
+	// birth-init commit is initial state, not a change — its changed-path set is
+	// dropped, no DataChange facts (ADR-013, §2.10).
 	_, err := sc.plane.Commit(path, dd...)
 
 	return err
@@ -186,7 +188,7 @@ func (sc *instanceScope) bindEventPayloadAt(
 // scope — and its descendants, by walk-up — resolve by name. It is the
 // mechanism a looped or Multi-Instance host uses to publish its per-pass data:
 // the loopCounter, a Multi-Instance per-instance item, and the numberOf*
-// runtime attributes (SRD-054 FR-10, SRD-055). Like the loop counter these are
+// runtime attributes (ADR-025, §2.9.2). Like the loop counter these are
 // engine-maintained values, not modeled data changes, so the changed-path set
 // is dropped and no DataChange facts are raised.
 func (sc *instanceScope) bindDataItemAt(
@@ -224,7 +226,7 @@ func (sc *instanceScope) bindValueAt(
 }
 
 // bindLoopCounterAt publishes the current 0-based Standard-Loop iteration
-// ordinal as a `loopCounter` datum at path (SRD-054 FR-10), so the loop
+// ordinal as a `loopCounter` datum at path (ADR-025, §2.3), so the loop
 // condition and the inner activity resolve it by name via scope walk-up.
 func (sc *instanceScope) bindLoopCounterAt(
 	path scope.DataPath, counter int,
@@ -233,8 +235,8 @@ func (sc *instanceScope) bindLoopCounterAt(
 }
 
 // bindRootData commits the caller-resolved Call Activity inputs into the
-// instance root scope at construction (SRD-050 FR-4): each datum becomes a Ready
-// root datum a child node reads by name, the call contract's inputs. Like
+// instance root scope at construction (ADR-023, §2.7): each datum becomes a
+// Ready root datum a child node reads by name, the call contract's inputs. Like
 // bindEventPayload it is a birth-init commit (initial state, no DataChange
 // facts). The data crossed the call boundary already cloned (the isolation
 // contract — no live sharing with the caller's scope).

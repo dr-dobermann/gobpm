@@ -11,12 +11,10 @@ import "fmt"
 // formatting. Those reads take no lock and cannot: fmt reaches the
 // fields through reflection, behind the type's back.
 //
-// The engine's own writes to those fields ARE synchronized, so the
-// result is not corruption — it is an unsynchronized reader, which the
-// race detector reports as a data race with engine code on one side and
-// a formatter on the other. Reading one is a small research project
-// that ends at fmt, and gobpm spent one on exactly that (see the FIX
-// accompanying this file).
+// The engine's own writes to those fields ARE synchronized, so the result is
+// not corruption — it is an unsynchronized reader, which the race detector
+// reports as a data race with engine code on one side and a formatter on the
+// other. Reading one is a small research project that ends at fmt.
 //
 // A Stringer stops the walk. fmt calls String() instead of reflecting,
 // so the only state read is the element id, which is immutable after

@@ -6,12 +6,11 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
-// iterMirror is the loop-owned mirror of an off-loop iteration
-// decorator's position (SRD-082 FR-2): the checkpoint capture runs on
-// the loop, and the runner's own state (miState, its loop locals) is
-// goroutine-owned — so the loop records what the decorator protocol
-// already shows it. The runner stays authoritative at runtime; the
-// mirror exists for capture only.
+// iterMirror is the loop-owned mirror of an off-loop iteration decorator's
+// position (ADR-033, §2.10): the checkpoint capture runs on the loop, and the
+// runner's own state (miState, its loop locals) is goroutine-owned — so the
+// loop records what the decorator protocol already shows it. The runner stays
+// authoritative at runtime; the mirror exists for capture only.
 //
 // n and staging are copied once at the first scopeOpen — the runner is
 // parked in its roundtrip then, so the read is fenced; staging is
@@ -24,19 +23,17 @@ type iterMirror struct {
 	staging *values.Array[any]
 	// node is the activity whose position this is.
 	node flow.Node
-	// kind names the iteration shape for the record (SRD-090.A FR-6). It
-	// is derived from the NODE rather than posted, because every shape
-	// that reaches a mirror is decided by the node's own loop
-	// characteristics — a decorator posting it would be telling the loop
-	// something the loop can already read.
+	// kind names the iteration shape for the record (ADR-025, §2.9.1). It comes
+	// with the decorator's request (ensureIterMirror): the loop does not ask the
+	// node what kind of iteration it drives.
 	kind string
-	// iterations describe the activity's executor set (FR-6), posted by the
-	// decorator (scopeIterPost). It is the decorator's to report for every
-	// fanned-out shape: a leaf opens no scope and spawns no track, so
+	// iterations describe the activity's executor set (ADR-025, §2.13), posted
+	// by the decorator (scopeIterPost). It is the decorator's to report for
+	// every fanned-out shape: a leaf opens no scope and spawns no track, so
 	// nothing else can see its iterations at all, and a composite fan-out is
-	// invisible the same way in the window before its first scope opens.
-	// Empty for a SERIAL composite, whose one live pass is its open scope
-	// and whose position rides the drain protocol.
+	// invisible the same way in the window before its first scope opens. Empty
+	// for a SERIAL composite, whose one live pass is its open scope and whose
+	// position rides the drain protocol.
 	instances    []checkpoint.IterationEntry
 	n            int
 	completed    int
@@ -58,10 +55,9 @@ const (
 // handleScopeOpen — the runner is parked awaiting the reply, so the
 // miState reads are fenced by the request channel.
 //
-// The kind comes from the REQUEST rather than from the node: deriving it
-// here made the loop ask what kind of iteration a node drives, which is the
-// decorator's knowledge (SRD-090.A FR-11, the same shape `iterating` fixed
-// one call up).
+// The kind comes from the REQUEST rather than from the node: deriving it here
+// would make the loop ask what kind of iteration a node drives, which is the
+// decorator's knowledge (ADR-025, §2.13a).
 func (ls *loopState) ensureIterMirror(
 	host *track, kind string,
 ) *iterMirror {
@@ -88,14 +84,13 @@ func (ls *loopState) ensureIterMirror(
 	return m
 }
 
-// markIterDrain records one completed serial pass (SRD-082 FR-2). Runs
-// on the loop goroutine from completeScope, before the runner resumes.
+// markIterDrain records one completed serial pass (ADR-033, §2.10). Runs on
+// the loop goroutine from completeScope, before the runner resumes.
 //
 // A FANNED-OUT iteration is not a serial pass and is skipped: the host's
 // loopCounter stands still for the whole fan-out, so it cannot say how many
 // iterations are done, and the decorator posts that set itself
-// (postPosition). Deriving it here would overwrite the truth with a zero
-// (SRD-090.A M3b).
+// (postPosition). Deriving it here would overwrite the truth with a zero.
 func (ls *loopState) markIterDrain(entry *scopeEntry) {
 	if entry.instance || !entry.iterating {
 		return

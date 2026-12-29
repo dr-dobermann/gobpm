@@ -16,7 +16,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// resultAssembly collects an iteration's iterations' results the way the model
+// resultAssembly collects an iterated activity's results the way the model
 // declared they should be read (ADR-025, §2.6.1).
 //
 // Nil for an undeclared activity, which keeps the last-wins default: each
@@ -26,10 +26,10 @@ import (
 // that needs every iteration's result declares one of these.
 //
 // Guarded by its own mutex. A fan-out whose iterations HOLD WAITS is applied
-// serially on the decorator's goroutine (§2.15a) and would need no lock — but
-// one that holds none runs its iterations at once, each taking its result from
-// its own goroutine, and a Go map written from two of them is a fatal race
-// rather than a lost update.
+// serially on the decorator's goroutine (ADR-025, §2.15a) and would need no
+// lock — but one that holds none runs its iterations at once, each taking its
+// result from its own goroutine, and a Go map written from two of them is a
+// fatal race rather than a lost update.
 type resultAssembly struct {
 	strategy *activities.ResultStrategy
 
@@ -122,10 +122,9 @@ func (a *resultAssembly) keyed(
 
 	key, ok := res.Get(ctx).(string)
 	if !ok || key == "" {
-		// AN EMPTY OR MISSING KEY REFUSES (§2.6.1). There is no sensible slot
-		// for a result with no key, and silently dropping one iteration's
-		// output is the failure the declared strategies exist to make
-		// impossible.
+		// AN EMPTY OR MISSING KEY REFUSES (ADR-025, §2.6.1). There is no sensible
+		// slot for a result with no key, and silently dropping one iteration's
+		// output is the failure the declared strategies exist to make impossible.
 		return errs.New(
 			errs.M("instance %d produced an empty result key: a keyed result "+
 				"has nowhere to go without one", ord),
@@ -174,8 +173,8 @@ func (a *resultAssembly) put(ord int, key string, v any) error {
 }
 
 // publish commits the assembled result at the host scope, ONCE, at activity
-// completion (§2.6's visibility barrier, extended to a declared result by
-// §2.6.1).
+// completion (the visibility barrier, extended to a declared result: ADR-025,
+// §2.6 and §2.6.1).
 //
 // Never incrementally: a concurrent activity must not be able to read a
 // half-assembled collection. The default has no barrier by construction — it

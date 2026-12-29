@@ -11,37 +11,37 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
-// condWatch is one armed conditional subscription, loop-owned (SRD-048 FR-8,
-// ADR-006, §2.7): track is the parked catch/EBG track and node its event
-// node. deps are the condition's declared read paths, extracted once at arm
+// condWatch is one armed conditional subscription, loop-owned (ADR-006,
+// §2.7): track is the parked catch/EBG track and node its event node. deps
+// are the condition's declared read paths, extracted once at arm
 // (data.DependencyLister; nil = may read anything → re-evaluate on every
-// non-empty commit). last is the edge state: the normative false→true rule
-// (BPMN Table 10.84) fires only on a transition, so the last observed value
-// is kept per subscription.
+// non-empty commit). last is the edge state: the false→true rule fires only
+// on a transition, so the last observed value is kept per subscription.
 type condWatch struct {
 	track *track
 	node  flow.Node
 	def   *events.ConditionalEventDefinition
-	// handler / handlerPath mark the third flavor (SRD-052 FR-9): a
+	// handler / handlerPath mark the third flavor (ADR-006, §2.7): a
 	// Conditional-start Event Sub-Process handler. When handler is non-nil the
-	// fire emits evScopeHandlerFire (the scope-handler path), and
-	// clearCondScopeHandlers(handlerPath) tears it down with its scope.
+	// fire takes the scope-handler path (evScopeHandlerFire) directly on the
+	// loop, and clearCondScopeHandlers(handlerPath) tears it down with its
+	// scope.
 	handler     flow.Node
 	handlerPath scope.DataPath
 	deps        []string
 	last        bool
-	// boundary marks the flavor (SRD-048 FR-15): false — track is the parked
-	// catch/EBG track and node its event node; true — track is the HOST
-	// activity track and node the guarding flow.BoundaryEvent. A boundary
-	// fire goes through fireBoundary (host cancel + exception flow for an
-	// interrupting one); a catch fire through dispatchToParked.
+	// boundary marks the flavor: false — track is the parked catch/EBG track and
+	// node its event node; true — track is the HOST activity track and node the
+	// guarding flow.BoundaryEvent. A boundary fire goes through fireBoundary
+	// (host cancel + exception flow for an interrupting one); a catch fire
+	// through dispatchToParked.
 	boundary bool
 }
 
 // conditionalDefs filters the Conditional definitions out of a catch node's
 // definition list, preserving their declaration order — the loop arms them in
-// exactly this order, and arming order is the multi-fire contract (SRD-048
-// FR-8/FR-11).
+// exactly this order, and arming order is the multi-fire contract (ADR-006,
+// §2.7).
 func conditionalDefs(
 	defs []flow.EventDefinition,
 ) []*events.ConditionalEventDefinition {
@@ -68,7 +68,7 @@ func condDeps(def *events.ConditionalEventDefinition) []string {
 }
 
 // condDue reports whether a commit's changed paths make a subscription due
-// for re-evaluation — the uniform rule (SRD-048 FR-11): no dependency
+// for re-evaluation — the uniform rule (ADR-006, §2.7): no dependency
 // statement → always due; otherwise due when any declared path overlaps any
 // changed path (segment-prefix, data.PathsOverlap). A malformed path — both
 // sides are pre-validated, so this is defensive — fails toward re-evaluation,
@@ -90,11 +90,11 @@ func condDue(deps []string, changes []data.Change) bool {
 }
 
 // signalDataCommit emits the commit-diff to the instance loop (evDataCommit,
-// SRD-048 FR-10) after a node's frame commit produced changes. Gated on the
+// ADR-006, §2.7) after a node's frame commit produced changes. Gated on the
 // snapshot's precomputed HasConditionals — a conditional-free process never
-// pays the emit (NFR-1) — and, like the evWaiting emit, on the Active state
-// (before the loop runs nothing is armed; after stop nothing fires). Runs on
-// the track goroutine.
+// pays the emit — and, like the evWaiting emit, on the Active state (before
+// the loop runs nothing is armed; after stop nothing fires). Runs on the
+// track goroutine.
 func (t *track) signalDataCommit(node flow.Node, changes []data.Change) {
 	if len(changes) == 0 || !t.instance.s.HasConditionals ||
 		t.instance.State() != Active {
@@ -109,13 +109,12 @@ func (t *track) signalDataCommit(node flow.Node, changes []data.Change) {
 	})
 }
 
-// armConditionals arms every conditional definition the parked track carries
-// (SRD-048 FR-8/FR-9): each becomes a condWatch appended in declaration order,
-// then arm-time evaluated — a condition already true fires immediately
-// (ADR-006, §2.7), which flips the track out of waiting and tears its
-// entries down, so arming stops there. The subscribed node is read from the
-// loop-owned position view, never from the track cross-goroutine. Runs on the
-// loop goroutine.
+// armConditionals arms every conditional definition the parked track carries:
+// each becomes a condWatch appended in declaration order, then arm-time
+// evaluated — a condition already true fires immediately (ADR-006, §2.7),
+// which flips the track out of waiting and tears its entries down, so arming
+// stops there. The subscribed node is read from the loop-owned position view,
+// never from the track cross-goroutine. Runs on the loop goroutine.
 func (ls *loopState) armConditionals(ctx context.Context, t *track) {
 	ls.armConditionalsAt(ctx, t, ls.position[t.ID()])
 }
@@ -165,12 +164,11 @@ func (ls *loopState) armConditionalsAt(
 	}
 }
 
-// armCondBoundary arms one conditional boundary subscription (SRD-048
-// FR-15): the entry joins the registry in arming order and is arm-time
-// evaluated — already-true fires immediately through fireBoundary (whose
-// armedFor guard reads the just-stored watch list). Returns false when the
-// evaluation failed and the instance is stopping. Runs on the loop
-// goroutine.
+// armCondBoundary arms one conditional boundary subscription (ADR-006, §2.7):
+// the entry joins the registry in arming order and is arm-time evaluated —
+// already-true fires immediately through fireBoundary (whose armedFor guard
+// reads the just-stored watch list). Returns false when the evaluation failed
+// and the instance is stopping. Runs on the loop goroutine.
 func (ls *loopState) armCondBoundary(
 	ctx context.Context,
 	bw *boundaryWatch,
@@ -208,10 +206,9 @@ func (ls *loopState) armCondBoundary(
 }
 
 // armCondScopeHandler arms one Conditional-start Event Sub-Process handler
-// (SRD-052 FR-9): the conditional START ADR-006 deferred to here. It joins
-// the conditional registry like a boundary and is arm-time evaluated — an
-// already-true condition fires the handler immediately. Runs on the loop
-// goroutine.
+// (ADR-006, §2.7). It joins the conditional registry like a boundary and is
+// arm-time evaluated — an already-true condition fires the handler
+// immediately. Runs on the loop goroutine.
 func (ls *loopState) armCondScopeHandler(
 	ctx context.Context,
 	sw *scopeHandlerWatch,
@@ -248,7 +245,7 @@ func (ls *loopState) armCondScopeHandler(
 
 // clearCondScopeHandlers drops every Conditional-start subscription armed for
 // the scope path — the scope-handler twin of clearCondBoundaries, called when
-// the scope disarms (SRD-052 FR-9).
+// the scope disarms.
 func (ls *loopState) clearCondScopeHandlers(path scope.DataPath) {
 	kept := ls.conds[:0]
 
@@ -265,11 +262,11 @@ func (ls *loopState) clearCondScopeHandlers(path scope.DataPath) {
 
 // sweepConditionals re-evaluates the armed conditionals against one committed
 // change set — the uniform per-subscription rule with the false→true edge
-// (SRD-048 FR-11, ADR-006, §2.7). One commit, one sweep: every due
-// subscription is evaluated against the current committed scope and its edge
-// state advanced; the resulting fires apply in arming order, and a disarming
-// fire (a delivered catch flips its track, tearing its entries down) voids
-// later-collected fires whose entry is gone. Runs on the loop goroutine.
+// (ADR-006, §2.7). One commit, one sweep: every due subscription is evaluated
+// against the current committed scope and its edge state advanced; the
+// resulting fires apply in arming order, and a disarming fire (a delivered
+// catch flips its track, tearing its entries down) voids later-collected
+// fires whose entry is gone. Runs on the loop goroutine.
 func (ls *loopState) sweepConditionals(ctx context.Context, changes []data.Change) {
 	if ls.stopping || len(ls.conds) == 0 {
 		return
@@ -329,7 +326,7 @@ func (ls *loopState) evalCondWatch(
 ) (val, ok bool) {
 	// A scope-handler (Conditional-start) watch has no track — it evaluates at
 	// the scope it guards; a catch/boundary watch evaluates at its track's
-	// scope (SRD-052 FR-9).
+	// scope.
 	at := w.handlerPath
 	if w.handler == nil {
 		at = w.track.scopePath
@@ -384,18 +381,18 @@ func (ls *loopState) evalCondition(
 }
 
 // fireCondWatch delivers a fired conditional to its parked track through the
-// standard parked-dispatch contract (SRD-048 FR-14): dispatchToParked drops
+// standard parked-dispatch contract (ADR-006, §2.7): dispatchToParked drops
 // the delivery if the track is no longer parked (a losing deferred-choice
 // arm), and on success flips it out of waiting — which tears down the track's
 // conditional entries via flipNotParked → clearConds. Runs on the loop
 // goroutine.
 func (ls *loopState) fireCondWatch(ctx context.Context, w *condWatch) {
 	if w.handler != nil {
-		// a Conditional-start Event Sub-Process handler fired (SRD-052 FR-9):
-		// run the scope-handler fire path DIRECTLY on the loop goroutine (the
-		// peer of fireBoundary), never emit — an arm-time-true edge fires
-		// during loop init, before the event channel is drained, so an emit
-		// would deadlock (the hub path emits; this loop-local path does not).
+		// a Conditional-start Event Sub-Process handler fired: run the
+		// scope-handler fire path DIRECTLY on the loop goroutine (the peer of
+		// fireBoundary), never emit — an arm-time-true edge fires during loop init,
+		// before the event channel is drained, so an emit would deadlock (the hub
+		// path emits; this loop-local path does not).
 		ls.fireScopeHandler(ctx, trackEvent{
 			kind: evScopeHandlerFire,
 			node: w.handler,
@@ -406,12 +403,11 @@ func (ls *loopState) fireCondWatch(ctx context.Context, w *condWatch) {
 	}
 
 	if w.boundary {
-		// fireBoundary owns the boundary fire end-to-end (SRD-029 semantics):
-		// the armedFor race guard, the outgoing-flow fork, the KindBoundary
-		// Fired fact, and — for an interrupting one — the host cancel +
-		// disarm (which clears this entry via disarmBoundaries → clearConds).
-		// A non-interrupting entry stays armed with last=true, so a re-fire
-		// needs a fresh false→true edge (SRD-048 FR-15).
+		// fireBoundary owns the boundary fire end-to-end: the armedFor race guard,
+		// the outgoing-flow fork, the KindBoundary Fired fact, and — for an
+		// interrupting one — the host cancel + disarm (which clears this entry via
+		// disarmBoundaries → clearConds). A non-interrupting entry stays armed with
+		// last=true, so a re-fire needs a fresh false→true edge (ADR-006, §2.7).
 		ls.fireBoundary(ctx, trackEvent{
 			kind:  evBoundary,
 			track: w.track,
@@ -480,11 +476,11 @@ func (ls *loopState) clearCondBoundaries(trackID string) {
 	ls.conds = kept
 }
 
-// clearConds removes every armed conditional belonging to track trackID —
-// a delivered catch (via flipNotParked), a closed activity window (via
-// disarmBoundaries), a track end/failure: a subscription must not outlive
-// its episode (SRD-048 FR-8/FR-15). Keyed by id — the disarm sites carry
-// the id, not always the pointer. Runs on the loop goroutine.
+// clearConds removes every armed conditional belonging to track trackID — a
+// delivered catch (via flipNotParked), a closed activity window (via
+// disarmBoundaries), a track end/failure: a subscription must not outlive its
+// episode (ADR-006, §2.7). Keyed by id — the disarm sites carry the id, not
+// always the pointer. Runs on the loop goroutine.
 func (ls *loopState) clearConds(trackID string) {
 	if len(ls.conds) == 0 {
 		return
@@ -493,9 +489,8 @@ func (ls *loopState) clearConds(trackID string) {
 	kept := ls.conds[:0]
 
 	for _, w := range ls.conds {
-		// a scope-handler (Conditional-start) watch has no track — it is keyed
-		// by scope, cleared via clearCondScopeHandlers, never by a track end
-		// (SRD-052 FR-9).
+		// a scope-handler (Conditional-start) watch has no track — it is keyed by
+		// scope, cleared via clearCondScopeHandlers, never by a track end.
 		if w.handler != nil || w.track.ID() != trackID {
 			kept = append(kept, w)
 		}

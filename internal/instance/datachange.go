@@ -17,9 +17,9 @@ var dataChangePhase = map[data.ChangeType]observability.Phase{
 }
 
 // reportDataChanges publishes one DataChange fact per committed changed path
-// (SRD-044 FR-4, ADR-011, §2.9.4): the activity-boundary change signal a
-// node's frame commit produced, attributed to the committing node. DataChange
-// is observer-only (no operator-log echo — the kindNoEcho flood guard);
+// (ADR-011, §2.9.4): the activity-boundary change signal a node's frame
+// commit produced, attributed to the committing node. DataChange is
+// observer-only (no operator-log echo — the kindNoEcho flood guard);
 // Instance.report's no-listener guard keeps the no-observer path cheap.
 func (t *track) reportDataChanges(node flow.Node, changes []data.Change) {
 	for _, c := range changes {
@@ -36,7 +36,7 @@ func (t *track) reportDataChanges(node flow.Node, changes []data.Change) {
 }
 
 // dataMovementKind selects the fact kind by the movement's target: a
-// per-instance Data Object (SRD-063) or the engine-global Data Store (SRD-068).
+// per-instance Data Object or the engine-global Data Store.
 var dataMovementKind = map[bool]observability.Kind{
 	false: observability.KindDataObject,
 	true:  observability.KindDataStore,
@@ -50,7 +50,7 @@ var dataMovementPhase = map[bool]observability.Phase{
 }
 
 // reportDataMovements publishes one fact per Data Object / Data Store read or
-// write the node's data phases recorded on its frame (SRD-063 / SRD-068). These
+// write the node's data phases recorded on its frame (ADR-013, §2.6). These
 // movements bypass the frame commit-diff (a Data Object write is an in-place
 // update; a Data Store access never touches scope), so this is their only
 // observability. KindDataObject is observer-only (the kindNoEcho flood guard,

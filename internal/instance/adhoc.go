@@ -18,7 +18,7 @@ import (
 // adHocOf reports the node's Ad-Hoc routing configuration, or nil when the node
 // is not an Ad-Hoc Sub-Process — the sibling of standardLoopOf and
 // multiInstanceOf, resolving a capability rather than a concrete type so the
-// runtime never depends on a model variant (SRD-074 §3.4).
+// runtime never depends on a model variant.
 func adHocOf(node flow.Node) activities.AdHocSpec {
 	h, ok := node.(interface {
 		AdHoc() activities.AdHocSpec
@@ -30,8 +30,8 @@ func adHocOf(node flow.Node) activities.AdHocSpec {
 	return h.AdHoc()
 }
 
-// The values the Ad-Hoc fact vocabulary carries (SRD-074 §3.6): who selected an
-// activated activity, and why routing ended. Named constants rather than
+// The values the Ad-Hoc fact vocabulary carries (ADR-035, §2.6): who selected
+// an activated activity, and why routing ended. Named constants rather than
 // literals — the audit-trail tests assert them, and a stream consumer switches
 // on them.
 const (
@@ -51,11 +51,10 @@ type adHocProgress struct {
 	completed map[string]int
 	running   map[string]int
 	// stopReason records WHY the container stopped producing work, for its
-	// terminal fact — the audit half of the decision trail (SRD-074 FR-13). It
-	// is rewritten at each empty answer and read when the scope finally drains,
-	// so the terminal carries the reason that actually ended the container.
-	// Empty for one cut short from outside, which never stopped on its own.
-	// Declared before offered to keep the pointer-scannable prefix minimal
+	// terminal fact — the audit half of the decision trail (ADR-035, §2.6). It
+	// is rewritten at each empty answer and read when the scope ends. A container
+	// cut short from outside reports the last reason recorded; if there is none,
+	// this is empty and the fact says `canceled`. Declared before offered to keep the pointer-scannable prefix minimal
 	// (fieldalignment).
 	stopReason string
 	// offered are the candidates a manual container is waiting on: the Router
@@ -172,7 +171,7 @@ func (ls *loopState) routeAdHoc(
 	// Every answer is reported, the empty one included: "the container
 	// considered the state and chose to stop" is exactly the fact an auditor
 	// needs, and suppressing it would make a terminal indistinguishable from a
-	// decision that was never taken (SRD-074 §3.6). Which of the two stopped it
+	// decision that was never taken (ADR-035, §2.6). Which of the two stopped it
 	// — the Router or its completion condition — is the terminal's stop reason.
 	ls.reportAdHoc(observability.PhaseOffered, entry.node,
 		observability.AttrCandidates, adHocIDs(nodes))
@@ -183,19 +182,19 @@ func (ls *loopState) routeAdHoc(
 		entry.adHoc.stopReason = reason
 
 		if reason != adHocStopCompletionCond {
-			// An empty ROUTER answer ends only the asking track (ADR-035,
-			// §2.2). Sibling activities keep running and the Router is consulted
-			// again as each of them settles — §13.3.5's "the enabled set is
-			// updated" after every completion. A momentarily empty enabled set
-			// is not completion; the container completes when its scope drains,
-			// which is the same event seen one level up.
+			// An empty ROUTER answer ends only the asking track (ADR-035, §2.2).
+			// Sibling activities keep running and the Router is consulted again as
+			// each of them settles — "the enabled set is updated" after every
+			// completion. A momentarily empty enabled set is not completion; the
+			// container completes when its scope drains, which is the same event seen
+			// one level up.
 			return
 		}
 
 		// The completion condition is the standard's ONE completion trigger, and
-		// the only thing cancelRemainingInstances hangs off (§13.3.5): true ends
-		// the container, canceling the live instances by default and waiting for
-		// them when the modeler asked to. Waiting needs no action — the scope
+		// the only thing cancelRemainingInstances hangs off (ADR-035, §2.7): true
+		// ends the container, canceling the live instances by default and waiting
+		// for them when the modeler asked to. Waiting needs no action — the scope
 		// completes when they drain through decScope.
 		entry.adHoc.stopped = true
 
@@ -237,7 +236,7 @@ func adHocIDs(nodes []flow.Node) string {
 	return strings.Join(ids, ",")
 }
 
-// reportAdHoc emits one Ad-Hoc routing fact (SRD-074 FR-12). Each moment
+// reportAdHoc emits one Ad-Hoc routing fact (ADR-035, §2.6). Each moment
 // carries exactly one attribute — the candidate set, the selector, or the stop
 // reason — while the container's scope open/close keeps riding KindScope, so
 // nothing is reported twice.
@@ -254,7 +253,7 @@ func (ls *loopState) reportAdHoc(
 }
 
 // reportAdHocSettled emits an Ad-Hoc container's terminal fact — the audit pair
-// to its Offered/Activated stream (SRD-074 FR-13) — naming why routing ended. A
+// to its Offered/Activated stream (ADR-035, §2.6) — naming why routing ended. A
 // no-op for a scope that is not ad-hoc, so the scope machinery calls it
 // unconditionally.
 func (ls *loopState) reportAdHocSettled(
@@ -265,7 +264,7 @@ func (ls *loopState) reportAdHocSettled(
 	}
 
 	// A container cut short from outside — an interrupting boundary, a scoped
-	// Terminate — never stopped its own routing, so the cancellation itself is
+	// Terminate — may have recorded no reason; then the cancellation itself is
 	// the reason.
 	ls.reportAdHoc(phase, entry.node, observability.AttrStopReason,
 		cmp.Or(entry.adHoc.stopReason, adHocStopCanceled))
@@ -522,15 +521,15 @@ func findAdHocNode(inner []flow.Node, id string) flow.Node {
 	return nil
 }
 
-// adoptRestoredAdHoc rebuilds the Ad-Hoc containers' routing state on
-// the scope entries adoptRestoredScopes derived (SRD-083 FR-3): the
-// recorded completed counts, a manual container's held offer (resolved
-// against the container's inner nodes — an unknown id refuses loud),
-// the stopped flag, and running counts rebuilt from the restored
-// tracks' AdHocActivity assignments. It then enforces FR-6: an adopted
-// ad-hoc scope with NO record is a pre-fidelity capture whose routing
-// state is unrecoverable — refusing beats resuming corrupt. Runs on
-// the loop goroutine, after adoptRestoredScopes and before the spawns.
+// adoptRestoredAdHoc rebuilds the Ad-Hoc containers' routing state on the
+// scope entries adoptRestoredScopes derived (ADR-033, §2.10): the recorded
+// completed counts, a manual container's held offer (resolved against the
+// container's inner nodes — an unknown id refuses loud), the stopped flag,
+// and running counts rebuilt from the restored tracks' AdHocActivity
+// assignments. It then refuses an adopted ad-hoc scope with NO record: it is
+// a pre-fidelity capture whose routing state is unrecoverable — refusing
+// beats resuming corrupt. Runs on the loop goroutine, after
+// adoptRestoredScopes and before the spawns.
 func (ls *loopState) adoptRestoredAdHoc(initial []*track) error {
 	for i := range ls.inst.restoredAdHoc {
 		rec := &ls.inst.restoredAdHoc[i]
@@ -587,10 +586,9 @@ func (ls *loopState) adoptRestoredAdHoc(initial []*track) error {
 		entry.adHoc = p
 	}
 
-	// FR-6 — the pre-fidelity refusal: an open ad-hoc scope the record
-	// set does not cover was captured by an engine that recorded no
-	// routing state; its restore would be the silent corruption SRD-083
-	// §1 documents.
+	// The pre-fidelity refusal: an open ad-hoc scope the record set does not
+	// cover was captured by an engine that recorded no routing state; its
+	// restore would be silent corruption.
 	for path, entry := range ls.scopes {
 		if entry.adHoc == nil && adHocOf(entry.node) != nil {
 			return errs.New(
@@ -605,14 +603,14 @@ func (ls *loopState) adoptRestoredAdHoc(initial []*track) error {
 	return nil
 }
 
-// completeRestoredAdHoc completes a restored container that has
-// nothing left to drive its drain (SRD-083 FR-4): a stopped container
-// captured in its cancel window — the completion condition fired and
-// cancelScope ran, but the canceled tracks settled before the capture
-// — restores with no live work, no offer and no further routing, so
-// nothing will ever call completeScope. The seedAdHoc empty-first-
-// answer rule applied at adoption: the drain condition is already met.
-// Runs on the loop goroutine, after the spawns counted tracks in.
+// completeRestoredAdHoc completes a restored container that has nothing left
+// to drive its drain: a stopped container captured in its cancel window — the
+// completion condition fired and cancelScope ran, but the canceled tracks
+// settled before the capture — restores with no live work, no offer and no
+// further routing, so nothing will ever call completeScope. The seedAdHoc
+// empty-first- answer rule applied at adoption: the drain condition is
+// already met. Runs on the loop goroutine, after the spawns counted tracks
+// in.
 func (ls *loopState) completeRestoredAdHoc(ctx context.Context) {
 	for path, entry := range ls.scopes {
 		if entry.adHoc == nil || !entry.adHoc.stopped {
@@ -655,7 +653,7 @@ func (ls *loopState) spawnAdHoc(
 
 	// Reported before the track runs, so the selection precedes the activity's
 	// own node facts in the stream and the pairing with its Offered reads in
-	// order (SRD-074 FR-13).
+	// order.
 	ls.reportAdHoc(observability.PhaseActivated, node,
 		observability.AttrSelectedBy, by)
 
@@ -672,8 +670,9 @@ func (ls *loopState) spawnAdHoc(
 
 // settleAdHoc records a routed activity's completion and asks the Router what
 // follows — the standard's "after each completion the enabled set is updated"
-// (§13.3.5). Returns true when the scope must NOT complete yet: either routing
-// produced new work or live activities remain. Runs on the loop goroutine.
+// (ADR-035, §2.2). Returns true when the scope must NOT complete yet: either
+// routing produced new work or live activities remain. Runs on the loop
+// goroutine.
 func (ls *loopState) settleAdHoc(
 	ctx context.Context, path scope.DataPath, entry *scopeEntry, t *track,
 ) bool {
@@ -709,11 +708,10 @@ func (ls *loopState) settleAdHoc(
 }
 
 // ActivateAdHoc starts one activity that the ad-hoc container hosted by
-// nodeID has offered — BPMN §13.3.5's "one enabled Activity is selected for
-// execution", performed by the host rather than the engine. Activating
-// something not currently offered is a classified error: a host acting on a
-// stale view learns so instead of silently doing nothing. Serviced by the
-// instance loop.
+// nodeID has offered: the host selects it, not the engine (ADR-035, §2.6).
+// Activating something not currently offered is a classified error: a host
+// acting on a stale view learns so instead of silently doing nothing.
+// Serviced by the instance loop.
 func (inst *Instance) ActivateAdHoc(
 	ctx context.Context, nodeID, activityID string,
 ) error {

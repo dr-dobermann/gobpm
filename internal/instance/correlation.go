@@ -15,19 +15,18 @@ import (
 )
 
 // correlator owns the instance's conversation keys and the message-correlation
-// protocol (SRD-017, BPMN §8.4.2). It has its own lock because it is touched
-// from three goroutine contexts — track goroutines via the msgflow recorder
+// protocol (ADR-016, §2.4). It has its own lock because it is touched from
+// three goroutine contexts — track goroutines via the msgflow recorder
 // (AssociateConversationKey on a keyed send), the message waiter's structural
 // CorrelationKeys() read, and the loop (validateAndAssociate in dispatch) — the
-// one Instance concern besides observation that is NOT loop-confined (SRD-040).
+// one Instance concern besides observation that is NOT loop-confined.
 type correlator struct {
 	inst *Instance
 	keys map[string]string
-	// iterKeys are the parked executions' iteration-correlation values
-	// (SRD-085 FR-3), keyed by track id: they join CorrelationKeys() so
-	// the hub's subscription filter sees each waiting iteration's
-	// value; the loop drops an entry when its track flips out of
-	// waiting.
+	// iterKeys are the parked executions' iteration-correlation values (ADR-006,
+	// §2.9.3), keyed by track id: they join CorrelationKeys() so the hub's
+	// subscription filter sees each waiting iteration's value; the loop drops an
+	// entry when its track flips out of waiting.
 	iterKeys map[string]string
 
 	m sync.Mutex
@@ -54,7 +53,7 @@ func (c *correlator) dropIterKey(trackID string) {
 }
 
 // AssociateConversationKey records value under the conversation key named name
-// set-if-absent (SRD-017 FR-1). It is the no-result form the optional msgflow
+// set-if-absent (ADR-016, §2.4). It is the no-result form the optional msgflow
 // recorder capability uses (first keyed send); the delivery path uses the
 // bool-returning associate to learn whether to extend receivers.
 func (inst *Instance) AssociateConversationKey(name, value string) {
@@ -79,8 +78,8 @@ func (c *correlator) associate(name, value string) bool {
 	c.keys[name] = value
 	c.m.Unlock()
 
-	// A new conversation key was learned (SRD-041 §3.4). Emitted off c.m so the
-	// sink's echo/fan-out never runs under the correlator lock.
+	// A new conversation key was learned. Emitted off c.m so the sink's
+	// echo/fan-out never runs under the correlator lock.
 	c.inst.report(observability.Fact{
 		Kind:  observability.KindCorrelation,
 		Phase: observability.PhaseKeyAssociated,
@@ -94,8 +93,8 @@ func (c *correlator) associate(name, value string) bool {
 }
 
 // values returns a snapshot of the instance's conversation key values
-// (SRD-017 §4.3): the keys its in-instance message receivers subscribe on so a
-// follow-up message routes to this instance. An instance with no established
+// (ADR-016, §2.4): the keys its in-instance message receivers subscribe on so
+// a follow-up message routes to this instance. An instance with no established
 // key returns nil (a wildcard subscription). Taken under c.m — forked tracks
 // run on concurrent goroutines.
 func (c *correlator) values() []string {
@@ -143,7 +142,7 @@ func (c *correlator) declaredKey(name string) *bpmncommon.CorrelationKey {
 }
 
 // deriveNamed derives the NAMED declared correlation key's value from a
-// received message's payload (SRD-085 FR-2) — the envelope side of the
+// received message's payload (ADR-006, §2.9.3) — the envelope side of the
 // iteration-correlation match. false when it can't be derived.
 func (c *correlator) deriveNamed(
 	ctx context.Context,
@@ -180,13 +179,13 @@ func MessageKey(
 	return msgflow.DeriveKey(ctx, eng, key, mr.Message(), payload)
 }
 
-// The Instance is the hub-facing event processor for Message catches (SRD-027 FR-8).
+// The Instance is the hub-facing event processor for Message catches.
 var _ eventproc.EventProcessor = (*Instance)(nil)
 
 // ProcessEvent (eventproc.EventProcessor) is the hub-facing entry for a Message catch: the
-// Instance is the registered processor (SRD-027 FR-8), because message correlation state is
-// instance-owned. It does NOT touch track state — it emits the fired event to its own loop
-// carrying NO track; the loop resolves the parked track via its msgEDef→track index and runs
+// Instance is the registered processor, because message correlation state is instance-owned.
+// It does NOT touch track state — it emits the fired event to its own loop carrying NO
+// track; the loop resolves the parked track via its msgEDef→track index and runs
 // validateAndAssociate before dispatch. Returns once enqueued, not once applied.
 func (inst *Instance) ProcessEvent(
 	_ context.Context,
@@ -198,25 +197,25 @@ func (inst *Instance) ProcessEvent(
 			errs.C(errorClass, errs.EmptyNotAllowed, errs.InvalidParameter))
 	}
 
-	// track == nil marks the Message branch — the loop resolves the target via msgIdx (§3.4).
+	// track == nil marks the Message branch — the loop resolves the target via msgIdx.
 	inst.emit(trackEvent{kind: evDeliver, eDef: eDef})
 
 	return nil
 }
 
 // CorrelationKeys returns the conversation key values this instance has established
-// (SRD-017 §4.3, SRD-027 FR-8). The message waiter reads it structurally (the "declared
-// filter") to subscribe this receiver keyed to its conversation; an instance with no keys
-// yields none, leaving a wildcard subscription. Ownership moved here from track when the
-// Instance became the message processor — only the message path was ever keyed.
+// (ADR-016, §2.4). The message waiter reads it structurally (the "declared filter") to
+// subscribe this receiver keyed to its conversation; an instance with no keys yields
+// none, leaving a wildcard subscription. The Instance owns them as it is the message
+// processor — only the message path is keyed.
 func (inst *Instance) CorrelationKeys() []string {
 	return inst.corr.values()
 }
 
 // validateAndAssociate applies the conversation-token rules on a received
-// message (SRD-017 §4.5, BPMN §8.4.2). It derives every declared correlation key
-// from the message payload in two passes: first it checks for a mismatch — a key
-// this instance already holds whose derived value differs — and, if any, reports
+// message (ADR-016, §2.4). It derives every declared correlation key from the
+// message payload in two passes: first it checks for a mismatch — a key this
+// instance already holds whose derived value differs — and, if any, reports
 // mismatch=true and associates nothing (the message isn't for this conversation,
 // so the caller rejects it); otherwise it associates each not-yet-held value
 // (lazy secondary-key initialization), extending currently-parked receivers so
@@ -273,9 +272,8 @@ func (c *correlator) validateAndAssociate(
 		}
 
 		if held, isHeld := c.held(key.Name); isHeld && held != v {
-			// The message belongs to a different conversation — dropped. The
-			// producer echoes this at Debug, replacing the former direct log
-			// (SRD-041 §3.4).
+			// The message belongs to a different conversation — dropped. The producer
+			// echoes this at Debug.
 			c.inst.report(observability.Fact{
 				Kind:  observability.KindCorrelation,
 				Phase: observability.PhaseMismatched,
@@ -298,7 +296,7 @@ func (c *correlator) validateAndAssociate(
 	}
 
 	// The message correlated to this instance's conversation (no mismatch, at
-	// least one declared key derived): announce Matched (SRD-041 §3.4).
+	// least one declared key derived): announce Matched.
 	if len(derived) != 0 {
 		c.inst.report(observability.Fact{
 			Kind:    observability.KindCorrelation,
@@ -322,11 +320,11 @@ func (c *correlator) held(name string) (string, bool) {
 }
 
 // extendReceivers adds a newly-learned correlation value to every in-instance
-// message receiver's broker subscription (SRD-017 §4.5), so a follow-up carrying
-// it routes here. It reaches the EventHub's optional AddEventKey capability
-// structurally (no interface change). A receiver that isn't parked yet has no
-// waiter — a benign no-op; it picks the value up from the grown key-set when it
-// registers.
+// message receiver's broker subscription (ADR-016, §2.4), so a follow-up
+// carrying it routes here. It reaches the EventHub's optional AddEventKey
+// capability structurally (no interface change). A receiver that isn't parked
+// yet has no waiter — a benign no-op; it picks the value up from the grown
+// key-set when it registers.
 func (c *correlator) extendReceivers(value string) {
 	adder, ok := c.inst.parentEventProducer.(interface {
 		AddEventKey(eDefID, key string) error
@@ -340,11 +338,10 @@ func (c *correlator) extendReceivers(value string) {
 	}
 }
 
-// extendNode extends one node's message subscriptions and DESCENDS into
-// a composite's inner nodes (SRD-085 FR-3): a message catch inside a
-// Sub-Process body — a parallel-MI iteration's catch being the
-// canonical case — is a receiver too, and the flat top-level walk
-// silently missed every one of them.
+// extendNode extends one node's message subscriptions and DESCENDS into a
+// composite's inner nodes: a message catch inside a Sub-Process body — a
+// parallel-MI iteration's catch being the canonical case — is a receiver too,
+// which a flat top-level walk would silently miss.
 func (c *correlator) extendNode(
 	n flow.Node,
 	adder interface {
@@ -377,8 +374,8 @@ func (c *correlator) extendNode(
 	}
 }
 
-// snapshotKeys copies the conversation key-set for the checkpoint
-// (SRD-070 FR-3); nil when no key is associated yet.
+// snapshotKeys copies the conversation key-set for the checkpoint (ADR-033,
+// §2.1, item 5); nil when no key is associated yet.
 func (c *correlator) snapshotKeys() map[string]string {
 	c.m.Lock()
 	defer c.m.Unlock()
@@ -395,8 +392,7 @@ func (c *correlator) snapshotKeys() map[string]string {
 	return out
 }
 
-// restoreKeys adopts a checkpoint's recorded conversation key-set
-// (SRD-070 FR-6).
+// restoreKeys adopts a checkpoint's recorded conversation key-set.
 func (c *correlator) restoreKeys(keys map[string]string) {
 	if len(keys) == 0 {
 		return

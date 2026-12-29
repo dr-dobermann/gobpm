@@ -7,7 +7,7 @@ import (
 
 // iterationOwners records WHO did each iteration's work: for every iterated
 // activity, the ordinal that was completed and the actor who completed it
-// (ADR-025, §2.15, SRD-090.D FR-4).
+// (ADR-025, §2.15).
 //
 // It answers a question `COMPLETED_BY` cannot. That register keys by NODE, so
 // an iterated activity has one entry however many iterations ran and whoever

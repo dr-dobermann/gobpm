@@ -17,10 +17,10 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
-// multiInstance is the runtime capability a Multi-Instance marker exposes
-// (ADR-025, §2.4, §2.5, §2.6, §2.7, §2.8 and §2.9, BPMN §13.3.7).
-// Recognizing it by capability — not by a concrete type — keeps the runtime model-agnostic and, because the method set
-// differs from standardLoop, makes the two detectors mutually exclusive.
+// multiInstance is the runtime capability a Multi-Instance marker exposes (ADR-025, §2.4, §2.5,
+// §2.6, §2.7, §2.8 and §2.9). Recognizing it by capability — not by a concrete type — keeps the
+// runtime model-agnostic and, because the method set differs from standardLoop, makes the two
+// detectors mutually exclusive.
 type multiInstance interface {
 	IsSequential() bool
 	LoopCardinality() data.FormalExpression
@@ -57,17 +57,17 @@ func multiInstanceOf(node flow.Node) multiInstance {
 	return mi
 }
 
-// miState is a sequential Multi-Instance host's iteration state (SRD-055): the
-// iteration count fixed at activation, the input collection (nil for a
+// miState is a Multi-Instance host's iteration state: the iteration count fixed
+// at activation (ADR-025, §2.4), the input collection (nil for a
 // cardinality-driven Multi-Instance), the per-instance item name, the private
 // output staging collection assembled across iterations (nil when the activity
 // assembles no output), the output ref/item names, and the running count of
 // completed iterations. Owned by the host RUNNER goroutine (the decorator drives
 // it off the loop, ADR-025, §2.12), with ONE deliberate cross-goroutine field:
-// `staging` receives a per-pass `SetAt` from the loop (captureSequentialOutput /
-// the beforeClose capture, which must read the child scope before it closes) —
-// fenced by the scopeDone-on-evtCh edge and safe because MI is sequential (one
-// slot in flight, the publish read after the last drain). nil for a non-MI host.
+// `staging` receives a per-pass `SetAt` from the loop (captureSequentialOutput,
+// which must read a sequential composite's child scope before it closes) —
+// fenced by the close of the drain channel and safe because only one pass is in
+// flight (the publish read after the last drain). nil for a non-MI host.
 type miState struct {
 	collection        data.Collection
 	staging           *values.Array[any]
@@ -85,10 +85,9 @@ type miBinding struct {
 	name  string
 }
 
-// miIterator is the composite-iteration strategy for a Multi-Instance activity:
-// it re-opens the host's child scope a fixed number of times (§13.3.7). This
-// slice drives the sequential shape; the per-iteration data mediator and the
-// completion condition land in later milestones.
+// miIterator is the iteration strategy for a Multi-Instance activity: the count
+// is fixed once, and it splits the data in per iteration, publishes the output
+// and evaluates the completion condition (ADR-025, §2.4, §2.6 and §2.7).
 type miIterator struct {
 	mi multiInstance
 }
@@ -106,10 +105,10 @@ func (it miIterator) kind() string {
 }
 
 // captureSequentialOutput reads a draining sequential-MI iteration's output item
-// from its child scope into the private staging collection (SRD-055 FR-9), keyed
+// from its child scope into the private staging collection (ADR-025, §2.6), keyed
 // by the iteration ordinal — the one loop-side step of the off-loop decorator, run
-// from completeScope before the child scope closes (§4.2). A no-op for a non-MI
-// scope or a Multi-Instance that assembles no output. Runs on the loop goroutine.
+// from completeScope before the child scope closes. A no-op for a non-MI scope or
+// a Multi-Instance that assembles no output. Runs on the loop goroutine.
 func (ls *loopState) captureSequentialOutput(
 	ctx context.Context, entry *scopeEntry, childPath scope.DataPath,
 ) error {
@@ -119,10 +118,9 @@ func (ls *loopState) captureSequentialOutput(
 	}
 
 	// a FANNED-OUT iteration stages through its own cell (captureIterationOutput
-	// → the decorator's positional slot), never through the host's pass
-	// counter: that counter stands still for the whole fan-out, so every
-	// iteration would write slot 0 and the last one to drain would win
-	// (SRD-090.A M3b).
+	// → the decorator's positional slot), never through the host's pass counter:
+	// that counter stands still for the whole fan-out, so every iteration would
+	// write slot 0 and the last one to drain would win.
 	if entry.instance {
 		return nil
 	}
@@ -157,8 +155,8 @@ func (it miIterator) evalCompletion(
 }
 
 // evalBoolAtHost evaluates a boolean expression against a transient frame at the
-// host scope (where the §2.9 attributes are published) — the shape shared by the
-// completionCondition and a Complex behavior condition (SRD-056.B). `what` names
+// host scope (where the attributes of ADR-025, §2.9 are published) — the shape
+// shared by the completionCondition and a Complex behavior condition. `what` names
 // the expression in a non-boolean error; a non-boolean result is a modeling error.
 func (t *track) evalBoolAtHost(
 	ctx context.Context, what, nodeID string, expr data.FormalExpression,
@@ -200,13 +198,11 @@ func (it miIterator) publishOutput(host *track) error {
 		host.scopePath, st.outputRef, st.staging)
 }
 
-// resolveActivation computes the iteration count once (§13.3.7): the integer
-// cardinalityCount reads an iteration count from what an expression
-// engine actually returns. A bare `.(int)` assertion served while every
-// caller minted a goexpr — but the lite evaluator, the language every
-// IMPORTED expression carries, unifies all numerics to float64
-// (ADR-032, §2.3), so a BPMN loopCardinality could never activate. An
-// integral float64 is a count; a fractional one is not.
+// cardinalityCount reads an iteration count from what an expression engine
+// actually returns. A bare `.(int)` assertion isn't enough: the lite
+// evaluator, the language every IMPORTED expression carries, unifies all
+// numerics to float64 (ADR-032, §2.3), so a BPMN loopCardinality would never
+// activate. An integral float64 is a count; a fractional one is not.
 func cardinalityCount(v any) (int, bool) {
 	switch n := v.(type) {
 	case int:
@@ -226,6 +222,7 @@ func cardinalityCount(v any) (int, bool) {
 	return 0, false
 }
 
+// resolveActivation computes the iteration count once (ADR-025, §2.4): the integer
 // loopCardinality expression when present, otherwise the size of the
 // loopDataInputRef collection. The collection is returned (nil for a
 // cardinality-driven Multi-Instance) so the per-instance item split reuses it
@@ -277,12 +274,13 @@ func (it miIterator) resolveActivation(
 }
 
 // bindIteration publishes iteration i's per-pass data at the host (enclosing)
-// scope, where the body resolves it by name via walk-up (SRD-055): the 0-based
-// loopCounter, the §13.3.7 runtime attributes, and — when the Multi-Instance is
-// collection-driven — the per-iteration item split from element i. Binding at
-// the enclosing scope is safe for a sequential Multi-Instance (one instance
-// runs at a time, each pass rebinds before opening) and mirrors the loopCounter
-// and the Event-Sub-Process payload precedent.
+// scope, where the body resolves it by name via walk-up: the 0-based
+// loopCounter, the runtime attributes of ADR-025, §2.9, and — when the
+// Multi-Instance is collection-driven — the per-iteration item split from
+// element i (ADR-025, §2.6). Binding at the enclosing scope is safe for a
+// sequential Multi-Instance (one instance runs at a time, each pass rebinds
+// before opening) and mirrors the loopCounter and the Event-Sub-Process payload
+// precedent.
 func (it miIterator) bindIteration(
 	ctx context.Context, host *track, i int,
 ) error {
@@ -322,11 +320,11 @@ func (it miIterator) bindIteration(
 }
 
 // prepareIteration resolves the activation, builds the host's miState
-// (staging included) and applies a restored seed (SRD-082 FR-3): the
-// recorded N is the frozen activation count (§13.3.7) — the cardinality
-// expression must not re-resolve to a different bound after the restart
-// — and the recorded staging returns the completed iterations' outputs. It
-// returns the frozen iteration count and the first iteration to launch.
+// (staging included) and applies a restored seed (ADR-033, §2.10): the
+// recorded N is the frozen activation count (ADR-025, §2.4) — the cardinality
+// expression must not re-resolve to a different bound after the restart — and
+// the recorded staging returns the completed iterations' outputs. It returns
+// the frozen iteration count and the first iteration to launch.
 //
 // It serves both kinds a leaf decorator drives: a sequential iteration
 // resumes AT the returned ordinal, a parallel one reads it as the count
@@ -387,12 +385,12 @@ func (t *track) prepareIteration(
 	return n, start, nil
 }
 
-// seedSequentialStart applies a restored position (SRD-082 FR-3): the
-// completed count stands, and the iteration's stop verdict is the
-// recorded one — or, when the capture predates the runner's note, the
-// SAME predicate re-evaluated over the restored data and the recorded
-// counters (deterministic, so never "backwards"). It returns the first
-// pass to launch: n when the iteration already stopped.
+// seedSequentialStart applies a restored position (ADR-033, §2.10): the
+// completed count stands, and the iteration's stop verdict is the recorded
+// one — or, when the capture predates the runner's note, the SAME predicate
+// re-evaluated over the restored data and the recorded counters
+// (deterministic, so never "backwards"). It returns the first pass to launch:
+// n when the iteration already stopped.
 func (t *track) seedSequentialStart(
 	ctx context.Context, it miIterator, mi multiInstance,
 	step *stepInfo, seed *checkpoint.MIRecord, n int,
@@ -494,17 +492,17 @@ func drivesOwnIteration(node flow.Node) bool {
 	return multiInstanceOf(node) != nil
 }
 
-// bindMICounters publishes the §2.9 runtime attributes at the host scope off
-// the loop (SRD-056.A FR-12): the frozen iteration count, and the running /
-// completed / terminated counts. A mutex-safe plane write, like the
-// sequential slice's off-loop binds.
+// bindMICounters publishes the runtime attributes at the host scope off the
+// loop: the frozen iteration count, and the running / completed / terminated
+// counts. A mutex-safe plane write, like the sequential path's off-loop
+// binds.
 //
-// active is STATED by the caller rather than derived here (SRD-090.A M3g),
-// because the two iteration kinds cannot share one derivation. Table 10.30
-// defines the attribute as what is CURRENTLY ACTIVE and caps it at 1 for a
-// sequential activity, while also requiring the three counts to sum to n —
-// clauses a sequential activity cannot satisfy at once, since its
-// not-yet-started iterations belong to no category (ADR-025, §2.9).
+// active is STATED by the caller rather than derived here, because the two
+// iteration kinds cannot share one derivation. The attribute is what is
+// CURRENTLY ACTIVE, capped at 1 for a sequential activity, while the standard
+// also requires the three counts to sum to n — clauses a sequential activity
+// cannot satisfy at once, since its not-yet-started iterations belong to no
+// category (ADR-025, §2.9).
 //
 // A PARALLEL caller passes `n − completed − terminated`: every iteration
 // exists from activation, so what is outstanding is what is running and both
@@ -512,9 +510,9 @@ func drivesOwnIteration(node flow.Node) bool {
 // during a pass (bindIteration), 0 between passes and at the end — which
 // honors the cap and makes the sum exact at every terminal state.
 //
-// Deriving it here published BOTH readings within one pass: bindIteration set
-// 1, and this function then set n − completed, so a behavior event thrown
-// between the two carried whichever fired last.
+// Deriving it here would publish BOTH readings within one pass: bindIteration
+// sets 1, and this function would then set n − completed, so a behavior event
+// thrown between the two would carry whichever came last.
 func (t *track) bindMICounters(n, active, completed, terminated int) error {
 	binds := []miBinding{
 		{name: data.NumberOfInstancesName, value: n},

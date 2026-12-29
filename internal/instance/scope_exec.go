@@ -12,7 +12,7 @@ import (
 )
 
 // errDehydrated unwinds a track whose executor the loop released while it
-// held something open (SRD-090.A FR-8). It is NOT a failure and not a
+// held something open (ADR-007, §2.1). It is NOT a failure and not a
 // cancellation: the activity is mid-flight and stays that way, durably, and
 // the run loop returns without touching the terminal state the release
 // already set.
@@ -23,37 +23,36 @@ var errDehydrated = errors.New("the loop released this executor")
 // is a child scope (ADR-025, §2.13, ADR-023, §2.4).
 //
 // It executes no node. A composite's work IS its body, and the body's tokens
-// are ordinary tracks the loop seeds into the opened scope (FR-3) — so this
+// are ordinary tracks the loop seeds into the opened scope — so this
 // executor's whole job is that scope's lifetime: ask the single-writer loop
 // to open it, park until the loop reports it drained, and say meanwhile that
-// the instance awaits a scope rather than that it is working (FR-8). That
-// last part is why the mechanism becomes an executor at all: "parked for a
-// child's drain" was previously indistinguishable, from outside the runner's
-// own stack, from "executing".
+// the instance awaits a scope rather than that it is working. That last part
+// is why the mechanism becomes an executor at all: "parked for a child's
+// drain" is otherwise indistinguishable, from outside the runner's own stack,
+// from "executing".
 type scopeExec struct {
 	t    *track
 	step *stepInfo
 
-	// drain is closed by the loop when this instance's scope has drained.
-	// It belongs to the INSTANCE rather than to the host track, which is
-	// what lets N of them wait at once (SRD-090.A M3b).
+	// drain is closed by the loop when this instance's scope has drained. It
+	// belongs to the INSTANCE rather than to the host track, which is what lets
+	// N of them wait at once.
 	drain chan struct{}
 
-	// segment, binds and capture are set only when this instance is one of
-	// N fanned out in parallel: its own scope path, the per-instance data
-	// published there, and the cell its output is read into. A sequential
-	// pass and a plain composite leave all three zero and open the node's
-	// own `sp-<id>` with nothing extra (SRD-090.A M3b).
+	// segment, binds and capture are set only when this instance is one of N
+	// fanned out in parallel: its own scope path, the per-instance data
+	// published there, and the cell its output is read into. A sequential pass
+	// and a plain composite leave all three zero and open the node's own
+	// `sp-<id>` with nothing extra.
 	capture *iterationCapture
 	segment string
 	// iterKind names the iteration shape this instance belongs to, for the
-	// loop's position mirror (SRD-090.A FR-6). Empty for a plain composite,
-	// which iterates not at all.
+	// loop's position mirror. Empty for a plain composite, which iterates not at
+	// all.
 	//
-	// Supplied by the decorator, for the same reason as iterating: the loop
-	// used to derive it by asking the node (iterKindOf, on the way in),
-	// which is a driver testing what kind of iteration a node drives — the
-	// knowledge the decorator owns (FR-11).
+	// Supplied by the decorator, for the same reason as iterating: a loop that
+	// derived it from the node would be a driver testing what kind of iteration
+	// a node drives — the knowledge the decorator owns (ADR-025, §2.13a).
 	iterKind string
 	binds    []miBinding
 
@@ -64,11 +63,11 @@ type scopeExec struct {
 	// thing, so a flag says all there is to say.
 	parked atomic.Bool
 
-	// exits marks this executor as the WHOLE activity rather than one of
-	// N: a plain composite, which has no decorator above it to follow the
-	// outgoing flow once the instances are done (SRD-090.A M3c). It is the
-	// executor's own business, not a caller's type test — which is what
-	// keeps executeStep at one decision (FR-2, FR-11).
+	// exits marks this executor as the WHOLE activity rather than one of N: a
+	// plain composite, which has no decorator above it to follow the outgoing
+	// flow once the instances are done. It is the executor's own business, not a
+	// caller's type test — which is what keeps executeStep at one decision
+	// (ADR-025, §2.13a).
 	exits bool
 
 	ord int
@@ -110,9 +109,9 @@ func (e *scopeExec) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		// checkpoint; one pass of a decorated one is interior to a step
 		// and persists through the decorator's position post instead.
 		persist: e.exits,
-		// an instance held by a decorator iterates; the whole activity,
-		// running once, does not. The executor knows which it is without
-		// asking anything about the node (SRD-090.A FR-11).
+		// an instance held by a decorator iterates; the whole activity, running
+		// once, does not. The executor knows which it is without asking anything
+		// about the node (ADR-025, §2.13a).
 		iterating:   !e.exits,
 		iterKind:    e.iterKind,
 		factOrdinal: e.factOrdinal(),
@@ -160,8 +159,8 @@ func (e *scopeExec) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	return nil, nil
 }
 
-// factOrdinal is the ordinal this instance's scope lifecycle facts carry,
-// or -1 to omit the attribute (SRD-054 FR-11, SRD-055 FR-13).
+// factOrdinal is the ordinal this instance's scope lifecycle facts carry, or
+// -1 to omit the attribute (ADR-025, §2.13b.1f).
 //
 // A FANNED-OUT instance reports its OWN — the host's loopCounter is shared
 // by all N and stands still for the whole fan-out, so it cannot name any of
@@ -181,11 +180,11 @@ func (e *scopeExec) factOrdinal() int {
 
 // awaitDrain parks this instance until the loop reports its scope drained,
 // honoring cancellation and instance shutdown so a mid-pass interrupt or
-// terminate unblocks it rather than hanging (SRD-054 NFR-4).
+// terminate unblocks it rather than hanging.
 //
-// It waits on the instance's OWN channel. The host track's evtCh — which the
-// single-park protocol used — could only ever serve one waiter, so a second
-// instance of the same activity would have consumed the first one's drain.
+// It waits on the instance's OWN channel. A channel of the host track could
+// serve only one waiter, so a second instance of the same activity would
+// consume the first one's drain.
 func (e *scopeExec) awaitDrain(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
@@ -211,12 +210,12 @@ func (e *scopeExec) awaitDrain(ctx context.Context) error {
 		default:
 		}
 
-		// the loop released this host (SRD-090.A FR-8): every live track,
-		// this instance's body included, is parked on a held wait, so the
-		// whole instance is going away and the drain will not arrive in
-		// this process. The scope is NOT closed and the body is NOT torn
-		// down — both are durable, and a restore re-enters this decorator
-		// at its recorded position, re-attaching to the scope it left.
+		// the loop released this host (ADR-025, §2.13): every live track, this
+		// instance's body included, is parked on a held wait, so the whole instance
+		// is going away and the drain will not arrive in this process. The scope is
+		// NOT closed and the body is NOT torn down — both are durable, and a
+		// restore re-enters this decorator at its recorded position, re-attaching
+		// to the scope it left.
 		e.t.updateState(TrackDehydrated)
 
 		return errDehydrated
@@ -227,9 +226,9 @@ func (e *scopeExec) awaitDrain(ctx context.Context) error {
 }
 
 // awaits reports the drain this iteration is parked for, which is the only
-// kind a composite one can hold: the body's own waits belong to the
-// body's tracks, and they answer for themselves (FR-8). Once the scope has
-// drained the wait is over, though the goroutine may not have gone on yet.
+// kind a composite one can hold: the body's own waits belong to the body's
+// tracks, and they answer for themselves. Once the scope has drained the wait
+// is over, though the goroutine may not have gone on yet.
 func (e *scopeExec) awaits() awaitKind {
 	if !e.parked.Load() {
 		return awaitNothing
@@ -244,8 +243,8 @@ func (e *scopeExec) awaits() awaitKind {
 	}
 }
 
-// subscriber: a composite instance opens a scope and registers nothing —
-// the body's own tracks own their waits (SRD-090.B FR-1).
+// subscriber: a composite instance opens a scope and registers nothing — the
+// body's own tracks own their waits.
 func (e *scopeExec) subscriber() activitySubscriber { return nil }
 
 // iterationScopesOf returns the still-open INSTANCE scopes this host fanned
@@ -281,7 +280,7 @@ func (ls *loopState) iterationScopesOf(host *track) []scope.DataPath {
 
 // handleCancelIterations tears down every still-open instance scope of the
 // requesting host and reports the count, which the decorator's barrier
-// carries as its terminated tally (SRD-056.A §2.9). Runs on the loop
+// carries as its terminated tally (ADR-025, §2.9). Runs on the loop
 // goroutine.
 func (ls *loopState) handleCancelIterations(
 	ctx context.Context, req scopeRequest,

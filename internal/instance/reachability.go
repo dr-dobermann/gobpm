@@ -7,9 +7,9 @@ import (
 
 // fixedFlowChecker is an exec.FlowChecker bound to a precomputed occupied-node set, so a join
 // recheck evaluates reachability against the SAME token-position snapshot it used for its
-// in-transit guard. This closes the recheck double-read race (SRD-027 FIX): sampling positions
-// twice let a token slipping from a branch (reachable) to the join (arrived-pending) be invisible
-// to both reads, yielding a spurious unsatisfiable-rule abort (and the symmetric missed abort).
+// in-transit guard. This avoids the recheck double-read race: sampling positions twice would let
+// a token slipping from a branch (reachable) to the join (arrived-pending) be invisible to both
+// reads, yielding a spurious unsatisfiable-rule abort (and the symmetric missed abort).
 type fixedFlowChecker struct {
 	occupied map[string]bool
 }
@@ -23,7 +23,7 @@ func (f fixedFlowChecker) CheckFlows(
 }
 
 // checkFlowsWith returns the subset of flows still reachable from a live token, given a fixed
-// occupied-node snapshot built from the loop-owned position view (SRD-028 §3.4).
+// occupied-node snapshot built from the loop-owned position view (ADR-017, §2).
 func checkFlowsWith(
 	node flow.Node,
 	flows []*flow.SequenceFlow,
@@ -46,10 +46,10 @@ func checkFlowsWith(
 	return reachable, nil
 }
 
-// joinPositions derives, from the loop-owned position/parked maps, the occupied-node set used
-// for reachability AND whether a token is imminently arriving at joinNode (sitting on the join
-// but not yet parked there). It reads ONLY the loop's own maps — never another track's
-// currentStep/inState cross-goroutine (SRD-028 FR-4) — which is what makes the recheck race-free:
+// joinPositions derives, from the loop-owned position/parked maps, the occupied-node set used for
+// reachability AND whether a token is imminently arriving at joinNode (sitting on the join but
+// not yet parked there). It reads ONLY the loop's own maps — never another track's
+// currentStep/inState cross-goroutine (ADR-017, §2) — which is what makes the recheck race-free:
 //
 //   - position holds every LIVE track's current node (a dead track was dropped on its
 //     evEnded/evFailed/evMerged), so every entry counts as occupied — a freshly forked track
@@ -112,6 +112,6 @@ func reachesOccupied(start flow.Node, stopID string, occupied map[string]bool) b
 	return false
 }
 
-// interface check — fixedFlowChecker is the only FlowChecker (the live inst.CheckFlows path
-// was removed with SRD-028: every recheck builds a snapshot from the loop-owned position view).
+// interface check — fixedFlowChecker is the only FlowChecker: every recheck builds a snapshot
+// from the loop-owned position view.
 var _ exec.FlowChecker = fixedFlowChecker{}
