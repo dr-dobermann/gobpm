@@ -3,7 +3,6 @@ package gateways
 import (
 	"context"
 	"errors"
-	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
@@ -196,12 +196,12 @@ func WithActivation(triples ...Triple) ComplexOption {
 
 // ComplexGateway is a BPMN complex gateway (ADR-005, §2.11).
 //
-// Diverging, it is the inclusive split (ADR-005, §2.9) — it forks the
-// conditionally-true outgoing subset. Converging, it is an activation-driven
-// synchronizing join: it owns its arrival state, separate for each execution scope,
-// under its own mutex (ADR-005, §2.4 and §2.4.1, ADR-009) and decides fire / park / abort against its activation rule
-// — a disjunction of Triples — using a data-guard evaluator and reachability supplied
-// by the instance loop. Unlike at the OR-join, a token that is lost never makes it fire. It
+// Diverging, it is the inclusive split (ADR-005, §2.9) — it forks the conditionally-true
+// outgoing subset. Converging, it is an activation-driven synchronizing join: it owns
+// its arrival state, separate for each execution scope, under its own mutex (ADR-005,
+// §2.4 and §2.4.1, ADR-009) and decides fire / park / abort against its activation rule
+// — a disjunction of Triples — using a data-guard evaluator and reachability supplied by
+// the instance loop. Unlike at the OR-join, a token that is lost never makes it fire. It
 // aborts when no triple can be satisfied any more.
 type ComplexGateway struct {
 	joinScopes
@@ -314,10 +314,11 @@ func (cg *ComplexGateway) RequiresFlows() bool {
 }
 
 // Recheck is the loop's activation decision for the scope scopeID (ADR-005, §2.11): it
-// fires when a triple is satisfied (the latest of the tokens that it takes is the survivor), aborts when the rule is
-// unsatisfiable, or waits. It runs after an arrival parks and whenever a token of its
-// scope leaves a node: that can make the rule unsatisfiable, and a guard may have become
-// true since. Atomic under the gateway's own mutex.
+// fires when a triple is satisfied (the latest of the tokens that it takes is the
+// survivor), aborts when the rule is unsatisfiable, or waits. It runs after an arrival
+// parks and whenever a token of its scope leaves a node: that can make the rule
+// unsatisfiable, and a guard may have become true since. Atomic under the gateway's own
+// mutex.
 func (cg *ComplexGateway) Recheck(
 	scopeID string, eval exec.GuardEval, fc exec.FlowChecker,
 ) (exec.Decision, error) {
@@ -332,8 +333,9 @@ func (cg *ComplexGateway) Recheck(
 	return cg.decide(st, eval, fc)
 }
 
-// decide evaluates the activation rule against the arrivals of one scope and reachability.
-// Fire when some triple is satisfied; abort when every triple is dead; otherwise wait. The caller holds cg.mu.
+// decide evaluates the activation rule against the arrivals of one scope and
+// reachability. Fire when some triple is satisfied; abort when every triple is dead;
+// otherwise wait. The caller holds cg.mu.
 func (cg *ComplexGateway) decide(
 	st *joinState, eval exec.GuardEval, fc exec.FlowChecker,
 ) (exec.Decision, error) {

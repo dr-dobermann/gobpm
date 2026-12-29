@@ -12,15 +12,15 @@ import (
 
 // InclusiveGateway represents a BPMN inclusive (OR) gateway.
 //
-// Diverging, it implements the inclusive **split** (ADR-005, §2.9): it forks
-// every outgoing flow whose condition is true. Converging, it is the inclusive
-// **OR-join** (ADR-005, §2.10) — a reachability-based exec.ReachabilityJoin: it
-// owns its arrival state, separate for each execution scope, under its own mutex
-// (ADR-005, §2.4 and §2.4.1, ADR-009), and the instance loop supplies reachability via an
-// exec.FlowChecker, re-checking the join when a token parks at it and whenever a
-// token of its scope leaves a node. Completion is count-only on Arrive (every incoming flow marked)
-// or reachability-based on Recheck (no live token can still reach an un-marked
-// incoming flow).
+// Diverging, it implements the inclusive **split** (ADR-005, §2.9): it forks every
+// outgoing flow whose condition is true. Converging, it is the inclusive **OR-join**
+// (ADR-005, §2.10) — a reachability-based exec.ReachabilityJoin: it owns its arrival
+// state, separate for each execution scope, under its own mutex (ADR-005, §2.4 and
+// §2.4.1, ADR-009), and the instance loop supplies reachability via an exec.FlowChecker,
+// re-checking the join when a token parks at it and whenever a token of its scope leaves
+// a node. Completion is count-only on Arrive (every incoming flow marked) or
+// reachability-based on Recheck (no live token can still reach an un-marked incoming
+// flow).
 type InclusiveGateway struct {
 	joinScopes
 	Gateway
@@ -86,13 +86,13 @@ func (ig *InclusiveGateway) Exec(
 	return ig.forkTrueSubset(ctx, re)
 }
 
-// Arrive records that arrivingTrackID reached the join on incomingFlowID and
-// reports completion in the scope scopeID via the **count fast path** only: the join completes when
-// every incoming flow has delivered a token (the live arriving track is then the
+// Arrive records that arrivingTrackID reached the join on incomingFlowID and reports
+// completion in the scope scopeID via the **count fast path** only: the join completes
+// when every incoming flow has delivered a token (the live arriving track is then the
 // survivor, and merged holds the earliest track of every other flow; further ones stay
-// for the next firing). A subset arrival is recorded and parks (returns false, nil); the reachability decision
-// for a subset is the loop's, via Recheck. Atomic under the gateway's own mutex.
-// An empty scopeID or arrivingTrackID is an error.
+// for the next firing). A subset arrival is recorded and parks (returns false, nil); the
+// reachability decision for a subset is the loop's, via Recheck. Atomic under the
+// gateway's own mutex. An empty scopeID or arrivingTrackID is an error.
 func (ig *InclusiveGateway) Arrive(
 	scopeID, incomingFlowID, arrivingTrackID string,
 ) (complete bool, merged []string, err error) {
@@ -110,10 +110,11 @@ func (ig *InclusiveGateway) Arrive(
 
 // Recheck re-evaluates a parked OR-join of the scope scopeID without a new arrival (the
 // loop calls it when a token parks at the join and whenever a token of its scope leaves
-// a node). It asks fc whether any un-marked incoming flow is still reachable; when none is — and at least one
-// token has arrived — the join fires with the earliest arrival as survivor
-// (first-in) and one token of every other marked flow merged. A reachability error is treated conservatively
-// (not complete — wait). Atomic under the gateway's own mutex.
+// a node). It asks fc whether any un-marked incoming flow is still reachable; when none
+// is — and at least one token has arrived — the join fires with the earliest arrival as
+// survivor (first-in) and one token of every other marked flow merged. A reachability
+// error is treated conservatively (not complete — wait). Atomic under the gateway's own
+// mutex.
 func (ig *InclusiveGateway) Recheck(
 	scopeID string, fc exec.FlowChecker,
 ) (complete bool, survivor string, merged []string) {

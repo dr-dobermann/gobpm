@@ -147,7 +147,23 @@ their state in one function only (FIX-061 §3.2.1), so none of them can drop a s
 
 ## §8 Implementation summary
 
-To be filled before the PR.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| Documents | `6f40936f` | ADR-005 v.7, this document |
+| The check | `20a8ac38` | `leftAtJoins`, the end of a scope and of an iteration; T-1 to T-8 |
+| Review | `5a69f9dd` | an interrupted token isn't counted as left; T-9 |
+
+### §8.2 Where the work differs from the first draft
+
+**An interrupted token looked like one that is left.** The loop closed the scope before it had
+taken the interrupted token off its join, so an interruption could end in this error. The order
+is reversed.
+
+### §8.3 Backlog
+
+None.
 
 ---
 

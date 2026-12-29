@@ -53,10 +53,10 @@ func (pg *ParallelGateway) Clone() (flow.Node, error) {
 	}, nil
 }
 
-// Arrive records that arrivingTrackID reached the join on incomingFlowID and
-// reports whether the join is now complete in the scope scopeID (every incoming
-// flow has delivered a token there). It is atomic under the gateway's own mutex, so concurrent track
-// arrivals are serialized.
+// Arrive records that arrivingTrackID reached the join on incomingFlowID and reports
+// whether the join is now complete in the scope scopeID (every incoming flow has
+// delivered a token there). It is atomic under the gateway's own mutex, so concurrent
+// track arrivals are serialized.
 //
 // A non-completing arrival is recorded and returns false. The completing arrival
 // returns true and merged — the ids of every track absorbed into the

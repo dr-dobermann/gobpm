@@ -144,7 +144,7 @@ entry of FIX-059 says that two tokens of one flow are consumed together and is c
 | T-13 | a record with a trailing id that isn't in the process, or is a task, an Inclusive join or a diverging Complex gateway; on a track and on an incident | refused, the error names the track or the incident and the id |
 | T-14 | the loop asks a Complex join while a token is on it and hasn't parked yet | the join waits for it, unless it is trailing |
 | T-15 | the guard of a triple can't be evaluated: its count isn't reached, or it is | the join waits, or another triple fires; then the join returns the error |
-| T-16 | two tokens have come by one flow and one by the other, and the token that goes on still stands on the join | the token that is left waits; the join neither fires nor gives up before the other one has moved |
+| T-16 | two tokens have come by one flow and one by the other, and the token that goes on still stands on the join | the token that is left waits; the join neither fires nor gives up before the other one has moved, and then the second round takes both |
 
 T-1 to T-3, T-4 and T-15 fail on master.
 
@@ -168,6 +168,9 @@ one that doesn't. Whoever adds a synchronizing join adds its row.
 - Rounds that overlap behind the fork aren't told apart (ADR-005 v.7 §2.10.1): if the token
   that was to fire the second round goes elsewhere, that round fires nothing.
 - Two Inclusive joins that wait for each other's parked tokens wait for good (ADR-005 v.7 §4).
+- A token that has fired a join and then fails there, because no outgoing flow can be taken,
+  holds the next rounds of that join until its incident is retried or resolved. If the incident
+  is dropped, the later rounds don't fire, and the scope waits with the dead letter.
 
 ---
 
@@ -197,7 +200,30 @@ one that doesn't. Whoever adds a synchronizing join adds its row.
 
 ## §8 Implementation summary
 
-To be filled before the PR.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| Documents | `6f40936f` | ADR-005 v.7, ADR-033 v.9, this document and FIX-062 |
+| Rounds and trailing tokens | `20a8ac38` | the state by round, `join_trailing.go`, the record; T-1 to T-15 |
+| Review | `5a69f9dd` | the token that goes on isn't parked any more; T-16 |
+
+### §8.2 Where the work differs from the first draft
+
+**The token that goes on was taken for one that waits.** After a firing the loop kept it among
+the parked tokens until it moved. The first draft forgot the join after its firing, so nothing
+asked it again; now it is asked at once, and with a token left behind it gave up the instance
+or fired too early. The review found it.
+
+**A trailing token was too wide a term.** The first rule marked every token that could still
+come to the join. A token that stands before a choice, or that has just begun the next round,
+was consumed by mistake. Only a token that can come by no flow but the late ones is trailing.
+
+### §8.3 Backlog
+
+- A token that waits for one stranded at a Parallel join before it, or two Inclusive joins that
+  wait for each other, hold the instance for good without a word. An issue is proposed with the
+  PR.
 
 ---
 

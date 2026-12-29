@@ -421,7 +421,7 @@ func TestAMergeKeepsTheCommonTrailing(t *testing.T) {
 		"survivor alone": {[]string{"j"}, [][]string{nil}, nil},
 		"merged alone":   {nil, [][]string{{"j"}}, nil},
 		"of three": {
-			[]string{"j", "k"}, [][]string{{"j", "k"}, {"j"}}, []string{"j"}},
+			[]string{"j", "k", "l"}, [][]string{{"j", "k"}, {"j", "l"}}, []string{"j"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ls, join, _ := joinLoop(t, "parallel")
@@ -594,6 +594,11 @@ func TestATrailingDeadLetterIsNotWaitedFor(t *testing.T) {
 
 		ls.recheckJoin(join, first)
 		require.Equal(t, trailing, ls.stopping)
+		require.False(t, first.currentStep().joined, "the join hasn't fired")
+
+		if trailing {
+			require.ErrorContains(t, ls.inst.LastErr(), "activation rule is unsatisfiable")
+		}
 	}
 }
 
@@ -635,23 +640,22 @@ func TestAnInterruptedTokenIsNotNoted(t *testing.T) {
 	require.False(t, dec.Fired || dec.Aborted, "nothing is noted")
 }
 
-// FIX-061 T-16: two tokens have come by one flow and one by the other. The token that
-// waits isn't given up while nobody knows where the one that goes on turns: it brings the
-// other flow again.
+// FIX-061 T-16: two tokens have come by one flow. The one that waits isn't given up while
+// nobody knows where the one that goes on turns. That one brings the other flow, and then
+// both take part in the second round.
 func TestATokenWaitsForTheOneThatGoesOn(t *testing.T) {
 	for _, kind := range []string{"inclusive", "complex 2"} {
 		t.Run(kind, func(t *testing.T) {
 			ls, join, ff := joinLoop(t, kind)
-			root := ls.inst.sc.root
 			at := func(f *flow.SequenceFlow) *track {
-				tr := runningAt(t, ls, join, root)
+				tr := runningAt(t, ls, join, ls.inst.sc.root)
 				tr.currentStep().inFlow = f
 
 				return tr
 			}
 			come := func(tr *track) {
-				if kind == "inclusive" {
-					complete, merged, err := join.(*gateways.InclusiveGateway).Arrive(
+				if j, ok := join.(*gateways.InclusiveGateway); ok {
+					complete, merged, err := j.Arrive(
 						tr.scopeID, tr.currentStep().inFlow.ID(), tr.ID())
 					require.NoError(t, err)
 
@@ -666,19 +670,40 @@ func TestATokenWaitsForTheOneThatGoesOn(t *testing.T) {
 				ls.askJoins()
 			}
 
-			first, second := at(ff[0]), at(ff[0])
-			last := at(ff[1])
-			come(first)
-			come(second)
-			come(last)
-			ls.askJoins()
+			goesOn, waits := at(ff[0]), at(ff[0])
+
+			// an Inclusive join fires with one token if no other can come
+			var last *track
+			if kind != "inclusive" {
+				last = at(ff[1])
+			}
+
+			come(goesOn)
+			come(waits)
+
+			if last != nil {
+				come(last)
+				require.True(t, goesOn.inState(TrackMerged))
+				goesOn = last
+			}
+
+			// some other token of the scope moves
+			ls.joinsDue(waits.ID())
 			ls.askJoins()
 
 			require.False(t, ls.stopping, "%v", ls.inst.LastErr())
-			require.True(t, first.inState(TrackMerged))
-			require.False(t, second.inState(TrackMerged))
-			require.False(t, second.currentStep().joined,
+			require.True(t, goesOn.currentStep().joined, "the first round")
+			require.False(t, waits.currentStep().joined,
 				"the second round waits for the token of the first one")
+
+			// the token of the first round comes back by the other flow
+			ls.dropPosition(goesOn.ID())
+			come(at(ff[1]))
+			ls.askJoins()
+
+			require.False(t, ls.stopping, "%v", ls.inst.LastErr())
+			require.True(t, waits.inState(TrackMerged),
+				"the token that has waited takes part in the second round")
 		})
 	}
 }
