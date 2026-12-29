@@ -66,7 +66,7 @@ func NewEndEvent(
 
 	for _, opt := range endEventOptions {
 		switch so := opt.(type) {
-		case foundation.BaseOption, ThrowOption:
+		case foundation.BaseOption, ThrowOption, correlationKeyOption:
 			// a ThrowOption applies to the built throw event, after its
 			// payload parameters exist — newThrowEvent's job
 			ec.baseOpts = append(ec.baseOpts, opt)

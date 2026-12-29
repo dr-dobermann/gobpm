@@ -84,6 +84,14 @@ func NewStartEvent(
 				ee = append(ee, err)
 			}
 
+		case correlationKeyOption:
+			key, err := so.declared()
+			if err != nil {
+				ee = append(ee, err)
+			}
+
+			sc.correlationKey = key
+
 		case EventOption: // *startConfig implements eventConfig
 			if err := so(&sc); err != nil {
 				ee = append(ee, err)

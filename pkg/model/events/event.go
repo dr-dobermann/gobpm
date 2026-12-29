@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/eventproc"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
+	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/dataflow"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
@@ -371,7 +373,8 @@ func (o CatchOption) IsNil() bool {
 }
 
 // WithIterationCorrelation declares how a concurrently-waiting
-// execution of this catch (a parallel-MI iteration) is addressed by an
+// execution of a catch, a boundary event or the start of an Event
+// Sub-Process (a parallel-MI iteration) is addressed by an
 // arriving message (ADR-006, §2.9.3): keyName names a declared
 // process CorrelationKey — its retrieval expressions derive the
 // envelope-side value — and expr, evaluated at registration over the
@@ -622,6 +625,8 @@ type throwEvent struct {
 	// it, so an untargeted one never shadows the scope datum the thrown element
 	// binds from by item id.
 	autoInputs map[string]bool
+	// correlationKey gives the message that is thrown its key, nil for none.
+	correlationKey *bpmncommon.CorrelationKey
 	Event
 	inputAssociations []*data.Association
 }
@@ -643,13 +648,16 @@ func newThrowEvent(
 	eventOpts := make([]options.Option, 0, len(baseOpts))
 
 	for _, o := range baseOpts {
-		if to, ok := o.(ThrowOption); ok {
+		switch to := o.(type) {
+		case ThrowOption:
 			throwOpts = append(throwOpts, to)
 
-			continue
-		}
+		case correlationKeyOption:
+			throwOpts = append(throwOpts, to.applyToThrow)
 
-		eventOpts = append(eventOpts, o)
+		default:
+			eventOpts = append(eventOpts, o)
+		}
 	}
 
 	e, err := newEvent(name, props, defs, eventOpts...)
@@ -700,8 +708,35 @@ func (te *throwEvent) clone() (throwEvent, error) {
 		Event:             e,
 		dataInputs:        te.dataInputs,
 		autoInputs:        te.autoInputs,
+		correlationKey:    te.correlationKey,
 		inputAssociations: te.inputAssociations,
 	}, nil
+}
+
+// applyToThrow gives te the key. An event that throws no message has no use for one.
+func (o correlationKeyOption) applyToThrow(te *throwEvent) error {
+	key, err := o.declared()
+	if err != nil {
+		return err
+	}
+
+	if !slices.ContainsFunc(te.definitions, func(d flow.EventDefinition) bool {
+		return d.Type() == flow.TriggerMessage
+	}) {
+		return errs.New(
+			errs.M("WithCorrelationKey: event %q throws no message", te.Name()),
+			errs.C(errorClass, errs.InvalidParameter))
+	}
+
+	te.correlationKey = key
+
+	return nil
+}
+
+// CorrelationKey returns the key of the message that the event throws, or nil if it goes
+// by its name only (ADR-016, §2.2).
+func (te *throwEvent) CorrelationKey() *bpmncommon.CorrelationKey {
+	return te.correlationKey
 }
 
 // activeInputs are the inputs an execution instantiates: every declared
@@ -833,12 +868,11 @@ func (te *throwEvent) emitDefinition(
 	ed flow.EventDefinition,
 ) error {
 	if med, ok := ed.(*MessageEventDefinition); ok {
-		// Throw-event correlation keys are not yet wired (#432); the throw
-		// publishes name-keyed only. The payload is what the execution resolves for
-		// the message item — the input an association filled (frame-first), else
-		// the scope datum of that id; with nothing to bind, the message goes with
-		// its own item value (ADR-014, §2.2).
-		return msgflow.SendResolved(ctx, re, med.Message(), nil)
+		// The payload is what the execution resolves for the message item — the
+		// input an association filled (frame-first), else the scope datum of that
+		// id; with nothing to bind, the message goes with its own item value
+		// (ADR-014, §2.2).
+		return msgflow.SendResolved(ctx, re, med.Message(), te.correlationKey)
 	}
 
 	if eed, ok := ed.(*EscalationEventDefinition); ok {
