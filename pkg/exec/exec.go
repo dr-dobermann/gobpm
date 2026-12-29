@@ -22,15 +22,30 @@ type NodeExecutor interface {
 	) ([]*flow.SequenceFlow, error)
 }
 
+// JoinScopes is what every joining node offers besides its arrivals. Its state is separate
+// for each run of an execution scope (ADR-005, §2.4.1). scopeID names one such run: each
+// iteration of a Sub-Process has its own. It is opaque for the node.
+type JoinScopes interface {
+	// Withdraw takes back the arrival of a token that is canceled.
+	Withdraw(scopeID, trackID string)
+
+	// EndScope forgets the arrivals of a scope that is over.
+	EndScope(scopeID string)
+}
+
 // SynchronizingJoin is a NodeExecutor that also synchronizes multiple incoming
 // flows before it executes (a converging parallel/inclusive gateway).
 type SynchronizingJoin interface {
 	NodeExecutor
+	JoinScopes
 
 	// Arrive records the arrival of a token on incomingFlowID from
-	// arrivingTrackID, reporting whether the join is now complete and which
-	// flow ids merged into this completion.
-	Arrive(incomingFlowID, arrivingTrackID string) (complete bool, merged []string)
+	// arrivingTrackID in the scope scopeID, reporting whether the join is now
+	// complete there and which tracks merged into this completion. A wrong
+	// parameter is an error.
+	Arrive(
+		scopeID, incomingFlowID, arrivingTrackID string,
+	) (complete bool, merged []string, err error)
 }
 
 // FlowChecker answers reachability for a synchronizing join. It is implemented
@@ -52,21 +67,24 @@ type FlowChecker interface {
 type ReachabilityJoin interface {
 	SynchronizingJoin
 
-	// Recheck re-prunes the join's now-unreachable incoming flows via fc and
-	// reports completion without a new arrival. On completion it returns the
-	// promoted survivor track id and the absorbed (merged) track ids.
-	Recheck(fc FlowChecker) (complete bool, survivor string, merged []string)
+	// Recheck re-prunes the join's now-unreachable incoming flows in the scope
+	// scopeID via fc and reports completion without a new arrival. On completion
+	// it returns the promoted survivor track id and the absorbed (merged) track
+	// ids. A scope in which nothing has arrived isn't complete.
+	Recheck(
+		scopeID string, fc FlowChecker,
+	) (complete bool, survivor string, merged []string)
 
 	// IsTrailing reports whether arrivingTrackID reached the join after it had
-	// already fired without being recorded — a late arrival (a reachability fire
+	// already fired in the scope scopeID without being recorded — a late arrival (a reachability fire
 	// can precede a branch that was deemed unreachable) that must be consumed, not
 	// parked. Atomic, so the answer is consistent with this track's own Arrive.
-	IsTrailing(arrivingTrackID string) bool
+	IsTrailing(scopeID, arrivingTrackID string) bool
 }
 
-// GuardEval evaluates a Complex gateway's data guard against process-level data. It
-// is supplied by the caller (the instance, built over its root data scope + the
-// expression engine) so the gateway can test a triple's condition at a point —
+// GuardEval evaluates a Complex gateway's data guard against the data visible in the
+// execution scope of the join. It is supplied by the caller (the instance, built over
+// that scope + the expression engine) so the gateway can test a triple's condition at a point —
 // Activate / Recheck — that has no per-node execution frame. A nil cond is true
 // (ADR-005, §2.11).
 type GuardEval func(cond data.FormalExpression) (bool, error)
@@ -93,16 +111,20 @@ type Decision struct {
 // whole fire/abort decision via Recheck.
 type ActivationJoin interface {
 	NodeExecutor
+	JoinScopes
 
-	// Record registers arrivingTrackID's arrival on incomingFlowID and reports
-	// whether the gateway has already fired — in which case the arrival is a trailing
+	// Record registers arrivingTrackID's arrival on incomingFlowID in the scope
+	// scopeID and reports whether the gateway has already fired there — in which case the arrival is a trailing
 	// token to be consumed (a discriminator / partial join ignores the arrivals after
-	// the activating one). It makes no activation decision.
-	Record(incomingFlowID, arrivingTrackID string) (firedAlready bool)
+	// the activating one). It makes no activation decision. A wrong
+	// parameter is an error.
+	Record(
+		scopeID, incomingFlowID, arrivingTrackID string,
+	) (firedAlready bool, err error)
 
-	// Recheck decides the join's fate using eval for data guards and fc for
+	// Recheck decides the join's fate in the scope scopeID using eval for data guards and fc for
 	// reachability. Called only from the instance loop, so fc's live-token view is
 	// consistent. Fires (Survivor + Merged), aborts (the rule is unsatisfiable), or
 	// neither (wait).
-	Recheck(eval GuardEval, fc FlowChecker) (Decision, error)
+	Recheck(scopeID string, eval GuardEval, fc FlowChecker) (Decision, error)
 }

@@ -456,7 +456,7 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 	// keeps the loop from treating it as idle. The DRAIN itself goes to the
 	// iteration that opened the scope, over the channel on the entry.
 	ls.waiting[req.host.ID()] = struct{}{}
-	ls.scopes[child] = &scopeEntry{
+	ls.openScope(child, &scopeEntry{
 		host:      req.host,
 		node:      req.node,
 		tx:        bindTransaction(req.node),
@@ -466,7 +466,7 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 		instance:  req.segment != "",
 		ordinal:   req.ordinal,
 		iterating: req.iterating,
-	}
+	})
 
 	// mirror the decorator's position for the capture; the runner is parked in
 	// its roundtrip, so the reads are fenced.

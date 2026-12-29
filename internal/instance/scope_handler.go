@@ -404,7 +404,7 @@ func (ls *loopState) interruptScopeSiblings(
 
 	for _, p := range sub {
 		entry := ls.scopes[p]
-		delete(ls.scopes, p)
+		ls.removeScope(p)
 		ls.disarmScopeHandlers(p)
 
 		if err := ls.inst.sc.plane.CloseScope(p); err != nil {
@@ -457,17 +457,18 @@ func rootNodes(inst *Instance) []flow.Node {
 
 // handlerSeeds returns the seed nodes for an Event Sub-Process scope: the
 // targets of its triggered start's outgoing flows — the start is treated as
-// already fired, so its successors run (ADR-023, §2.10). Empty when the start
+// already fired, so its successors run, each with the flow that brought it: it may be a
+// join (ADR-023, §2.10). Empty when the start
 // has no outgoing (a degenerate handler).
-func handlerSeeds(sh scopeHost) []flow.Node {
+func handlerSeeds(sh scopeHost) []successor {
 	start, _, ok := triggeredStartOf(sh)
 	if !ok {
 		return nil
 	}
 
-	targets := make([]flow.Node, 0, len(start.Outgoing()))
+	targets := make([]successor, 0, len(start.Outgoing()))
 	for _, f := range start.Outgoing() {
-		targets = append(targets, f.Target().Node())
+		targets = append(targets, successor{node: f.Target().Node(), inFlow: f})
 	}
 
 	return targets

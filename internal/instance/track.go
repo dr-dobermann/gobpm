@@ -249,6 +249,9 @@ type track struct {
 	evtCh       chan flow.EventDefinition
 	taskID      string
 	scopePath   scope.DataPath
+	// scopeID names the run of the scope at scopePath for the joins (ADR-005, §2.4.1).
+	// The loop sets it before the goroutine of the track starts.
+	scopeID string
 	// delivery is what THIS track has received (ADR-006, §2.9.1):
 	// deliver() keeps the fired definition on the track's own goroutine, and
 	// the pass that waited for it, or the arm of the gate that did, takes it
@@ -392,6 +395,10 @@ type track struct {
 	// interrupted says that the loop has ended this track from outside
 	// (loopState.interrupt). Loop-owned, like cancel.
 	interrupted bool
+	// joinGate makes the check of interrupted and the arrival at a join one step, so a
+	// canceled token never marks a join (ADR-005, §2.4.1). The loop alone writes
+	// interrupted, and holds the gate for that; the track holds it to arrive.
+	joinGate sync.Mutex
 	// scopeGone says that the scope of this track was canceled with it. The next
 	// iteration may have opened one under the same path, and what this track still
 	// reports doesn't concern that one. Loop-owned.
@@ -1980,7 +1987,15 @@ func (t *track) run(
 		// at a synchronizing join the node decides whether this token proceeds
 		// (the completing arrival, the survivor) or waits (AwaitingMerge — the
 		// goroutine returns). Synchronization settles before the node executes.
-		if proceed := t.synchronize(step); !proceed {
+		proceed, err := t.synchronize(step)
+		if err != nil {
+			t.lastErr = err
+			t.updateState(TrackFailed)
+
+			return
+		}
+
+		if !proceed {
 			return
 		}
 
@@ -2073,7 +2088,9 @@ func (t *track) discardOrFail(ctx context.Context, err error) {
 // join has many parents, but TokenPath.ParentID holds one. The convergence is
 // represented by the absorbed tracks' own path entries — each terminating at
 // the join, Consumed — not by folding their ids into the survivor's parent slot.
-func (t *track) synchronize(step *stepInfo) (proceed bool) {
+//
+// An error means that the engine has given the join wrong parameters.
+func (t *track) synchronize(step *stepInfo) (proceed bool, err error) {
 	// A converging Complex gateway (ADR-005, §2.11) is an ActivationJoin, not a
 	// SynchronizingJoin — handle it on its own path.
 	if aj, ok := step.node.(exec.ActivationJoin); ok &&
@@ -2083,7 +2100,7 @@ func (t *track) synchronize(step *stepInfo) (proceed bool) {
 
 	sj, ok := step.node.(exec.SynchronizingJoin)
 	if !ok || len(step.node.Incoming()) <= 1 {
-		return true
+		return true, nil
 	}
 
 	var inFlowID string
@@ -2091,14 +2108,31 @@ func (t *track) synchronize(step *stepInfo) (proceed bool) {
 		inFlowID = step.inFlow.ID()
 	}
 
-	complete, merged := sj.Arrive(inFlowID, t.ID())
+	var (
+		complete bool
+		merged   []string
+	)
+
+	arrived, err := t.arrive(func() (err error) {
+		complete, merged, err = sj.Arrive(t.scopeID, inFlowID, t.ID())
+
+		return err
+	})
+	if err != nil {
+		return false, arrivalRefused(step.node, err)
+	}
+
+	if !arrived {
+		return false, nil
+	}
+
 	if complete {
 		// the completing arrival is the survivor: declare the merge (the loop
 		// flips the absorbed tracks to Merged) and proceed. prev is not touched —
 		// see the doc comment on why convergence is not a parent edge.
 		t.instance.emit(trackEvent{kind: evMerged, track: t, mergedIDs: merged})
 
-		return true
+		return true, nil
 	}
 
 	// A non-completing arrival at a reachability join (OR-join) cannot decide
@@ -2116,18 +2150,46 @@ func (t *track) synchronize(step *stepInfo) (proceed bool) {
 		case <-t.parkCh:
 			// resumed: the survivor proceeds into the node; a track the loop
 			// merged away returns (its run() ends).
-			return !t.inState(TrackMerged)
+			return !t.inState(TrackMerged), nil
 
 		case <-t.ctx.Done():
 			t.updateState(TrackCanceled)
 
-			return false
+			return false, nil
 		}
 	}
 
 	t.updateState(TrackAwaitingMerge)
 
-	return false
+	return false, nil
+}
+
+// arrivalRefused is the error of a join that has refused an arrival. The parameters come
+// from the engine alone, so it is a broken invariant and fails the instance: an arrival
+// can't fail otherwise (ADR-033, §2.10).
+func arrivalRefused(node flow.Node, err error) error {
+	return errs.New(
+		errs.M("broken invariant: join %q has refused an arrival", node.ID()),
+		errs.C(errs.BrokenInvariant),
+		errs.E(err))
+}
+
+// arrive reports the token to a join, unless the loop has canceled the track: such a track
+// ends as canceled, and the join never hears of it.
+func (t *track) arrive(report func() error) (arrived bool, err error) {
+	t.joinGate.Lock()
+	canceled := t.interrupted
+
+	if !canceled {
+		err = report()
+	}
+	t.joinGate.Unlock()
+
+	if canceled {
+		t.updateState(TrackCanceled)
+	}
+
+	return !canceled, err
 }
 
 // synchronizeActivation handles a converging Complex gateway (ADR-005, §2.11): it
@@ -2137,18 +2199,33 @@ func (t *track) synchronize(step *stepInfo) (proceed bool) {
 // unsatisfiable rule is surfaced there, the single writer of lastErr).
 func (t *track) synchronizeActivation(
 	step *stepInfo, aj exec.ActivationJoin,
-) bool {
+) (proceed bool, err error) {
 	var inFlowID string
 	if step.inFlow != nil {
 		inFlowID = step.inFlow.ID()
 	}
 
-	if aj.Record(inFlowID, t.ID()) {
+	var firedAlready bool
+
+	arrived, err := t.arrive(func() (err error) {
+		firedAlready, err = aj.Record(t.scopeID, inFlowID, t.ID())
+
+		return err
+	})
+	if err != nil {
+		return false, arrivalRefused(step.node, err)
+	}
+
+	if !arrived {
+		return false, nil
+	}
+
+	if firedAlready {
 		// a trailing token after the gateway fired (a discriminator / partial join
 		// consumes the later arrivals): end this track, consumed at the join.
 		t.updateState(TrackMerged)
 
-		return false
+		return false, nil
 	}
 
 	// Park and let the loop decide (it owns reachability + guard evaluation): on
@@ -2160,12 +2237,12 @@ func (t *track) synchronizeActivation(
 
 	select {
 	case <-t.parkCh:
-		return !t.inState(TrackMerged)
+		return !t.inState(TrackMerged), nil
 
 	case <-t.ctx.Done():
 		t.updateState(TrackCanceled)
 
-		return false
+		return false, nil
 	}
 }
 

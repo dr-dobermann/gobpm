@@ -38,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: the contracts of a joining gateway in `pkg/exec` name the execution scope.**
+  `Arrive`, `Record`, `Recheck` and `IsTrailing` take the id of the scope first; `Arrive`
+  and `Record` also return an error for a wrong parameter. `SynchronizingJoin` and
+  `ActivationJoin` have two more methods, `Withdraw` and `EndScope`, from the new
+  `exec.JoinScopes`. It concerns only those who implement a join themselves or call these
+  methods. (#448)
 - **Error texts name the document of a section** (#409). `UnsupportedElementError` prints
   `BPMN §13.3.4` where it printed `spec §13.3.4`, and other errors of the BPMN converter
   and of the model name BPMN or an ADR before the section. The sections of a lane, a
@@ -186,6 +192,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A joining gateway inside a Sub-Process joins the branches of each iteration.** All
+  iterations shared one state of the gateway: behind an Inclusive or a Complex join the
+  steps of the later iterations were left out without an error, and parallel iterations
+  could hang. An Inclusive join also waited for branches of the neighbour iterations. A
+  token left at a Parallel join by a pass that had ended counted in the next pass. (#448)
+- **An Event Sub-Process whose start event leads straight to a joining gateway** counts
+  that branch at the gateway. (#448)
+- **The guard of a Complex join reads the data of its iteration**, `loopCounter` for
+  example. The instance failed with "activation rule is unsatisfiable". (#448)
 - **An instance of a process with a required input comes back** from its record: when the
   event that it waits for wakes it, and when another engine takes it over. It was refused
   with "required input … is unbound at launch" and stayed active in the store for ever. Such

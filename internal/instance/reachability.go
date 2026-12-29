@@ -46,7 +46,8 @@ func checkFlowsWith(
 	return reachable, nil
 }
 
-// joinPositions derives, from the loop-owned position/parked maps, the occupied-node set used for
+// joinPositions derives, from the loop-owned position/parked maps, reduced to the scope of
+// the join (scopePositions), the occupied-node set used for
 // reachability AND whether a token is imminently arriving at joinNode (sitting on the join but
 // not yet parked there). It reads ONLY the loop's own maps — never another track's
 // currentStep/inState cross-goroutine (ADR-017, §2) — which is what makes the recheck race-free:

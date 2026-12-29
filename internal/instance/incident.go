@@ -1031,6 +1031,7 @@ func (ls *loopState) adoptRestoredIncidents(ctx context.Context) error {
 			state:       TrackIncident,
 			instance:    ls.inst,
 			scopePath:   inc.scopePath,
+			scopeID:     ls.runIDOf(inc.scopePath),
 			scopeSeg:    inc.scopeSeg,
 			parkCh:      make(chan struct{}, 1),
 			dehydrateCh: make(chan struct{}),

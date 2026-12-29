@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
@@ -89,34 +90,55 @@ func TestRecheckJoinNonReachability(t *testing.T) {
 	p, split, _, _, _ := orDiamond(t)
 	inst := newDiamondInstance(t, p)
 
+	tr, err := newTrack(split, inst, nil)
+	require.NoError(t, err)
+
 	require.NotPanics(t, func() {
-		newLoopState(inst).recheckJoin(split)
+		newLoopState(inst).recheckJoin(split, tr)
 	})
 }
 
-// TestRecheckAwaitingJoinsIteratesParked covers the death-recheck reading the loop-owned parked
-// view (SRD-028 FR-3) instead of scanning tracks: with no parked tracks it does nothing, and with
-// a parked (non-reachability) node it dedupes by node and rechecks without panicking.
-func TestRecheckAwaitingJoinsIteratesParked(t *testing.T) {
-	p, split, _, _, _ := orDiamond(t)
+// askedJoin is a joining node that counts how often it is asked in each scope.
+type askedJoin struct {
+	*gateways.InclusiveGateway
+	asked map[string]int
+}
+
+func (j *askedJoin) Recheck(
+	scopeID string, _ exec.FlowChecker,
+) (complete bool, survivor string, merged []string) {
+	j.asked[scopeID]++
+
+	return false, "", nil
+}
+
+// TestRecheckAwaitingJoins: a join is asked once for each scope in which a token waits at
+// it, and not at all if no token waits.
+func TestRecheckAwaitingJoins(t *testing.T) {
+	p, _, _, _, _ := orDiamond(t)
 	inst := newDiamondInstance(t, p)
 
-	t.Run("empty parked → no-op",
-		func(t *testing.T) {
-			require.NotPanics(t, func() {
-				newLoopState(inst).recheckAwaitingJoins()
-			})
-		})
+	ig, err := gateways.NewInclusiveGateway()
+	require.NoError(t, err)
 
-	t.Run("two tracks parked at one node → one recheck, deduped",
-		func(t *testing.T) {
-			ls := newLoopState(inst)
-			ls.position = map[string]flow.Node{"t1": split, "t2": split}
-			ls.parked = map[string]flow.Node{"t1": split, "t2": split}
-			require.NotPanics(t, func() {
-				ls.recheckAwaitingJoins()
-			})
-		})
+	j := &askedJoin{InclusiveGateway: ig, asked: map[string]int{}}
+	ls := newLoopState(inst)
+
+	ls.recheckAwaitingJoins()
+	require.Empty(t, j.asked)
+
+	for _, scopeID := range []string{"s1", "s1", "s2"} {
+		tr, err := newTrack(j, inst, nil)
+		require.NoError(t, err)
+
+		tr.scopeID = scopeID
+		inst.tracks[tr.ID()] = tr
+		ls.position[tr.ID()] = j
+		ls.parked[tr.ID()] = j
+	}
+
+	ls.recheckAwaitingJoins()
+	require.Equal(t, map[string]int{"s1": 1, "s2": 1}, j.asked)
 }
 
 // TestRecheckParkedTrailing covers the trailing-token branch (FIX-006, SRD-028 FR-5/FR-6): a
@@ -152,15 +174,17 @@ func TestRecheckParkedTrailing(t *testing.T) {
 
 	// Fire the OR-join with one arrival, the other incoming flow unreachable (empty occupied).
 	inFlow := join.Incoming()[0]
-	complete, _ := join.Arrive(inFlow.ID(), "winner")
+	complete, _, err := join.Arrive("s", inFlow.ID(), "winner")
+	require.NoError(t, err)
 	require.False(t, complete, "1 of 2 incoming → not complete on arrival")
-	fired, _, _ := join.Recheck(fixedFlowChecker{occupied: map[string]bool{}})
+	fired, _, _ := join.Recheck("s", fixedFlowChecker{occupied: map[string]bool{}})
 	require.True(t, fired, "the join fires when the other branch is unreachable")
 
 	// A token now parks at the already-fired join — a trailing arrival.
 	tr, err := newTrack(join, inst, nil)
 	require.NoError(t, err)
-	require.True(t, join.IsTrailing(tr.ID()))
+	tr.scopeID = "s"
+	require.True(t, join.IsTrailing(tr.scopeID, tr.ID()))
 
 	ls := newLoopState(inst)
 	ls.position[tr.ID()] = join

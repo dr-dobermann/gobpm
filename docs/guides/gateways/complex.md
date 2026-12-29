@@ -78,7 +78,7 @@ func NewTriple(count int, opts ...TripleOption) (Triple, error)
 
 | Triple option | Effect |
 |---|---|
-| `WithGuard(cond data.FormalExpression)` | add a process-data guard; the triple fires only when `cond` is true. A nil condition is rejected. |
+| `WithGuard(cond data.FormalExpression)` | add a data guard; the triple fires only when `cond` is true. It reads the data visible in the scope of the join, such as `loopCounter` of its iteration. A nil condition is rejected. |
 | `WithRequired(incomingFlowIDs ...string)` | pin the incoming flows that must be among the arrived (gate-identity activation / discriminator). Empty ids rejected. |
 
 `NewTriple` rejects `count < 1` and `count < len(required)` — a triple that
@@ -158,8 +158,9 @@ directly:
 
 | Method | Role |
 |---|---|
-| `Record(incomingFlowID, arrivingTrackID) bool` | register an arrival; report whether the gateway already fired (so the arrival is a trailing token). Makes no decision. Atomic under the gateway's own mutex. |
-| `Recheck(eval, fc) (exec.Decision, error)` | the loop's activation decision — fire (survivor = last-in), abort (rule unsatisfiable), or wait. Runs after an arrival parks and on every token death. Atomic. |
+| `Record(scopeID, incomingFlowID, arrivingTrackID) (bool, error)` | register an arrival; report whether the gateway already fired in this scope (so the arrival is a trailing token). Makes no decision. Atomic under the gateway's own mutex. |
+| `Recheck(scopeID, eval, fc) (exec.Decision, error)` | the loop's activation decision — fire (survivor = last-in), abort (rule unsatisfiable), or wait. Runs after an arrival parks and on every token death. Atomic. |
+| `Withdraw(scopeID, trackID)` / `EndScope(scopeID)` | take back the arrival of a canceled token; forget the arrivals of a scope that is over. |
 | `Exec(ctx, re) ([]*flow.SequenceFlow, error)` | diverging: route through the inclusive split; converging: pass-through continuation of the survivor. The *join* decision is `Recheck`, not `Exec`. |
 | `Clone` / `Validate` / `Node` | the `flow.Node` surface — deep-copy per instance, build-time validation, node handle. |
 

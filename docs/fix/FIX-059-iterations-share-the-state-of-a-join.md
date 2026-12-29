@@ -160,22 +160,22 @@ Recheck(scopeID string, eval GuardEval, fc FlowChecker) (Decision, error)
   `adoptRestoredIncidents` does the same for the track of an incident, which isn't spawned.
 - **The end of a scope.** Every place that takes an entry out of `ls.scopes` calls
   `EndScope` for all joins of the instance: `completeScope`, `cancelScope`,
-  `interruptScopeSiblings` and `forget`. They go through one function. When a track reports
-  its end by any event of `trackEnds`, `evAwaiting` included, and its id is no longer that of
-  an open scope, `EndScope` is called for the id once more, because the track may have
-  arrived in between.
+  `interruptScopeSiblings` and `forget`. They go through one function. The running tracks
+  of a scope that ends early are interrupted first, so none of them arrives after it.
 - **The leftover of a Parallel join.** When a scope completes, the tokens that still wait at
   a Parallel join in it are over. `completeScope` cancels their tracks and takes them out
   of `position`, so no record has them.
 - **The first tokens of an Event Sub-Process** get the flow of the start event that brought
   them. `seedScope` gives them none today, and a start event may lead straight to a join.
 - **An interruption.** `interrupt` calls `Withdraw` at once and takes the track out of
-  `parked`, and the end of an interrupted track calls `Withdraw` again. Without the first a
+  `parked`. A track learns of its cancel later than the loop decides it, so the track
+  checks for it and arrives in one step, under a mutex that `interrupt` takes to cancel: it
+  arrives before the cancel and is withdrawn, or it doesn't arrive. Without the withdrawal a
   recheck finds arrivals without a token that can still come, and a Complex join fails the
   instance. The position of a running track stays until its end, because a move that is
   still on its way needs it for the compensation ledger; `joinPositions` leaves out
   interrupted tracks. The position of a track without a goroutine, which waits at a Parallel
-  join or has an incident, is removed at once.
+  join or has an incident, is removed at once, and one that waits is marked as canceled.
 - **Reachability.** `joinPositions` takes the tokens of one scope id only, for the occupied
   nodes and for the arrival in transit. `recheckAwaitingJoins` asks each pair of a join and
   a scope once.
