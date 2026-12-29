@@ -49,7 +49,7 @@ type loopState struct {
 	// seeded alongside waiting (by evWaiting / spawn) and a track is cleared from it the moment
 	// it flips out of waiting or ends, so an index entry never outlives its track.
 	msgIdx map[string][]msgSub
-	// served is the last message that an iteration or a watch got, by the id of its
+	// served is the last message that a wait or a watch got, by the id of its
 	// definition (dispatchMessage, fireMessage). It stays when nobody waits any more: the
 	// second subscriber of the message may begin to wait before its copy comes.
 	served map[string]flow.EventDefinition
@@ -1168,7 +1168,7 @@ func (ls *loopState) dispatchMessage(
 ) {
 	id := eDef.ID()
 
-	// two decorators of one node, in two iterations of an outer activity, are two
+	// two waits at one node, in two iterations of an outer activity, are two
 	// subscribers, and the hub gives each the same message
 	if ls.served[id] == eDef {
 		return
@@ -1187,6 +1187,8 @@ func (ls *loopState) dispatchMessage(
 		return
 	}
 
+	ls.served[id] = eDef
+
 	if sub.iterProc == nil {
 		ls.flipNotParked(sub.track)
 		sub.track.evtCh <- eDef
@@ -1194,7 +1196,6 @@ func (ls *loopState) dispatchMessage(
 		return
 	}
 
-	ls.served[id] = eDef
 	ls.deliverToIteration(sub, id, eDef)
 }
 

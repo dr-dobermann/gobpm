@@ -133,13 +133,12 @@ func TestADiscardedInstanceKeepsItsHolds(t *testing.T) {
 		inst.ID(), "waits", signal, nil, exec.WaitKind(0), nil))
 
 	inst.Discard()
-	// the instance itself is subscribed to a message, and not its track
-	require.Equal(t, []string{inst.tracks["waits"].ID(), inst.ID()}, ep.unregBy)
+	require.Equal(t, []string{inst.tracks["waits"].ID()}, ep.unregBy)
 	require.Equal(t, 1, holders.subCount())
 
 	ep.unregErr = errors.New("not subscribed")
 	require.NotPanics(t, inst.Discard)
-	require.Len(t, ep.unreg, 4)
+	require.Len(t, ep.unreg, 2)
 }
 
 // The process began when its first run did.

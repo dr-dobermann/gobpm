@@ -1,0 +1,258 @@
+package thresher_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dr-dobermann/gobpm/pkg/messaging"
+	"github.com/dr-dobermann/gobpm/pkg/messaging/membroker"
+	"github.com/dr-dobermann/gobpm/pkg/model/activities"
+	"github.com/dr-dobermann/gobpm/pkg/model/data"
+	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/events"
+	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/model/gateways"
+	"github.com/dr-dobermann/gobpm/pkg/model/process"
+	"github.com/dr-dobermann/gobpm/pkg/repository/memrepo"
+	"github.com/dr-dobermann/gobpm/pkg/thresher"
+)
+
+// plain runs the steps one after another. The process has no correlation keys: with them, a
+// message narrows the subscription of the instance that has got it.
+func plain(t *testing.T, id string, steps ...flow.Element) *process.Process {
+	t.Helper()
+
+	p, err := process.New(id, foundation.WithID(id), data.WithProperties(
+		data.MustProperty("items", data.MustItemDefinition(
+			values.NewArray(id), foundation.WithID("items")), data.ReadyDataState)))
+	require.NoError(t, err)
+
+	start, err := events.NewStartEvent("start")
+	require.NoError(t, err)
+
+	end, err := events.NewEndEvent("end")
+	require.NoError(t, err)
+	addChain(t, p, append(append([]flow.Element{start}, steps...), end)...)
+
+	return p
+}
+
+// catching waits for the message "confirm" and tells what has come. In a Sub-Process, the
+// wait ends by the signal "stop".
+func catching(
+	t *testing.T, key string, nested bool, got chan<- string,
+) *process.Process {
+	t.Helper()
+	require.NoError(t, data.CreateDefaultStates())
+
+	catch, err := events.NewIntermediateCatchEvent("catch",
+		messageOf("confirm", "confirm_in"))
+	require.NoError(t, err)
+
+	told := tell(t, key+"-tell", "items", "confirm_in", got)
+	if !nested {
+		return plain(t, key, catch, told)
+	}
+
+	body, err := activities.NewSubProcess("body")
+	require.NoError(t, err)
+
+	start, err := events.NewStartEvent("b-start")
+	require.NoError(t, err)
+
+	end, err := events.NewEndEvent("b-end")
+	require.NoError(t, err)
+	addChain(t, body, start, catch, told, end)
+
+	sig, err := events.NewSignal("stop", data.MustItemDefinition(values.NewVariable(1)))
+	require.NoError(t, err)
+
+	stop, err := events.NewBoundaryEvent("stop", body,
+		events.MustSignalEventDefinition(sig), true)
+	require.NoError(t, err)
+
+	away, err := events.NewEndEvent("away")
+	require.NoError(t, err)
+
+	p := plain(t, key, body)
+	addChain(t, p, stop, away)
+
+	return p
+}
+
+// FIX-069 T-1: an instance has ended its wait, one way or another. The next message is for
+// the instance that waits then.
+func TestAnEndedWaitTakesNoMessage(t *testing.T) {
+	for name, tc := range map[string]struct {
+		end    func(t *testing.T, th *thresher.Thresher, h *thresher.InstanceHandle)
+		nested bool
+		served bool
+	}{
+		"canceled": {end: func(t *testing.T, _ *thresher.Thresher, h *thresher.InstanceHandle) {
+			_, err := h.Cancel(shortCtx(t))
+			require.NoError(t, err)
+		}},
+		"served": {served: true, end: func(t *testing.T, _ *thresher.Thresher, h *thresher.InstanceHandle) {
+			completes(t, h)
+		}},
+		"interrupted": {nested: true,
+			end: func(t *testing.T, th *thresher.Thresher, h *thresher.InstanceHandle) {
+				require.NoError(t, th.PropagateEvent(shortCtx(t), sigDef(t, "stop")))
+				completes(t, h)
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, broker := make(chan string, 2), membroker.New()
+			p, next := catching(t, "ew", tc.nested, got), catching(t, "ew-next", false, got)
+			th := receiveEngine(t, broker, nil, p, next)
+
+			h, err := th.StartLatest(p.ID())
+			require.NoError(t, err)
+			waitsAt(t, h)
+
+			if tc.served {
+				confirm(t, broker, "own", "")
+				served(t, got, "[ew]=own")
+			}
+
+			tc.end(t, th, h)
+
+			h, err = th.StartLatest(next.ID())
+			require.NoError(t, err)
+			waitsAt(t, h)
+			confirm(t, broker, "m", "")
+			served(t, got, "[ew-next]=m")
+			completes(t, h)
+		})
+	}
+}
+
+// FIX-069 T-2: an instance has got its message. The next one comes before anybody waits
+// for it, and the broker keeps it.
+func TestAMessageAfterTheWaitIsKept(t *testing.T) {
+	got, broker := make(chan string, 2), membroker.New()
+	p := catching(t, "ek", false, got)
+	th := receiveEngine(t, broker, nil, p)
+
+	for _, early := range []bool{false, true} {
+		if early {
+			confirm(t, broker, "second", "")
+		}
+
+		h, err := th.StartLatest(p.ID())
+		require.NoError(t, err)
+
+		if early {
+			served(t, got, "[ek]=second")
+		} else {
+			waitsAt(t, h)
+			confirm(t, broker, "first", "")
+			served(t, got, "[ek]=first")
+		}
+
+		completes(t, h)
+	}
+}
+
+// FIX-069 T-3: two tokens of one instance wait for messages at two events. The end of one
+// wait leaves the other.
+func TestTheEndOfOneWaitLeavesTheOther(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	got, broker := make(chan string, 2), membroker.New()
+	chain := func(name string) []flow.Element {
+		c, err := events.NewIntermediateCatchEvent(name, messageOf(name, name+"_in"))
+		require.NoError(t, err)
+
+		return []flow.Element{c, tell(t, "tell-"+name, "items", name+"_in", got)}
+	}
+
+	split, err := gateways.NewParallelGateway()
+	require.NoError(t, err)
+
+	p := plain(t, "x", split)
+
+	for _, name := range []string{"one", "two"} {
+		els := chain(name)
+		end, err := events.NewEndEvent("end-" + name)
+		require.NoError(t, err)
+		addChain(t, p, append(els, end)...)
+		link(t, split, els[0].(flow.SequenceTarget))
+	}
+
+	h, err := receiveEngine(t, broker, nil, p).StartLatest(p.ID())
+	require.NoError(t, err)
+	waitsAt(t, h)
+
+	for _, name := range []string{"one", "two"} {
+		require.NoError(t, broker.Publish(shortCtx(t), messaging.Envelope{
+			Name: name, Payload: "m-" + name,
+		}))
+		served(t, got, "[x]=m-"+name)
+	}
+
+	completes(t, h)
+}
+
+// watching is a User Task with an event of the kind over it, which waits for "confirm".
+func watching(t *testing.T, k watchKind, got chan<- string) *process.Process {
+	t.Helper()
+	require.NoError(t, data.CreateDefaultStates())
+
+	ut, add := watched(t, "ww", k, messageOf("confirm", "confirm_in"),
+		tell(t, "ww-tell", "items", "confirm_in", got))
+	p := plain(t, "ww", ut)
+	add(p)
+
+	return p
+}
+
+// FIX-069 T-4: a canceled instance had a boundary event or an Event Sub-Process that waited.
+func TestACanceledWatchTakesNoMessage(t *testing.T) {
+	for _, k := range watchKinds() {
+		t.Run(k.String(), func(t *testing.T) {
+			got, broker := make(chan string, 2), membroker.New()
+			p, next := watching(t, k, got), catching(t, "ww-next", false, got)
+			th := receiveEngine(t, broker, nil, p, next)
+
+			h, err := th.StartLatest(p.ID())
+			require.NoError(t, err)
+			require.Eventually(t, func() bool { return len(h.Tokens()) > 0 },
+				5*time.Second, 5*time.Millisecond)
+			time.Sleep(50 * time.Millisecond)
+
+			_, err = h.Cancel(shortCtx(t))
+			require.NoError(t, err)
+
+			h, err = th.StartLatest(next.ID())
+			require.NoError(t, err)
+			waitsAt(t, h)
+			confirm(t, broker, "m", "")
+			served(t, got, "[ww-next]=m")
+			completes(t, h)
+		})
+	}
+}
+
+// FIX-069 T-5: the same for an instance that has left memory.
+func TestACanceledStoredWaitTakesNoMessage(t *testing.T) {
+	got, broker := make(chan string, 2), membroker.New()
+	p, next := catching(t, "es", false, got), catching(t, "es-next", false, got)
+	th := receiveEngine(t, broker, memrepo.New(), p, next)
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+	waitsAt(t, h)
+
+	_, err = h.Cancel(shortCtx(t))
+	require.NoError(t, err)
+
+	h, err = th.StartLatest(next.ID())
+	require.NoError(t, err)
+	waitsAt(t, h)
+	confirm(t, broker, "m", "")
+	served(t, got, "[es-next]=m")
+}

@@ -4,7 +4,7 @@
 |---|---|
 | Status | Draft |
 | Version | v.2 |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
@@ -79,13 +79,17 @@ driven by one question: *does this trigger correlate?*** Correlation is the only
 the hub boundary above the track, and in BPMN it is a **Message-only** condition (Correlation §8.4.2;
 `docs/bpmn-spec/conformance.md:113`, `:177`).
 
-- **Message — the Instance is the registered processor.** Message is the only BPMN trigger matched
+- **Message — each wait is registered in the name of the Instance.** Message is the only BPMN trigger matched
   by a key derived from the event payload (`docs/bpmn-spec/semantics/event-handling.md:220`: a
   subscriber "doesn't see a published Message unless the Message's correlation matches the
   subscriber's Conversation correlation"). That matching state — the conversation keys, their lazy
   association (ADR-016), and the keyed broker subscription — is **instance-owned**, so the
-  Instance is the natural boundary: it subscribes once carrying its keys, and its `ProcessEvent`
-  emits `evDeliver` to its own loop. The **loop** then runs the fine correlation gate
+  Instance is the natural boundary: the subscription of a waiting track carries the keys of the
+  Instance, and it hands the message to `ProcessEvent` of the Instance, which emits `evDeliver` to its
+  own loop. The subscription itself belongs to the **wait**: it has the identity of the track, and it
+  ends when the wait ends, whether by a message or by a cancellation. A subscription of the whole
+  Instance would outlive its waits and take messages that are for others. If several tracks wait
+  for one message, each subscription brings it, and the loop takes it once. The **loop** then runs the fine correlation gate
   (`validateAndAssociate`): a non-matching publication is **dropped with the track left parked** (the
   receiver keeps waiting — `event-handling.md:220`); a match flips the track and is dispatched. The
   loop resolves the target track through a **per-instance `eDef → track` index** it builds as tracks
@@ -93,7 +97,8 @@ the hub boundary above the track, and in BPMN it is a **Message-only** condition
 - **Signal, Timer — the track is the registered processor.** Neither correlates. Signal is an
   unscoped **broadcast** ("Signals do NOT use correlation. Every catching Signal handler in reach …
   receives the Signal" — `event-handling.md:221`) whose fan-out already addresses each catching track
-  directly; Timer is **clock-driven**, point-to-point per instance. For both, the track is an opaque
+  directly; Timer is **clock-driven**, point-to-point per instance. Their subscription ends with the
+  wait too. For both, the track is an opaque
   `EventProcessor` to the hub: its `ProcessEvent` emits `evDeliver` to the loop, which dispatches.
   Routing these through the Instance would force a needless internal re-fan-out and centralize no
   matching state.
@@ -111,7 +116,7 @@ sequenceDiagram
     participant I as Instance.ProcessEvent
     participant L as inst.loop (single writer)
     participant T as track.run goroutine (parked)
-    P->>I: ProcessEvent(eDef)   (Instance is the registered processor)
+    P->>I: ProcessEvent(eDef)   (the wait is registered in the name of the Instance)
     I->>L: emit evDeliver{eDef} on inst.events
     Note over L: validateAndAssociate — fine correlation gate
     alt key matches (or first association)
@@ -425,6 +430,6 @@ decided above (§2–§3); the SRD slices fix the concrete signatures and tests,
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.2 | 2026-12-29 | Ruslan Gabitov | **Draft.** Rule 2: the loop knows which tracks are parked at a join; the arrivals are the state of the join itself (ADR-005, §2.4). |
+| v.2 | 2026-12-29 | Ruslan Gabitov | **Draft.** Rule 2: the loop knows which tracks are parked at a join; the arrivals are the state of the join itself (ADR-005, §2.4). §2: the subscription for a message belongs to the wait of a track and not to the Instance, and the subscription for every trigger ends with its wait, a canceled one included. |
 | v.1 (Accepted) | 2026-06-26 | Ruslan Gabitov | **Accepted** — conception decided and fully realized; both slices landed on `feat/adr-017-eps-rework`. **Rule 1 (inbound)** via SRD-027: a waiting track parks on `t.evtCh`, producers emit to the loop (`evDeliver`), the loop is the sole dispatcher; the busy-spin and the per-track event mutex are gone; an O(1) `signalName → subscribers` index replaces the broadcast scan; the Instance is the hub `EventProcessor` for Message (instance-owned correlation), the track for Signal/Timer. **Rule 2 (outbound)** via SRD-028: the loop owns the `position`/`parked` view, fed by `evMoved` + a node-carrying `evParked`; `joinPositions` is pure over those maps; the dead live `FlowChecker` is removed; `t.m` is retained for the quiescent merged-track finalization seam (full removal a deliberate non-goal — `track` is unexported within the instance package). The race-freedom gate is exercised: `make ci` green, `pkg/thresher` under `-race` ×40 clean, diff-coverage 99.7%. |
 | v.1 (Draft) | 2026-06-25 | Ruslan Gabitov | Draft conception of the EPS concurrency model: a waiting track **parks on a channel** fed **only by the per-instance loop** (producers emit to the loop, never send to the track directly) and **never exposes mutable state for others to read** (the loop owns the shared view of positions/joins). Extends ADR-001's single-writer principle to both event delivery and cross-goroutine state reads, making the loop the single **dispatcher** of inbound events so teardown, broadcast fan-out, and deferred-choice atomicity fall out of one mechanism; eliminates the foreign-goroutine / cross-read race class by construction; preserves ADR-006 / ADR-014 / ADR-016 delivery semantics. The hub-facing `EventProcessor` is **per-trigger**: the **Instance** for Message (correlation — conversation keys, lazy association, keyed subscription — is instance-owned, so the fine `validateAndAssociate` runs **in the loop**, which resolves the target track via a per-instance `eDef → track` index) and the **track** for Signal/Timer (no correlation; broadcast/clock address the track directly). Signal matching becomes a `signalName → subscribers` index (the O(n) scan dropped); a general polymorphic match key, and the instance-vs-track boundary, are deferred until more event kinds land. Lands as two SRD slices (inbound, then outbound) on one branch. |

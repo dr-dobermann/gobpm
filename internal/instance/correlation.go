@@ -179,12 +179,30 @@ func MessageKey(
 	return msgflow.DeriveKey(ctx, eng, key, mr.Message(), payload)
 }
 
-// The Instance is the hub-facing event processor for Message catches.
-var _ eventproc.EventProcessor = (*Instance)(nil)
+// messageWait subscribes the wait of one track for a message in the name of its
+// instance: the message goes through ProcessEvent of the instance, and the hub reads the
+// keys of the instance (ADR-017, §2). It has the id of the track, so the subscription
+// ends with this wait and not with the others of the instance.
+type messageWait struct{ t *track }
 
-// ProcessEvent (eventproc.EventProcessor) is the hub-facing entry for a Message catch: the
-// Instance is the registered processor, because message correlation state is instance-owned
-// (an iterated activity registers its decorator instead: ADR-006, §2.9.5).
+var _ eventproc.EventProcessor = messageWait{}
+
+// ID returns the id of the waiting track.
+func (w messageWait) ID() string { return w.t.ID() }
+
+// ProcessEvent hands the message to the instance.
+func (w messageWait) ProcessEvent(ctx context.Context, eDef flow.EventDefinition) error {
+	return w.t.instance.ProcessEvent(ctx, eDef)
+}
+
+// CorrelationKeys returns the keys by which the instance takes messages.
+func (w messageWait) CorrelationKeys() []string {
+	return w.t.instance.CorrelationKeys()
+}
+
+// ProcessEvent is the entry for the messages that the waits of the instance bring
+// (messageWait), because message correlation state is instance-owned (an iterated activity
+// registers its decorator instead: ADR-006, §2.9.5).
 // It does NOT touch track state — it emits the fired event to its own loop carrying NO
 // track; the loop resolves the parked track via its msgEDef→track index and runs
 // validateAndAssociate before dispatch. Returns once enqueued, not once applied.

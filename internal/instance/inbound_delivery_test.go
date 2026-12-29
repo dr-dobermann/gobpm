@@ -88,7 +88,10 @@ func armTrack(
 func parkedSignalTrack(t *testing.T) (*Instance, *track, flow.EventDefinition) {
 	t.Helper()
 
-	return armTrack(t, "park", func(*mockeventproc.MockEventProducer) {})
+	return armTrack(t, "park", func(ep *mockeventproc.MockEventProducer) {
+		// a canceled wait takes back its subscription
+		ep.EXPECT().UnregisterEvent(mock.Anything, mock.Anything).Return(nil).Maybe()
+	})
 }
 
 // loopHarness spawns the instance loop over a single parked keeper track and returns the
@@ -504,8 +507,11 @@ func TestCheckNodeTypeRegistersPerTrigger(t *testing.T) {
 		require.NoError(t, err)
 
 		proc, inst, _ := registeredProcessorFor(t, catch)
-		require.Same(t, inst, proc,
-			"a Message catch must register the Instance (correlation owner)")
+		wait, ok := proc.(messageWait)
+		require.True(t, ok)
+		require.Same(t, inst, wait.t.instance,
+			"a Message catch must register its wait for the Instance (correlation owner)")
+		require.Equal(t, wait.t.ID(), proc.ID())
 	})
 
 	t.Run("signal catch registers the track", func(t *testing.T) {

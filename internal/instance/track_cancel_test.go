@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dr-dobermann/gobpm/generated/mockeventproc"
@@ -19,7 +20,11 @@ import (
 func twoParkedTracks(t *testing.T) (*Instance, *track, *track) {
 	t.Helper()
 
-	inst, t1, _ := armTrack(t, "isolation", func(*mockeventproc.MockEventProducer) {})
+	inst, t1, _ := armTrack(t, "isolation",
+		func(ep *mockeventproc.MockEventProducer) {
+			// a canceled wait takes back its subscription
+			ep.EXPECT().UnregisterEvent(mock.Anything, mock.Anything).Return(nil).Maybe()
+		})
 
 	arm2, _, _ := ebSignalArm(t, "isolation-2")
 

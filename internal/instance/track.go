@@ -843,8 +843,8 @@ func (t *track) iterationKey(
 
 // armWaiters subscribes the node's definitions. Per-trigger registration is the
 // one place the hybrid boundary is chosen (ADR-017, §2): a Message catch
-// registers the Instance (it owns correlation), every other trigger registers
-// the track. A Conditional catch registers NOTHING — its trigger source is the
+// registers a messageWait, which speaks for the Instance (it owns correlation),
+// every other trigger registers the track. A Conditional catch registers NOTHING — its trigger source is the
 // instance's own commits, so the subscription is loop-owned, carried on the
 // evWaiting emit (ADR-006, §2.7). A wait the ENGINE can hold is handed over
 // instead, so it survives dehydration (ADR-007, §2.4).
@@ -894,8 +894,9 @@ func (t *track) armWaiters(
 		// subscribes for the whole ACTIVITY and holds one subscription across every
 		// pass, where a track's registration is keyed to an arrival an in-place
 		// iteration never repeats. A leaf owns its own wait and answers nil,
-		// leaving the per-trigger rule below to apply: a Message registers the
-		// Instance, which owns correlation, anything else registers the track.
+		// leaving the per-trigger rule below to apply: a Message registers the wait
+		// of the track in the name of the Instance, which owns correlation, anything
+		// else registers the track.
 		proc := eventproc.EventProcessor(t)
 
 		switch {
@@ -903,7 +904,7 @@ func (t *track) armWaiters(
 			proc = owner
 
 		case d.Type() == flow.TriggerMessage:
-			proc = t.instance
+			proc = messageWait{t}
 		}
 
 		if err := t.instance.RegisterEvent(proc, d); err != nil {
@@ -1928,6 +1929,7 @@ func (t *track) awaitTrigger(
 	select {
 	case <-ctx.Done():
 		t.updateState(TrackCanceled)
+		t.withdrawWait()
 
 		// lastErr IS THE TRACK GOROUTINE'S. A concurrent instance never waits here
 		// (parkForDelivery returns first); the guard only keeps the field's single
@@ -1952,6 +1954,7 @@ func (t *track) awaitTrigger(
 		if !ok {
 			// the loop closed evtCh on stop — terminate like a cancellation.
 			t.updateState(TrackCanceled)
+			t.withdrawWait()
 
 			return false
 		}
@@ -1964,11 +1967,30 @@ func (t *track) awaitTrigger(
 	case eDef, ok := <-t.evtCh:
 		if !ok {
 			t.updateState(TrackCanceled)
+			t.withdrawWait()
 
 			return false
 		}
 
 		return t.applyTrigger(ctx, eDef, e)
+	}
+}
+
+// withdrawWait takes back the subscriptions of a wait that nothing has ended: the track
+// was canceled. Nobody would take what comes later, and a message would be lost for the
+// others who wait for it (ADR-017, §2). A decorated activity does it itself (endWaits).
+func (t *track) withdrawWait() {
+	n, ok := t.currentStep().node.(flow.EventNode)
+	if !ok || t.activityOwner() != nil {
+		return
+	}
+
+	if err := t.unregisterEvent(nil, n); err != nil {
+		t.instance.Logger().Debug("couldn't withdraw a canceled wait",
+			observability.AttrInstanceID, t.instance.ID(),
+			observability.AttrTrackID, t.ID(),
+			observability.AttrNodeID, n.ID(),
+			observability.AttrError, err.Error())
 	}
 }
 
@@ -2766,6 +2788,8 @@ func (t *track) unregisterEvent(e *nodeExec, n flow.Node) error {
 			}
 
 			proc = owner
+		} else if eDef.Type() == flow.TriggerMessage {
+			proc = messageWait{t}
 		}
 
 		if err := t.instance.UnregisterEvent(proc, eDef.ID()); err != nil {
