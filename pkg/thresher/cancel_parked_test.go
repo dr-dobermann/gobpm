@@ -182,30 +182,6 @@ func TestCancelOfAnInstanceThatWaitsForAnOperator(t *testing.T) {
 	}
 }
 
-func TestCancelWithoutARepositorySaysItCannotReachTheInstance(t *testing.T) {
-	var (
-		runs   atomic.Int32
-		broken atomic.Bool
-	)
-
-	broken.Store(true)
-
-	p := failingProc(t, "cancel-volatile", &runs, &broken)
-
-	th, stop := runEngine(t, p)
-	defer stop()
-
-	h := startParkedOnIncident(t, th, p)
-
-	ctx := shortCtx(t)
-	_, err := h.Cancel(ctx)
-	require.NoError(t, ctx.Err(), "the answer comes at once")
-
-	var ae *errs.ApplicationError
-	require.ErrorAs(t, err, &ae)
-	require.True(t, ae.HasClass(errs.OperationFailed))
-}
-
 func TestCancelRefusesANilContext(t *testing.T) {
 	p := blockingProcess(t, "cancel-nil-ctx")
 

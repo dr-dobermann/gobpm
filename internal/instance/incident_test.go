@@ -173,10 +173,26 @@ func forkedFailInstance(
 	return inst, fr, failID
 }
 
+// savesItsRecord lets the instance leave memory when nothing but its incidents is left:
+// without a record its loop would stay (ADR-036, §2.2). To be called before Run.
+func savesItsRecord(t *testing.T, inst *Instance) {
+	t.Helper()
+
+	if inst.cpOwner != "" {
+		return
+	}
+
+	require.NoError(t,
+		inst.Repository().RegisterGroup(context.Background(), engineA))
+
+	inst.cpOwner, inst.cpGroup, inst.cpTTL = engineA, engineA, time.Minute
+}
+
 // runToLoopExit runs the instance and waits for its loop to return — an
 // incident park exits the loop without settling, so Done() is the right gate.
 func runToLoopExit(t *testing.T, inst *Instance) {
 	t.Helper()
+	savesItsRecord(t, inst)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -770,6 +786,7 @@ func residentIncident(
 	inst, taskID := lineInstance(t, enginert.Default(), op,
 		activities.WithIncidentRetryPolicy(
 			capPolicy{backoff: time.Hour, max: 99}))
+	savesItsRecord(t, inst)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

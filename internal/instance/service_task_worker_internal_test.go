@@ -158,6 +158,7 @@ func serviceTaskWorkerInst(
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	savesItsRecord(t, inst)
 	require.NoError(t, inst.Run(ctx))
 
 	return inst, cancel

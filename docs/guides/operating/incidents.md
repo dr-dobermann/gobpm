@@ -69,7 +69,10 @@ h.DropIncident(ctx, id)    // give up: the record becomes the durable dead
 the same question is `repository.StatusActiveIncidents` — an in-flight record
 with open incidents, listed by recovery like any active instance. An op on a
 **parked** instance (one whose loop exited with only incidents left) rebuilds
-it from its checkpoint first — you never care which state it was in.
+it from its checkpoint first — you never care which state it was in. Without a
+repository there is no checkpoint: an instance with an open or dropped incident
+stays in memory, with one goroutine, until the incident is resolved, the instance
+is cancelled or the engine stops.
 
 Incidents survive restarts: they ride the checkpoint (schema 3), a scheduled
 retry re-arms its deadline on recovery, and a dead-lettered record is retained

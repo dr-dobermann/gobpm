@@ -285,7 +285,16 @@ func (inst *Instance) start(
 
 // goesOn reports whether the loop has something to wait for.
 func (ls *loopState) goesOn() bool {
-	return ls.active > 0 || ls.awaitsRetry() || ls.awaitsArm()
+	return ls.active > 0 || ls.awaitsRetry() || ls.awaitsArm() ||
+		ls.awaitsOperator()
+}
+
+// awaitsOperator reports whether an incident keeps the loop alive although nothing
+// runs. Without a repository there is no record to come back from, so the instance
+// has to stay where the operator reaches it (ADR-036, §2.2).
+func (ls *loopState) awaitsOperator() bool {
+	return !ls.stopping && ls.inst.cpOwner == "" &&
+		(ls.inst.openIncidents() > 0 || ls.inst.deadLetters() > 0)
 }
 
 // loop is the single owner of the Instance's lifecycle state (the tracks
@@ -317,6 +326,12 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 	done := ctx.Done()
 	for ls.goesOn() {
 		done = ls.drainCancel(done)
+
+		// the cancel may have taken the only reason to wait, and then no event
+		// would come to end the select
+		if !ls.goesOn() {
+			break
+		}
 
 		select {
 		case <-done:

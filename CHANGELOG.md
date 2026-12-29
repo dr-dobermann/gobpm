@@ -192,6 +192,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instances go on when an engine with this version starts. (#444)
 - **`InstanceState Created` is reported once for an instance.** Every return from the
   record reported it again; `Hydrated` and `Recovered` tell of a return. (#444)
+- **An incident can be handled without a repository.** The instance left memory although
+  there was no record to come back from, so every operation on its incident and `Cancel`
+  returned an error, and `WaitCompletion` waited for ever. It stays in memory now, with one
+  goroutine, until the incident is resolved, the instance is canceled or the engine
+  stops. (#440)
 - **The guides and the README say what an uncaught error really does.** One of an activity
   opens an incident and the instance stays alive; an uncaught Error End Event ends the
   instance in error. They said that the instance always ends. The engine has not

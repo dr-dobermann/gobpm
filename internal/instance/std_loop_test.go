@@ -229,7 +229,7 @@ func TestStandardLoopConditionErrorFaults(t *testing.T) {
 	require.NoError(t, err)
 
 	inst := loopedTaskInstance(t, &count, sl)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a condition-evaluation error faults the instance")
@@ -245,7 +245,7 @@ func TestStandardLoopNonBoolConditionFaults(t *testing.T) {
 	require.NoError(t, err)
 
 	inst := loopedTaskInstance(t, &count, sl)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a non-boolean condition result faults the instance")
@@ -266,7 +266,7 @@ func TestStandardLoopBodyErrorFaults(t *testing.T) {
 	require.NoError(t, err)
 
 	inst := loopedTaskInstanceOp(t, failOp, sl)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a body error faults the instance")
@@ -443,7 +443,7 @@ func TestLoopedSubProcessPreTestedConditionError(t *testing.T) {
 	require.NoError(t, err)
 
 	inst := loopedSubProcessInstance(t, &count, sl)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a pre-tested condition error faults before the body opens")
@@ -459,7 +459,7 @@ func TestLoopedSubProcessConditionErrorFaults(t *testing.T) {
 	require.NoError(t, err)
 
 	inst := loopedSubProcessInstance(t, &count, sl)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a re-entry condition error faults after the first pass")

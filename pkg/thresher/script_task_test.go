@@ -443,53 +443,6 @@ func TestIncidentOpsOnParkedInstance(t *testing.T) {
 	})
 }
 
-// TestIncidentOpOnVolatileParkedInstance: without a configured repository
-// there is no checkpoint to rebuild a parked instance from — the op fails
-// loudly instead of pretending.
-func TestIncidentOpOnVolatileParkedInstance(t *testing.T) {
-	require.NoError(t, data.CreateDefaultStates())
-
-	proc, err := process.New("st-inc-volatile")
-	require.NoError(t, err)
-
-	start, err := events.NewStartEvent("start")
-	require.NoError(t, err)
-
-	lua, err := activities.NewScriptTask("calc", "text/x-lua", "return {}")
-	require.NoError(t, err)
-
-	end, err := events.NewEndEvent("end")
-	require.NoError(t, err)
-
-	for _, e := range []flow.Element{start, lua, end} {
-		require.NoError(t, proc.Add(e))
-	}
-
-	link(t, start, lua)
-	link(t, lua, end)
-
-	th, err := thresher.New("test-inc-volatile", thresher.WithoutBanner(),
-		thresher.WithScriptEngine(boomEngine()))
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	require.NoError(t, th.Run(ctx))
-
-	_, err = th.RegisterProcess(proc)
-	require.NoError(t, err)
-
-	h, err := th.StartLatest(proc.ID())
-	require.NoError(t, err)
-
-	require.Eventually(t, func() bool { return h.OpenIncidents() == 1 },
-		5*time.Second, 5*time.Millisecond)
-
-	err = h.RetryIncident(context.Background(), h.Incidents()[0].ID)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "doesn't wake")
-}
-
 // TestIncidentOpRetryNow (SRD-079 M5): the operator's retry-now re-enters the
 // failed node with no policy involved — a flaky service task heals on the
 // second attempt and the instance completes.
