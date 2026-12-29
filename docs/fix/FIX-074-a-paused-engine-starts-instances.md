@@ -111,7 +111,30 @@ ADR-015 v.2 §2.2 says when a starter works. The end of a wait is never refused.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `6cc2639d` | the documents |
+| 2 | `9c26f98f` | the pause; T-1 to T-9 |
+| 3 | `38788228` | the findings of the review of the documents |
+| 4 | `e235f722` | the findings of the review of the code; T-5 for several start events, T-10 |
+| 5 | the commit of this section | this section |
+
+### §8.2 Empirical findings
+
+An internal agent that hadn't written the change reviewed the documents, and another one the code. No
+external reviewer was available. The repairs of stage 4 haven't been reviewed again.
+
+- **A resumption that failed had started instances already**: the first start event was subscribed
+  before the second one failed. Nothing starts now until all are subscribed.
+- **`UpdateState` held a lock while the broker of the host was called.** A second call is refused now
+  instead of waiting.
+- `Shutdown` and a pause at the same moment could leave the engine paused after `Shutdown` had returned.
+
+### §8.3 Backlog
+
+None.
 
 ---
 
