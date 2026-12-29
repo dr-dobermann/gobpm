@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.8 |
+| Status | Draft |
+| Version | v.9 |
 | Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [SAD-001](SAD-001-vision-and-architecture.md), §10 (save/restore as P0: "goroutines are the execution medium, persistence is the state of record"), [ADR-001](ADR-001-execution-model.md) (the runtime whose state this makes durable), [ADR-007](ADR-007-in-memory-long-waits.md) (the in-memory long-wait model — dehydration & wake-on-trigger — whose durable half this owns) |
@@ -99,6 +99,10 @@ atomically per instance, containing only what cannot be re-derived:
    the awaited **child instance id** and the call node. The child is
    its own checkpoint record carrying the reverse link (parent
    instance id + call node id); §2.10 makes the pair restorable.
+8. **What a synchronizing join knows** (ADR-005, §2.4.1), for every open
+   scope: of each token at the join, the incoming flow that brought it,
+   and whether it is the survivor, which has passed the join and goes on;
+   and of each Inclusive and Complex join, whether it has fired.
 
 Everything else is **derived at hydration by re-walking the re-cloned
 graph**: armed boundaries and event-sub-processes, routing tables,
@@ -113,7 +117,9 @@ is the schema, the checkpoint is the data. The document carries a
 - **The loop is the single writer.** All instance state mutates on the
   instance's event loop (ADR-001/ADR-017), so a checkpoint taken by
   the loop between event applications is a **consistent cut** by
-  construction — no locks, no torn state.
+  construction — no locks, no torn state. The arrivals at a
+  synchronizing join are the exception (ADR-009, §2.4): §2.10 says what
+  a record of a join must show.
 - **Checkpoints align with observable lifecycle transitions** (the
   normative persist points of §13.3.2): instance created / completed /
   terminated / failed; a node reaching `Completed` (its data outputs
@@ -123,7 +129,7 @@ is the schema, the checkpoint is the data. The document carries a
   **never** checkpointed — a step is atomic between transitions, and
   recovery re-enters the node, not the half-step. Re-enter applies to
   **steps**, not to composite constructs: a construct whose position
-  is recorded (§2.1 items 5–7) re-enters only what the recorded
+  is recorded (§2.1 items 5–8) re-enters only what the recorded
   position says remains — never the whole construct from the top
   (§2.10).
 - **The write mode is a policy seam** with a safe default: synchronous
@@ -505,7 +511,7 @@ a refusal because nothing signals it. Hence the rule set:
   engine runs — a composite scope, sequential and parallel
   multi-instance iteration, a Standard Loop, a resolving compensation
   sweep, an in-flight Call Activity — records its position in the
-  checkpoint document (§2.1 items 5–7), and hydration rebuilds the
+  checkpoint document (§2.1 items 5–8), and hydration rebuilds the
   construct **at that position**: a half-complete iteration resumes at
   its next pass with its collected outputs, a mid-sweep compensation
   continues with the remaining queue, a composite body whose child
@@ -517,6 +523,38 @@ a refusal because nothing signals it. Hence the rule set:
   never find a capturable instant). It is retired; a checkpoint
   refusal remains legitimate only for genuinely unserializable data
   (§2.1 item 3), and it stays loud.
+- **A join goes on from where it stood.** What a restored token at a
+  join does follows from the record:
+
+  | The record says | After the restore |
+  |---|---|
+  | the token is the survivor | it goes on into the join node and doesn't wait again; so does the retry of an incident of a survivor |
+  | any other token, and the join has fired in this scope | the token is consumed (ADR-005, §2.6) |
+  | any other token, and the join has not fired | it arrives again by its recorded flow, and the join decides by its usual rule |
+
+  An incident at a join node is always that of a survivor, because an
+  arrival can't fail. No join decides before all tokens and incidents of
+  the record are back.
+
+  **A record shows a firing whole or not at all:** either all tokens of
+  the join wait, or there is the survivor and none of the absorbed ones.
+  Anything between would leave a token waiting for a branch that has
+  already come.
+
+  A compensation handler that runs when the record is written starts
+  again from its beginning (§2.1, item 6), so its joins are empty then.
+
+  **A record of an earlier engine** has none of this. A token at a join
+  then takes a *free* incoming flow: one by which nothing else can still
+  come, no live token, no open or dead-lettered incident, and no boundary
+  event of an activity that still runs. There must be exactly as many
+  free flows as tokens at the join; at an Inclusive join there may be
+  more, because a branch that nobody takes doesn't change its decision.
+  Otherwise the restore fails with an error that names the join. It fails
+  too whenever a token stands at a Complex gateway with `requiredFlows`:
+  there the number may match and the flow still be the wrong one. Such a
+  record can't tell either that an Inclusive or a Complex join has fired:
+  a branch that comes later counts there as a first one, as before.
 - **Child instances are durable, symmetrically linked.** Every
   instance the engine runs — root or called child — checkpoints under
   the same repository, the same engine group and the same discipline;
@@ -650,7 +688,8 @@ finalized); then suspend/resume and the engine pause.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.8 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.2: an engine without a configured Repository writes no checkpoints.** **§2.7: when `Migrator` is called, and for which extension.** **§2.8: the recovery listing leaves out suspended instances.** |
+| v.9 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1, item 8, and §2.10: the record keeps what a synchronizing join knows**: the incoming flow of a waiting token, the survivor, and that the join has fired. Without it a restart left steps out in silence, ran them twice, or left the instance waiting forever. §2.10 also says how a record of an earlier engine is read. |
+| v.8 | 2026-12-29 | Ruslan Gabitov | Accepted. **§2.2: an engine without a configured Repository writes no checkpoints.** **§2.7: when `Migrator` is called, and for which extension.** **§2.8: the recovery listing leaves out suspended instances.** |
 | v.7 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8: a message for an instance of another engine goes back to the broker; v.6 dropped it and relied on a repetition by the sender, who isn't told. A last save that fails is repeated while the lease is valid, and an end that could not be saved is reported with an error; v.6 made one attempt and reported the end as any other. A signal is dropped, not repeated. The engines of a group share one message broker. §2.3: correlation routes a message and doesn't recognize a repeated one. §2.5 and §2.6 no longer count on a sender that repeats a message either. |
 | v.6 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8 decides what v.5 left open about the ownership of an instance: when a lease is renewed and released, what a refused save means, what happens to a lost instance and to those who wait for it (the state `Detached`), when a trigger may claim, and the second listing after a start. §2.10: a claimable child whose caller another engine holds is no failure; a trigger finishes an interrupted cancel cascade as recovery does. §4: alternatives G to J. §5: the search for orphans while an engine runs. §2.5: a recovered job is enqueued again under its id. References to other documents lose their versions. Motivated by #405: two engines on one store could run one instance at the same time. |
 | v.5 | 2026-08-09 | Ruslan Gabitov | **Accepted** (landed via SRD-087: the unconditional child rule, the transitive claim, the finished cascade; make ci green, diff-coverage 96.3%). §2.10 gains **recovery affinity**: a parent and the children it awaits are ONE recoverable unit, so an engine claiming a parent claims its recorded call tree transitively in the same sweep, and an engine meeting a child first defers it to the parent's claim. This closes the multi-engine split that left a correctly-recovered parent unable to re-link a correctly-recovered child (#308): the failure was self-inflicted by claim granularity, not by anything wrong with either instance. Affinity is a claiming rule, not a distribution policy — §2.8's claim-first semantics and group scoping are unchanged, only the granularity of one claim grows. A child whose lease is genuinely held by a live engine stays unclaimable and the loud refusal stands. Cross-engine re-link proper (remote child handles, cross-engine completion and cancel) is explicitly NOT decided here and stays a §5 distribution concern. Implementation by the accompanying SRD. |
