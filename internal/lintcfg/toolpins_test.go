@@ -568,11 +568,13 @@ const (
 
 	refcheckReleaseLiving = "living=()\n"
 	refcheckLocalLiving   = "# These are the SAD, the ADRs, their translations, the two lists beside them, the\n" +
-		"# guides, the READMEs and CONTRIBUTING.md. Left out are the records of one landing\n" +
-		"# or of their time (docs/srd, docs/fix, docs/audit, docs/analytics, docs/camunda7,\n" +
-		"# docs/backlog.md, CHANGELOG.md), the extract of the standard (docs/bpmn-spec),\n" +
-		"# and CLAUDE.md, which shows wrong forms as examples.\n" +
-		"living=(\"$docs/*.md\" 'docs/guides/*.md' 'examples/*.md' 'README*.md' CONTRIBUTING.md)\n"
+		"# guides, the first page of the site (docs/index.md), the READMEs of the root, of\n" +
+		"# the examples and under internal, CONTRIBUTING.md and SECURITY.md. Left out are\n" +
+		"# the records of one landing or of their time (docs/srd, docs/fix, docs/audit,\n" +
+		"# docs/analytics, docs/camunda7, docs/backlog.md, CHANGELOG.md), the extract of the\n" +
+		"# standard (docs/bpmn-spec), and CLAUDE.md, which shows wrong forms as examples.\n" +
+		"living=(\"$docs/*.md\" docs/index.md 'docs/guides/*.md' 'examples/*.md' 'internal/*.md'\n" +
+		"\t'README*.md' CONTRIBUTING.md SECURITY.md)\n"
 )
 
 // TestRefcheckScriptIsTheRelease compares scripts/refcheck.sh with the script of

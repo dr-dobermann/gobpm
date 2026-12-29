@@ -93,7 +93,7 @@ const (
 	PhaseRetryScheduled   Phase = "RetryScheduled"
 	PhaseRetriesExhausted Phase = "RetriesExhausted"
 	PhaseLockReclaimed    Phase = "LockReclaimed"
-	PhaseIncident         Phase = "Incident" // Fault (ADR-036, §2.7)
+	PhaseIncident         Phase = "Incident" // Fault (ADR-036, §2.7) / NodeProgress
 
 	PhaseAnnounced Phase = "Announced" // TaskState
 	PhaseTaken     Phase = "Taken"

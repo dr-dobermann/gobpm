@@ -227,6 +227,9 @@ func TestRefcheckScriptLiving(t *testing.T) {
 		"README.md":                         "# All",
 		"README.ru.md":                      "# Все",
 		"CONTRIBUTING.md":                   "# Rules",
+		"SECURITY.md":                       "# Security",
+		"docs/index.md":                     "# Site",
+		"internal/a/README.md":              "# Package",
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, code := refRepo(t, map[string]string{

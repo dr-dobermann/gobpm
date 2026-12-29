@@ -9,9 +9,10 @@ import (
 // BpmnError is the typed error an activity raises to signal a modeled BPMN Error
 // (BPMN §10.5.6). Its Code is the Error.errorCode the engine matches against an
 // Error boundary's errorRef: a failing activity whose BpmnError.Code equals a
-// boundary's errorCode routes to that boundary's exception flow. An error that
-// nothing catches, and a plain (untyped) one, opens an incident, or
-// fails a called process (ADR-036, §2.1).
+// boundary's errorCode routes to that boundary's exception flow. An error of an
+// activity that nothing catches, and a plain (untyped) one, opens an incident. An
+// uncaught Error End Event, a broken invariant of the engine, and any uncaught
+// failure in a called process fail the instance (ADR-036, §2.1).
 // Err carries the optional underlying cause.
 type BpmnError struct {
 	Err  error

@@ -489,9 +489,9 @@ tracked files, and in the new ones that git does not ignore:
 - in every text file outside `docs/design` that is not Markdown;
 - in the **living** documents, which are edited after their landing: the SAD, the
   ADRs and their twins, `docs/design/index.md`, `docs/design/conformance-status.md`,
-  the guides, the READMEs of the repository root and of the examples, and
-  `CONTRIBUTING.md`. An SRD, a FIX, the changelog and
-  other records of their time are not checked.
+  the guides, `docs/index.md`, the READMEs of the repository root, of the examples
+  and under `internal`, `SECURITY.md` and `CONTRIBUTING.md`. An SRD, a FIX, the
+  changelog and other records of their time are not checked.
 
 For code only:
 

@@ -32,11 +32,13 @@ code=(. ":!$docs" ':!*.md')
 # checked together with the code. Leave out those that are not edited after
 # their landing. The documents of the utility name invented ones in examples.
 # These are the SAD, the ADRs, their translations, the two lists beside them, the
-# guides, the READMEs and CONTRIBUTING.md. Left out are the records of one landing
-# or of their time (docs/srd, docs/fix, docs/audit, docs/analytics, docs/camunda7,
-# docs/backlog.md, CHANGELOG.md), the extract of the standard (docs/bpmn-spec),
-# and CLAUDE.md, which shows wrong forms as examples.
-living=("$docs/*.md" 'docs/guides/*.md' 'examples/*.md' 'README*.md' CONTRIBUTING.md)
+# guides, the first page of the site (docs/index.md), the READMEs of the root, of
+# the examples and under internal, CONTRIBUTING.md and SECURITY.md. Left out are
+# the records of one landing or of their time (docs/srd, docs/fix, docs/audit,
+# docs/analytics, docs/camunda7, docs/backlog.md, CHANGELOG.md), the extract of the
+# standard (docs/bpmn-spec), and CLAUDE.md, which shows wrong forms as examples.
+living=("$docs/*.md" docs/index.md 'docs/guides/*.md' 'examples/*.md' 'internal/*.md'
+	'README*.md' CONTRIBUTING.md SECURITY.md)
 
 set -Eeuo pipefail
 # The order of the output and the letters around an identifier depend on the

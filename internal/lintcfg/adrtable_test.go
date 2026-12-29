@@ -15,11 +15,16 @@ import (
 var (
 	adrFile = regexp.MustCompile(`^(ADR-\d+)-.*\.md$`)
 	adrRow  = regexp.MustCompile(`^\| (ADR-\d+) \|`)
+
+	// adrOtherLine is a line of the table that names no document: the header, the
+	// line under it, and a planned ADR.
+	adrOtherLine = regexp.MustCompile(`^\|( ID \||[-:| ]+$| — \|)`)
 )
 
 // adrTableProblems compares the table of ADRs in a SAD, the one whose first
 // column is ID, with the identifiers of the documents. It names each document
-// without a row, each row without a document and each repeated row.
+// without a row, each row without a document, each repeated row and each line
+// that it can't read as a row.
 func adrTableProblems(sad string, docs []string) []string {
 	var (
 		problems []string
@@ -30,16 +35,26 @@ func adrTableProblems(sad string, docs []string) []string {
 	rows := map[string]int{}
 
 	for line := range strings.Lines(sad) {
+		line = strings.TrimSpace(line)
+
+		// Only an empty line ends a table: Markdown takes a line without the first
+		// "|" for a row too.
 		switch {
 		case strings.HasPrefix(line, "| ID |"):
 			inTable = true
 			tables++
-		case !strings.HasPrefix(line, "|"):
+		case line == "":
 			inTable = false
 		}
 
-		if m := adrRow.FindStringSubmatch(line); inTable && m != nil {
+		if !inTable {
+			continue
+		}
+
+		if m := adrRow.FindStringSubmatch(line); m != nil {
 			rows[m[1]]++
+		} else if !adrOtherLine.MatchString(line) {
+			problems = append(problems, "can't read the row "+line)
 		}
 	}
 
@@ -88,6 +103,18 @@ func TestADRTableProblems(t *testing.T) {
 		{"a repeated row", head + one + two + one, []string{"ADR-001 has 2 rows"}},
 		{"an unknown row", head + one + two + "| ADR-003 | Three | c |\n",
 			[]string{"ADR-003 has a row and no document"}},
+		{"a row with a link", head + one + two + "| [ADR-003](x.md) | c |\n",
+			[]string{"can't read the row | [ADR-003](x.md) | c |"}},
+		{"a row in bold", head + one + two + "| **ADR-003** | c |\n",
+			[]string{"can't read the row | **ADR-003** | c |"}},
+		{"a repeated row without spaces", head + one + two + "|ADR-001| c |\n",
+			[]string{"can't read the row |ADR-001| c |"}},
+		{"a repeated row with two spaces", head + one + two + "| ADR-001  | c |\n",
+			[]string{"can't read the row | ADR-001  | c |"}},
+		{"a repeated row with an indent", head + one + two + " " + one,
+			[]string{"ADR-001 has 2 rows"}},
+		{"a row without the first bar", head + one + two + "ADR-003 | Three | c |\n",
+			[]string{"can't read the row ADR-003 | Three | c |"}},
 		{"a row of another table", head + one + "\n| Ref |\n|---|\n" + two,
 			[]string{"ADR-002 has no row"}},
 		{"no table", "text\n",

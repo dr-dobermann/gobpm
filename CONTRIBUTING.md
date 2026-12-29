@@ -48,7 +48,7 @@ Before pushing, run `make ci` locally. It runs the same checks GitHub Actions ru
     or an ADR that does not exist (`ADR-006, §2.9.3`) or names a version, and
     shows the places that refer to a section your change has edited: read them
     before the pull request. It reads the SAD, the ADRs, their translations, the
-    guides, the READMEs of the root and of the examples, and this file, but not
+    guides, `docs/index.md`, `SECURITY.md`, the READMEs, and this file, but not
     the SRDs and the FIXes. It needs bash 4.4 or newer and a git with PCRE; on
     macOS run `brew install bash git`. It compares with `origin/master`: fetch it,
     or name another base with `make ref-check COVER_BASE=<ref>`. How to write a
