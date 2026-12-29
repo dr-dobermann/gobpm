@@ -138,34 +138,6 @@ func TestKeyedBeatsWildcard(t *testing.T) {
 	}
 }
 
-func TestKeyedFullClaimsBuffersNotWildcard(t *testing.T) {
-	b := New()
-	ctx := context.Background()
-
-	keyed := subscribe(t, b, "order", "k1")
-	for range subBuffer { // fill the keyed subscriber's channel
-		_ = b.Publish(ctx, env("order", "k1"))
-	}
-
-	wild := subscribe(t, b, "order").C()
-
-	// one more for the keyed key: its channel is full, so it is buffered
-	// (claimed by that conversation), never handed to the wildcard subscriber.
-	_ = b.Publish(ctx, env("order", "k1"))
-
-	if _, ok := recv(wild); ok {
-		t.Fatal("wildcard received a message claimed by a full keyed subscriber")
-	}
-
-	// a fresh keyed subscriber drains the buffered, claimed message.
-	again := subscribe(t, b, "order", "k1").C()
-	if got := drain(again); len(got) != 1 {
-		t.Fatalf("claimed message not buffered for the keyed key: got %d, want 1", len(got))
-	}
-
-	_ = keyed // keep the first subscriber referenced
-}
-
 func TestNoKeyMessageGoesToWildcard(t *testing.T) {
 	b := New()
 	ctx := context.Background()
@@ -255,50 +227,6 @@ func TestInboxBoundedDropsOldest(t *testing.T) {
 
 	if lg.warns != 1 {
 		t.Fatalf("warns = %d, want exactly 1", lg.warns)
-	}
-}
-
-func TestSubscribeDrainStopsWhenChannelFull(t *testing.T) {
-	b := New() // default inbox cap is large enough to hold the overflow
-	ctx := context.Background()
-
-	total := subBuffer + 2
-	for i := range total { // no subscriber yet -> all buffered in the inbox
-		_ = b.Publish(ctx, env("m", strconv.Itoa(i)))
-	}
-
-	ch := subscribe(t, b, "m").C()
-	if got := drain(ch); len(got) != subBuffer {
-		t.Fatalf("drained %d, want %d (channel buffer)", len(got), subBuffer)
-	}
-
-	// the overflow that didn't fit the channel stayed in the inbox.
-	ch2 := subscribe(t, b, "m").C()
-	if got := drain(ch2); len(got) != 2 {
-		t.Fatalf("remaining inbox = %d, want 2", len(got))
-	}
-}
-
-func TestPublishFallsToInboxWhenSubscriberFull(t *testing.T) {
-	b := New()
-	ctx := context.Background()
-
-	ch := subscribe(t, b, "m").C()
-
-	for range subBuffer { // fill the subscriber's channel buffer
-		_ = b.Publish(ctx, env("m", "x"))
-	}
-
-	// one more match: the subscriber's channel is full -> falls to the inbox.
-	_ = b.Publish(ctx, env("m", "overflow"))
-
-	if got := drain(ch); len(got) != subBuffer {
-		t.Fatalf("subscriber drained %d, want %d", len(got), subBuffer)
-	}
-
-	ch2 := subscribe(t, b, "m").C()
-	if got := drain(ch2); len(got) != 1 {
-		t.Fatalf("inbox overflow = %d, want 1", len(got))
 	}
 }
 

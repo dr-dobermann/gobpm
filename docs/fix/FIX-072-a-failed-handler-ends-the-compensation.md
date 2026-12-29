@@ -124,9 +124,9 @@ recorded as a sweep without entries.
 | T-9 | a restart with an open incident of a handler | the handler runs again, once, and the sweep goes on |
 | T-10 | a scope-wide throw and a completed Sub-Process without a handler | the entry stays, and a targeted throw finds the inner one |
 | T-11 | the handler is an Event Sub-Process and a step in it fails; the scope around it catches the error of the step | the incident is at the step, and the sweep goes on after a retry; `Failed` |
-| T-12 | a Transaction is canceled while the handler of another sweep, of a throw or of a first Cancel, has an incident; with a restart | it waits for the retry; all is undone once, then the Cancel boundary |
+| T-12 | a Transaction is canceled while the handler of another sweep, of a throw or of a first Cancel, has an incident; with a restart; the incident of the last handler is resolved | it waits for the retry or the resolution; all is undone once, then the Cancel boundary |
 | T-13 | the last handler of an abort succeeds at the second attempt | its incident is resolved, not overtaken |
-| T-14 | a throw inside a compensation Event Sub-Process; with a restart | what the Sub-Process has completed is compensated |
+| T-14 | a throw inside a compensation Event Sub-Process; with a restart; the handler has completed a step with a handler of its own | what the Sub-Process has completed is compensated, and the handler's own step only by a targeted throw; otherwise it is `Discarded` |
 | T-15 | an interrupting boundary event of the handler fires while its incident is open | `Terminated`, and the sweep goes on |
 | T-16 | a broken sweep, with a newer entry in the ledger | the rest stands before the newer entry |
 | T-17 | a throw in an Event Sub-Process names an activity completed in it | it is compensated |
@@ -185,12 +185,14 @@ ADR-026 v.2 §2.11 has a row for every end of a handler. One function ends a swe
 |---|---|---|
 | 1 | `e572e932` | the documents |
 | 2 | `e1adf57b` | the sweep of a failing handler; T-1 to T-11 |
-| 3 | the commit of this section | the findings of the review; T-12 to T-21 |
+| 3 | `f29468d2` | the findings of the review; T-12 to T-21 |
+| 4 | the commit of this section | the findings of the second review; more cases of T-12 and T-14 |
 
 ### §8.2 Empirical findings
 
 An internal agent that hadn't written the change reviewed the code and the documents. No external
-reviewer was available, and the repairs of stage 3 haven't been reviewed again.
+reviewer was available. Another internal agent reviewed the repairs of stage 3; those of stage 4 haven't
+been reviewed again.
 
 - **The abort didn't wait for a sweep that ran already** (symptom 6). The draft looked at the sweep of
   the abort only.
@@ -199,6 +201,11 @@ reviewer was available, and the repairs of stage 3 haven't been reviewed again.
 - **A throw in a compensation Event Sub-Process compensated nothing**, although ADR-026 promised it.
 - **An Error End Event in a handler was reported as `Terminated`.** The instance was stopped before the
   handler was marked as failed; T-18 showed it.
+- **An abort hung after the incident of the last handler was resolved.** It went on only after an event
+  of a track, and a resolution has none.
+- **A scope-wide throw in a compensation Event Sub-Process also undid the handler's own steps**, because
+  they stood in one ledger with the copied entries. Steps that nobody compensated vanished without
+  `Discarded`.
 - Eleven of 26 deliberate defects had stayed without a failing test. T-16 to T-21 cover them, except one
   that changes nothing that can be seen.
 

@@ -187,17 +187,27 @@ func (t *Thresher) openHub(ctx context.Context) error {
 	return nil
 }
 
-// awaitOpen waits until the engine has started, and reports whether it works. An engine
-// that is paused or stops takes no event that starts an instance (ADR-015, §2.2).
+// awaitOpen waits until the engine has started, or has decided whether it goes on after a
+// pause, and reports whether it works. An engine that is paused or stops takes no event that
+// starts an instance (ADR-015, §2.2).
 func (t *Thresher) awaitOpen() bool {
 	ec := t.engine.Load()
-	if ec == nil {
+	if ec == nil || !ec.await(ec.open) {
 		return false
 	}
 
+	if decided := t.goingOn.Load(); decided != nil && !ec.await(*decided) {
+		return false
+	}
+
+	return t.State() == Started
+}
+
+// await waits for done, and reports whether that came before the engine stopped.
+func (ec *engineCtx) await(done <-chan struct{}) bool {
 	select {
-	case <-ec.open:
-		return t.State() == Started
+	case <-done:
+		return true
 
 	case <-ec.ctx.Done():
 		return false

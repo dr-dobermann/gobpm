@@ -13,11 +13,20 @@ import (
 // unwire and supersede need the lock of the key.
 
 // hubWorks reports whether something new may subscribe: the engine has started, or it is
-// starting and the hub is there already.
+// starting and the hub is there already, or it is about to go on after a pause.
 func (t *Thresher) hubWorks() bool {
-	st := t.State()
+	switch t.State() {
+	case Started:
+		return true
 
-	return st == Started || st == Starting && t.hubOpen.Load()
+	case Starting:
+		return t.hubOpen.Load()
+
+	case Paused:
+		return t.goingOn.Load() != nil
+	}
+
+	return false
 }
 
 // hubServes reports whether a subscription can be given up.
@@ -31,13 +40,24 @@ func (t *Thresher) wire(reg *ProcessRegistration) error {
 		return nil
 	}
 
+	// an event may come before the last of them has subscribed
+	setLive(reg, true)
+
 	if err := t.registerStarters(reg.starters); err != nil {
+		setLive(reg, false)
 		t.releaseWiringLocked(reg)
 
 		return err
 	}
 
 	return nil
+}
+
+// setLive says whether the starters of the version may start instances.
+func setLive(reg *ProcessRegistration, live bool) {
+	for _, st := range reg.starters {
+		st.live.Store(live)
+	}
 }
 
 // unwire withdraws the starters of the version. If that fails, they are still there.
@@ -50,6 +70,7 @@ func (t *Thresher) unwire(reg *ProcessRegistration) error {
 		return err
 	}
 
+	setLive(reg, false)
 	t.releaseWiringLocked(reg)
 
 	return nil
@@ -122,14 +143,25 @@ func (t *Thresher) withKey(key string, do func([]*ProcessRegistration)) {
 	}
 }
 
-// moveStarters follows a pause or a resumption (ADR-013, §2.5) and reports it.
-func (t *Thresher) moveStarters(ns State) error {
-	if ns == Paused {
-		err := t.withdrawStarters()
-		t.reportEngineState(Paused)
-
-		return err
+// pause stops the engine from starting instances (ADR-013, §2.5).
+func (t *Thresher) pause() error {
+	// Shutdown may have moved it on
+	if !t.state.CompareAndSwap(uint32(Started), uint32(Paused)) {
+		return t.errEngineNotRunning("UpdateState")
 	}
+
+	err := t.withdrawStarters()
+	t.reportEngineState(Paused)
+
+	return err
+}
+
+// goOn lets a paused engine start again. It stays Paused until every starter has
+// subscribed. A message that comes to one of them before that waits for the outcome
+// (awaitOpen), so an attempt that fails starts nothing.
+func (t *Thresher) goOn() error {
+	decided := make(chan struct{})
+	t.goingOn.Store(&decided)
 
 	// what couldn't be withdrawn at the pause may be dead, or belong to an older version
 	err := t.withdrawStarters()
@@ -137,21 +169,23 @@ func (t *Thresher) moveStarters(ns State) error {
 		err = t.wireLatest()
 	}
 
+	if err == nil && !t.state.CompareAndSwap(uint32(Paused), uint32(Started)) {
+		err = t.errEngineNotRunning("UpdateState") // Shutdown has come in between
+	}
+
+	t.goingOn.Store(nil)
+	close(decided)
+
 	if err == nil {
 		t.reportEngineState(Started)
 
 		return nil
 	}
 
-	// if Shutdown has come in between, the engine isn't paused, and nothing is to be undone
-	if t.state.CompareAndSwap(uint32(Started), uint32(Paused)) {
-		err = errors.Join(err, t.withdrawStarters())
-	}
-
 	return errs.New(
-		errs.M("the engine can't go on: a start event couldn't subscribe"),
+		errs.M("the engine can't go on"),
 		errs.C(errorClass, errs.OperationFailed),
-		errs.E(err))
+		errs.E(errors.Join(err, t.withdrawStarters())))
 }
 
 // withdrawStarters withdraws the starters of all processes, whatever fails.

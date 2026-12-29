@@ -424,9 +424,11 @@ recovery of ADR-033, §2.7 and §2.8, included.
 **What comes during the start.** `Run` subscribes to the events that start an instance before
 the recovery, so that a recovered instance can start another one by a signal. Such an event
 waits until the engine has started: by then every recovered conversation has its keys back, and
-a message joins it and doesn't start a second one. The recovered instances already work, so they
-may wait for events, throw them and call other processes. The same calls of the host are refused
-until the engine has started.
+a message joins it and doesn't start a second one. An instance whose lease hasn't run out isn't
+recovered at the start but later, and until then a message with its key does start another one.
+The recovered instances already work, so they may wait for events, throw them and call other
+processes. The same calls of the host, a pause and a shutdown are refused until the engine has
+started.
 
 **A failed start aborts `Run`.** This holds until `Run` returns, so also for an error
 after the last extension has started. Those that have started are stopped in the reverse
@@ -445,8 +447,12 @@ none of its own locks. This covers the operations of the extensions, the event
 processors, the observers and the resolver of called processes. Such code may take as
 long as its network does, and it may call the engine back: under a lock the first
 would stop everything else, and the second would never return. The filter of
-observations (ADR-013, §2.11) is the exception: it runs under the lock of the delivery,
-so it must neither wait nor call the engine.
+observations (ADR-013, §2.11) is an exception: it runs under the lock of the delivery,
+so it must neither wait nor call the engine. The other one is the lock of one process key.
+Registering or removing a version, a pause and its end hold it while the broker subscribes the
+start events of this process, because its versions and its subscriptions must change together. So the
+broker must not register or remove a process, or change the state of the engine, from within
+`Subscribe` and `Unsubscribe`.
 
 ## 5. Conception vs Current Code — Deliberate Departures
 

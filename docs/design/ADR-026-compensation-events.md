@@ -118,7 +118,7 @@ Compensation is triggered **only** by a throw Compensation Event — an
 Sub-Process has completed itself. A targeted throw finds both. In a compensation handler the
 scope around it is over, and what was completed there is kept with the entry of the
 Sub-Process: the handler gets a copy of these entries, and its throw resolves against them.
-What the handler leaves of the copy ends with it. A second run of the handler gets the full
+What the handler leaves of the copy, and what it has completed itself, ends with it. A second run of the handler gets the full
 copy again.
 
 **`waitForCompletion`** (spec default `true`) governs the throwing token:
@@ -299,7 +299,7 @@ of the other activities that wait for their compensation. A sweep must not lose 
 | is caught by a boundary event of the handler itself | `Failed` | goes on after it |
 | is caught further out, by the scope of the sweep or by one around it | `Failed` | is **broken off**: the entries that haven't begun go back into the ledger |
 | isn't caught, and opens an incident ([ADR-036, §2.1](ADR-036-incidents-and-fault-tolerance.md)) | stays `Compensating` | **waits** for the incident |
-| isn't caught, and ends the instance: in a called process, or thrown by an Error End Event | `Failed` | is discarded with the ledger |
+| isn't caught, and ends the instance: in a called process, thrown by an Error End Event, or a defect of the engine | `Failed` | is discarded with the ledger |
 
 An Event Sub-Process *of the scope of the sweep* is the second row, and leaves the scope open.
 One of a scope further out closes the inner scopes, and their ledgers are discarded.

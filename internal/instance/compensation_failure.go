@@ -208,7 +208,7 @@ func (ls *loopState) compensatedScope(at scope.DataPath, ref string) scope.DataP
 			return at
 		}
 
-		if _, undoes := ls.sweeps[entry.host.ID()]; undoes {
+		if ls.undoes(at) {
 			return at
 		}
 
@@ -218,6 +218,19 @@ func (ls *loopState) compensatedScope(at scope.DataPath, ref string) scope.DataP
 
 		at = entry.parent
 	}
+}
+
+// undoes reports whether at is the scope of an Event Sub-Process that runs as the handler
+// of a compensation.
+func (ls *loopState) undoes(at scope.DataPath) bool {
+	entry, ok := ls.scopes[at]
+	if !ok || entry.host == nil || !isEventSubHandler(entry.node) {
+		return false
+	}
+
+	_, undoes := ls.sweeps[entry.host.ID()]
+
+	return undoes
 }
 
 // holdsEntry reports whether a targeted throw finds the activity in the ledger.

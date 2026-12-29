@@ -235,8 +235,9 @@ The five core calls map to five responsibilities:
 - **`Run(ctx)`** brings the engine goroutine and the event hub up; the engine's
   lifecycle is tied to `ctx`. It transitions `NotStarted → Starting → Started`.
   `Started` comes last, after the extensions, the migration of the store and the recovery of the
-  instances. Until then the calls of the host are refused, except `RegisterProcess`, and a message
-  or a signal that starts an instance waits. If `Run` fails, it stops what it has started and
+  instances. Until then the host can't start or call a process, propagate, register or unregister an
+  event, pause the engine or shut it down; to stop a start, cancel `ctx`. Processes can be registered
+  and unregistered. A message or a signal that starts an instance waits. If `Run` fails, it stops what it has started and
   can be called again. Cancelling `ctx` — here the
   5-second timeout — cascade-terminates running instances and unblocks the hub.
 - **`StartLatest(key)`** launches one instance of the newest registered version
@@ -253,10 +254,14 @@ The five core calls map to five responsibilities:
   hub. It is idempotent and returns `ctx.Err()` if the deadline hits first.
 
 **A paused engine starts no instance**, not by a call and not by an event. A message that would
-start one stays with the broker until the engine goes on. A signal is not kept: BPMN signals reach
-those who listen at that moment. A running instance goes on until it needs the engine, and what it
-begins then, a wait, a throw or a call, is refused. If a process can't get its start events back,
-`UpdateState(Started)` returns the error, and the engine stays paused.
+start one stays with the broker until the engine goes on. A signal can't be thrown, neither by the
+host nor by an instance. A running instance goes on, but what needs the event hub or a new instance is
+refused with an error: a signal throw, a wait for an event on the hub, a call of a process. Messages
+are still sent, and conditions and durable timers still work.
+
+If a start event can't be withdrawn, `UpdateState(Paused)` returns the error, and the engine is paused
+all the same. If a process can't get its start events back, `UpdateState(Started)` returns the error,
+and the engine stays paused.
 
 The engine's own lifecycle states are a closed set — `NotStarted`, `Starting`,
 `Started`, `Paused`, `Stopping`, `Stopped` — read via `State()`, which is a

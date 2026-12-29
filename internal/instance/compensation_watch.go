@@ -133,9 +133,12 @@ func (ls *loopState) collectCompensation(
 	var out, rest []*ledgerEntry
 
 	// an entry without a handler only carries those folded into it, and a targeted throw
-	// may still ask for them (ADR-026, §2.11)
+	// may still ask for them (ADR-026, §2.11). In a compensation handler the throw means the
+	// Sub-Process that it undoes, and not what the handler has completed (ADR-026, §2.2)
+	undoes := ls.undoes(path)
+
 	for _, le := range book {
-		if le.handlerID == "" {
+		if le.handlerID == "" || undoes && !le.inherited {
 			rest = append(rest, le)
 		} else {
 			out = append(out, le)

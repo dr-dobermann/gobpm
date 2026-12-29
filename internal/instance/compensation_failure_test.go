@@ -377,6 +377,36 @@ func abortBesideASweep(t *testing.T, twice, restarted bool) {
 	require.Equal(t, "canceled x=1", out.order())
 }
 
+// FIX-072 T-12: the operator resolves the incident for which an abort waits. No event of a
+// track follows, and the abort goes on all the same.
+func TestAnAbortGoesOnAfterAResolution(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	cancelDef, err := events.NewCancelEventDefinition()
+	require.NoError(t, err)
+	stop, err := events.NewEndEvent("stop", events.WithCancelTrigger(cancelDef))
+	require.NoError(t, err)
+
+	u, out := &undoing{fail: map[string]error{"undo a": errUndo}}, &undoing{}
+	tx, err := activities.NewSubProcess("tx", activities.WithTransaction())
+	require.NoError(t, err)
+	u.undoable(t, tx, startEvent(t, "ts"), compThrow(t, "throw", nil, false), stop)
+
+	onCancel, err := events.NewBoundaryEvent("on-cancel", tx, cancelDef, true)
+	require.NoError(t, err)
+	inst, rec := launched(t, processWith(t, map[string]int{"x": 1},
+		[2]flow.Element{startEvent(t, "s"), tx}, [2]flow.Element{tx, out.task(t, "completed")},
+		[2]flow.Element{onCancel, out.task(t, "canceled")}))
+
+	id := openIncident(t, inst)
+	eventually(t, "the Transaction is being canceled", func() bool {
+		return len(compFacts(rec, observability.PhaseThrown)) == 2
+	})
+	operate(t, inst, IncidentResolve, id)
+	require.Equal(t, Completed, ended(t, inst))
+	require.Equal(t, "canceled x=1", out.order())
+}
+
 // FIX-072 T-21: an Event Sub-Process catches the error for which an abort waits. The abort
 // is over, and the Transaction completes.
 func TestAWaitingAbortIsBrokenOff(t *testing.T) {
@@ -488,6 +518,54 @@ func TestAHandlerCompensatesItsSubProcess(t *testing.T) {
 					require.Equal(t, want, u.order())
 				})
 		}
+	}
+}
+
+// FIX-072 T-14: the handler has completed a step that has a handler too. Only a targeted
+// throw compensates it, and else it is discarded.
+func TestAHandlerHasAStepOfItsOwn(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	const undone = "c Compensating, c Compensated, b Compensating, b Compensated, " +
+		"a Compensating, a Compensated"
+
+	for name, want := range map[string]string{
+		"no throw":   "sub Compensating, own Discarded, sub Compensated",
+		"scope-wide": "sub Compensating, " + undone + ", own Discarded, sub Compensated",
+		"targeted": "sub Compensating, own Compensating, own Compensated, " +
+			"sub Compensated",
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := &undoing{}
+			sub, err := activities.NewSubProcess("sub")
+			require.NoError(t, err)
+			u.undoable(t, sub, startEvent(t, "ss"), endEvent(t, "se"))
+
+			own := u.task(t, "own")
+			steps := []flow.Element{own}
+
+			switch name {
+			case "scope-wide":
+				steps = append(steps, compThrow(t, "inner throw", nil, true))
+			case "targeted":
+				steps = append(steps, compThrow(t, "inner throw", own, true))
+			}
+
+			h := eventSub(t, "h", onCompensation(t), steps...)
+			for _, g := range guardWith(t, own,
+				u.task(t, "undo own", activities.WithCompensation())) {
+				require.NoError(t, h.Add(g))
+			}
+
+			require.NoError(t, sub.Add(h))
+
+			p := processWith(t, map[string]int{"x": 1})
+			chain(t, p, startEvent(t, "s"), sub, compThrow(t, "throw", nil, true))
+
+			inst, rec := launched(t, p)
+			require.Equal(t, Completed, ended(t, inst))
+			require.Equal(t, want, compStory(rec))
+		})
 	}
 }
 
