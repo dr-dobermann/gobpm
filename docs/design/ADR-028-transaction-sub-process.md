@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.3 |
-| Date | 2026-12-29 |
+| Status | Draft |
+| Version | v.4 |
+| Date | 2026-12-30 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-023](ADR-023-sub-process-and-call-activity.md) (the Sub-Process execution-scope model this varies; §2.8 names the Transaction as a variant of that model, decided by this ADR, #91), [ADR-026](ADR-026-compensation-events.md), §2.2 and §2.4 (the completion ledger + reverse-order scope-wide sweep a cancel consumes), [ADR-018](ADR-018-boundary-events-and-activity-interruption.md), §2.7 (the boundary trigger scope that deferred **Cancel** — this ADR un-defers it for Transactions), [ADR-006](ADR-006-events-and-subscriptions.md) (the Cancel event definition + the direct-resolution class), [ADR-013](ADR-013-instance-observability.md) (the `KindScope`/`PhaseCanceled` fact the abort reports; the scope-phase set is open), [ADR-001](ADR-001-execution-model.md), §4 (the single-writer loop that owns all cancel/compensation state) |
 
@@ -101,9 +101,10 @@ A Transaction reaches one of three terminal outcomes:
   the token leaves on its **normal** outgoing flow (plain Sub-Process behavior).
 - **Cancellation** — a Cancel End Event is reached inside; the Transaction
   **aborts** (§2.3) and control leaves through the **Cancel boundary** (§2.4).
-- **Hazard** — an error escapes that is neither caught nor a clean cancel; this
-  is the **existing** error path (ADR-006, §2.6 scope-chain propagation),
-  unchanged. This ADR does not add hazard handling.
+- **Hazard** — an error leaves the Transaction, from its body or from a compensation
+  handler of its abort. It takes the ordinary error path (ADR-006, §2.6): an Error boundary
+  of the Transaction or a scope around it catches it. The activities that haven't been
+  compensated by then stay so (§2.3).
 
 ### 2.2 Cancel is a direct-resolution event, handled on the loop
 
@@ -155,6 +156,19 @@ The compensation sweep is **synchronous with respect to the abort**: the
 Transaction does not leave through its Cancel boundary until every compensation
 handler has run (the sweep's completion barrier, ADR-026, §2.4). This preserves
 "compensate all completed **before** control leaves" — the ACID-like guarantee.
+
+**A handler that fails keeps the abort from ending as a cancel.** The Cancel boundary says
+that everything is undone, and that would be false. What happens instead follows
+[ADR-026, §2.11](ADR-026-compensation-events.md):
+
+- nobody catches the error: an incident opens, and the abort waits for it. After a successful
+  retry or a *resolve* the sweep goes on, and the Transaction leaves through the Cancel
+  boundary when all handlers have run;
+- the Error boundary of the Transaction or a scope around it catches the error: this is the
+  hazard. The token goes on from there, and the abort is over;
+- an Error Event Sub-Process inside the Transaction catches the error: the abort is over too,
+  the handler decides what becomes of the rest, and when it has ended the Transaction
+  completes by its normal flow.
 
 **A Cancel suppresses the other results of its End Event.** If the event has further
 definitions, none of them is thrown: the transaction is being undone, and a message or
@@ -411,3 +425,4 @@ attribute on Transaction alone.
 | v.2 | 2026-08-26 | Ruslan Gabitov | **The marker becomes transaction characteristics (§2.1), and the Transaction's own attributes get a home in it (§2.7).** A value object composed into the one Sub-Process type — the ADR-025 shape iteration already has — replaces the bare `isTransaction` boolean; the executing unit reads it when the scope opens and **binds** the execution to a coordinator by `method`, handing it `protocol`, and every inner node runs under that binding, its executing unit reporting start/completion/failure to the coordinator — the ADR-026 ledger generalized; today always the built-in compensate sequence, later a host-registered one — and "is a transaction" is derived. `method` is an **open identifier** (the schema's `tTransactionMethod` admits any URI): compensate is the built-in and default coordinator, read in both standard forms — the schema token `##Compensate` and the metamodel spelling `compensate` — and any other method is refused at **registration** as *no coordinator registered*, not by the model; owning the parse in the model is ADR-024, §2.16's rule and retires the converter's private value table, which read only the lowercase form and refused a schema-valid file. `protocol` — in the metamodel, absent from the schema — is **carried** as an opaque string for loading, round-trip and a future coordinator, never read by execution, refused without characteristics. §2.8 records the **coordination seam** (registry, session, enlistment) as designed-for and deferred to its own conception; §2.9 notes composition-not-subclass; §4 adds the rejected boolean, closed enum and wrapper node. Abort semantics unchanged. Closes the transaction half of the coverage question filed as #324. |
 | v.2 | 2026-08-27 | Ruslan Gabitov | **Accepted** — landed by SRD-095 across M1 (the characteristics object and options), M2 (the registration check), M3 (the scope binding and `transaction_method` on the abort's facts), M4 (the importer mapping both attributes verbatim), M6 (the example). On the way, FR-8 fixed a pre-existing checkpoint defect the restore test exposed: a document taken at a wait right after a compensable activity dropped its ledger entry. Export of a Sub-Process, and so re-emission of the two attributes, still waits on ADR-024's export slice. |
 | v.3 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.3: a Cancel suppresses the other results of its End Event.** **§2.6: a Cancel End Event stands directly in the transaction**, as the standard demands. |
+| v.4 | 2026-12-30 | Ruslan Gabitov | **Draft.** **§2.1 and §2.3: a compensation handler that fails keeps the abort from ending as a cancel.** v.3 promised that all handlers have run before control leaves and didn't say what a failure does. |

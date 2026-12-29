@@ -545,7 +545,8 @@ a refusal because nothing signals it. Hence the rule set:
   A compensation handler that runs when the record is written starts
   again from its beginning (§2.1, item 6), so its joins are empty then.
   The record therefore leaves out the scopes that the handler has opened,
-  with their data, tokens and incidents. It names the child instances that
+  with their data, tokens and incidents, and an incident of the handler itself: the
+  handler runs again anyway, and the attempts are counted from the start. It names the child instances that
   the handler has called, its own call included, and the restore cancels
   them before the handler starts again: the handler calls anew, and no
   child is left without a caller.
