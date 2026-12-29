@@ -340,6 +340,17 @@ Two rules, and they differ deliberately:
   who must each answer once — sets the option and gets a fault naming both
   ordinals and the key.
 
+**An iteration that produced no result leaves a gap** in the array of a Standard Loop
+or in a map: its slot of the array is there and empty, and the map gets no entry for
+it, whether the activity is a task or a Sub-Process. No key is evaluated then. The item
+is looked up as any other datum, from the iteration outwards, so one that the iteration
+wrote into the enclosing scope, or found there, is its result.
+
+**An iteration of a Sub-Process that ends from inside before its scope has drained is
+completed**, by a Terminate End Event or by the completion condition of an Ad-Hoc
+Sub-Process. It gives what it has produced until then, to the output collection and to a
+declared result; what it didn't reach is a gap.
+
 **The visibility barrier (§2.6) covers a declared result.** An array or a map
 publishes to the enclosing scope once, at activity completion — never
 incrementally, so no concurrent activity can read a half-assembled result. The
@@ -799,6 +810,11 @@ activity*, whose control belongs to the activity's execution).
   outgoing flow. The host **no longer parks** while the loop drives iteration on
   its behalf — its runner *is* the driver. Parking returns to its BPMN meaning
   (waiting for an external event).
+- **What an iteration leaves in its child scope is read by the loop**, because the
+  loop closes that scope as soon as it has drained: the item for the output
+  collection, and for a declared result (§2.6.1) the item and the key of a map. The
+  decorator gets the outcome with the drain, an error of the key included, and
+  publishes.
 - **The loop stays the single writer; the decorator *requests* scope
   operations.** Running off-loop, the decorator must not mutate loop-owned state
   directly (that would reintroduce the cross-goroutine races

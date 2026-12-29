@@ -1,0 +1,170 @@
+# FIX-057 «An iterated Sub-Process publishes an empty result»
+
+**Type:** FIX (one-shot; not rewritten after landing).
+**Status:** Draft.
+**Date:** 2026-12-29.
+**Author:** Ruslan Gabitov.
+**Branch:** `fix/stuck-instances` (issues #444, #440, #411 and #447, each with its own FIX).
+**Paired doc:** none.
+**Upstream:** ADR-025 v.5.1 §2.6, §2.6.1, §2.13; ADR-036 v.2 §2.1; ADR-033 v.8 §2.10.
+
+**Grounded in (internal artifacts):**
+- `internal/instance/result_assembly.go`: `take`, `openResults`, `publish`.
+- `internal/instance/activity_exec.go`: `buildIteration`, `iterationFor`,
+  `compositeIterationFor`; `std_loop.go`: `runPass`.
+- `internal/instance/scope_exec.go`: `run`, `captureIterationOutput`;
+  `scope_runtime.go`: `completeScope`; `scope_decorator.go`: `iterationCapture`.
+
+---
+
+## §1 Symptoms
+
+A Sub-Process that is iterated declares a result: an array (`WithLoopResultArray`) or a map
+(`WithResultMap`, `WithLoopResultMap`). Every iteration writes the item. The activity
+completes, and the published result is empty: an array without a value, a map without an
+entry. A task with the same declaration fills it (#411).
+
+| Iteration | Declared result of a Sub-Process |
+|---|---|
+| Standard Loop | array and map empty |
+| sequential Multi-Instance | map empty |
+| parallel Multi-Instance | map empty |
+
+`WithOutputCollection`, the collection of the standard, works for a Sub-Process.
+
+---
+
+## §2 Root Cause Analysis
+
+- **§2.1** A result is taken from an iteration by `resultAssembly.take`. The decorators
+  hand it to the executor of a task as its `capture`, which runs in the frame of the
+  iteration. For a composite activity `buildIteration`, `compositeIterationFor` and
+  `runPass` return before that, so nobody calls `take`. `publish` then publishes what
+  `openResults` made: an empty value.
+- **§2.2** The output collection has a path of its own for a composite: the loop reads the
+  item out of the child scope before it closes the scope (`captureIterationOutput`,
+  `captureSequentialOutput`). The declared result was added later and has no such path.
+- **Not caught:** the tests of the declared results use a User Task.
+
+---
+
+## §3 Solution
+
+### §3.1 Alternatives considered
+
+| Alternative | Pros | Cons | Decision |
+|---|---|---|---|
+| A. The loop takes the result from the child scope before it closes, through the cell that the executor already hands over (`iterationCapture`) | the same moment and the same owner as for the output collection; `take` stays the one rule for both kinds of activity | the key of a map is evaluated on the loop | chosen; the loop reads the other outputs of the scope already, and ADR-025 v.5.1 §2.12 says so now |
+| B. The scope stays open after its drain until the executor has taken the result | the key is evaluated off the loop | a drained scope that is still open is a new state, which a save, a release and a cancel would have to know | rejected |
+| C. The declaration is refused for a composite activity | no code for it | ADR-025 v.5.1 §2.6.1 promises the result to every iterated activity | rejected |
+
+### §3.2 Changes by file
+
+#### §3.2.1 `docs/design/ADR-025-activity-iteration-loop-and-multi-instance.md`
+
+§2.6.1 doesn't say what an iteration without a result leaves. A task leaves a gap today,
+and the text says so for both kinds of activity. The output collection of the standard isn't
+meant: a Sub-Process that doesn't write its item fails, as before. §2.12 says that the loop
+reads what an iteration leaves in its scope. The document is a Draft, so the version stays.
+
+#### §3.2.2 `internal/instance`
+
+- `iterationCapture` gets the assembly, the ordinal and an error. The three places of §2.1
+  fill it when the activity declares a result.
+- `captureIterationOutput` opens a frame at the child scope and calls `take` whenever the
+  cell has an assembly, also when it names no item of an output collection. The two are
+  independent.
+- `take` gives the array an empty slot for an iteration without a result. It gave none
+  before, so the array of a loop was too short when its last pass had no result.
+- The frame stands at the scope of the iteration, so the key sees what the body wrote there
+  and the runtime values of the iteration, `loopCounter` and the names of ADR-025 v.5.1
+  §2.9.2: those are published in that scope or, for a sequential pass, in the one around
+  it. `compositeIterationFor` published only `loopCounter`; it adds the others.
+- New `takeIteration`, which `completeScope` uses too. A Terminate End Event
+  (`terminateScope`) and the completion condition of an Ad-Hoc Sub-Process (`routeAdHoc`)
+  end the scope without `completeScope`, so the result, the item of the output collection
+  and the position of the pass were lost. Both paths take them before the scope is closed.
+  An output that isn't there is a gap.
+- New mark `scopeGone` of a track whose scope was canceled with it. Passes in turn open
+  their scopes under one path, and the late end of a branch of the last pass was counted in
+  the scope of the next one, which was closed before its work was done. `decScope`,
+  `settled` and `recordLeafCompletion` leave out what such a track still reports.
+- The array gets an empty slot for every pass that is missing before the one it takes. A
+  record of an earlier engine has an array without any.
+- `awaitDrain`: a fanned-out iteration that has drained and is canceled at the same moment
+  counts as completed. Its result is taken by then.
+- An error of `take`, such as an empty key, goes into the cell, and the executor returns it
+  after the drain. So it fails the activity and opens an incident, as it does for a task,
+  and doesn't fail the whole instance. The pass isn't counted as completed then.
+
+A restored activity needs nothing more: the assembly is saved with its track and restored
+before the executor attaches to its scope again.
+
+#### §3.2.3 `CHANGELOG.md`
+
+Two entries under *Fixed*.
+
+---
+
+## §4 Verification
+
+### §4.1 Regression tests
+
+In `internal/instance/composite_result_test.go`. The body of the Sub-Process writes the item
+from the number of its iteration.
+
+| # | Test | Assertion |
+|---|---|---|
+| T-1 | Standard Loop with an array | slot *i* holds the result of pass *i* |
+| T-2 | a map: Standard Loop, sequential and parallel Multi-Instance | one entry for each iteration; the key is made of `loopCounter` and of a value that the iteration wrote in its own scope |
+| T-3 | an empty key, for the three kinds | an incident on the Sub-Process; nothing is published; the instance isn't terminated |
+| T-4 | an iteration that doesn't write the item: a pass in the middle, and the last one | array: it has one slot for each pass, and that one is empty; map: no entry; the others are there |
+| T-5 | iteration 0 is done, iteration 1 waits inside its open Sub-Process; the instance is saved and restored | every iteration has its value once, and the body of iteration 0 ran once |
+| T-6 | a parallel Multi-Instance with an output collection and a map | both are filled |
+| T-7 | a fanned-out iteration has drained when its context is canceled | it ends as completed |
+| T-8 | every iteration ends by a Terminate End Event, or by the completion condition of an Ad-Hoc Sub-Process while another activity runs | the result and the output collection have the values; a pass that didn't write one is a gap |
+| T-9 | a record with an empty array and two completed passes | the third pass gets its slot, the first two are empty |
+
+T-1 to T-3, T-5 and T-6 fail on master with an empty result.
+
+### §4.2 The gate
+
+`make ci` passes, judged by `.ci/last-run.json`.
+
+---
+
+## §5 Prevention
+
+The tests walk the three kinds of iteration in one table, so a new kind is one more row.
+
+---
+
+## §6 Regressions and side effects
+
+- A process that declared such a result gets it filled. An output collection gets the
+  item of an iteration that ended early, where it had a gap. A process that has an empty key now gets
+  an incident instead of an empty map.
+- No public signature and no record format changes.
+- An instance that was saved in the middle of such an activity by an engine without this
+  change keeps the gaps of the iterations that had already completed.
+- A retry of the incident runs the whole activity again, as it does for a task today.
+  ADR-025 v.5.1 §2.14 wants it to go on with the iterations that are done; that is #339.
+- Rollback: revert the commit.
+
+---
+
+## §7 Related
+
+- FIX-055, FIX-056 and FIX-058: the other fixes of this branch.
+
+---
+
+## §8 Implementation summary
+
+To be filled after the landing.
+
+---
+
+## §9 Open questions
+
+None.
