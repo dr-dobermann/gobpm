@@ -108,8 +108,8 @@ Two reasons not to wait:
 
 The legitimate worry (raised in review) is that our lifecycle states are **not
 yet standard-complete**: the instance lifecycle is partial (`Created → Active →
-Completed`, `Terminating → Terminated`; `Failing`/`Failed` and `Paused` deferred
-to future ADRs), and BPMN's **activity** lifecycle (§13.3.2:
+Completed`, `Terminating → Terminated`; `Failing`/`Failed` and `Paused` owned
+by other ADRs), and BPMN's **activity** lifecycle (§13.3.2:
 `Ready → Active → Completing → Completed`, `Withdrawn`/`Compensating`/…) is **not
 modelled at all**. Exposing a *frozen state enum* publicly now would churn the
 public API when those subsystems land.
@@ -260,7 +260,7 @@ level the single producer (§2.7) writes, per the ADR-022 v.1 §2.4 semantics.
 | `JobState` | worker job | Enqueued, Locked, Completed, TechnicalFault, BusinessError, RetryScheduled, RetriesExhausted, LockReclaimed, ⏳Incident | engine | Debug (RetriesExhausted, LockReclaimed → Warn) |
 | `TaskState` | user task | Announced, Taken, Completed, Withdrawn | both | Info |
 | `Boundary` | boundary event | Armed, Fired, Disarmed | instance | Debug |
-| `Fault` | BPMN error / fault | Thrown, Caught, Uncaught | both | Debug (Thrown, Caught — a designed path is expected behavior) / Error (Uncaught — the instance fault) |
+| `Fault` | BPMN error / fault | Thrown, Caught, Uncaught | both | Debug (Thrown, Caught — a designed path is expected behavior) / Error (Uncaught — the incident or the instance fault) |
 | `DataChange` | data element | Value_Added, Value_Updated, Value_Deleted (the existing change-kind vocabulary) | instance | **none** — observer-stream only (§2.10 volume guard) |
 
 The table IS the listener contract: a listener implementation subscribes to
@@ -384,8 +384,7 @@ Three defects of the landed minimum become contract-level requirements:
 - **Faults are first-class events.** A BPMN error caught at a boundary is a
   designed, expected path — but it must be *visible* (`Fault: Caught`,
   Debug echo), not silent as today; an uncaught fault is `Fault: Uncaught`
-  with the `Error` echo (the existing instance-fault record becomes this
-  kind's log echo). `Thrown` completes the triple so a listener can follow an
+  with the `Error` echo. `Thrown` completes the triple so a listener can follow an
   error from raise to disposition.
 - **Data changes are observable.** The source is the commit of a frame: it compares
   the committed value with the one in the scope, and each changed path becomes one
@@ -445,7 +444,7 @@ names and signatures are confirmed by the wiring SRD.
 - **The waiter-goroutine shutdown mechanics** (2.5) — ADR-006; this ADR decides
   the public `Shutdown` contract that drives it.
 - **Persistence / durable history** (querying finished instances after restart) —
-  the Persistence ADR; the channel and handle are live/in-memory here.
+  [ADR-033](ADR-033-persistence-and-state.md); the channel and handle are live/in-memory here.
 - **Splitting the `Instance` god-object** (audit 2.3) — landed as a sibling
   refactor; no longer open.
 - **The exact handle/observer/control interface shapes and the token/progress

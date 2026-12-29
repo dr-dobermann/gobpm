@@ -89,7 +89,7 @@ watches most:
 | `KindEngineState` | Thresher lifecycle (`Starting` → `Started` → `Stopping` → `Stopped`). |
 | `KindInstanceState` | instance lifecycle (`Created`, `Active`, `Dehydrated`, `Hydrated`, `Detached`, `Completed`, `Failed`, `Terminated`). |
 | `KindNodeProgress` | a track's node execution (`Entered`, `Executing`, `Completed`, `Parked`, `Failed`). |
-| `KindFault` | a BPMN error / fault (`Thrown`, `Caught`, `Uncaught`). |
+| `KindFault` | a BPMN error / fault (`Thrown`, `Caught`, `Uncaught`) and the incident it opens (`Incident`). |
 | `KindDataChange` | a committed data-element change — **observer-only** (never logged). |
 
 The complete catalog, by object class:
@@ -121,9 +121,9 @@ The complete catalog, by object class:
 
 `Phase` names the transition within a kind and is likewise open, additive, and
 per-kind — some phases are reused across kinds (`Completed` covers instance,
-node, job, and task; `Failed` covers instance and node). A few phase slots
-(`Paused`/`Resumed`, `Incident`) are reserved names for subsystems that have not
-landed yet, so a listener sees a stable name when they do.
+node, job, and task; `Failed` covers instance and node). One phase
+slot, `Resumed`, is a reserved name that nothing emits yet: a resumed engine
+reports `Started` again.
 
 **`Dehydrated` / `Hydrated`** (`KindInstanceState`, Info) bracket a dehydration
 cycle and have landed. `Dehydrated` carries the wait kinds the instance parked

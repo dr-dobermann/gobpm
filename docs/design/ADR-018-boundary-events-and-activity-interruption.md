@@ -12,8 +12,8 @@
 > [ADR-006 v.2](ADR-006-events-and-subscriptions.md) §2.2 left open: how an interrupting boundary
 > event actually **interrupts a running activity**, how a boundary subscription is realized over an
 > activity's execution window, and how an **Error Boundary** catches a thrown error. The Error
-> *event* model itself — throw points, `errorRef` matching, scope-chain propagation, unmatched→fault
-> — is owned by [ADR-006 v.2 §2.6](ADR-006-events-and-subscriptions.md); this ADR adds only the
+> *event* model itself — throw points, `errorRef` matching, scope-chain propagation, the unmatched
+> outcome — is owned by [ADR-006 v.2 §2.6](ADR-006-events-and-subscriptions.md); this ADR adds only the
 > boundary's contribution to it. ADR-006 §2.2 fixes the *delivery and interruption model* (cancel
 > only the guarded track; spawn the exception-flow continuation; subscription for the activity's
 > lifetime; Error always interrupts; one interrupting handler per Event Declaration); this ADR
@@ -117,7 +117,7 @@ Escalation (§10.5.6); **Error is never non-interrupting**.
 ### 2.4 Error catch at the boundary (the event model is [ADR-006 v.2 §2.6](ADR-006-events-and-subscriptions.md))
 
 The Error *event* model — throw points, `errorRef` matching, scope-chain propagation, and the
-unmatched→fault outcome — is owned by [ADR-006 v.2 §2.6](ADR-006-events-and-subscriptions.md). This
+unmatched outcome — is owned by [ADR-006 v.2 §2.6](ADR-006-events-and-subscriptions.md). This
 ADR adds only what the **boundary** contributes: the Error Boundary Event is the catch point, it is
 **always interrupting**, and it realizes the catch through §2.2's cooperative cancellation. Concretely,
 at the level of the Process:
@@ -128,10 +128,9 @@ at the level of the Process:
   none, it climbs the scope chain ([ADR-023](ADR-023-sub-process-and-call-activity.md), §2.6).
 - **The catch** drives the guarded activity to `Failing` and routes a token onto the boundary's
   **exception flow** via §2.2 (always interrupting; §10.5.6 cancel-after-flow).
-- **An Error End Event** throws at Process scope with no enclosing in-process catcher, so it ends the
-  instance **in error** — an instance fault (the end-in-error case). A boundary guards an *activity*,
-  not the process, so no boundary catches it; it intercepts what is otherwise the
-  failed-track→instance-failure path.
+- **An Error End Event** at the level of the Process ends the instance **in error** — an instance fault
+  (the end-in-error case), unless an Error Event Sub-Process of the Process catches it. A boundary
+  guards an *activity*, not the process, so no boundary catches it.
 - **Cross-scope propagation** (climbing nested scopes) and the **Error Event Sub-Process** catch path
   use this ADR's mechanism unchanged; ADR-006, §2.6 models them and ADR-023, §2.6 and §2.10 decide them.
 
@@ -140,8 +139,12 @@ flowchart TD
   A[activity raises BpmnError errorRef=E] --> M{Error Boundary on THIS activity, errorRef=E?}
   M -->|yes, always interrupting| CATCH[cancel the guarded activity via §2.2]
   CATCH --> EXC2[token on the boundary exception flow]
-  M -->|no| FAULT[unresolved Error: instance faults]
-  EE[Error End Event reached] --> ENDFAULT[end-in-error: instance faults; no boundary guards the process]
+  M -->|no| CLIMB{catcher up the scope chain?}
+  CLIMB -->|yes| SCOPE[cancel that scope; token on the exception flow of the catcher]
+  CLIMB -->|no| INC[unresolved Error: incident at the activity]
+  EE[Error End Event at the level of the Process] --> ES{Error Event Sub-Process of the Process?}
+  ES -->|yes| HANDLER[its handler runs]
+  ES -->|no| ENDFAULT[end-in-error: instance faults]
 ```
 
 ### 2.5 Multiplicity
@@ -236,9 +239,8 @@ cancellation applied to a composite host).
 - **Error-code registry & contract testing** — an `errorCode` is a contract between a throwing
   activity and its catching boundary; recommend a registry of error codes and contract tests that a
   thrown code has a catcher (or an intended fault).
-- **Dead-letter for unmatched errors** — an unresolved Error faults the instance; operators should
-  get the faulting error on a dead-letter/incident channel rather than only a log line (ties into the
-  future Fault-Tolerance epic).
+- **Unmatched errors** — an unresolved Error of an activity opens an incident, which operators can retry
+  or resolve ([ADR-036](ADR-036-incidents-and-fault-tolerance.md)).
 - **Sensitive data** — the abandoned result of an interrupted operation must not be logged or
   committed; the interruption path should drop the execution frame, not flush it.
 
@@ -260,8 +262,8 @@ The accompanying **SRD** lands this on the ADR-017 core, in milestones (indicati
 ADR-006 §2.2 already points generically to "the boundary workstream" that this ADR fulfils. The
 boundary **interruption mechanism** is added *here*; the Error **event model** the boundary catches is
 detailed in **ADR-006 v.2 §2.6** (events are ADR-006's domain — that bump is part of this same
-change-set). ADR-006 names this ADR only among its references (hierarchy: a refined ADR does not rest on
-the ADR that refines it).
+change-set). The error model of ADR-006, §2.6 does not rest on this ADR (hierarchy: a refined ADR does not
+depend on the ADR that refines it).
 
 ## 8. References
 

@@ -195,8 +195,8 @@ every scope level:
    declared in that scope (§2.10) — the innermost enclosing catcher,
    §10.5.1/§10.5.7. A match cancels that scope (Error is always interrupting) and
    routes its exception flow.
-3. No match anywhere up the chain → **instance fault**, the unmatched-error engine
-   choice [ADR-006 v.6](ADR-006-events-and-subscriptions.md) §2.6 records.
+3. No match anywhere up the chain → an **incident** at the throwing activity, the
+   unmatched-error engine choice of [ADR-006](ADR-006-events-and-subscriptions.md), §2.6.
 4. An **Error End Event** inside a sub-process throws at its scope's boundary: the
    walk starts at the enclosing composite, so an error end in a nested scope is
    catchable by the parent, and only an uncaught one faults the instance.
@@ -428,8 +428,8 @@ metamodel is transcribed from bpmn-moddle and carries no OMG § of its own.
 
 **Standard silences resolved as engine choices:** the boundary-crossing start
 paragraph (§2.2); the caller-cancel cascade to the called instance and the
-callable-resolution seam (§2.7); the unresolved-error instance fault (inherited
-from [ADR-006 v.6](ADR-006-events-and-subscriptions.md) §2.6); the
+callable-resolution seam (§2.7); the outcome of an unresolved error (inherited
+from [ADR-006](ADR-006-events-and-subscriptions.md), §2.6); the
 Failing/Terminating parent lifecycle realized by the cancellation path plus
 observability rather than a distinct token state (§2.10); and concurrent
 non-interrupting handlers running in the loop's non-deterministic track order,
@@ -462,7 +462,7 @@ honoured by making no ordering guarantee.
   [ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md) §2.6
   anticipated.
 - **The Error End Event stops always-faulting the instance** — it becomes
-  catchable by enclosing scopes, and only an uncaught error reaches the instance.
+  catchable by enclosing scopes, and only an uncaught one ends the instance in error.
 - **A Terminate End Event inside a sub-process means "terminate the scope"**, not
   "terminate the instance". Semantically new rather than a break, since a
   Terminate could not previously sit inside a composite at all.

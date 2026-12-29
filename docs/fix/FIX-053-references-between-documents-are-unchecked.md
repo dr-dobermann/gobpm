@@ -174,8 +174,8 @@ is read on its own. The outcomes:
 - the two documents contradict each other in a decision: the owner decides, and the
   branch does not land before that. The passage is changed then.
 
-A twin that is at an older version than its document (ADR-006, ADR-013) keeps its
-version and its text; only its references change.
+A twin that is at an older version than its document (ADR-013, ADR-020, ADR-025,
+ADR-036) keeps its version and its text; only its references change.
 
 Every change that the program of §3.3.1 cannot derive, those of §3.3.1 by hand and of
 §3.3.3 and §3.3.6 included, is kept in one list: the file, the exact old passage and

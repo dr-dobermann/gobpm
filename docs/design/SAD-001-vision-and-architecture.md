@@ -86,7 +86,7 @@ Priority levels: **P0** = mandatory for v.1.0; **P1** = required before public r
 | Robustness | P0 | Goroutine-leak-free architecture; `context.Context` cancellation cascade; no token spawned for long-wait states (rehydration model); deadlock detection for ComplexGateway |
 | Minimal core deps | P0 | `core` go.mod limited to stdlib + `github.com/google/uuid` (already in use). All other deps live in adapter or runtime modules. |
 | Out-of-the-box usability | P0 | Zero-option `thresher.New(id)` constructor (applies all defaults) + working example under 20 lines |
-| Extensibility | P1 | Functional option per extension: `Repository`, `ExpressionEngine`, `WorkerDispatcher`, `MessageBroker`, `Clock`, `Logger`, `Tracer`, `MetricsRecorder`, `AuthorizationProvider` (the `TaskDistributor` human-routing interface is deferred to a dedicated human-interaction ADR) |
+| Extensibility | P1 | Functional option per extension: `Repository`, `ExpressionEngine`, `WorkerDispatcher`, `MessageBroker`, `Clock`, `Logger`, `Tracer`, `MetricsRecorder`, `AuthorizationProvider`, `TaskDistributor` (ADR-020) |
 | Testability | P1 | All extension interfaces mockable (mockery); execution tests don't require external services; deterministic clock injection |
 | Observability | P1 | Every state transition (per BPMN lifecycle) emits a typed event. **Default policy: visible-by-default, silenceable on opt-out.** `Logger` defaults to `slog.Default()` so production deployments don't accidentally lose telemetry. `Tracer` and `MetricsRecorder` default to no-op only because Go stdlib has no sensible default for them (OpenTelemetry adapter ships separately). Users who want less noise opt out explicitly by passing a discarding logger (`thresher.WithLogger(...)`). |
 | Documentation | P1 | This SAD + ADRs + bpmn-spec KB + per-element reference + examples + runtime operator guide |
@@ -304,7 +304,7 @@ Initial extension interface set (subject to refinement in ADR-002):
 | `Repository` | Instance + history + inbox persistence | in-memory |
 | `EventHub` | Event distribution (already in repo) | in-memory |
 | `ExpressionEngine` | FormalExpression evaluation | Go-native expr eval |
-| `TaskDistributor` | UserTask routing to humans | deferred — human-interaction ADR (current code ships `WorkerDispatcher` below, not this) |
+| `TaskDistributor` | UserTask routing to humans | no-op; the embedder provides a real one (ADR-020, §2.2) |
 | `WorkerDispatcher` | Asynchronous job queue (enqueue + fetch-and-lock + report) for ServiceTask / GlobalTask external workers (§13.2, ADR-021) | in-process (in-memory queue + local worker pool) |
 | `MessageBroker` | Message correlation inbox | in-memory |
 | `Clock` | Timer source (testability) | `time.Now` wrapper |

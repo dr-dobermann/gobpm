@@ -460,8 +460,8 @@ target shapes (the implementing SRD does the file-level work):
 - **Where data lives and the runtime contract** — ADR-010 (container scopes, the
   data plane, frames, copy/commit, last-committed-wins). This ADR evaluates
   *against* that contract.
-- **Durable persistence / serialization** of data — the future Persistence &
-  State ADR.
+- **Durable persistence / serialization** of data —
+  [ADR-033](ADR-033-persistence-and-state.md).
 - **Layering of executor / reader contracts** (which package the public reader and
   the node-executor interfaces live in, so `pkg/model` stops importing internal
   packages) — the layering ADR. This ADR decides the reader's *existence and

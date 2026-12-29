@@ -191,7 +191,7 @@ the publisher (fire-and-forget at this layer).
   Exclusive-start and Parallel-start instantiators). *(A separate
   gateway-implementation milestone at v.1.)*
 - **Durable subscriptions / persistence** of starters and pending receivers
-  across a restart — the Persistence ADR.
+  across a restart — [ADR-033](ADR-033-persistence-and-state.md).
 - **Cross-instance delivery guarantees, ordering, dead-letter** — broker-quality
   concerns of the broker implementation and the future Distribution & Scale
   ADR.

@@ -35,7 +35,7 @@ to `TrackWaitForEvent` and registered an event-node's definitions, but the
 **cancellation-trigger nodes** (Terminate End Event, interrupting boundary
 event), and the **wait-release** shape are this ADR's scope. §2.1–§2.3 decide
 them at the conception level; ADR-007 owns the in-memory release mechanics and
-the persistence ADR owns durable rehydration.
+[ADR-033](ADR-033-persistence-and-state.md) owns durable rehydration.
 
 ### 1.2 Two delivery/lifecycle defects the audit flagged
 
@@ -148,11 +148,11 @@ track runs on (§10.5.6).
 **Engine notes.**
 - *Error is always interrupting* (§10.5.6): there is no non-interrupting Error
   boundary. Error/Escalation use the **propagation** strategy — climb the scope
-  chain to the innermost enclosing catcher (§10.5.1, §10.5.7); unresolved Error is
-  critical (abort the instance), unresolved Escalation is logged and the instance
+  chain to the innermost enclosing catcher (§10.5.1, §10.5.7); an unresolved Error
+  opens an incident or faults the instance (§2.6), an unresolved Escalation is logged and the instance
   goes on. **The Error
   *event* model — throw points, `errorRef` matching, scope-chain propagation,
-  catch, and the unmatched→fault outcome — is detailed in §2.6.** Scope-chain
+  catch, and the unmatched outcome — is detailed in §2.6.** Scope-chain
   propagation was landed by the sub-process/boundary workstream and is decided
   by [ADR-023 v.3](ADR-023-sub-process-and-call-activity.md) §2.6 (refreshed at
   v.6 — v.1 wrote this as future work); ADR-006 fixes the *delivery* and
@@ -170,7 +170,7 @@ track runs on (§10.5.6).
   (running the triggerable compensations of already-completed activities before
   the instance dies) is a deliberate, **off-by-default** extension; both its
   **activation scope** (process- / instance-wide — *not* a blunt engine-wide
-  switch) **and** its mechanism are decided in the **Compensation ADR**, since the
+  switch) **and** its mechanism are decided in [ADR-026](ADR-026-compensation-events.md), since the
   firing itself needs the compensation machinery. ADR-006 fixes only the default.
 
 ```mermaid
@@ -243,7 +243,7 @@ contract, replacing the accidental at-most-once behaviour:
   message that was given to an instance in memory does not go back, whatever the
   instance does with it.
 - **Not a durable bus.** The hub does not persist or replay events; durability
-  and replay across restart are the persistence ADR's concern. In-memory delivery
+  and replay across restart are the concern of ADR-033. In-memory delivery
   is the conformance target's model (single-process).
 
 This makes the previously-accidental behaviour a **stated contract**: guaranteed
@@ -335,15 +335,18 @@ model. The second standard catch path — an **Error Event Sub-Process** start
 Sub-Process (ADR-023 v.2 §2.10): the scope-chain walk considers a scope's
 event-sub Error handler alongside the composite's Error boundary.
 
-**Unmatched — the instance faults (engine choice).** If no catcher matches anywhere
-in the scope chain, the Error is **unresolved** (§10.5.1). The standard does **not**
-mandate a reaction; gobpm takes the typical one named in the spec — **log and fault
-the instance** (an unresolved Error is critical). This is the engine choice that
-turns a failed track into an instance failure.
+**Unmatched — an incident or an instance fault (engine choice).** If no catcher matches
+anywhere in the scope chain, the Error is **unresolved** (§10.5.1). The standard does
+**not** mandate a reaction. In gobpm it depends on the source of the throw and is
+decided by [ADR-036](ADR-036-incidents-and-fault-tolerance.md), §2.1:
+an Error raised by an **activity** opens an **incident** at the throwing node, and
+the instance stays alive; an **Error End Event** ends the instance in error. Both
+are logged. In a child instance either one fails the child, and the failure goes to
+the Call Activity of the caller.
 
 **Engine note — the Process is the last level.** An Error that finds no catcher
 at the level of the Process, an Error Event Sub-Process of the Process included,
-has no outer scope to climb to and resolves to an **instance fault**. How an Error
+has no outer scope to climb to and is unresolved. How an Error
 climbs through nested scopes is decided by
 [ADR-023](ADR-023-sub-process-and-call-activity.md), §2.6.
 
@@ -353,7 +356,7 @@ flowchart TD
   T2[activity raises an error E: Active to Failing] --> P
   P --> M{innermost enclosing catcher with errorRef = E?}
   M -->|Error Boundary matches| C[interrupting catch: activity Failing; token on exception flow]
-  M -->|no match in any scope| F[unresolved Error: log + instance faults]
+  M -->|no match in any scope| F[unresolved Error, logged: incident for an activity, instance fault for an Error End Event]
 ```
 
 ### 2.7 Conditional events: status-based triggering by commit-diff
@@ -734,7 +737,7 @@ subscriptions.)
   ownership and rides §2.4's contract, with pre-subscribe messages covered by the
   broker — no special path.
 - **No durable delivery (by design).** A process waiting on an event across an
-  engine restart is not resumed until the persistence ADR; documented as a
+  engine restart is resumed by the persistence of ADR-033, not by the hub; a
   deliberate boundary, not a silent gap.
 - **Conception ahead of code, explicitly.** Boundary interruption and
   Error/Escalation propagation (§2.2 engine notes) are decided here but land with
@@ -770,7 +773,7 @@ subscriptions.)
   the event loop (§2.1) keeps the single-mutator invariant — the loop cancels the
   instance context (Terminate) or the one track's sub-context (boundary).
 - **A durable/persistent event bus now.** Rejected for this phase: durability is
-  the persistence ADR's; the conformance target is single-process in-memory.
+  the concern of ADR-033; the conformance target is single-process in-memory.
 
 ## 5. Enterprise-readiness recommendations
 

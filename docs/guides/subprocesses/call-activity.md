@@ -146,7 +146,7 @@ Behavior worth knowing — what happens when the caller's token reaches the node
   from the child's root and **committed back** into the caller's scope, and the
   caller resumes onto its outgoing flows;
 - a child `BpmnError` faults the caller *at the Call Activity node* (the
-  scope-chain error rules); uncaught, the instance faults. The child
+  scope-chain error rules); uncaught, it opens an incident at the Call Activity. The child
   **terminates with the caller** — the cancel cascade fires when the caller
   track ends, its scope is canceled, or the instance terminates;
 - `Call` facts carry `Started` / `Completed` / `Failed` / `Terminated` phases

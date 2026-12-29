@@ -205,7 +205,7 @@ per-instance-исполнительской модели, которую реш�
   dead-letter-обработка** — broker-quality-заботы, принадлежащие реализации
   брокера и будущему ADR Distribution & Scale, не model-слою.
 - **Durable subscriptions / персистентность** ожидающего `ReceiveTask` через
-  рестарт — Persistence ADR.
+  рестарт — [ADR-033](../ADR-033-persistence-and-state.md).
 
 ## 3. Последствия
 

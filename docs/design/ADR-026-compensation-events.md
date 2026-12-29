@@ -322,7 +322,7 @@ ADR-006 §2.2 delegated the optional extension to this ADR. Decision:
 
 **Positive:** the last #90 event behavior lands on the same loop-owned,
 scope-structured machinery as Error/Escalation; the ledger + snapshot mechanism
-is exactly what the future Transaction (#91) and default-recursion work
+is exactly what the Transaction (ADR-028) and default-recursion work
 consume; ADR-013's reserved lifecycle slots get filled.
 
 **Negative / cost:** the completion ledger and snapshots hold memory

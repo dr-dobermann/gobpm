@@ -6,7 +6,7 @@
 | Version | v.6 |
 | Date | 2026-06-27 |
 | Owner | Ruslan Gabitov |
-| Supersedes | v.2 (three-layer Instance / track / token). v.3 collapses to **two layers** — `token` becomes a logical *projection* of a track, not a stored entity — and **defers persistence / rehydration** to a dedicated ADR. |
+| Supersedes | v.2 (three-layer Instance / track / token). v.3 collapses to **two layers** — `token` becomes a logical *projection* of a track, not a stored entity — and leaves **persistence / rehydration** to ADR-033. |
 | Refines | [SAD-001 v.1 §10 Execution Model](SAD-001-vision-and-architecture.md) |
 
 ## 1. Context
@@ -19,7 +19,7 @@ goBpm executes BPMN 2.0 processes per the spec's token-flow model. The in-memory
 - **Predictable state mutation with no data races** — transitions match BPMN normative state machines per [activity-lifecycle.md](../bpmn-spec/state-machines/activity-lifecycle.md).
 - **Graceful termination** (Terminate End Event cancels all in-flight work in the instance, per [end-events.md](../bpmn-spec/semantics/end-events.md)).
 
-**Scope of this ADR.** It defines the **runtime execution-model core** — how an instance and its threads of execution live, **fork**, and **cancel** *in memory*. The concerns that build on this core are owned by dedicated ADRs and are **not** specified here (see §9): join/merge semantics ([ADR-005](ADR-005-gateways-and-joins.md)), event delivery & event-triggered cancellation ([ADR-006](ADR-006-events-and-subscriptions.md)), the in-memory long-wait release model ([ADR-007](ADR-007-in-memory-long-waits.md)). Persistence and recovery are a first-class P0 requirement ([SAD-001 §6](SAD-001-vision-and-architecture.md)), a distinct heavy concern **deferred to a dedicated Persistence & State ADR**; §4.7 states only the runtime-level invariants persistence must preserve.
+**Scope of this ADR.** It defines the **runtime execution-model core** — how an instance and its threads of execution live, **fork**, and **cancel** *in memory*. The concerns that build on this core are owned by dedicated ADRs and are **not** specified here (see §9): join/merge semantics ([ADR-005](ADR-005-gateways-and-joins.md)), event delivery & event-triggered cancellation ([ADR-006](ADR-006-events-and-subscriptions.md)), the in-memory long-wait release model ([ADR-007](ADR-007-in-memory-long-waits.md)). Persistence and recovery are a first-class P0 requirement ([SAD-001 §6](SAD-001-vision-and-architecture.md)), a distinct heavy concern **decided by [ADR-033](ADR-033-persistence-and-state.md)**; §4.7 states only the runtime-level invariants persistence must preserve.
 
 The current codebase already has a developed model in `internal/instance/` (Instance + track + token + stepInfo). This ADR formalizes the runtime those types serve and collapses `token` from a stored type to a projection — see §3.1 and §6.
 
@@ -39,7 +39,7 @@ In summary form:
 | Cancellation                | `context.Context` cascade: Engine → Instance → track                                                                           |
 | Lineage                     | carried on the track (`track.prev`); a fork's parentage is track parentage                                                     |
 | Join / events / long waits  | **out of scope here** — ADR-005 / ADR-006 / ADR-007 (see §9)                                                                   |
-| Persistence / restart       | **deferred** — dedicated Persistence & State ADR                                                                               |
+| Persistence / restart       | decided by ADR-033                                                                               |
 
 ## 3. Alternatives Considered
 
@@ -48,7 +48,7 @@ In summary form:
 | Option | Description | Verdict |
 |---|---|---|
 | **Single-layer (Instance + token only)** | Each token has its own goroutine and state machine. | Rejected. Loses the execution-stage decomposition (prologue / execute / epilogue / await-results) the `stepState` model captures; overloads token with both BPMN semantics and goroutine driving. |
-| **Three-layer (Instance + track + token-as-object)** | Track owns a goroutine + step machine; token is a separate live object owning BPMN position + lineage, 1:1 with the track. | **Rejected (was the v.2 choice).** At 1:1 with no migration, a live token object only duplicates the track: it forced bidirectional back-references (`token.inst`, `token.trk`), a second registry (`Instance.tokens[]` alongside `tracks`), and a duplicate lineage chain (`token.prevs/nexts` mirroring `track.prev`). The token's distinct identity is needed only as a *serialized value* at persistence time — handled in the Persistence ADR — not as a live concurrent object. |
+| **Three-layer (Instance + track + token-as-object)** | Track owns a goroutine + step machine; token is a separate live object owning BPMN position + lineage, 1:1 with the track. | **Rejected (was the v.2 choice).** At 1:1 with no migration, a live token object only duplicates the track: it forced bidirectional back-references (`token.inst`, `token.trk`), a second registry (`Instance.tokens[]` alongside `tracks`), and a duplicate lineage chain (`token.prevs/nexts` mirroring `track.prev`). The token's distinct identity is needed only as a *serialized value* at persistence time — handled in ADR-033 — not as a live concurrent object. |
 | **Two-layer (Instance + track; token as projection)** — **chosen** | Track is the operational thread carrying position + state; token is a read-model projected from the track's current step. | Selected. Removes the cross-reference tangle and duplicate registries/lineage; the 1:1 invariant holds *by construction* (there is nothing to keep in sync). Token survives as BPMN vocabulary and as a projection/serialized value, not as a stored entity. |
 | **Four-layer (explicit Scope as an ownership level)** | Scope as an ownership layer between track and position. | Rejected. Scope (`internal/scope/`) is data-resolution context, not an ownership layer. |
 
@@ -108,7 +108,7 @@ The token is the BPMN-spec control-flow position, expressed as a **read-model pr
 
 ### 4.2 State machines
 
-**Instance lifecycle:** `Created → Active → Completed`, with a cancellation branch `Active → Terminating → Terminated` (`instance.State`). The error branch (`Failing/Failed`) and suspend (`Paused`) are owned by their future ADRs and are deliberately absent from the runtime (see §9).
+**Instance lifecycle:** `Created → Active → Completed`, with a cancellation branch `Active → Terminating → Terminated` (`instance.State`). The error branch (`Failing/Failed`) and suspend (`Paused`) are owned by other ADRs and are deliberately absent from the runtime (see §9).
 
 **track lifecycle (preserved from current code):**
 
@@ -210,7 +210,7 @@ The BPMN nodes that *trigger* this cascade — **Terminate End Event** (cancels 
 The **in-memory long-wait release model** (a waiting track's goroutine ends; a
 fresh track is spawned on trigger arrival) is owned by
 [ADR-007 In-Memory Long Waits](ADR-007-in-memory-long-waits.md), and the
-**durable** version (surviving a restart) by the Persistence & State ADR. This
+**durable** version (surviving a restart) by [ADR-033](ADR-033-persistence-and-state.md). This
 core fixes only the runtime invariants both must honor:
 
 - A track's continuation state is fully described by its **position (node), track/step state, Scope data, and lineage** — there is no hidden state on a separate token object.
@@ -235,7 +235,7 @@ core fixes only the runtime invariants both must honor:
 
 ## 6. Conception vs Current Code — Deliberate Departures
 
-Runtime-only (persistence departures move to the Persistence ADR). The implementation lands per the SRD for this refactor.
+Runtime-only (persistence departures belong to ADR-033). The implementation lands per the SRD for this refactor.
 
 | Topic | Current code | This ADR (v.3) | Required change |
 |---|---|---|---|
@@ -245,13 +245,13 @@ Runtime-only (persistence departures move to the Persistence ADR). The implement
 | Lineage | duplicated: `track.prev` **and** `token.prevs/nexts` | Single chain on the track | Keep `track.prev`; drop token lineage. |
 | State mutation | reactive methods on `Instance` guarded by `sync.RWMutex` | Single event-loop goroutine; tracks send events; no locks on instance state | Add `Instance.loop()` + channel topology; convert direct mutations to events. |
 | Token state | stored `TokenState` enum on the token | Derived projection from track/step state (`tokenStateFor`) | Done — enum removed from the token; computed in the projection. The withdrawn end-reason is relocated to [ADR-005](ADR-005-gateways-and-joins.md). |
-| Instance lifecycle | 9 ad-hoc states (`Created`/`Ready`/`StartingTracks`/`Runned`/`Stopping`/`Paused`/`FinishingTracks`/`Finished`/`Canceled`), several unused | `Created → Active → Completed`; cancel branch `Terminating → Terminated` | Done — enum reconciled to the §4.2 vocabulary; error (`Failing/Failed`) and suspend (`Paused`) relocated to their future ADRs (§9). |
+| Instance lifecycle | 9 ad-hoc states (`Created`/`Ready`/`StartingTracks`/`Runned`/`Stopping`/`Paused`/`FinishingTracks`/`Finished`/`Canceled`), several unused | `Created → Active → Completed`; cancel branch `Terminating → Terminated` | Done — enum reconciled to the §4.2 vocabulary; error (`Failing/Failed`) and suspend (`Paused`) relocated to other ADRs (§9). |
 
 > **Known issue (relocated).** Node execution calls `NodeDataLoader.RegisterData`,
 > which currently **mutates the shared node** (e.g. `EndEvent.dataPath`) — a
 > violation of §4.7 immutability that races when two tracks cross one node
 > (surfaced by a non-synchronizing-merge test). The fix is a per-node state /
-> data-loading contract owned by the **Persistence & State ADR**; non-sync merge
+> data-loading contract owned by **ADR-033**; non-sync merge
 > over a shared node is therefore tracked in [ADR-005](ADR-005-gateways-and-joins.md),
 > not claimed by this core's §7 gate.
 
@@ -275,7 +275,7 @@ Relocated gates are owned by their ADRs: synchronizing join / non-synchronizing
 merge → [ADR-005](ADR-005-gateways-and-joins.md); in-memory long wait →
 [ADR-007](ADR-007-in-memory-long-waits.md); Terminate End Event / boundary
 triggers → [ADR-006](ADR-006-events-and-subscriptions.md). Restart-recovery and
-durable-checkpoint tests belong to the Persistence & State ADR.
+durable-checkpoint tests belong to ADR-033.
 
 ## 8. References
 
@@ -300,7 +300,7 @@ acceptance gate and lands with its own SRD + code:
 | Durable persistence & restart recovery; per-node state contract (fixes the shared-node `RegisterData` mutation, §6) | [ADR-033 Persistence & State](ADR-033-persistence-and-state.md) | Accepted |
 | Instance error states (`Failing/Failed`) and suspend (`Paused`) | [ADR-006](ADR-006-events-and-subscriptions.md), §2.6 (errors), [ADR-033](ADR-033-persistence-and-state.md), §2.6 (suspend) | Accepted |
 
-**Per-adapter ADR policy.** Each *substantial* extension adapter — persistence (`Repository`), observability (OpenTelemetry), messaging, authorization, worker dispatch — is specified by its **own** ADR, not fully inside [ADR-002](ADR-002-extension-architecture.md) or the skeleton SRD (trivial defaults such as no-op or slog need none). The extension skeleton ([SRD-004](../srd/SRD-004-extension-skeleton.md)) lands only the **minimal, in-memory default contracts** needed to run today's BPMN on this two-layer model; the `Repository` interface as defined in ADR-002 v.1 is **sufficient for that migration goal** (in-memory only). Each adapter's production-grade contract — for `Repository`: durable serialization, versioning/CAS, transactions, history/inbox/subscriptions, pagination — is owned by its dedicated ADR (the Persistence & State ADR above).
+**Per-adapter ADR policy.** Each *substantial* extension adapter — persistence (`Repository`), observability (OpenTelemetry), messaging, authorization, worker dispatch — is specified by its **own** ADR, not fully inside [ADR-002](ADR-002-extension-architecture.md) or the skeleton SRD (trivial defaults such as no-op or slog need none). The extension skeleton ([SRD-004](../srd/SRD-004-extension-skeleton.md)) lands only the **minimal, in-memory default contracts** needed to run today's BPMN on this two-layer model; the `Repository` interface as defined in ADR-002 v.1 is **sufficient for that migration goal** (in-memory only). Each adapter's production-grade contract — for `Repository`: durable serialization, versioning/CAS, transactions, history/inbox/subscriptions, pagination — is owned by its dedicated ADR (ADR-033 above).
 
 ## Document History
 

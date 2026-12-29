@@ -155,7 +155,7 @@ freely, while the table that holds them stays declarative data. The seam
 already accommodates that tier: its result shape is rows, and the component
 contract (deploy + evaluate) names the ingestion half.
 
-### 2.5 Script Task — the Script Engine will be pluggable too; conception deferred
+### 2.5 Script Task — the Script Engine is pluggable too
 
 The Script Task (the stub's sibling under the same epic) follows the same
 *conceptual* shape — "invoke the associated script, complete on return", the
@@ -165,7 +165,7 @@ interface-plus-default shape as this ADR's rule engine** — script
 interpreters are swappable engine services, never baked in. Everything else
 about it — the interface's exact surface, its relationship to the
 expression-layer engine, the batteries-included default (if any) — is
-**deferred to its own conception** on the script/expression workstream; this
+decided by [ADR-031](ADR-031-script-task-and-script-engine-seam.md); this
 seam is its template.
 
 ### 2.6 Engine notes (deviations & choices)

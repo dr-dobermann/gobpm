@@ -137,7 +137,7 @@ join-узле; выживший сохраняет свой creation-lineage н�
 два track'а не запускают его `Exec` одновременно. Arrival-состояние node-local под
 mutex'ом узла и per-instance ([ADR-009 v.1](ADR-009-per-instance-node-graph.ru.md))
 — никогда не гонится между track'ами или instance'ами. (Cross-instance
-shared-node race, который ранний черновик откладывал на будущий Persistence ADR,
+shared-node race, который ранний черновик откладывал на ADR о персистентности,
 уже решён ADR-009.)
 
 Конкретный протокол — события, которые track шлёт loop'у, как track решает что

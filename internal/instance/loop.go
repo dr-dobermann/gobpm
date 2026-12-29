@@ -1394,13 +1394,14 @@ func (ls *loopState) applyParked(ev trackEvent) {
 	ls.recheckParked(ev.track)
 }
 
-// applyFailed handles a track failure on the loop goroutine (SRD-029 FR-9). It
+// applyFailed handles a track failure on the loop goroutine (ADR-018, §2.4). It
 // first tries to catch a typed BpmnError at an Error boundary on the failing
 // activity (matchErrorBoundary, run before clearPosition so position still holds
 // the failing node): a match routes to the boundary's exception flow and the
-// instance runs on. Only an uncaught failure faults the instance (FIX-008). Then
-// the track is cleared from the loop-owned views and its boundaries disarmed.
-// Called only from apply.
+// instance runs on. An uncaught failure opens an incident or faults the instance
+// (ADR-036, §2.1). Unless an incident opened, the track is then cleared from the
+// loop-owned views and its boundaries disarmed; an incident keeps both (ADR-036,
+// §2.4). Called only from apply.
 func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 	caught := ls.matchErrorBoundary(ctx, ev.track) ||
 		ls.matchErrorScopeChain(ctx, ev.track)

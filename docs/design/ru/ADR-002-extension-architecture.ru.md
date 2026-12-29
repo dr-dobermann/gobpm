@@ -163,7 +163,7 @@ engine, _ := thresher.New("my-engine",
 | `AuthorizationProvider` | Авторизует чувствительные операции (старт Process, claim UserTask, отмена Instance, …) | «разрешить всё» | НОВЫЙ |
 | `WorkerDispatcher` | Диспетчеризует подходящие Task (ServiceTask / GlobalTask) удалённым воркерам по [SAD-001 §13.2](../SAD-001-vision-and-architecture.md) | in-process локальное исполнение | НОВЫЙ |
 | `EventHub` | Центральное распределение событий (существующий богатый интерфейс) | in-memory hub (текущая реализация) | **INTERNAL** — execution-обвязка, не точка расширения: нет use-case'а подмены (distribution живёт на границах — `MessageBroker`/`Repository`/`WorkerDispatcher`), а его контракт несёт тонкости внутренней корректности из FIX-001. Остаётся в `internal/eventproc`; будущий ADR может промоутить его, если когда-нибудь понадобится подключаемый hub (internal→public не ломает; обратное — ломает). |
-| `TaskDistributor` | Маршрутизация UserTask людям (композит концернов `Renderer` + `Registrator`) | текущая реализация `internal/interactor` | **ОТЛОЖЕНО** — кластер `Interactor`/`Registrator` сцеплен и навязывает выбор слоения model→tasks; промоушн (и переименование `Registrator → TaskDistributor`) принадлежит выделенному **ADR взаимодействия с человеком** (ADR-001 v.4 §9). Не входит в набор контрактов скелета; внутренний кластер остаётся как есть. |
+| `TaskDistributor` | Маршрутизация UserTask людям (композит концернов `Renderer` + `Registrator`) | no-op-дистрибьютор | **РЕШЕНО** в ADR-020, §2.2: это граница, которую предоставляет встраивающее приложение; в набор контрактов скелета она не входила. |
 
 **Принцип проектирования интерфейсов.** Держаться как можно ближе к устоявшемуся индустриальному интерфейсу; обобщать дальше только тогда, когда нет единственного очевидного кандидата.
 
@@ -215,10 +215,9 @@ type EngineRuntime interface {
     // NOTE: EventHub is NOT here — it is internal execution plumbing, not an
     // extension point (no substitution use-case; distribution lives at the
     // boundaries: MessageBroker/Repository/WorkerDispatcher). The engine builds
-    // its internal hub itself. Likewise human-task interaction (today's
-    // instance-level RenderRegistrator, the would-be engine-level
-    // TaskDistributor) is deferred to a dedicated human-interaction ADR
-    // (ADR-001 v.4 §9); the internal interactor cluster stays as-is.
+    // its internal hub itself. Human-task
+    // interaction is not here either: the TaskDistributor boundary is decided
+    // by ADR-020, §2.2.
 }
 
 // RuntimeEnvironment — instance-level execution context: engine services
@@ -374,7 +373,7 @@ configuration:
 - **WorkerDispatcher**: in-process локальное исполнение. Позиция «distribution через opt-in» из SAD-001 §13.
 - **ExpressionEngine**: минимальный Go-нативный evaluator, поддерживающий простые выражения; пользователи подключают JUEL / FEEL / и т.д. через адаптер.
 - **EventHub**: остаётся internal (`internal/eventproc/eventhub`) — execution-обвязка, не публичное расширение (см. §4.2).
-- **TaskDistributor**: отложен — кластер `internal/interactor` остаётся internal до ADR взаимодействия с человеком (см. §4.2).
+- **TaskDistributor**: no-op-дистрибьютор; настоящий предоставляет встраивающее приложение (ADR-020, §2.2).
 
 Дефолты упакованы в ядро. Adapter-модули (`adapters/*`) предоставляют production-реализации.
 
@@ -430,7 +429,7 @@ configuration:
 | WorkerDispatcher | Не существует | Определить в `pkg/` по [SAD-001 §13.2](../SAD-001-vision-and-architecture.md) | Реализовать in-process dispatch дефолт. |
 | ExpressionEngine | Частично: `data.FormalExpression` в `pkg/model/data/` | Обернуть вычисление `FormalExpression` в интерфейс `ExpressionEngine` на уровне `pkg/` | Промоутить / добавить ExpressionEngine. Дефолт использует существующий Go-evaluator. |
 | EventHub | `internal/eventproc.EventHub` (внешне нереализуемый) | **Остаётся internal** — execution-обвязка, не точка расширения (§4.2) | Без изменений. |
-| TaskDistributor / RenderRegistrator | `internal/interactor.Registrator` + экосистема `Renderer` | **Отложено** в выделенный ADR взаимодействия с человеком (ADR-001 v.4 §9) — кластер сцеплен и навязывает выбор слоения model→tasks | Без изменений в скелете; внутренний кластер и `RenderRegistrator()` остаются как есть. |
+| TaskDistributor / RenderRegistrator | `internal/interactor.Registrator` + экосистема `Renderer` | Не входит в скелет, **решено** в ADR-020, §2.2 — кластер сцеплен и навязывает выбор слоения model→tasks | Без изменений в скелете; внутренний кластер и `RenderRegistrator()` остаются как есть. |
 | Расположение RuntimeEnvironment | `internal/renv` | Перенести в `pkg/` (вероятно `pkg/renv`) | Перенести. Обновить Instance + track, чтобы импортировать из нового расположения. |
 | Документация расширений | Разбросана по комментариям в коде | Единый канонический каталог расширений в этом ADR | Поддерживать этот ADR как источник истины каталога. |
 
@@ -646,7 +645,7 @@ func TestPostgresRepository(t *testing.T) {
 
 | Концерн | Представление / источник | Долговечность | Примеры |
 |---|---|---|---|
-| **Audit-события** — комплаенс, не-должны-теряться | **BPMN-наблюдаемое, выраженное в токенах представление**, выведенное из потока (split / merged / waiting / consumed / withdrawn — ADR-001 v.4 §4.3) | Долговечны; требуется персистентный подписчик | «Пользователь X сделал claim UserTask Y», «Процесс стартован Z», «Авторизация отклонена: user=A action=cancel resource=instance/123» |
+| **Audit-события** — комплаенс, не-должны-теряться | **BPMN-наблюдаемое, выраженное в токенах представление**, выведенное из потока (split / merged / waiting / consumed — ADR-001 v.4 §4.3) | Долговечны; требуется персистентный подписчик | «Пользователь X сделал claim UserTask Y», «Процесс стартован Z», «Авторизация отклонена: user=A action=cancel resource=instance/123» |
 | **Ops-события** — диагностика, потеря-приемлема | **сырые переходы track/step** (`trackEvent` + конечный автомат track'а — ADR-001 v.4 §4.2/§4.3) | Best-effort; подписчики Logger/Tracer/MetricsRecorder | «track вошёл в TrackExecutingStep», «StepPrologued завершён», «fork породил новый track» |
 
 Audit-подписчики ДОЛЖНЫ (SHOULD) использовать долговечный транспорт (DB-запись на событие, Kafka с ack и т.д.). Ops-подписчики МОГУТ использовать best-effort транспорт (in-memory каналы, UDP, fire-and-forget).

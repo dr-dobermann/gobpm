@@ -206,8 +206,8 @@ Behavior a developer must know:
   ADR-006 §2.2/§2.6).
 - **Escalation vs Error.** Reach for an escalation when the condition is
   business-level and the instance should stay healthy; reach for a BPMN
-  **error** when the step has genuinely faulted (a fault suspends execution and,
-  unresolved, aborts the instance). See [Error](error.md).
+  **error** when the step has genuinely faulted (a fault stops the activity and,
+  uncaught, opens an incident). See [Error](error.md).
 
 ## See also
 

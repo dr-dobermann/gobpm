@@ -265,8 +265,8 @@ the *how* of the registry's internals and retires audit §2.6 there.
 
 - **Durable / persistent versioning and migration.** Versions here live in the
   running engine's memory only. Persisting deployments, rehydrating instances onto
-  a stored version, and migrating live instances across versions remain the
-  deferred platform epics (SAD-001) — a future Persistence & State decision.
+  a stored version, and migrating live instances across versions are
+  outside this ADR; [ADR-033](ADR-033-persistence-and-state.md) decides persistence.
 - **The model-editing API.** `Unlink` / `Remove` / `Clear` and their semantics —
   the sibling rich-editing ADR (§2.6).
 - **The registry concurrency rewrite's mechanics.** The dedicated concurrency SRD

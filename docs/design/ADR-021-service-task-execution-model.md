@@ -24,8 +24,8 @@
 > worker or the engine runs the whole policy bundle (mapping + classification + retries); retries are an
 > extendable, batteries-included policy (engine-wide
 > **and** per-service). Defaults are aligned **as closely as possible to Camunda 7**; every deviation is an
-> explicit engine choice. The **remote transport** (HTTP/gRPC), a **durable** job store, and a first-class
-> **Incident** construct are deferred (§7). Scope is 0.1.x.
+> explicit engine choice. The **remote transport** (HTTP/gRPC) and a **durable** job store are deferred (§7);
+> the first-class **Incident** is decided by ADR-036. Scope is 0.1.x.
 
 ---
 
@@ -124,7 +124,7 @@ flowchart TD
     RPT -->|business status| S[write status var → complete → gateway branches]
     RPT -->|business error errorCode| F[Failing → Failed → Error boundary]
     RPT -->|technical| RT[re-enqueue with backoff §2.7]
-    RT -->|retries exhausted| I[Failing → Failed<br/>incident-like, operator-visible]
+    RT -->|retries exhausted| I[incident at the ServiceTask<br/>operator-visible]
     RT -. after backoff .-> Q
 ```
 
@@ -194,7 +194,7 @@ count *failed attempts*, but a worker that keeps extending **never fails**, so t
 hung or hostile worker monopolising a job — an unbounded lock is a pure liveness hole. So a configurable
 **`maxLockDuration`** (total, measured from first lock) caps extension; past the cap, `ExtendLock` is **refused**,
 the lock eventually expires, and the job re-enters the queue → retry → eventually retries-exhausted →
-incident-like `Failed` (§2.8). The system stays live regardless of worker behaviour. Both durations — the initial
+an incident (§2.8). The system stays live regardless of worker behaviour. Both durations — the initial
 `lockDuration` and the `maxLockDuration` cap — are **two-level policy** (engine-wide default + per-topic
 override), like retry (§2.7). *(Engine choice: Camunda 7's `extendLock` is effectively unbounded, relying on
 operational monitoring; gobpm caps it by default — the same footgun-avoidance rationale as the backoff-over-`PT0S`
@@ -284,7 +284,7 @@ decides which:
   ([service-interfaces.md](../bpmn-spec/elements/service-interfaces.md), `errorRef: Error 0..*`); the engine
   raises the mapped **BPMN Error** (errorCode) — an **interrupting** error that transitions the activity
   `Failing → Failed` and propagates on the standard error-handling chain (up the scope chain to a matching Error
-  **boundary event** / **event sub-process**, unresolved → abort;
+  **boundary event** / **event sub-process**, unresolved → an incident, ADR-036, §2.1;
   [event-handling.md](../bpmn-spec/semantics/event-handling.md) §1, §11; handled per
   [ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md)). Never retried — a deterministic model
   outcome. The mapped `errorCode` **should correspond to one of the `Operation`'s declared `errorRef` Errors** so
@@ -400,19 +400,19 @@ exclusive per mode, never both:** a `WorkerTrusted` worker's terminal fail *afte
 as retries-exhausted (§2.8), not re-enqueued again. Either way the engine holds no live call — a re-enqueued or a
 locked-and-being-retried job, plus a parked track, are both persistable.
 
-### 2.8 Retries-exhausted → **incident-like `Failed`** (Camunda-faithful); Incident deferred
+### 2.8 Retries-exhausted → an **incident** (Camunda-faithful)
 
-When the retry policy is exhausted, the ServiceTask transitions `Failing → Failed` as a **terminal,
-operator-visible failure** — logged and observable — and is **not** auto-raised as a catchable BPMN Error. This
+When the retry policy is exhausted, the job fails for good and the ServiceTask gets an **incident**
+(ADR-036, §2.1) — logged and observable — and the failure is **not** auto-raised as a catchable BPMN Error. This
 aligns with Camunda 7, where exhausted retries create an **incident** (a stuck-job state for an operator to
 resolve), *not* a BPMN error that flows in the model. Keeping infra exhaustion out of the BPMN error vocabulary
 preserves the distinction in §2.6: the model's Error boundary events catch *business* faults; infrastructure
 exhaustion is an *operational* condition.
 
-gobpm has **no first-class Incident construct** today. A Camunda-style Incident (stuck-job registry + operator
-"retry/annotate/resolve" surface, instance stays alive) is **deferred to its own future ADR** (§7). Until then,
-"incident-like" means: `Failed`, with a diagnostic that identifies the exhausted job (topic, attempts, last
-error) for observability.
+This ADR defines **no first-class Incident construct**. A Camunda-style Incident (stuck-job registry + operator
+"retry/annotate/resolve" surface, instance stays alive) is decided by
+[ADR-036](ADR-036-incidents-and-fault-tolerance.md). The diagnostic that identifies the exhausted job
+(topic, attempts, last error) becomes the cause of the incident.
 
 ### 2.9 In-process **timeout & cancellation** — `WithTimeout`
 
@@ -477,8 +477,8 @@ sequenceDiagram
     else technical
         W-->>JQ: Fail(jobID, code, body) or lock expires
         JQ->>JQ: re-enqueue with backoff until retries exhausted
-        JQ->>IL: retries exhausted → incident-like event
-        IL->>Track: resume → Failing → Failed (operator-visible)
+        JQ->>IL: retries exhausted
+        IL->>Track: resume → incident (operator-visible)
     end
 ```
 
@@ -524,7 +524,7 @@ Every standard-claim below is verified against the vendored BPMN 2.0 extract and
   bundle engine-side (raw `{code, body}` back) for untrusted workers — §2.5, §2.6, §2.7.
 - **In-process `WithTimeout` is opt-in** (default unbounded, Camunda-aligned); it bounds the track, not the
   operation (Go cannot kill a goroutine) — §2.9.
-- **Retries-exhausted is incident-like, Incident construct deferred** — §2.8.
+- **Retries-exhausted raises an incident, decided by ADR-036** — §2.8.
 
 ## 4. Alternatives considered
 
@@ -540,7 +540,7 @@ Every standard-claim below is verified against the vendored BPMN 2.0 extract and
 | 8 | Error-mapper layering | (a) mapper **abstraction** in ADR-021, HTTP-status + JSONPath binding in ADR-004; (b) full JSONPath mapper in 0.1.x | **(a)** — protocol `code` + response `body` are transport-specific; fix the generic mapper now, bind HTTP + JSONPath with its transport. |
 | 9 | Mapper outcome kinds | (a) `BpmnError` \| `Status`-variable \| `Technical`; (b) `BpmnError` \| `Technical` only | **(a)** — a fault is often an *expected* variation better modeled as normal flow + a gateway than an interrupting Error event (Camunda-Connector idiom). `WithStatus(name, overwrite)` names the variable with a no-silent-clobber guard. |
 | 10 | In-process controllability | (a) opt-in `WithTimeout` (`select` wrapper — cancellation + timeout); (b) always synchronous, unbounded | **(a)** — bounds a hanging op and makes it boundary-interruptible; default stays unbounded (Camunda-aligned). Honest limit: bounds the track, not the op (Go can't kill a goroutine). |
-| 11 | Retries-exhausted terminal | (a) incident-like `Failed` (Camunda); (b) auto-raise a catchable engine errorCode | **(a)** — Camunda 7 creates an incident, not a model-flow error; keeps infra failure out of the BPMN vocabulary. |
+| 11 | Retries-exhausted terminal | (a) an incident (Camunda); (b) auto-raise a catchable engine errorCode | **(a)** — Camunda 7 creates an incident, not a model-flow error; keeps infra failure out of the BPMN vocabulary. |
 | 12 | Lock-extension bounding | (a) `ExtendLock` **bounded** by a configurable `maxLockDuration` cap (generous-finite default); (b) unbounded extension (Camunda) | **(a)** — retries count *failed attempts*, but an extending worker never fails, so unbounded extension is a liveness hole the retry machinery can't catch; a cap guarantees the job eventually re-enters the queue. Mild deviation from Camunda's unbounded `extendLock` (same footgun rationale as backoff-over-`PT0S`). |
 
 ## 5. Consequences
@@ -569,8 +569,8 @@ Every standard-claim below is verified against the vendored BPMN 2.0 extract and
   moving parts than a pure synchronous call.
 - **A job store with lock management** is real infrastructure even in-memory: lock duration, lock expiry,
   heartbeat/`ExtendLock`, retry timing. Bigger 0.1.x surface than a handler call.
-- A new **engine-reserved diagnostic vocabulary** for retries-exhausted (topic/attempts/last-error) until a
-  first-class Incident exists.
+- A new **engine-reserved diagnostic vocabulary** for retries-exhausted (topic/attempts/last-error), which
+  becomes the cause of the incident.
 - In-process `WithTimeout` can **leak a goroutine** for a non-cooperative operation (§2.9) — it bounds the track,
   not the op.
 
@@ -610,14 +610,13 @@ is a **durable** job store (in-memory in 0.1.x → durable with **ADR-009**) and
   the first-class declarative `ErrorMapper` (mapping to BPMN Error / `WithStatus` status variable / technical),
   with `WithWorkerTrust` (`WorkerTrusted` default — worker runs mapping + internal retries; `EngineAuthoritative`
   moves them engine-side); extendable retry policy with the Camunda-aligned
-  default; incident-like retries-exhausted terminal.
+  default; an incident when the retries are exhausted.
 - **Deferred.**
   - **Remote transport** (HTTP long-poll / gRPC fetch-and-lock + report) **and the batteries-included HTTP/REST
     mapper binding** (`JSON body + JSONPath + HTTP-status`, shared by `ErrorMapper` / `WithOutputMapping`) → **ADR-004**
     ([SAD-001 v.1 §13.2](SAD-001-vision-and-architecture.md)).
   - **Durable job store** and dehydration of worker-waiting / in-flight-timeout tasks → with the broader
     persistence work (**ADR-009**).
-  - **First-class Incident** construct (stuck-job registry + operator resolution surface) → its own future ADR.
   - **Worker output validation / schemas** (defence against a dishonest worker) → future work (§2.6 honest limit).
 
 ## 8. References

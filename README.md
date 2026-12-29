@@ -228,7 +228,7 @@ For escalation events (a **non-critical** signal up the scope chain), see
 [`examples/escalation-events/`](examples/escalation-events/) — a sub-process
 raises an `OVER_BUDGET` escalation that an **interrupting Escalation boundary**
 catches by code and routes to a manager. Unlike an Error, an escalation does not
-fault the instance: it climbs to the innermost matching catcher (boundary or
+by itself stop the work: it climbs to the innermost matching catcher (boundary or
 event-sub-process start, interrupting or non-interrupting), and an **unresolved**
 one is logged, never silently dropped.
 

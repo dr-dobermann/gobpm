@@ -107,7 +107,7 @@ producer.
 Законное опасение (поднятое на ревью) — что наши состояния жизненного цикла
 **ещё не полны по стандарту**: жизненный цикл instance частичен (`Created →
 Active → Completed`, `Terminating → Terminated`; `Failing`/`Failed` и `Paused`
-отложены в будущие ADR), а **activity**-жизненный цикл BPMN (§13.3.2:
+принадлежат другим ADR), а **activity**-жизненный цикл BPMN (§13.3.2:
 `Ready → Active → Completing → Completed`, `Withdrawn`/`Compensating`/…)
 **не смоделирован вовсе**. Выставление *замороженного enum состояний* публично
 сейчас churn'ило бы публичный API, когда эти подсистемы приземлятся.
@@ -261,7 +261,7 @@ operator-log, который единый producer (§2.7) пишет по се�
 | `JobState` | worker-job | Enqueued, Locked, Completed, TechnicalFault, BusinessError, RetryScheduled, RetriesExhausted, LockReclaimed, ⏳Incident | engine | Debug (RetriesExhausted, LockReclaimed → Warn) |
 | `TaskState` | user-task | Announced, Taken, Completed, Withdrawn | both | Info |
 | `Boundary` | boundary-событие | Armed, Fired, Disarmed | instance | Debug |
-| `Fault` | BPMN error / fault | Thrown, Caught, Uncaught | both | Debug (Thrown, Caught — спроектированный путь есть ожидаемое поведение) / Error (Uncaught — fault instance) |
+| `Fault` | BPMN error / fault | Thrown, Caught, Uncaught | both | Debug (Thrown, Caught — спроектированный путь есть ожидаемое поведение) / Error (Uncaught — инцидент или fault instance) |
 | `DataChange` ⏳ | элемент данных | Value_Added, Value_Updated, Value_Deleted (существующий словарь видов изменений) | instance | **none** — только observer-поток (§2.10, защита по объёму) |
 
 Таблица И ЕСТЬ listener-контракт: реализация listener'а подписывается на виды и
@@ -386,8 +386,7 @@ kind-специфичных идентификаторов — id job'а, id tas
 - **Faults — первоклассные события.** BPMN-ошибка, пойманная на boundary, —
   спроектированный, ожидаемый путь — но она должна быть *видимой* (`Fault: Caught`,
   эхо Debug), а не молчаливой как сегодня; непойманный fault — это `Fault: Uncaught`
-  с эхом `Error` (существующая запись instance-fault становится log-эхом этого
-  вида). `Thrown` завершает тройку, так что listener может следить за ошибкой от
+  с эхом `Error`. `Thrown` завершает тройку, так что listener может следить за ошибкой от
   подъёма до диспозиции.
 - **Изменения данных наблюдаемы — ⏳ отложены до редизайна data-plane.**
   `DataChange` — именованный вид в таксономии (строка держит listener-контракт),
@@ -455,7 +454,7 @@ multi-tenancy/IAM-работой, реализованной на том же au
 - **Механика shutdown'а горутин waiter'ов** (2.5) — ADR-006; этот ADR решает
   публичный контракт `Shutdown`, который ею управляет.
 - **Персистентность / durable-история** (запрос завершённых instance после
-  рестарта) — persistence ADR; канал и handle здесь живые/in-memory.
+  рестарта) — [ADR-033](../ADR-033-persistence-and-state.md); канал и handle здесь живые/in-memory.
 - **Разбиение god-object'а `Instance`** (audit 2.3) — приземлено как родственный
   рефакторинг; больше не открыто.
 - **Точные формы интерфейсов handle/observer/control и представление

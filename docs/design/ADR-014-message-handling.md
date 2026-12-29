@@ -206,7 +206,7 @@ instance.
   handling** — broker-quality concerns owned by the broker implementation and the
   future Distribution & Scale ADR, not the model layer.
 - **Durable subscriptions / persistence** of a pending `ReceiveTask` across a
-  restart — the Persistence ADR.
+  restart — [ADR-033](ADR-033-persistence-and-state.md).
 
 ## 3. Consequences
 

@@ -267,7 +267,7 @@ flowchart LR
 - **Context-based / predicate correlation implementation** — decided (§2.5),
   implemented after key-based.
 - **Conversation-token threading implementation** — decided (§2.4), Phase 2c.
-- **Durable correlation state across restart** — the Persistence ADR.
+- **Durable correlation state across restart** — [ADR-033](ADR-033-persistence-and-state.md).
 - **Cross-instance delivery guarantees, ordering, dead-letter** — broker-quality
   concerns (ADR-002 / the Distribution & Scale ADR).
 
@@ -313,8 +313,8 @@ flowchart LR
   (§2.7) drops oldest under pressure; expose its depth/eviction count as a metric
   so operators see correlation backlog before it becomes silent message loss.
 - **Plan for durable correlation state.** In-memory keys/subscriptions are lost
-  on restart; a deployment that must survive restarts needs the Persistence ADR
-  before relying on long-running conversations.
+  on restart; a deployment that must survive restarts needs a durable repository
+  (ADR-033) before relying on long-running conversations.
 
 ## 6. References
 
