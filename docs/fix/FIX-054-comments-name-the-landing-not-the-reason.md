@@ -1,7 +1,7 @@
 # FIX-054 «Comments name the landing and not the reason»
 
 **Type:** FIX (one-shot; not rewritten after landing).
-**Status:** Draft.
+**Status:** Accepted.
 **Date:** 2026-12-29.
 **Author:** Ruslan Gabitov.
 **Branch:** `refactor/comment-references`.
@@ -325,7 +325,7 @@ documents and the changelog are not compared.
 | M7 | `3bf3c2b5` | `pkg/model`, `pkg/convert`, the printed texts |
 | M8 | `5cc7b4da` | the other packages, the adapters, the runtime, the examples, files that are not Go |
 | M9 | `d5883b76` | `TestCodeNamesTheReason`, `CLAUDE.md` |
-| review | the next commit | comments that the branch review found untrue |
+| review | `145ba257` | comments that the branch review found untrue |
 
 2094 comments and texts were read with the code that they stand at. A comparison of
 the files without their comments shows no change of code apart from the texts of

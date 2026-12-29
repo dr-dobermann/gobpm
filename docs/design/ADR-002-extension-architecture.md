@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft (v.4 — flips back to Accepted when the changes of the comments land) |
+| Status | Accepted |
 | Version | v.4 |
 | Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
