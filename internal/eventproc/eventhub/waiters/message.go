@@ -703,7 +703,11 @@ func (mw *messageWaiter) processMessageEvent(
 	// Reporting nil returns to the serve loop, whose closed stopCh ends it on
 	// the ordinary stopping path — the same exit it would have taken had that
 	// branch won the select.
-	if err != nil && mw.State() == eventproc.WSStopped {
+	//
+	// The same holds if the served wait has withdrawn on its own goroutine and Stop is
+	// still to come: a waiter without processors is unmapped before it is stopped.
+	if err != nil && (mw.State() == eventproc.WSStopped ||
+		len(mw.EventProcessors()) == 0) {
 		return nil
 	}
 

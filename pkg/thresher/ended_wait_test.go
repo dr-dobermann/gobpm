@@ -1,6 +1,9 @@
 package thresher_test
 
 import (
+	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -255,4 +258,107 @@ func TestACanceledStoredWaitTakesNoMessage(t *testing.T) {
 	waitsAt(t, h)
 	confirm(t, broker, "m", "")
 	served(t, got, "[es-next]=m")
+}
+
+// hookBroker calls onSubscribe before each subscription, and an error of it refuses the
+// subscription.
+type hookBroker struct {
+	messaging.MessageBroker
+	onSubscribe func(name string) error
+}
+
+func (b *hookBroker) Subscribe(
+	ctx context.Context, name string, keys ...string,
+) (messaging.Subscription, error) {
+	if err := b.onSubscribe(name); err != nil {
+		return nil, err
+	}
+
+	return b.MessageBroker.Subscribe(ctx, name, keys...)
+}
+
+// FIX-069 T-7: the instance is canceled while its wait is being subscribed.
+func TestAWaitCanceledWhileItIsArmed(t *testing.T) {
+	got := make(chan string, 2)
+	entered, release := make(chan struct{}), make(chan struct{})
+
+	var once sync.Once
+
+	b := &hookBroker{MessageBroker: membroker.New(), onSubscribe: func(string) error {
+		once.Do(func() {
+			close(entered)
+			<-release
+		})
+
+		return nil
+	}}
+	p, next := catching(t, "ca", false, got), catching(t, "ca-next", false, got)
+	th := receiveEngine(t, b, nil, p, next)
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+	<-entered
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.Cancel(shortCtx(t))
+		done <- err
+	}()
+	require.Eventually(t, func() bool {
+		return h.State() != thresher.StateActive
+	}, 3*time.Second, time.Millisecond)
+	close(release)
+	require.NoError(t, <-done)
+
+	h, err = th.StartLatest(next.ID())
+	require.NoError(t, err)
+	waitsAt(t, h)
+	confirm(t, b, "m", "")
+	served(t, got, "[ca-next]=m")
+}
+
+// FIX-069 T-8: an Event-Based Gateway can't subscribe one of its arms and fails. The other
+// arms don't stay.
+func TestAGateArmedInPartKeepsNoArm(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	got := make(chan string, 2)
+	b := &hookBroker{MessageBroker: membroker.New(), onSubscribe: func(name string) error {
+		if name == "bad" {
+			return errors.New("the broker is down")
+		}
+
+		return nil
+	}}
+
+	gate, err := gateways.NewEventBasedGateway()
+	require.NoError(t, err)
+	p := plain(t, "hg", gate)
+	for _, name := range []string{"confirm", "bad"} {
+		c, err := events.NewIntermediateCatchEvent(name, messageOf(name, name+"_in"))
+		require.NoError(t, err)
+		end, err := events.NewEndEvent("end-" + name)
+		require.NoError(t, err)
+		addChain(t, p, c, end)
+		link(t, gate, c)
+	}
+
+	next := catching(t, "hg-next", false, got)
+	th := receiveEngine(t, b, nil, p, next)
+
+	h, err := th.StartLatest(p.ID())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return len(h.Incidents()) == 1
+	}, 3*time.Second, time.Millisecond)
+
+	// the broker picks one of its subscribers, so one message proves little
+	for range 5 {
+		h, err = th.StartLatest(next.ID())
+		require.NoError(t, err)
+		waitsAt(t, h)
+		confirm(t, b, "m", "")
+		served(t, got, "[hg-next]=m")
+		completes(t, h)
+	}
 }
