@@ -196,6 +196,18 @@ func codeRefs(t *testing.T, root string) []string {
 	return out
 }
 
+// TestCodeNamesTheReason fails on a reference to the record of a change, and on a
+// place without its document. A comment says why the code is as it is, and only a
+// SAD, an ADR or the standard gives such a reason.
+func TestCodeNamesTheReason(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	require.NoError(t, err)
+
+	refs := codeRefs(t, root)
+	require.Empty(t, refs, "a comment refers to a SAD, an ADR or BPMN:\n%s",
+		strings.Join(refs, "\n"))
+}
+
 // TestLandingReferences pins the search on texts of its own.
 func TestLandingReferences(t *testing.T) {
 	const (
