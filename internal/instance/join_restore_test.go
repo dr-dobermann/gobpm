@@ -1241,7 +1241,9 @@ func TestAnAbsorbedTokenStaysAbsorbed(t *testing.T) {
 func TestTwoTokensOfOneFlowAfterARestart(t *testing.T) {
 	b, c, after, tick := holdCalls(1), holdCalls(), holdCalls(), newTicker()
 	inst, s, store, stop := recorded(t, sameFlow(t, "parallel", c, b, after, tick))
-	eventually(t, "two tokens wait", func() bool { return atJoin(inst) == 2 })
+	eventually(t, "two tokens wait", func() bool {
+		return atJoin(inst) == 2 && b.calls.Load() == 1
+	})
 
 	doc := tick.record(t, store, stop)
 	require.Equal(t, 2, recordedAt(doc, "join"))
