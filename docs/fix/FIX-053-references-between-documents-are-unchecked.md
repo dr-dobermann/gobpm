@@ -79,8 +79,8 @@ accepted and are drafts. The table ends at ADR-022; ADR-023 to ADR-040 are missi
 | | **Every living document (§3.2)** | Chosen. |
 | The twins | Correct them by hand and leave them unchecked | Rejected: they would drift again. |
 | | **Check them too, against the English document** | Chosen: `refcheck` reads them if `living` names them. |
-| A version in a history row | Remove it, as #424 says | Rejected: the row records what happened, and "sync with ADR-006 v.5" without the number says less than before. |
-| | **Put it before the identifier: `v.5 of ADR-006`** | Chosen: the fact stays, and `refcheck` reads a reference without a version. |
+| A version in a history row | **Remove it, as #424 says** | Chosen: a document always relies on the current text of the others, so there is one rule without an exception. The date of the row leads to the old text in git. |
+| | Put it before the identifier: `v.5 of ADR-006` | Rejected: a second form to know, and `refcheck` takes the version for one of the document before it in a list such as `v.2 of ADR-002, v.1 of ADR-007`. |
 | | Leave the rows out of the check | Impossible: `refcheck` leaves out files, not lines. |
 | The status in the table of SAD-001 | Remove only the version | Rejected: the status is out of date in the same way. |
 | | **Remove the column** | Chosen: the header of an ADR is the one place of its status. |
@@ -99,14 +99,15 @@ the place, no version, no slash, no range. Three rules are added.
    title, as in `[ADR-006 Events](ADR-006-….md), §2.6`, it takes the section for an
    explanation and checks nothing. A reference with a place therefore has no title
    in its link; one without a place may have it.
-2. **A history row** may name the version that it speaks of, before the identifier:
-   `v.5 of ADR-006, §2.9`, and `v.5 ADR-006, §2.9` in a twin. The place
-   stays if the current section still has the point that the row speaks of. If the
-   point has moved, the row names its present section. If it is gone, the row keeps
-   the version and the identifier and describes the point in words.
-3. **Outside the history rows** a sentence that is about an earlier version, such as
-   "v.1 of ADR-006 deferred this", takes the same form. It is written only if the
-   sentence needs the version to be true.
+2. **A history row** follows the same rule. The place stays if the current section
+   still has the point that the row speaks of. If the point has moved, the row names
+   its present section. If it is gone, the row keeps the identifier and describes the
+   point in words. A row that recorded only a change of versions says which
+   references were updated.
+3. **A sentence about an earlier text** of another document says so in words, such as
+   "as ADR-002 first defined it".
+
+A document still names its own version, in its header and in its history.
 
 **Living** are: `docs/design/SAD-*.md`, `docs/design/ADR-*.md`, their twins,
 `docs/design/index.md`, `docs/design/conformance-status.md`, `docs/guides`, the
@@ -131,16 +132,15 @@ the version that tells which text a sentence relied on.
 
 A one-time program, which is not committed, rewrites the living documents:
 
-1. in a history row, and in a sentence that §3.3.2 marked as true only of its
-   version, it moves the version before the identifier or its link; elsewhere it
-   removes the version;
+1. it removes the version, in history rows too;
 2. it puts a comma between the identifier or its link and the place, also across a
    line break;
 3. it replaces a slash between two places by `and`, or by a comma in a list of
    three and more;
 4. it takes the title out of a link that a place follows.
 
-By hand: ranges, the four references to the retired ADR-038, whose history rows
+By hand: the sentences that §3.3.2 marked as true only of a version, history rows
+that record a change of versions, ranges, the four references to the retired ADR-038, whose history rows
 name it in words, and what `refcheck` still reports.
 
 #### §3.3.2 The living documents — the meaning
@@ -167,7 +167,7 @@ is read on its own. The outcomes:
 
 - the statement still holds: only the form changes;
 - the sentence tells what happened at some time, such as when a rule was introduced
-  or put off: the version stays, in the form of §3.2, rule 3;
+  or put off: it says so in words (§3.2, rule 3);
 - it holds in another section: the reference names that section;
 - the sentence tells how the engine works or what to do today, and is out of date: it
   is corrected in the document and in a twin of the same version, and listed in §8.2;
@@ -179,7 +179,7 @@ ADR-036) keeps its version and its text; only its references change.
 
 Every change that the program of §3.3.1 cannot derive, those of §3.3.1 by hand and of
 §3.3.3 and §3.3.6 included, is kept in one list: the file, the exact old passage and
-the new one, or the note that the version stays. An entry is written when the change
+the new one. An entry is written when the change
 is decided, not taken from the finished text. The rewrite reads this list, and §4.2
 compares with it. The list is not committed; §8.2 names the corrected sentences.
 
@@ -228,7 +228,7 @@ the second table there. The header names two differences from the release: `code
 | A right reference in an ADR, in a twin and in a guide | code 0 |
 | A wrong section in an ADR, a SAD, a twin, a guide, `conformance-status.md`, the README of an example, `README.md`, `CONTRIBUTING.md` | code 1 each, the file and the line are named |
 | A version, and a missing comma, in an ADR | code 1 each |
-| A version before the identifier: `v.5 of` | code 0 |
+| A version in a history row of an ADR | code 1 |
 | A wrong section in an SRD, a FIX and `CHANGELOG.md` | code 0 |
 | A section that an ADR refers to has changed since the base | code 0, the place in the ADR is shown |
 
@@ -246,8 +246,7 @@ them.
   list of places must be equal. A slash, a comma and `and` between places count as
   the same separator.
 - A title may be missing only if a place follows.
-- In a history row, and where the list of §3.3.2 says that the version stays, the
-  same version stands before the identifier. Everywhere else there is none.
+- No reference has a version, before or after the identifier.
 
 Before the comparison the entries of the list are applied to the text of
 `origin/master`, where each old passage must stand exactly once. The text of the

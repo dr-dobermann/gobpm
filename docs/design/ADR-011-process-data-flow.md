@@ -6,17 +6,17 @@
 | Version | v.12 |
 | Date | 2026-12-28 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-001 v.6 Execution Model](ADR-001-execution-model.md) |
+| Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
 > **Scope.** This decides the engine's **model-layer data-flow semantics** — *what*
 > is evaluated when data crosses an activity or event: the `ItemDefinition` /
 > `IoSpec` / `InputSet` / `OutputSet` / `DataAssociation` model, how an input set
 > is selected, how data states gate that selection, how associations copy data,
 > what in-process service code may read, and the shape the model layer should
-> take. It is the sibling of [ADR-010 v.2](ADR-010-process-data-model.md): ADR-010
+> take. It is the sibling of [ADR-010](ADR-010-process-data-model.md): ADR-010
 > decided **where** data lives and the runtime contract it is evaluated against
 > (container scopes, the data plane, execution frames); this ADR decides **what**
-> the model evaluates against that contract. ADR-010 §2.6 explicitly deferred the
+> the model evaluates against that contract. ADR-010, §2.6 explicitly deferred the
 > model-layer data semantics here. Durable persistence (ADR-033),
 > the model-layer **layering** of executor contracts (ADR-012), and
 > observing instance data **from outside** the process (ADR-013)
@@ -92,7 +92,7 @@ that layer is settled:
   and the two earlier defects gone.
 - **In-process service code reads data.** The polymorphic `Operation` (§2.6, v.5):
   an in-process Go operation composes a narrow public reader over process
-  properties + runtime variables (by name, or `SOURCE/addr` per ADR-010 §2.7) with
+  properties + runtime variables (by name, or `SOURCE/addr` per ADR-010, §2.7) with
   optional message I/O; an external message operation stays message-only.
 
 What the layer **could not** do as of v.6 — the gap §2.9 closed — was reach
@@ -312,7 +312,7 @@ by the standard alike, **never wait on data** — a throw event with an unavaila
 required input is an error at fire time. The process-level half of this — the
 process's own `DataInput`s and `DataOutput`s as a declared contract, bound at
 launch and read at normal completion — is decided by
-[ADR-040 v.2](ADR-040-process-io-contract.md). The Start/End special case
+[ADR-040](ADR-040-process-io-contract.md). The Start/End special case
 (process `DataInput`s as targets of a Start event's output associations;
 process `DataOutput`s as sources of an End event's input associations) is
 decided there too (§2.7): an event's data parameters are the association
@@ -338,7 +338,7 @@ data-access methods rather than forcing one:
   conformant path for external services.
 - **In-process Go operation (gobpm-native).** An in-process Go functor. It
   receives the **narrow, public, read-only data reader** (the data plane's
-  addressable reads — [ADR-010 v.2 §2.7](ADR-010-process-data-model.md): default
+  addressable reads — [ADR-010, §2.7](ADR-010-process-data-model.md): default
   scope by plain name, named sources by `SOURCE/var`, discovery
   `GetSources`/`List`) **and** its **optional bound input message**, may declare
   an **optional output message**, and **returns its result** (committed by the
@@ -346,7 +346,7 @@ data-access methods rather than forcing one:
   and reader-based access **compose**: the author uses the reader, the message
   I/O, or both — whichever the task needs. This is a deliberate extension to the
   standard's message-only Operation, registered in the conformance scope
-  ([SAD-001 v.1 §14.2](SAD-001-vision-and-architecture.md)); `implementationRef`
+  ([SAD-001, §14.2](SAD-001-vision-and-architecture.md)); `implementationRef`
   marks the mechanism.
 
 The split is by **execution locus**, not by data-access method — the correction
@@ -368,7 +368,7 @@ message I/O and reader access freely. The reader's properties:
 - **Runtime variables are read via the `RUNTIME` data source.** The engine's
   read-only runtime variables (`STARTED_AT`, `STATE`, `TRACKS_CNT`, …) are a named
   data source; the functor reads them by their explicit path `RUNTIME/<var>`
-  (ADR-010 v.2 §2.7), which never intersects the process's own properties — a
+  (ADR-010, §2.7), which never intersects the process's own properties — a
   process may keep its own `STATE`. The addressing is explicit, not hidden.
 - **Read, not observe-from-outside.** This is *in-process* access — code running
   *as part of* the process execution. Observing an instance's data from *outside*
@@ -448,13 +448,13 @@ target shapes (the implementing SRD does the file-level work):
   ordered selection over it — a reshape, not a drop-in extension — an accepted
   trade-off for the simpler single-set model (§2.7). This deviation and the
   no-wait deviation (§2.3) are registered in the engine's conformance scope
-  ([SAD-001 v.1 §14.1](SAD-001-vision-and-architecture.md)).
+  ([SAD-001, §14.1](SAD-001-vision-and-architecture.md)).
 - **Mapping a vendor's own I/O mapping onto these shapes (v.10).** Once an
   association evaluates expressions, a vendor construct that does the same
   thing — Camunda 7's `camunda:inputOutput` — has, for the first time, a home
   in this model. Whether the converter maps it is **not decided here**: it is
   a converter-dialect question, governed by
-  [ADR-024](ADR-024-process-interchange-converters.md) §2.14's rule that the
+  [ADR-024](ADR-024-process-interchange-converters.md), §2.14's rule that the
   dialect never motivates a new model type but maps what already exists. This
   ADR only makes the home exist.
 - **Where data lives and the runtime contract** — ADR-010 (container scopes, the
@@ -484,7 +484,7 @@ target shapes (the implementing SRD does the file-level work):
   coercion engine — and resolving `import` / `structureRef` to an external XSD
   is not decided here.
 - **(v.6) The structure of foreign provider data.** A `SOURCE/addr` provider
-  (ADR-010 §2.7) keeps its address space opaque; engine-native structural
+  (ADR-010, §2.7) keeps its address space opaque; engine-native structural
   navigation is for engine-managed values only (§2.9.2).
 - **(v.7) Non-string-keyed native maps.** The map kind (§2.9.7) makes
   `map[string]V` struct fields navigable; a Go map with any **other** key type
@@ -587,7 +587,7 @@ structural paths the same way). `Source.Find(ctx, "order.items[0].price")`
 returns the addressed leaf or subtree; a gateway condition `order.total > 100`
 resolves through the identical path walk.
 
-**Reconciliation with ADR-010 v.2 §2.7 (addressable access).** ADR-010 already
+**Reconciliation with ADR-010, §2.7 (addressable access).** ADR-010 already
 owns address-based access to **foreign** data via pluggable providers: the
 leading `SOURCE/` split (on the first `/`) selects a provider and hands it an
 **opaque** address. That is unchanged. Structural addressing operates in a
@@ -646,8 +646,8 @@ Rationale, over a per-`Value` subscription:
 - **One signal, many consumers.** The changed-path set feeds **DataChange
   observability now** — v.6 finally wires the deferred `KindDataChange` facts
   (one `Value_Added` / `Value_Updated` / `Value_Deleted` per changed path, per
-  ADR-013 v.2) — and drives **Conditional Events**
-  ([ADR-006](ADR-006-events-and-subscriptions.md) §2.7): a condition is evaluated
+  ADR-013) — and drives **Conditional Events**
+  ([ADR-006](ADR-006-events-and-subscriptions.md), §2.7): a condition is evaluated
   again when a commit changes the data it reads. The data plane never names its
   consumers.
 
@@ -674,7 +674,7 @@ per-value fan-out) had zero consumers and was deleted with the first slice that
 reshaped the value types, per the stale-interface rule.
 **`ChangeType` (`Value_Added/Updated/Deleted`) is retained and retargeted** as
 the commit-diff's change-kind vocabulary — each diff entry is a
-`(path, ChangeType)` pair — keeping the wire names the ADR-013 v.2 phases
+`(path, ChangeType)` pair — keeping the wire names the ADR-013 phases
 already mirror.
 
 #### 2.9.5 Go interop: native objects behind a per-type adapter
@@ -786,7 +786,7 @@ conformance-preserving increment landed by its own SRD:
   owner-enforced shape checks (§2.9.3).
 - **S3 — commit-diff + DataChange wiring.** The changed-path seam (§2.9.4),
   emitting `(path, ChangeType)`, and its first consumer — the `KindDataChange`
-  facts deferred by ADR-013 v.2.
+  facts deferred by ADR-013.
 - **S4 — native-struct interop.** The structural-adapter contract, the registry of
   adapters, the adapter by reflection, and the `gobpm:"..."` tag vocabulary (§2.9.5).
 - **(v.7) S5 — the map kind.** The `Map` capability and the dynamic
@@ -797,7 +797,7 @@ conformance-preserving increment landed by its own SRD:
 - **(v.12) S6 — tables and their generator** (§2.9.5). Additive: neither the engine
   nor a type without a table changes.
 
-ADR-011 v.6 is **Accepted** once S1 proves the model; S2–S4 refine against it.
+This ADR was to be **Accepted** once S1 proved the model, with S2–S4 refining it.
 **(v.7)** S1–S4 have landed; S5 rides the same pattern — one conception here,
 landed whole by the accompanying maps SRD.
 
@@ -934,7 +934,7 @@ of one list moved each other's cursor. The engine itself never used it to iterat
   `order.items[0].price` is uniform, with no per-consumer special-casing;
   whole-value mapping remains the degenerate (empty-path) case.
 - **(v.6) The deferred DataChange facts get a home.** Commit-diff (§2.9.4) is the
-  signal ADR-013 v.2 reserved `KindDataChange` for; wiring it needs no in-value
+  signal ADR-013 reserved `KindDataChange` for; wiring it needs no in-value
   callback, and the same seam later makes conditional events cheap.
 - **(v.6) Cost: a new capability, a resolver, a diff, and an adapter seam.** The
   `Record` capability + `values.Record`, path resolution, commit-diff, and the
@@ -1091,25 +1091,25 @@ Advisory, not gating — conventions the landing SRD(s) and later work should fo
 
 ## 7. References
 
-- [SAD-001 v.1 Vision & Architecture](SAD-001-vision-and-architecture.md) — §14
+- [SAD-001](SAD-001-vision-and-architecture.md), §14
   Conformance & Compliance Scope; §14.1 registers the two intentional BPMN
   deviations this ADR decides (the no-wait rule §2.3, the single-set rule §2.8).
-- [ADR-001 v.6 Execution Model](ADR-001-execution-model.md) — the two-layer
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — the two-layer
   runtime and lifecycle this data flow is synchronous to; the data side it refines.
-- [ADR-010 v.2 Process Data Model](ADR-010-process-data-model.md) — **where** data
+- [ADR-010 Process Data Model](ADR-010-process-data-model.md) — **where** data
   lives and the runtime contract (container scopes, the data plane, execution
   frames, copy/commit). §2.6 deferred the model-layer semantics decided here; this
   ADR is its sibling continuation. **(v.6)** §2.7 addressable access is the seam the
   structural path walk (§2.9.2) extends, and frame-clone-then-replace is why
   change-detection is commit-diff (§2.9.4).
-- [ADR-013 v.2 Instance Observability](ADR-013-instance-observability.md) — **(v.6)**
-  the `KindDataChange` facts §2.9.4's commit-diff wires; ADR-013 v.2 landed the
+- [ADR-013 Instance Observability](ADR-013-instance-observability.md) — **(v.6)**
+  the `KindDataChange` facts §2.9.4's commit-diff wires; ADR-013 landed the
   vocabulary and deferred the emission to this data-plane rework.
-- [ADR-006 v.2 Events & Subscriptions](ADR-006-events-and-subscriptions.md) —
+- [ADR-006 Events & Subscriptions](ADR-006-events-and-subscriptions.md) —
   **(v.6)** conditional events, the consumer of §2.9.4's committed
   changed-path seam (`ConditionalEventDefinition.condition` re-evaluated on a
   referenced-variable change); decided there, not here.
-- [ADR-002 v.2 Extension Architecture](ADR-002-extension-architecture.md) — the
+- [ADR-002 Extension Architecture](ADR-002-extension-architecture.md) — the
   `ExpressionEngine` the transformation/assignment association shapes evaluate
   through.
 - BPMN 2.0 §8.4.10 (ItemDefinition, incl. `structureRef` = "the concrete data
@@ -1137,13 +1137,13 @@ Advisory, not gating — conventions the landing SRD(s) and later work should fo
 | v.12 | 2026-12-28 | Ruslan Gabitov | **§2.9.5: a table describes a struct type to the engine without `reflect`**, checked by the compiler, and a generator writes such tables from the tags. The section now says what the adapter by reflection does: it reaches a field through `reflect` at every access. v.6–v.11 promised the opposite, which no adapter without code for the type can keep. |
 | v.11 | 2026-12-26 | Ruslan Gabitov | **§2.9.8: a list is read and written whole**, and the iteration cursor is removed. **§2.9.1: a value does not contain itself, and a clone shares nothing that a path can reach.** **§2.9.4: a diff can fail**, and the commit then applies nothing; a nil element counts as absent. Until now an element that could not be read ended the program. |
 | v.10 | 2026-08-28 | Ruslan Gabitov | **Accepted** — landed by SRD-097 across M1 (`data.Assignment`, `WithAssignments`, the shape and cardinality rules), M2 (the expression engine reachable from the execution frame), M3 (the copy path evaluating all three shapes), M4 (the legacy evaluator bounded), M5 (the importer mapping `<transformation>` and `<assignment>` and retiring the three refusals), M6 (the worked example) and M7 (the independent review's findings). §2.4's narrowing of `to` to a data path, the one-shape-at-a-time rule and the source cardinality are all enforced where the association is built. Two engine readings the landing forced, recorded in SRD-097 §10.2: the activity's data context includes the node's **own** output parameters, which win over a same-named scope datum, and an assignment whose target is a Data Store reads the record before writing it back, so the fields it does not name survive. `make ci` green. |
-| v.10 | 2026-08-27 | Ruslan Gabitov | **§2.4 says what the association expressions address.** The three shapes were prescribed in v.1 and their two expression-driven forms were never given a contract: a `transformation` and an assignment's `from` are ordinary expressions evaluated through the `ExpressionEngine` against the association as data source, reading sources by name and by **path**; an assignment's **`to` is a data path**, resolved by the same walk and written through §2.9.3's parent-capability rule, so the owner enforces shape and a violating write errors. The narrowing of §10.4.2's "any element in context" to a path is an explicit **engine choice** — the general form demands an lvalue-shaped evaluator this engine has no seam for, a path already addresses everything the engine holds, and practice agrees (Camunda 7's I/O mapping targets a plain variable name — vendored as `docs/camunda7/input-output-mapping.md` so the claim is checkable). Expressions evaluate against the **activity's data context**, not against the association alone: the sources gate execution, they do not narrow visibility. An association carries a transformation **or** assignments, never both — an engine choice, since the standard fixes no order for the combination and nothing exercises it. Sources follow the shape: many are legal only under a transformation, exactly one with neither (§10.4.2 rule 3), which is why a multi-source association travels with a transformation. §2.8 records that mapping a vendor's own I/O mapping onto these shapes is an ADR-024 §2.14 question, not one this ADR decides. No change to §2.1–§2.3, §2.5–§2.7 or §2.9. |
-| v.9 | 2026-08-27 | Ruslan Gabitov | §2.5's Start/End special case no longer "stays scheduled": it is decided by [ADR-040 v.2](ADR-040-process-io-contract.md) §2.7 — an event's data parameters are association ends, the process's own Start/End events wire to its contract, an event-born launch fills the contract from the payload. Pointer only; no data-flow semantics change. |
-| v.8 | 2026-08-26 | Ruslan Gabitov | §2.5's "lands with the messaging/call-activity work" resolved: the process-level I/O — the process's own declared inputs and outputs, bound at launch, read at completion — is decided by [ADR-040 v.1](ADR-040-process-io-contract.md); the Start/End event-association special case stays scheduled, now against the event attachment capability (#329). Pointer and re-schedule only; no data-flow semantics change. |
+| v.10 | 2026-08-27 | Ruslan Gabitov | **§2.4 says what the association expressions address.** The three shapes were prescribed in v.1 and their two expression-driven forms were never given a contract: a `transformation` and an assignment's `from` are ordinary expressions evaluated through the `ExpressionEngine` against the association as data source, reading sources by name and by **path**; an assignment's **`to` is a data path**, resolved by the same walk and written through §2.9.3's parent-capability rule, so the owner enforces shape and a violating write errors. The narrowing of §10.4.2's "any element in context" to a path is an explicit **engine choice** — the general form demands an lvalue-shaped evaluator this engine has no seam for, a path already addresses everything the engine holds, and practice agrees (Camunda 7's I/O mapping targets a plain variable name — vendored as `docs/camunda7/input-output-mapping.md` so the claim is checkable). Expressions evaluate against the **activity's data context**, not against the association alone: the sources gate execution, they do not narrow visibility. An association carries a transformation **or** assignments, never both — an engine choice, since the standard fixes no order for the combination and nothing exercises it. Sources follow the shape: many are legal only under a transformation, exactly one with neither (§10.4.2 rule 3), which is why a multi-source association travels with a transformation. §2.8 records that mapping a vendor's own I/O mapping onto these shapes is an ADR-024, §2.14 question, not one this ADR decides. No change to §2.1–§2.3, §2.5–§2.7 or §2.9. |
+| v.9 | 2026-08-27 | Ruslan Gabitov | §2.5's Start/End special case no longer "stays scheduled": it is decided by [ADR-040](ADR-040-process-io-contract.md), §2.7 — an event's data parameters are association ends, the process's own Start/End events wire to its contract, an event-born launch fills the contract from the payload. Pointer only; no data-flow semantics change. |
+| v.8 | 2026-08-26 | Ruslan Gabitov | §2.5's "lands with the messaging/call-activity work" resolved: the process-level I/O — the process's own declared inputs and outputs, bound at launch, read at completion — is decided by [ADR-040](ADR-040-process-io-contract.md); the Start/End event-association special case stays scheduled, now against the event attachment capability (#329). Pointer and re-schedule only; no data-flow semantics change. |
 | v.7 | 2026-07-19 | Ruslan Gabitov | **Accepted** (landed whole via SRD-047 — the S5 slice; five milestones, `make ci` green, diff-coverage 98.9%). Added §2.9.7 — the **map kind**, un-deferring the §2.8 "map / dictionary value kind" non-goal now that its stated driver arrived (processes holding data-keyed dictionaries; the landed S4 adapter tier leaving `map[string]V` fields opaque). The kind set becomes `scalar｜list｜record｜map` (§2.9.1): **`data.Map`** is the fourth capability — homogeneous values under **data** keys (a record's keys are schema; a map's keys are data), with key enumeration, entry read/upsert, and **first-class deletion** (keys are data, so entries legitimately disappear). **Determinism over Go's randomized iteration:** every enumeration surface (Keys, walk/shape helpers, commit-diff) uses **sorted key order** — the one order stable across clones/commits/restarts. Dynamic concrete: generic **`values.Map[T]`** mirroring `Array[T]` (homogeneity by type parameter; `Map[any]` for assembled data); whole-value `Update` **replaces** the entry set (the `values.Record` merge rationale does not transfer — a map has no unknown keys to reject, and merge could never delete). Path grammar gains the **`["key"]`** step (double-quoted, backslash-escapable) with bracket disambiguation — bare number = list index, quoted string = map key; write upserts and a following `["key"]` step vivifies an empty dynamic map (§2.9.2/§2.9.3). Commit-diff walks maps per entry (union of keys) emitting the existing `ChangeType` vocabulary (§2.9.4). Adapter tier lifts **`map[string]V`** fields to navigable maps over the live value; **non-string-keyed maps stay opaque leaves** — key stringification rejected as silent, format-ambiguous, irreversible coercion (new §2.8 non-goal; per-type custom adapter is the lift). Standard grounding: BPMN/XSD is record+list and silent on dictionaries (§8.4.10) — the map kind is a recorded **engine choice**, not a conformance item. Phasing gains **S5** (§2.9.6), additive over landed S1–S4. Amends §1.2/§1.3/§2.8/§2.9.1/§2.9.2/§2.9.3/§2.9.6/§3/§6; adds §2.9.7. Lands via the accompanying maps SRD. |
-| v.6 | 2026-07-13 | Ruslan Gabitov | **Accepted** (v.6 conception; S1 — the read path — landed by the accompanying wiring SRD, proving the model per §2.9.6; S2–S4 are future slices). Added §2.9 **structural data — navigable values**, closing the "can address a whole value but not reach *into* it" gap that service-task/mapping work exposed. Grounded in the standard's own `ItemDefinition.structureRef` ("the concrete data structure, typically an XSD complex type", §8.4.10). **The value model is the Go way** (§2.9.1): the existing `Value` family gains one capability interface — **`Record`** (ordered `Keys`/`Field`/`SetField`), mirroring the existing `Collection`; kind = which capability a value implements; nesting composes to any depth; one new concrete `values.Record` for dynamic data; **shape is derived by traversing the value graph** (no stored schema artifact); under-specified items stay opaque scalars per §10.4.1. **Path addressing** (`order.items[0].price`) lives in the **data-access seam** (§2.9.2) — one resolver serves mapping, expressions, and **gateway/flow conditions**; reconciled with ADR-010 v.2 §2.7 (`/` selects a provider, foreign+opaque; `.`/`[]` walk engine-managed values). **Read and write** both flow through the path (§2.9.3, owner-enforced shape: typed values reject by construction, dynamic records are permissive). **Change detection is commit-diff** (§2.9.4 — the scope diffs committed values into a `(path, ChangeType)` set), chosen over a per-`Value` subscription (fragile under frame-clone-then-replace; commit is the activity boundary §10.4.2's data copies land on); it homes the `KindDataChange` facts ADR-013 v.2 deferred, is the future substrate for conditional events (ADR-006), and **deletes the dormant `Updater`/`UpdateCallback` machinery** (zero consumers; `ChangeType` retargeted as the diff vocabulary). **Native-struct interop rides a per-type adapter registry** (§2.9.5): dynamic values need no adapter; the **registration-time reflection builder is the standard** (reflect once per type, cached, off the execution path — a deliberate *bounded* relaxation of the anti-reflection stance, to be recorded as an engine choice in SAD-001); the **codegen generator is the per-type upgrade** on the same seam (compile-checked, reflection-free, adoptable later with no engine change); `gobpm:"..."` struct tags configure the adapter build only. Hot-path reflection stays rejected. Phased **S1–S4** (§2.9.6 — Accepted once S1 proves the model). Honors §2.7's value-vs-notification separation and leaves §2.2/§2.3 untouched. Also refreshed §1.2 to the post-v.5 current state (per the current-state-freshness review rule). Amends §1.2/§1.3/§2.1/§2.8/§3/§4/§6/§7; adds refs ADR-013 v.2, ADR-006 v.2. Lands via the structural-data SRD(s). |
+| v.6 | 2026-07-13 | Ruslan Gabitov | **Accepted** (v.6 conception; S1 — the read path — landed by the accompanying wiring SRD, proving the model per §2.9.6; S2–S4 are future slices). Added §2.9 **structural data — navigable values**, closing the "can address a whole value but not reach *into* it" gap that service-task/mapping work exposed. Grounded in the standard's own `ItemDefinition.structureRef` ("the concrete data structure, typically an XSD complex type", §8.4.10). **The value model is the Go way** (§2.9.1): the existing `Value` family gains one capability interface — **`Record`** (ordered `Keys`/`Field`/`SetField`), mirroring the existing `Collection`; kind = which capability a value implements; nesting composes to any depth; one new concrete `values.Record` for dynamic data; **shape is derived by traversing the value graph** (no stored schema artifact); under-specified items stay opaque scalars per §10.4.1. **Path addressing** (`order.items[0].price`) lives in the **data-access seam** (§2.9.2) — one resolver serves mapping, expressions, and **gateway/flow conditions**; reconciled with ADR-010, §2.7 (`/` selects a provider, foreign+opaque; `.`/`[]` walk engine-managed values). **Read and write** both flow through the path (§2.9.3, owner-enforced shape: typed values reject by construction, dynamic records are permissive). **Change detection is commit-diff** (§2.9.4 — the scope diffs committed values into a `(path, ChangeType)` set), chosen over a per-`Value` subscription (fragile under frame-clone-then-replace; commit is the activity boundary §10.4.2's data copies land on); it homes the `KindDataChange` facts ADR-013 deferred, is the future substrate for conditional events (ADR-006), and **deletes the dormant `Updater`/`UpdateCallback` machinery** (zero consumers; `ChangeType` retargeted as the diff vocabulary). **Native-struct interop rides a per-type adapter registry** (§2.9.5): dynamic values need no adapter; the **registration-time reflection builder is the standard** (reflect once per type, cached, off the execution path — a deliberate *bounded* relaxation of the anti-reflection stance, to be recorded as an engine choice in SAD-001); the **codegen generator is the per-type upgrade** on the same seam (compile-checked, reflection-free, adoptable later with no engine change); `gobpm:"..."` struct tags configure the adapter build only. Hot-path reflection stays rejected. Phased **S1–S4** (§2.9.6 — Accepted once S1 proves the model). Honors §2.7's value-vs-notification separation and leaves §2.2/§2.3 untouched. Also refreshed §1.2 to the post-v.5 current state (per the current-state-freshness review rule). Amends §1.2/§1.3/§2.1/§2.8/§3/§4/§6/§7; adds refs ADR-013, ADR-006. Lands via the structural-data SRD(s). |
 | v.5 | 2026-06-14 | Ruslan Gabitov | Refined §2.6 to split the kinds by **execution locus**, not by data-access method. The earlier "the Go kind is message-free, the message kind cannot reach scope" framing restricted in-process code gratuitously. New shape: an **external message operation** (`Implementor`, out-of-process) is message-only **by locus** (it cannot receive an in-process reader — the decoupled, conformant path); an **in-process Go operation** receives the reader **and** its optional bound input message, may declare an optional output message, and returns its result — message-based and reader-based access **compose**, the author's choice. The preserved boundary: ambient scope access is confined to in-process code. The node-level message-handling seam (`MessageProducer`/`MessageConsumer` for `SendTask`/`ReceiveTask`/throw-catch events) is deferred to the executor SRD. Amends §2.6/§3/§4. Lands via SRD-011. |
-| v.4 | 2026-06-13 | Ruslan Gabitov | Aligned §2.6 to the data-source access model: the Go reader is the public face of the data-plane's addressable read interface ([ADR-010 v.2 §2.7](ADR-010-process-data-model.md)) — default scope by plain name, named sources by `SOURCE/var`, discovery via `GetSources`/`List`. Runtime variables are read via the explicit `RUNTIME/<var>` path (a named data source), **not** "by name with the reader hiding the reserved addressing" (dropped) — so engine runtime vars never intersect a process's own `STATE`/`INSTANCE`. No special accessor is needed. Lands via SRD-010 (data plane) + SRD-011 (service reader). Amends §2.6. |
-| v.3 | 2026-06-13 | Ruslan Gabitov | Reshaped §2.6: the `Operation` is **polymorphic**, not "a reader handed to every operation." Grounding the standard — an Operation is a pure message-in/message-out contract (`inMessageRef`/`outMessageRef`/`errorRef`), and `implementationRef` leaves the mechanism engine-defined — gobpm makes `Operation` an interface with two kinds: a **message operation** (canonical, decoupled, message-only) and a **Go operation** (gobpm-native: the in-process functor receives a narrow public read-only data reader over process properties + runtime-vars-by-name and **returns its result**, no message ceremony). This keeps the canonical model pure and confines ambient read access to the explicit Go kind (a standard-sanctioned `implementationRef` mechanism), instead of contaminating every operation. The Go operation is registered as a deliberate extension in v.1 of SAD-001, §14.2. Lands via the service-reader SRD. Amends §2.6/§3/§4. |
+| v.4 | 2026-06-13 | Ruslan Gabitov | Aligned §2.6 to the data-source access model: the Go reader is the public face of the data-plane's addressable read interface ([ADR-010, §2.7](ADR-010-process-data-model.md)) — default scope by plain name, named sources by `SOURCE/var`, discovery via `GetSources`/`List`. Runtime variables are read via the explicit `RUNTIME/<var>` path (a named data source), **not** "by name with the reader hiding the reserved addressing" (dropped) — so engine runtime vars never intersect a process's own `STATE`/`INSTANCE`. No special accessor is needed. Lands via SRD-010 (data plane) + SRD-011 (service reader). Amends §2.6. |
+| v.3 | 2026-06-13 | Ruslan Gabitov | Reshaped §2.6: the `Operation` is **polymorphic**, not "a reader handed to every operation." Grounding the standard — an Operation is a pure message-in/message-out contract (`inMessageRef`/`outMessageRef`/`errorRef`), and `implementationRef` leaves the mechanism engine-defined — gobpm makes `Operation` an interface with two kinds: a **message operation** (canonical, decoupled, message-only) and a **Go operation** (gobpm-native: the in-process functor receives a narrow public read-only data reader over process properties + runtime-vars-by-name and **returns its result**, no message ceremony). This keeps the canonical model pure and confines ambient read access to the explicit Go kind (a standard-sanctioned `implementationRef` mechanism), instead of contaminating every operation. The Go operation is registered as a deliberate extension in SAD-001, §14.2. Lands via the service-reader SRD. Amends §2.6/§3/§4. |
 | v.2 | 2026-06-13 | Ruslan Gabitov | Dropped the reified `Set` type. With exactly one input/output set per activity (§2.2), a `Set` object only duplicated the `IoSpec`'s per-direction parameter lists; the `IoSpec` now owns its `DataInput`/`DataOutput` parameters directly, with **required/optional/while-executing as per-parameter attributes** (`optional` default `false`) rather than set membership. `InputSet`/`OutputSet` are kept as BPMN vocabulary (IoSpec views), not a stateful type. Supersedes v.1 §2.7's single-ownership `Parameter`↔`Set` graph (landed by SRD-008) — with no `Set`, there is no cross-type graph. §2.8: re-introducing multiple sets would now be a reshape (reintroducing `Set`), not a drop-in extension — an accepted trade-off for the simpler model. Lands via SRD-009. Amends §2.2/§2.7/§2.8/§3/§4. |
-| v.1 | 2026-06-13 | Ruslan Gabitov | **Accepted**, first model-layer-hardening part landed via SRD-008 v.1 (`f920b11`, `3658acc`, `7bba5e6`); the §2.7 "freeze after snapshot" was dropped during that landing (the snapshot is already the frozen model) — kept here as the validate-at-registration decision. The §2.2–§2.6 evaluation/reader semantics and the deferred §2.7 items (value-notification split, event-options unification) land via later SRDs. Decides the model-layer data-flow semantics (the layer ADR-010 §2.6 deferred): the item-aware model with a closed three-value data state; **exactly one `InputSet` and one `OutputSet` per activity** with a real required-availability check and association execution — multiple I/O sets and their ordered, data-driven selection + IORule pairing are an explicit **non-goal** (hidden non-diagram branching, near-unused in practice, modelled with gateways instead; structure left extensible if ever demanded); **availability gates the start but never makes the activity wait** — a deliberate documented deviation from §10.4.2 (a data wait is a hidden, non-diagram synchronization → unpredictable; unavailable required input is an error, explicit waiting is modelled with events/gateways); optional/required and while-executing kept *within* the single set; data associations copy in the standard's three shapes; events carry data without sets and never wait; in-process service code receives a **narrow public data reader** (read by name/id over operation inputs, properties, and runtime variables — runtime vars addressable by name); and the model layer is reshaped (single-ownership I/O graph, set-evaluation separated from storage, value-vs-notification separated, compile-time-checked event construction, `Process.Validate()` run at registration (no freeze — the snapshot is already the frozen model), the GetKeys/RemoveParameter defects corrected). Two deliberate BPMN deviations (no data wait, no multiple I/O sets) from one principle — no hidden data-driven control. Refines ADR-001 v.5 (data side); sibling of ADR-010 v.1. Out of scope: persistence, executor/reader layering, observe-from-outside, data-driven gateways. Rejected: partial "default-Ready" check, full multi-set selection, the standard data wait, deferring (vs rejecting) the wait, leaking the runtime env to functors, bug-fix-only, an extensible DataState. |
+| v.1 | 2026-06-13 | Ruslan Gabitov | **Accepted**, first model-layer-hardening part landed via SRD-008 v.1 (`f920b11`, `3658acc`, `7bba5e6`); the §2.7 "freeze after snapshot" was dropped during that landing (the snapshot is already the frozen model) — kept here as the validate-at-registration decision. The §2.2–§2.6 evaluation/reader semantics and the deferred §2.7 items (value-notification split, event-options unification) land via later SRDs. Decides the model-layer data-flow semantics (the layer ADR-010, §2.6 deferred): the item-aware model with a closed three-value data state; **exactly one `InputSet` and one `OutputSet` per activity** with a real required-availability check and association execution — multiple I/O sets and their ordered, data-driven selection + IORule pairing are an explicit **non-goal** (hidden non-diagram branching, near-unused in practice, modelled with gateways instead; structure left extensible if ever demanded); **availability gates the start but never makes the activity wait** — a deliberate documented deviation from §10.4.2 (a data wait is a hidden, non-diagram synchronization → unpredictable; unavailable required input is an error, explicit waiting is modelled with events/gateways); optional/required and while-executing kept *within* the single set; data associations copy in the standard's three shapes; events carry data without sets and never wait; in-process service code receives a **narrow public data reader** (read by name/id over operation inputs, properties, and runtime variables — runtime vars addressable by name); and the model layer is reshaped (single-ownership I/O graph, set-evaluation separated from storage, value-vs-notification separated, compile-time-checked event construction, `Process.Validate()` run at registration (no freeze — the snapshot is already the frozen model), the GetKeys/RemoveParameter defects corrected). Two deliberate BPMN deviations (no data wait, no multiple I/O sets) from one principle — no hidden data-driven control. Refines ADR-001 (data side); sibling of ADR-010. Out of scope: persistence, executor/reader layering, observe-from-outside, data-driven gateways. Rejected: partial "default-Ready" check, full multi-set selection, the standard data wait, deferring (vs rejecting) the wait, leaking the runtime env to functors, bug-fix-only, an extensible DataState. |

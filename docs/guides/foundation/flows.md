@@ -114,7 +114,7 @@ if err := xor.UpdateDefaultFlow(df); err != nil {
 
 > Evaluation order is stable: `BaseNode` holds flows in a declaration-ordered
 > slice, so `Outgoing()` returns them in the order you `Link`ed them — the
-> exclusive first-true rule (ADR-005 §2.8) depends on it. Register the default
+> exclusive first-true rule (ADR-005, §2.8) depends on it. Register the default
 > as a plain (condition-less) edge and let `UpdateDefaultFlow` mark it.
 
 ### Run it

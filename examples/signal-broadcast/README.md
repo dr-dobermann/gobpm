@@ -1,7 +1,7 @@
 # signal-broadcast
 
 **One thrown signal is caught by EVERY waiting catcher, across independent
-instances** — signal broadcast (ADR-006 §2.1).
+instances** — signal broadcast (ADR-006, §2.1).
 
 Two instances of the `watcher` process each park on an intermediate catch of
 the signal `order-cancelled`; a single `canceller` instance throws it once and

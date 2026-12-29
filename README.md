@@ -440,7 +440,7 @@ with its own performer, identity and result
 Throughout the documentation an **instance** is the *process* instance and
 nothing else; one pass of an iterating activity is an **iteration**, and the node
 that owns them is their **host**
-([SAD-001 §10.1](docs/design/SAD-001-vision-and-architecture.md)).
+([SAD-001, §10.1](docs/design/SAD-001-vision-and-architecture.md)).
 
 For conditional events (**data-driven waiting** — a wait released by the
 process's own committed data, no polling), see

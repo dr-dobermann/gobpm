@@ -183,7 +183,7 @@ The engine drives the association; a developer needs to know these:
   `proc.Add`-ed to the process, each instance clones it (`CloneDataObjects`) into
   its own scope at start; the branch results land in *that* instance's objects,
   not a shared one. This scope-tree residency is what makes it resolvable by
-  name (ADR-030 §2.1) — the difference from a `Property` is visibility, not
+  name (ADR-030, §2.1) — the difference from a `Property` is visibility, not
   mechanism.
 - **The id is the wiring.** `AssociateSource(st, []string{resID}, nil)` matches
   the object's source to the task output whose id is `resID`. Mismatch the ids

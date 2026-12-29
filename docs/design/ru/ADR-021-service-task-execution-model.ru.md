@@ -6,7 +6,7 @@
 | Версия | v.1 |
 | Дата | 2026-07-05 |
 | Владелец | Руслан Габитов |
-| Уточняет | [ADR-001 v.6 Execution Model](../ADR-001-execution-model.md), [ADR-011 v.5 Process Data Flow](../ADR-011-process-data-flow.md), [ADR-017 v.1 Channel-Based Event Processing](../ADR-017-channel-based-event-processing.md) §2, [ADR-018 v.1 Boundary Events & Activity Interruption](../ADR-018-boundary-events-and-activity-interruption.md), [ADR-020 v.1 Human-Interaction Execution Model](../ADR-020-human-interaction-execution-model.md), [SAD-001 v.1](../SAD-001-vision-and-architecture.md) §11, §13 |
+| Уточняет | [ADR-001 Execution Model](../ADR-001-execution-model.md), [ADR-011 Process Data Flow](../ADR-011-process-data-flow.md), [ADR-017](../ADR-017-channel-based-event-processing.md), §2, [ADR-018 Boundary Events & Activity Interruption](../ADR-018-boundary-events-and-activity-interruption.md), [ADR-020 Human-Interaction Execution Model](../ADR-020-human-interaction-execution-model.md), [SAD-001](../SAD-001-vision-and-architecture.md), §11, §13 |
 
 > EN-оригинал — канонический: [ADR-021-service-task-execution-model.md](../ADR-021-service-task-execution-model.md). Этот файл — его перевод (twin).
 
@@ -18,8 +18,8 @@
 > **fetch-and-lock** — очередь; воркеры **забирают** задание, выполняют его и **докладывают** исход, который
 > заново входит в loop инстанса и возобновляет запаркованный трек). Внешний путь **полностью асинхронный и
 > pull-based** — этот ADR **переопределяет** seam `WorkerDispatcher`, который
-> [SAD-001 v.1 §11/§13.2](../SAD-001-vision-and-architecture.md) зарезервировал, из блокирующего диспатча в
-> очередь заданий, и **пересматривает SAD-001 §13.2** («прямой диспатч, не очередь» → асинхронный
+> [SAD-001, §11 and §13.2](../SAD-001-vision-and-architecture.md) зарезервировал, из блокирующего диспатча в
+> очередь заданий, и **пересматривает SAD-001, §13.2** («прямой диспатч, не очередь» → асинхронный
 > fetch-and-lock). Он также решает, как исход воркера **классифицируется** — комбинируя протокольный **code и
 > тело ответа** через first-class, подключаемый **`ErrorMapper`**, чьи правила отображают ошибку в BPMN
 > **Error** (прерывающий → цепочка error), **status-переменную** (непрерывающий → задача завершается и gateway
@@ -51,9 +51,9 @@ in-process, удалённо, с ретраями, с таймаутом — э�
 
 1. **Сегодня ServiceTask может выполняться лишь одним способом: синхронно, in-process, без ограничений.** gobpm
    вызывает `Operation` прямо на goroutine трека и блокируется до её возврата. Это корректно для in-process
-   Go-операции (`goOperation` — Go-замыкание, [ADR-011 v.5](../ADR-011-process-data-flow.md)), но у вызова **нет
+   Go-операции (`goOperation` — Go-замыкание, [ADR-011](../ADR-011-process-data-flow.md)), но у вызова **нет
    ограничения по времени, и его нельзя прервать**: зависшая или некооперативная операция заклинивает трек, а
-   граничный таймер / abort инстанса ([ADR-018 v.1](../ADR-018-boundary-events-and-activity-interruption.md)) не
+   граничный таймер / abort инстанса ([ADR-018](../ADR-018-boundary-events-and-activity-interruption.md)) не
    может до неё дотянуться. А ServiceTask — это *главный* примитив автоматизации (эпик #78) — реальная
    автоматизация вызывает **out-of-process воркеров**, которые завершаются **асинхронно**, что блокирующий
    in-process-вызов вообще не может смоделировать.
@@ -104,14 +104,14 @@ ServiceTask выполняется в одном из двух режимов, �
 
 - **Внешние воркеры.** ServiceTask — это **wait-node**. При активации она **паркуется** на том же
   кооперативном механизме park/resume, что использует каждый catch события
-  ([ADR-017 v.1](../ADR-017-channel-based-event-processing.md) §2) — трек переходит в *wait-for-event* и
+  ([ADR-017](../ADR-017-channel-based-event-processing.md), §2) — трек переходит в *wait-for-event* и
   **уступает свою goroutine**. Движок **ставит задание в очередь** — асинхронную **fetch-and-lock-очередь**
   (§2.4); **воркер забирает** его, выполняет и **докладывает** исход; доклад заново входит в **loop инстанса**
   как синтетическое событие, маршрутизируется в запаркованный трек, и трек возобновляется — завершается
   (успех / статус) или переходит в `Failing → Failed` (fault). Развязанно, асинхронно и — поскольку движок не
   держит живого вызова, только задание в очереди + запаркованный трек — **durable**.
 
-Это зеркалит то, как [ADR-020 v.1](../ADR-020-human-interaction-execution-model.md) моделирует **UserTask**:
+Это зеркалит то, как [ADR-020](../ADR-020-human-interaction-execution-model.md) моделирует **UserTask**:
 wait-node, чьё завершение — внешнее событие на подключаемой границе. ServiceTask с внешним воркером — та же
 форма, где «актором» выступает **воркер** вместо **человека** — так что она **переиспользует** машинерию
 park/resume, а не вводит новую механику pause/resume.
@@ -160,7 +160,7 @@ flowchart TD
 
 ### 2.3 Локус внешнего воркера валиден **только на message-операциях**
 
-`goOperation` — это **in-process Go-замыкание** ([ADR-011 v.5](../ADR-011-process-data-flow.md)) — его нельзя
+`goOperation` — это **in-process Go-замыкание** ([ADR-011](../ADR-011-process-data-flow.md)) — его нельзя
 сериализовать в задание и забрать out-of-process-воркером. Локус внешнего воркера поэтому требует, чтобы
 контракт операции был выражен как **in/out-сообщения** (`Operation.inMessageRef` / `outMessageRef`,
 [service-interfaces.md](../../bpmn-spec/elements/service-interfaces.md)). Применение `WithWorker` к ServiceTask,
@@ -210,7 +210,7 @@ footgun'а, что и дефолт backoff-вместо-`PT0S` (§2.7). Дефо
 
 **Интерфейс — это контракт; реализации сменяемы (batteries-included по умолчанию).** Операции очереди заданий
 выше (`Enqueue` / `FetchAndLock` / report / `ExtendLock`) — это **стандартный интерфейс `WorkerDispatcher`** —
-точка расширения ([SAD-001 v.1 §11](../SAD-001-vision-and-architecture.md)). gobpm поставляет **batteries-included
+точка расширения ([SAD-001, §11](../SAD-001-vision-and-architecture.md)). gobpm поставляет **batteries-included
 дефолтную реализацию** (`localdispatcher`): **in-memory** job-store + **локальный пул воркеров**, делающий
 fetch-and-lock, не требующий никакой дополнительной инфраструктуры. Это *одна* реализация интерфейса, а не сам
 интерфейс — embedder может поставить альтернативу: **durable** store (отложено, ADR-009) для переживающих
@@ -218,7 +218,7 @@ fetch-and-lock, не требующий никакой дополнительн�
 gRPC, отложено до ADR-004) для out-of-process / cross-host воркеров. **Сторона движка идентична** во всех трёх —
 он лишь `Enqueue`'ит и потребляет доклады. Сетевой протокол и durable store здесь вне области.
 
-**Выбор движка — fetch-and-lock (pull), выровнено на Camunda. Пересматривает SAD-001 §13.2.** Этот ADR
+**Выбор движка — fetch-and-lock (pull), выровнено на Camunda. Пересматривает SAD-001, §13.2.** Этот ADR
 **разворачивает** модель прямого диспатча («не очередь»), первоначально зарезервированную в
 [SAD-001, §13.2](../SAD-001-vision-and-architecture.md), в пользу external-task fetch-and-lock из Camunda 7,
 потому что pull строго лучше для целей gobpm: (a) **развязка** — движку никогда не нужно дотягиваться до
@@ -266,7 +266,7 @@ HTTP/JSON (отложено до ADR-004), выражения gobpm in-process**
 *классифицировать fault*. При отсутствии mapping'а payload `Complete` воркера берётся как `outMessage` напрямую
 (он должен совпадать по форме); **обязательный** output-путь, который ответ не удовлетворяет, — это **fault**
 (ответ воркера нарушил контракт → технический, §2.6). Граница маршалинга — ровно тот message-контракт, на
-который опирается SAD-001 §13.2 («inputs bounded by the activity's DataInputs, not the full instance context»).
+который опирается SAD-001, §13.2 («inputs bounded by the activity's DataInputs, not the full instance context»).
 *(Входная сторона симметрична: `Job.Input` — это забинженный `inMessage` выше; input-mapping, формирующий запрос
 для generic HTTP-адаптера, едет с транспортом — ADR-004.)*
 
@@ -295,7 +295,7 @@ in-process-**исполнитель** Operation (тело `Implementor` у messa
   `Failing → Failed` и распространяется по стандартной цепочке обработки ошибок (вверх по цепочке областей к
   сопоставляющемуся Error-**граничному событию** / **event sub-process**, непойманная → инцидент, ADR-036, §2.1;
   [event-handling.md](../../bpmn-spec/semantics/event-handling.md) §1, §11; обрабатывается согласно
-  [ADR-018 v.1](../ADR-018-boundary-events-and-activity-interruption.md)). Никогда не ретраится —
+  [ADR-018](../ADR-018-boundary-events-and-activity-interruption.md)). Никогда не ретраится —
   детерминированный исход модели. Отображённый `errorCode` **должен соответствовать одному из объявленных у
   `Operation` Error'ов `errorRef`**, чтобы граничное событие могло его перехватить.
 
@@ -522,8 +522,8 @@ sequenceDiagram
 - **Транспорт, ретрай, классификация и таймаут — НЕ в BPMN.** BPMN моделирует лишь бизнес-fault (`errorRef`).
   Очередь заданий, классификация технический-vs-бизнес, политика ретраев, полномочие mapping'а и
   in-process-таймаут — это расширения движка, зарезервированные
-  [SAD-001 v.1 §11/§13.2](../SAD-001-vision-and-architecture.md). Дефолты следуют Camunda 7 (§1, §2.4–§2.9).
-- **Fetch-and-lock (pull), выровнено на Camunda — пересматривает SAD-001 §13.2** (было «direct dispatch, not a
+  [SAD-001, §11 and §13.2](../SAD-001-vision-and-architecture.md). Дефолты следуют Camunda 7 (§1, §2.4–§2.9).
+- **Fetch-and-lock (pull), выровнено на Camunda — пересматривает SAD-001, §13.2** (было «direct dispatch, not a
   queue»): §2.4.
 - **`ExtendLock` ограничен потолком** конфигурируемого `maxLockDuration` (щедрый-конечный дефолт), отклоняясь от
   фактически-безграничного `extendLock` у Camunda 7 — liveness-охрана против воркера, монополизирующего job —
@@ -538,14 +538,14 @@ sequenceDiagram
   перемещает бандл на сторону движка (сырой `{code, body}` обратно) для недоверенных воркеров — §2.5, §2.6, §2.7.
 - **In-process `WithTimeout` — opt-in** (по умолчанию безграничный, выровнено на Camunda); он ограничивает трек,
   а не операцию (Go не может убить goroutine) — §2.9.
-- **Исчерпанные ретраи поднимают инцидент, это решено в ADR-036** — §2.8.
+- **Исчерпанные ретраи поднимают инцидент** (§2.8), это решено в ADR-036.
 
 ## 4. Рассмотренные альтернативы
 
 | # | Решение | Альтернативы | Выбор — почему |
 |---|---|---|---|
 | 1 | Выбор локуса | (a) явная опция `WithWorker`; (b) выведенный из вида операции; (c) из атрибута `implementation` | **(a)** — выполнение off-process операционно весомо; выбор должен быть явным и видимым на этапе сборки, а не молча выведенным. |
-| 2 | Модель внешнего транспорта | (a) **асинхронная очередь заданий / fetch-and-lock (pull)**; (b) прямой диспатч (push) — движок вызывает воркера; (c) push, обёрнутый в goroutine движка для асинхронности | **(a)** — pull развязывает (нет адресации воркера), **дружественен к дегидрации** (нет удерживаемой goroutine — ждущий воркера процесс персистируем, включая ADR-009) и даёт ретрай-как-re-enqueue + устойчивость-к-падению-как-истечение-лока бесплатно. (b)/(c) держат живой вызов, который движок не может персистировать. **Разворачивает SAD-001 §13.2.** |
+| 2 | Модель внешнего транспорта | (a) **асинхронная очередь заданий / fetch-and-lock (pull)**; (b) прямой диспатч (push) — движок вызывает воркера; (c) push, обёрнутый в goroutine движка для асинхронности | **(a)** — pull развязывает (нет адресации воркера), **дружественен к дегидрации** (нет удерживаемой goroutine — ждущий воркера процесс персистируем, включая ADR-009) и даёт ретрай-как-re-enqueue + устойчивость-к-падению-как-истечение-лока бесплатно. (b)/(c) держат живой вызов, который движок не может персистировать. **Разворачивает SAD-001, §13.2.** |
 | 3 | Форма пути выполнения | (a) полностью асинхронный wait-node (park + resume на доклад); (b) синхронный диспатч на goroutine трека | **(a)** — воркеры завершаются асинхронно; только wait-node это моделирует, и он переиспользует park-машинерию ADR-017 / ADR-020. |
 | 4 | Расположение и механизм ретраев | (a) политика уровня движка, **re-enqueue** с backoff; (b) моделировать ретраи в графе процесса; (c) sleep в per-job goroutine | **(a)** — ретраи — это инфра, не забота модели; re-enqueue не требует удерживаемой goroutine и персистируем. |
 | 5 | Обработка fault'ов | (a) классифицировать бизнес vs технический; (b) трактовать каждый fault как BPMN-ошибку | **(a)** — ретрай детерминированного бизнес-отказа неверен; fault на транзиентном таймауте столь же неверен. |
@@ -561,7 +561,7 @@ sequenceDiagram
 
 **Плюсы.**
 
-- Seam `WorkerDispatcher` ([SAD-001 v.1 §11/§13.2](../SAD-001-vision-and-architecture.md)) наконец
+- Seam `WorkerDispatcher` ([SAD-001, §11 and §13.2](../SAD-001-vision-and-architecture.md)) наконец
   **задействован** — ServiceTask получает полностью асинхронный путь внешнего воркера.
 - **Дружественен к дегидрации** — движок не держит **живого вызова** для ждущей воркера задачи, только задание в
   очереди и запаркованный трек: процесс, ожидающий воркера, **персистируем**, прямо включая durability-историю
@@ -581,7 +581,7 @@ sequenceDiagram
 
 - ServiceTask получает **путь wait-node** (отвод в парковку, синтетическое событие завершения, роль
   event-processor) — зеркаля путь wait-node у UserTask
-  ([ADR-020 v.1](../ADR-020-human-interaction-execution-model.md)); больше движущихся частей, чем у чистого
+  ([ADR-020](../ADR-020-human-interaction-execution-model.md)); больше движущихся частей, чем у чистого
   синхронного вызова.
 - **Job-store с управлением локами** — реальная инфраструктура даже in-memory: длительность лока, истечение
   лока, heartbeat/`ExtendLock`, тайминг ретраев. Большая поверхность 0.1.x, чем вызов хендлера.
@@ -637,7 +637,7 @@ in-process-таймаута.
 - **Отложено.**
   - **Удалённый транспорт** (HTTP long-poll / gRPC fetch-and-lock + report) **и batteries-included binding
     mapper'а HTTP/REST** (`JSON body + JSONPath + HTTP-status`, разделяемый `ErrorMapper` / `WithOutputMapping`)
-    → **ADR-004** ([SAD-001 v.1 §13.2](../SAD-001-vision-and-architecture.md)).
+    → **ADR-004** ([SAD-001, §13.2](../SAD-001-vision-and-architecture.md)).
   - **Durable job-store** и дегидрация ждущих воркера / in-flight-timeout задач → с более широкой работой по
     персистентности (**ADR-009**).
   - **Валидация выходов воркера / схемы** (защита от нечестного воркера) → будущая работа (§2.6 честное
@@ -648,11 +648,11 @@ in-process-таймаута.
 - **Вверх:** [SAD-001](../SAD-001-vision-and-architecture.md), §11 (таблица расширений — `WorkerDispatcher`),
   §13.1 and §13.2 (удалённое выполнение на уровне задачи, модель воркера — **этот ADR пересмотрел
   §13.2** на fetch-and-lock, и родительский документ фиксирует этот пересмотр).
-- **Вбок:** [ADR-001 v.6](../ADR-001-execution-model.md) (модель выполнения),
-  [ADR-011 v.5](../ADR-011-process-data-flow.md) (модель операции / потока данных),
-  [ADR-017 v.1](../ADR-017-channel-based-event-processing.md) §2 (park/resume wait-node),
-  [ADR-018 v.1](../ADR-018-boundary-events-and-activity-interruption.md) (граничные error-события, прерывание
-  activity), [ADR-020 v.1](../ADR-020-human-interaction-execution-model.md) (шаблон wait-node UserTask).
+- **Вбок:** [ADR-001](../ADR-001-execution-model.md) (модель выполнения),
+  [ADR-011](../ADR-011-process-data-flow.md) (модель операции / потока данных),
+  [ADR-017](../ADR-017-channel-based-event-processing.md), §2 (park/resume wait-node),
+  [ADR-018](../ADR-018-boundary-events-and-activity-interruption.md) (граничные error-события, прерывание
+  activity), [ADR-020](../ADR-020-human-interaction-execution-model.md) (шаблон wait-node UserTask).
 - **BPMN 2.0 (вендоренный extract):** [tasks.md](../../bpmn-spec/semantics/tasks.md) §13.3.3 (семантика
   ServiceTask, fault'ы), [service-interfaces.md](../../bpmn-spec/elements/service-interfaces.md) (Operation,
   `errorRef`), [event-handling.md](../../bpmn-spec/semantics/event-handling.md) §10.5.1/.6/.7 (распространение
@@ -668,4 +668,4 @@ in-process-таймаута.
 
 | Версия | Дата | Автор | Изменение |
 |---|---|---|---|
-| v.1 | 2026-07-05 | Руслан Габитов | Первичный черновик — два локуса: in-process (по умолчанию, синхронный, опциональные отмена/таймаут `WithTimeout`) и внешние воркеры (wait-node, который **ставит в очередь** на асинхронную **fetch-and-lock** очередь заданий; воркеры забирают, выполняют, докладывают; доклад возобновляет запаркованный трек). Переопределяет seam `WorkerDispatcher` из блокирующего диспатча в очередь заданий и **пересматривает SAD-001 §13.2** (прямой диспатч → fetch-and-lock) ради развязки + дегидрации. Классификация исхода по **code + body** (самоклассификация воркера + first-class декларативный `ErrorMapper` → BPMN Error / status-переменная `WithStatus` / технический), с ручкой доверия `WithWorkerTrust` (`WorkerTrusted` по умолчанию / `EngineAuthoritative`), управляющей тем, где выполняется весь бандл политики (output mapping + классификация + ретрай) — отправлен воркеру (наименьшее число round-trip'ов, внутренние ретраи) или оставлен на стороне движка; binding JSONPath/HTTP отложен до ADR-004. Расширяемая политика ретраев (выровненный на Camunda дефолт 3× + backoff, ретрай = re-enqueue или внутри воркера по доверию). Incident-подобный терминал исчерпанных ретраев. Удалённый транспорт, durable job-store, first-class Incident и валидация выходов воркера отложены. |
+| v.1 | 2026-07-05 | Руслан Габитов | Первичный черновик — два локуса: in-process (по умолчанию, синхронный, опциональные отмена/таймаут `WithTimeout`) и внешние воркеры (wait-node, который **ставит в очередь** на асинхронную **fetch-and-lock** очередь заданий; воркеры забирают, выполняют, докладывают; доклад возобновляет запаркованный трек). Переопределяет seam `WorkerDispatcher` из блокирующего диспатча в очередь заданий и **пересматривает SAD-001, §13.2** (прямой диспатч → fetch-and-lock) ради развязки + дегидрации. Классификация исхода по **code + body** (самоклассификация воркера + first-class декларативный `ErrorMapper` → BPMN Error / status-переменная `WithStatus` / технический), с ручкой доверия `WithWorkerTrust` (`WorkerTrusted` по умолчанию / `EngineAuthoritative`), управляющей тем, где выполняется весь бандл политики (output mapping + классификация + ретрай) — отправлен воркеру (наименьшее число round-trip'ов, внутренние ретраи) или оставлен на стороне движка; binding JSONPath/HTTP отложен до ADR-004. Расширяемая политика ретраев (выровненный на Camunda дефолт 3× + backoff, ретрай = re-enqueue или внутри воркера по доверию). Incident-подобный терминал исчерпанных ретраев. Удалённый транспорт, durable job-store, first-class Incident и валидация выходов воркера отложены. |

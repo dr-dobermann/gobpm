@@ -117,8 +117,8 @@ func (Provider) Authorize(context.Context, auth.Request) error   // always nil
 ```
 
 It is the engine's default precisely because gobpm delegates authorization to
-the host by default (design: [ADR-002 — extension architecture](../../design/ADR-002-extension-architecture.md),
-§4.2/§6). A closed system opts out by installing a provider that denies by
+the host by default (design: [ADR-002](../../design/ADR-002-extension-architecture.md),
+§4.2 and §6). A closed system opts out by installing a provider that denies by
 default and allows explicitly — the inverse of `allowall`.
 
 ## How the engine uses it
@@ -136,7 +136,7 @@ authorization slot:
 > vocabulary, and the default are in place, but the engine does not yet call
 > `Authorize` at the start/claim/cancel call-sites — enforcement wiring and a
 > production authorization contract are owned by their own design work
-> (ADR-002 §4.2/§6; the auth package doc calls this out). Install a provider now
+> (ADR-002, §4.2 and §6; the auth package doc calls this out). Install a provider now
 > to be ready; treat it as the extension point, not an active gate, until those
 > call-sites land.
 

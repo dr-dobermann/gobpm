@@ -7,13 +7,13 @@
 | Дата | 2026-12-26 |
 | Владелец | Руслан Габитов |
 | Замещает | — |
-| Уточняет | [SAD-001 v.1 §11 Extension Model](../SAD-001-vision-and-architecture.md) |
+| Уточняет | [SAD-001, §11 Extension Model](../SAD-001-vision-and-architecture.md) |
 
 > EN-оригинал — канонический: [ADR-002-extension-architecture.md](../ADR-002-extension-architecture.md). Этот файл — его перевод (twin).
 
 ## 1. Контекст
 
-SAD-001 §11 назвал каталог расширений и сказал «Go-идиоматично: интерфейсы + функциональные опции». Этот ADR фиксирует набор интерфейсов, паттерн сборки, разделение public/internal, политику реализаций-по-умолчанию и конвенции для adapter-модулей.
+SAD-001, §11 назвал каталог расширений и сказал «Go-идиоматично: интерфейсы + функциональные опции». Этот ADR фиксирует набор интерфейсов, паттерн сборки, разделение public/internal, политику реализаций-по-умолчанию и конвенции для adapter-модулей.
 
 Текущий код уже содержит частичную поверхность расширений, в основном в `internal/`:
 
@@ -30,13 +30,13 @@ SAD-001 §11 назвал каталог расширений и сказал «
 - `pkg/thresher/thresher.go` экспонирует `Thresher.New(id string)` — конструктор с одним аргументом; **нет способа внедрить расширения при конструировании**.
 - `Thresher` запускает реестр инстансов + регистрацию событий, но не имеет точки внедрения Repository, Logger, Tracer, Clock или любой другой инфраструктуры.
 
-**Отсутствующие точки расширения** (по SAD-001 §11): `Repository`, `Logger`, `Tracer`, `MetricsRecorder`, `Clock`, `MessageBroker`, `AuthorizationProvider`, `WorkerDispatcher`. Ни у одного из них пока нет интерфейса нигде.
+**Отсутствующие точки расширения** (по SAD-001, §11): `Repository`, `Logger`, `Tracer`, `MetricsRecorder`, `Clock`, `MessageBroker`, `AuthorizationProvider`, `WorkerDispatcher`. Ни у одного из них пока нет интерфейса нигде.
 
 Решение ниже устанавливает каталог, разделение public/internal, паттерн сборки и то, как существующая поверхность расширений эволюционирует, чтобы вписаться в него.
 
 ## 2. Решение
 
-**Двухслойная модель расширений. Расширения уровня движка регистрируются однократно при конструировании `Thresher` через функциональные опции; контекст уровня instance (существующий `RuntimeEnvironment`) собирается на каждый instance из расширений уровня движка плюс концерны, скоупированные по instance. Все интерфейсы расширений живут в `pkg/`; реализации-по-умолчанию поставляются в ядре; production-реализации живут в модулях `adapters/*` по SAD-001 §9.2.**
+**Двухслойная модель расширений. Расширения уровня движка регистрируются однократно при конструировании `Thresher` через функциональные опции; контекст уровня instance (существующий `RuntimeEnvironment`) собирается на каждый instance из расширений уровня движка плюс концерны, скоупированные по instance. Все интерфейсы расширений живут в `pkg/`; реализации-по-умолчанию поставляются в ядре; production-реализации живут в модулях `adapters/*` по SAD-001, §9.2.**
 
 Сводная таблица:
 
@@ -59,7 +59,7 @@ SAD-001 §11 назвал каталог расширений и сказал «
 |---|---|---|
 | **Go-пакет `plugin` (.so-файлы)** | Движок dlopen()-ит shared-объекты в рантайме; пользователи компилируют свой плагин отдельно. | Отклонено. Поддержка Mac/Windows частичная; совместимость версий хрупкая; конфликтует с ценностным предложением статичных бинарников Go; неидиоматично. |
 | **Generic-интерфейсы + связывание на этапе компиляции** — выбрано | Пользователи реализуют Go-интерфейсы; передают реализации в конструктор движка; стандартный `go build` производит один бинарник. | Выбрано. Нативный Go-паттерн; работает на всех платформах; отлаживаемость и наблюдаемость — обычная Go-семантика. |
-| **gRPC sidecar-плагины (стиль Hashicorp)** | Плагины — отдельные процессы, общение с которыми идёт через gRPC. | Отклонено для v.1. Тяжеловесно; вводит IPC-режимы отказа для того, что по сути является in-process библиотекой. Может быть переоценено для distribution-истории слоя рантайма (по [SAD-001 §13](../SAD-001-vision-and-architecture.md)), но не для ядра. |
+| **gRPC sidecar-плагины (стиль Hashicorp)** | Плагины — отдельные процессы, общение с которыми идёт через gRPC. | Отклонено для v.1. Тяжеловесно; вводит IPC-режимы отказа для того, что по сути является in-process библиотекой. Может быть переоценено для distribution-истории слоя рантайма (по [SAD-001, §13](../SAD-001-vision-and-architecture.md)), но не для ядра. |
 
 ### 3.2 Паттерн сборки
 
@@ -147,13 +147,13 @@ engine, _ := thresher.New("my-engine",
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-`RuntimeEnvironment` уровня instance — это то, что узлы видят во время исполнения. По двухслойной модели из [ADR-001 v.4](../ADR-001-execution-model.md) (Instance + track; token — проекция шага track'а), он передаётся в track'и; track'и читают его для lookup'ов по scope, продукции событий и т.д.
+`RuntimeEnvironment` уровня instance — это то, что узлы видят во время исполнения. По двухслойной модели из [ADR-001](../ADR-001-execution-model.md) (Instance + track; token — проекция шага track'а), он передаётся в track'и; track'и читают его для lookup'ов по scope, продукции событий и т.д.
 
 ### 4.2 Каталог расширений уровня движка
 
 | Интерфейс | Назначение | Реализация-по-умолчанию | Статус относительно текущего кода |
 |---|---|---|---|
-| `Repository` | Персистит состояние Process Instance, историю, inbox сообщений, подписки ожидания. Фундамент save/restore по ADR-001 v.4 §4.7 (инварианты рантайма) + Persistence & State ADR. | in-memory (недолговечная) | НОВЫЙ — не существует |
+| `Repository` | Персистит состояние Process Instance, историю, inbox сообщений, подписки ожидания. Фундамент save/restore по ADR-001, §4.7 (инварианты рантайма) + Persistence & State ADR. | in-memory (недолговечная) | НОВЫЙ — не существует |
 | `Logger` (core-интерфейс; `*slog.Logger` удовлетворяет ему напрямую) | Структурированное логирование | `slog.Default()` — видимый по умолчанию по [памяти проекта](../../../) | НОВЫЙ |
 | `Tracer` (в форме OTel, определён в ядре — **без импорта OTel**) | Спаны распределённой трассировки | **no-op** (спаны стоят аллокацию на каждое событие, инертны без бэкенда); opt-in в in-memory кольцо последних спанов или `adapters/otel/` | НОВЫЙ |
 | `MetricsRecorder` (в форме OTel, определён в ядре — **без импорта OTel**) | Инструменты counter / histogram / gauge | **in-memory запрашиваемый реестр** — видимый по умолчанию, дешёвый, с ограничением числа series, `Snapshot()` для тестов/диагностики; подмена на no-op или `adapters/otel/` | НОВЫЙ |
@@ -161,7 +161,7 @@ engine, _ := thresher.New("my-engine",
 | `MessageBroker` | Inbox входящих Message; маршрутизация корреляции по [docs/bpmn-spec/semantics/correlation.md](../../bpmn-spec/semantics/correlation.md) | in-memory inbox | НОВЫЙ |
 | `ExpressionEngine` | Вычисляет `FormalExpression` (BPMN conditionExpression, условия gateway, кардинальность MI и т.д.) | простой Go-нативный evaluator | РАСШИРЯЕТ — `data.FormalExpression` существует; движок оборачивает |
 | `AuthorizationProvider` | Авторизует чувствительные операции (старт Process, claim UserTask, отмена Instance, …) | «разрешить всё» | НОВЫЙ |
-| `WorkerDispatcher` | Диспетчеризует подходящие Task (ServiceTask / GlobalTask) удалённым воркерам по [SAD-001 §13.2](../SAD-001-vision-and-architecture.md) | in-process локальное исполнение | НОВЫЙ |
+| `WorkerDispatcher` | Диспетчеризует подходящие Task (ServiceTask / GlobalTask) удалённым воркерам по [SAD-001, §13.2](../SAD-001-vision-and-architecture.md) | in-process локальное исполнение | НОВЫЙ |
 | `EventHub` | Центральное распределение событий (существующий богатый интерфейс) | in-memory hub (текущая реализация) | **INTERNAL** — execution-обвязка, не точка расширения: нет use-case'а подмены (distribution живёт на границах — `MessageBroker`/`Repository`/`WorkerDispatcher`), а его контракт несёт тонкости внутренней корректности из FIX-001. Остаётся в `internal/eventproc`; будущий ADR может промоутить его, если когда-нибудь понадобится подключаемый hub (internal→public не ломает; обратное — ломает). |
 | `TaskDistributor` | Маршрутизация UserTask людям (композит концернов `Renderer` + `Registrator`) | no-op-дистрибьютор | **РЕШЕНО** в ADR-020, §2.2: это граница, которую предоставляет встраивающее приложение; в набор контрактов скелета она не входила. |
 
@@ -245,7 +245,7 @@ type Instance struct {
     scope       scope.Scope
     eventProd   EventProducer
     rr          interactor.Registrator   // human interaction (internal; promotion deferred)
-    // ... per ADR-001 v.4
+    // ... per ADR-001
 }
 
 // Instance-local — direct (engine-level methods are promoted from the embedded
@@ -261,7 +261,7 @@ func (i *Instance) RenderRegistrator() interactor.Registrator { return i.rr }
 ```go
 type track struct {
     inst *Instance                       // the ONLY external object track gets at construction
-    // ... per ADR-001 v.4
+    // ... per ADR-001
 }
 
 // Uniform call style — track doesn't need to know which call is "instance" vs "engine":
@@ -276,7 +276,7 @@ t.inst.Repository()                      // engine service — promoted from emb
 
 - Track'у уже нужна ссылка на Instance (для скоупированных по instance концернов вроде `Scope` и `ID`). Добавление ВТОРОЙ ссылки для сервисов движка дублирует обвязку без выигрыша.
 - Instance — естественная точка композиции — он знает instance И держит ссылку на конфиг движка.
-- У track'а всегда лишь одна внешняя зависимость: его владеющий Instance. Проще для новых контрибьюторов, проще для тестирования, проще в обвязке горутин по ADR-001 v.4.
+- У track'а всегда лишь одна внешняя зависимость: его владеющий Instance. Проще для новых контрибьюторов, проще для тестирования, проще в обвязке горутин по ADR-001.
 - «Instance для исполнения, не для хранения рантайм-значений» удовлетворяется композицией: Instance **встраивает `EngineRuntime` Thresher'а** (держателя разрешённых значений); методы уровня движка промоутятся из него, а не переопределяются. Рантайм-значения принадлежат движку (`EngineRuntime`); Instance экспонирует их через встраивание.
 
 Существующий паттерн (Instance реализует RuntimeEnvironment) сохранён; вклад этого ADR в него — лишь расширенный интерфейс (дополнительный набор методов уровня движка).
@@ -370,7 +370,7 @@ configuration:
 - **Tracer, MetricsRecorder, AuthorizationProvider**: no-op. «Видимо-по-умолчанию» не применяется, потому что Go stdlib не имеет разумного дефолта для них; пользователи делают opt-in через адаптеры.
 - **Repository, MessageBroker**: in-memory, недолговечные. Подходят для тестов / встроенного недолгоживущего использования; production подменяет через адаптер.
 - **Clock**: wall clock. Тесты внедряют поддельный clock для зависящего от времени поведения BPMN (Timer-события).
-- **WorkerDispatcher**: in-process локальное исполнение. Позиция «distribution через opt-in» из SAD-001 §13.
+- **WorkerDispatcher**: in-process локальное исполнение. Позиция «distribution через opt-in» из SAD-001, §13.
 - **ExpressionEngine**: минимальный Go-нативный evaluator, поддерживающий простые выражения; пользователи подключают JUEL / FEEL / и т.д. через адаптер.
 - **EventHub**: остаётся internal (`internal/eventproc/eventhub`) — execution-обвязка, не публичное расширение (см. §4.2).
 - **TaskDistributor**: no-op-дистрибьютор; настоящий предоставляет встраивающее приложение (ADR-020, §2.2).
@@ -379,7 +379,7 @@ configuration:
 
 ### 4.6 Конвенции adapter-модулей
 
-По multi-module монорепо SAD-001 §9.2:
+По multi-module монорепо SAD-001, §9.2:
 
 - Каждый адаптер — собственный Go-модуль: `github.com/dr-dobermann/gobpm/adapters/<name>` со своим `go.mod`.
 - Адаптер ОБЯЗАН реализовывать один или более публичных интерфейсов расширений из ядра (`pkg/`).
@@ -421,12 +421,12 @@ configuration:
 | Разделение EngineRuntime / RuntimeEnvironment | `RuntimeEnvironment` (internal) со встраиванием `scope.Scope`, `InstanceID()`, `EventProducer()`, `RenderRegistrator()` | **Выделить `EngineRuntime`** (accessor'ы расширений уровня движка: `Logger`, `Tracer`, `MetricsRecorder`, `Clock`, `Repository`, `ExpressionEngine`, `MessageBroker`, `AuthorizationProvider`, `WorkerDispatcher`) → **public** (`pkg/`, путь по ADR-003), реализуемый `Thresher`. `RuntimeEnvironment` **остаётся internal**, встраивает публичный `EngineRuntime` и сохраняет `scope.Scope`/`InstanceID()`/`EventProducer()`/`RenderRegistrator()` (все internal-типизированные). `EventHub`/`EventProducer` и взаимодействие с человеком остаются internal. | Промоутить только `EngineRuntime` в `pkg/`; оставить `RuntimeEnvironment` в `internal/renv`. |
 | Instance-как-реализация-RE | Уже сделано в текущем коде | Сохранено; track видит только `*Instance` и вызывает единообразный набор методов | Без изменения отношений — Instance продолжает реализовывать (расширенный) интерфейс RuntimeEnvironment. Добавить новые методы-делегаты уровня движка в Instance, каждый форвардит в конфиг движка. |
 | Стартовое логирование Thresher | Нет стартового логирования | Thresher эмитит стартовый отчёт (баннер + дамп конфигурации по расширениям) INFO-записями на каждый успешный вызов `New` (§4.4.1) | `logStartupConfig` в Thresher. Видим по умолчанию; каждый блок отключаем через `WithoutBanner()` / `WithoutStartupConfig()` (v.2). |
-| Интерфейс Repository | Не существует | Определить `Repository` в `pkg/` с методами checkpoint / load / list-in-flight по ADR-001 v.4 §4.7 + Persistence & State ADR | Реализовать in-memory дефолт. Добавить в конфиг `Thresher`. |
+| Интерфейс Repository | Не существует | Определить `Repository` в `pkg/` с методами checkpoint / load / list-in-flight по ADR-001, §4.7 + Persistence & State ADR | Реализовать in-memory дефолт. Добавить в конфиг `Thresher`. |
 | Logger / Tracer / MetricsRecorder | Не существуют | `Logger` = slog-удовлетворяемый core-интерфейс; `Tracer`/`MetricsRecorder` = core-интерфейсы в форме OTel (без импорта OTel — SAD-001 G2) | Дефолты: `slog.Default()` Logger; **in-memory запрашиваемый реестр** Metrics (с cap на series, `Snapshot()`); **no-op** Tracer (in-mem кольцо спанов + OTel — opt-in). Реальный OTel в `adapters/otel/`. |
 | Clock | Не существует | Определить интерфейс `Clock` в `pkg/` | Реализовать wall-clock дефолт. Внедрить в обработку Timer-событий. |
 | MessageBroker | Не существует | Определить в `pkg/` по [bpmn-spec/semantics/correlation.md](../../bpmn-spec/semantics/correlation.md) | Реализовать in-memory inbox дефолт. |
 | AuthorizationProvider | Не существует | Определить в `pkg/`; точки-хуки на чувствительных операциях | Реализовать allow-all дефолт. Идентифицировать места вызова hook-point'ов. |
-| WorkerDispatcher | Не существует | Определить в `pkg/` по [SAD-001 §13.2](../SAD-001-vision-and-architecture.md) | Реализовать in-process dispatch дефолт. |
+| WorkerDispatcher | Не существует | Определить в `pkg/` по [SAD-001, §13.2](../SAD-001-vision-and-architecture.md) | Реализовать in-process dispatch дефолт. |
 | ExpressionEngine | Частично: `data.FormalExpression` в `pkg/model/data/` | Обернуть вычисление `FormalExpression` в интерфейс `ExpressionEngine` на уровне `pkg/` | Промоутить / добавить ExpressionEngine. Дефолт использует существующий Go-evaluator. |
 | EventHub | `internal/eventproc.EventHub` (внешне нереализуемый) | **Остаётся internal** — execution-обвязка, не точка расширения (§4.2) | Без изменений. |
 | TaskDistributor / RenderRegistrator | `internal/interactor.Registrator` + экосистема `Renderer` | Не входит в скелет, **решено** в ADR-020, §2.2 — кластер сцеплен и навязывает выбор слоения model→tasks | Без изменений в скелете; внутренний кластер и `RenderRegistrator()` остаются как есть. |
@@ -457,7 +457,7 @@ configuration:
 
 - **ADR-003 Module Layout**: определяет, где именно живёт каждый интерфейс в дереве подкаталогов `pkg/`. Вероятные кандидаты: `pkg/extension/` (единый подпакет) или один подпакет на концерн (`pkg/persistence`, `pkg/observability`, `pkg/auth`, `pkg/expression` и т.д.).
 - **ADR-004 Runtime Environment Contract**: слой рантайма связывает production-grade адаптеры (postgres + otel + oidc + casbin + …) в движок через эти опции расширений.
-- **ADR-001 Execution Model (v.3)**: `Repository` — это интерфейс персистентности, на который нацелены инварианты рантайма из ADR-001 v.4 §4.7 (и Persistence & State ADR). `Logger` / `Tracer` / `MetricsRecorder` потребляют рантайм-поток событий instance — единый поток `trackEvent` и выраженное в токенах представление, выведенное из него (ADR-001 v.4 §4.3).
+- **ADR-001 Execution Model**: `Repository` — это интерфейс персистентности, на который нацелены инварианты рантайма из ADR-001, §4.7 (и Persistence & State ADR). `Logger` / `Tracer` / `MetricsRecorder` потребляют рантайм-поток событий instance — единый поток `trackEvent` и выраженное в токенах представление, выведенное из него (ADR-001, §4.3).
 
 ## 7. Verification
 
@@ -511,7 +511,7 @@ configuration:
 ```
 thresher.engine.run
   └─ thresher.instance.run        (per Process Instance)
-       └─ thresher.track.execute  (per track per ADR-001 v.4)
+       └─ thresher.track.execute  (per track per ADR-001)
             └─ thresher.step      (per node visited)
                  └─ child spans   (HTTP / DB / etc. — user code)
 ```
@@ -607,7 +607,7 @@ type ClusterAware interface {
 - `Start` вызывается во время setup'а `Run` до того, как инстансы принимаются.
 - `Stop` вызывается во время остановки движка после того, как все инстансы дренированы или завершены.
 - `HealthCheck` экспонируется слоем рантайма (по ADR-004) для liveness/readiness эндпоинтов.
-- `ClusterCompatibility` запрашивается слоем рантайма при старте, когда активен cluster-режим; любой возврат `(false, reason)` — жёсткий отказ старта. (Содержательный дизайн кластера живёт в будущем ADR Distribution & Scale; по [SAD-001 §13.5](../SAD-001-vision-and-architecture.md).)
+- `ClusterCompatibility` запрашивается слоем рантайма при старте, когда активен cluster-режим; любой возврат `(false, reason)` — жёсткий отказ старта. (Содержательный дизайн кластера живёт в будущем ADR Distribution & Scale; по [SAD-001, §13.5](../SAD-001-vision-and-architecture.md).)
 
 Адаптеры, которые их не реализуют, просто работают. Это progressive enhancement — маленькие адаптеры остаются простыми; большие адаптеры получают хуки жизненного цикла, когда они им нужны.
 
@@ -641,18 +641,18 @@ func TestPostgresRepository(t *testing.T) {
 
 ### 8.5 Разделение audit- и ops-событий
 
-Два различных концерна выводятся из **единого** in-memory рантайм-потока событий (ADR-001 v.4 §4.3 — `trackEvent`, track → loop; нет второго live-канала). Это два *представления* этого потока, а не два канала:
+Два различных концерна выводятся из **единого** in-memory рантайм-потока событий (ADR-001, §4.3 — `trackEvent`, track → loop; нет второго live-канала). Это два *представления* этого потока, а не два канала:
 
 | Концерн | Представление / источник | Долговечность | Примеры |
 |---|---|---|---|
-| **Audit-события** — комплаенс, не-должны-теряться | **BPMN-наблюдаемое, выраженное в токенах представление**, выведенное из потока (split / merged / waiting / consumed — ADR-001 v.4 §4.3) | Долговечны; требуется персистентный подписчик | «Пользователь X сделал claim UserTask Y», «Процесс стартован Z», «Авторизация отклонена: user=A action=cancel resource=instance/123» |
-| **Ops-события** — диагностика, потеря-приемлема | **сырые переходы track/step** (`trackEvent` + конечный автомат track'а — ADR-001 v.4 §4.2/§4.3) | Best-effort; подписчики Logger/Tracer/MetricsRecorder | «track вошёл в TrackExecutingStep», «StepPrologued завершён», «fork породил новый track» |
+| **Audit-события** — комплаенс, не-должны-теряться | **BPMN-наблюдаемое, выраженное в токенах представление**, выведенное из потока (split / merged / waiting / consumed — ADR-001, §4.3) | Долговечны; требуется персистентный подписчик | «Пользователь X сделал claim UserTask Y», «Процесс стартован Z», «Авторизация отклонена: user=A action=cancel resource=instance/123» |
+| **Ops-события** — диагностика, потеря-приемлема | **сырые переходы track/step** (`trackEvent` + конечный автомат track'а — ADR-001, §4.2 and §4.3) | Best-effort; подписчики Logger/Tracer/MetricsRecorder | «track вошёл в TrackExecutingStep», «StepPrologued завершён», «fork породил новый track» |
 
 Audit-подписчики ДОЛЖНЫ (SHOULD) использовать долговечный транспорт (DB-запись на событие, Kafka с ack и т.д.). Ops-подписчики МОГУТ использовать best-effort транспорт (in-memory каналы, UDP, fire-and-forget).
 
 Смешивание двух (audit-поля включены в ops-логи; ops-шум включён в audit-trail) создаёт комплаенс-трение (аудиторы не хотят ops-шума) и ops-трение (audit-канал становится слишком тихим, чтобы по нему диагностировать).
 
-**Заметка (переоснована на двухслойной модели).** Ранний драфт ADR-002 отображал «TokenEvent = audit / TrackEvent = ops» на тогда-предварительную трёхслойную модель ADR-001; ADR-001 v.4 свернул до двух слоёв (token — проекция, не хранимый объект / отдельный канал событий). Поэтому разделение переформулировано выше как **два выведенных представления одного потока `trackEvent`** — audit = выраженная в токенах проекция, ops = сырые переходы track/step. Различия withdrawn/merged и любые будущие комплаенс-релевантные состояния токена (например, «claimed», «delegated», «escalated») производятся ADR'ами gateway/events ([ADR-005](../ADR-005-gateways-and-joins.md)/[ADR-006](../ADR-006-events-and-subscriptions.md)); audit-представление расширяется по мере их приземления. Граница предварительна, не зафиксирована.
+**Заметка (переоснована на двухслойной модели).** Ранний драфт ADR-002 отображал «TokenEvent = audit / TrackEvent = ops» на тогда-предварительную трёхслойную модель ADR-001; ADR-001 свернул до двух слоёв (token — проекция, не хранимый объект / отдельный канал событий). Поэтому разделение переформулировано выше как **два выведенных представления одного потока `trackEvent`** — audit = выраженная в токенах проекция, ops = сырые переходы track/step. Различия withdrawn/merged и любые будущие комплаенс-релевантные состояния токена (например, «claimed», «delegated», «escalated») производятся ADR'ами gateway/events ([ADR-005](../ADR-005-gateways-and-joins.md)/[ADR-006](../ADR-006-events-and-subscriptions.md)); audit-представление расширяется по мере их приземления. Граница предварительна, не зафиксирована.
 
 ### 8.6 Обратная совместимость, депрекация и чувствительные данные
 
@@ -678,8 +678,8 @@ Audit-подписчики ДОЛЖНЫ (SHOULD) использовать дол
 
 ## 9. Ссылки
 
-- [SAD-001 Vision & Architecture](../SAD-001-vision-and-architecture.md) — §11 Extension Model (этот ADR уточняет); §6 Quality Attributes; §13 Distribution & Scale (предварительно)
-- [ADR-001 v.4 Execution Model](../ADR-001-execution-model.md) — рантайм, который это расширяет: §4.7 инварианты рантайма, которые персистит Repository (+ Persistence & State ADR для долговечного checkpoint/rehydrate); §4.3 единый поток `trackEvent` + выведенное выраженное в токенах представление, которое потребляют Logger / Tracer / MetricsRecorder / audit-подписчики
+- [SAD-001](../SAD-001-vision-and-architecture.md), §11 Extension Model (этот ADR уточняет); §6 Quality Attributes; §13 Distribution & Scale (предварительно)
+- [ADR-001 Execution Model](../ADR-001-execution-model.md) — рантайм, который это расширяет: §4.7 инварианты рантайма, которые персистит Repository (+ Persistence & State ADR для долговечного checkpoint/rehydrate); §4.3 единый поток `trackEvent` + выведенное выраженное в токенах представление, которое потребляют Logger / Tracer / MetricsRecorder / audit-подписчики
 - [docs/bpmn-spec/semantics/correlation.md](../../bpmn-spec/semantics/correlation.md) — контракт MessageBroker для корреляции Message
 - [docs/bpmn-spec/semantics/data.md](../../bpmn-spec/semantics/data.md) — интеграция ExpressionEngine (вычисление FormalExpression)
 - Существующий код:
@@ -694,6 +694,6 @@ Audit-подписчики ДОЛЖНЫ (SHOULD) использовать дол
 
 | Версия | Дата | Автор | Изменение |
 |---|---|---|---|
-| v.1 | 2026-06-09 | Руслан Габитов | **Принято.** Архитектура расширений приземлена через тот единственный фундаментальный SRD скелета расширений: девять контрактов расширений уровня движка в `pkg/` с упакованными дефолтами, сборка через функциональные опции, разделение публичного `EngineRuntime` / внутреннего `RuntimeEnvironment` и `ExpressionEngine`/`Clock`, связанные в исполнение. Ключевые решения свёрнуты в этот Draft до приёмки (без построчных строк): `EventHub` оставлен internal (не точка расширения); взаимодействие с человеком `TaskDistributor` отложено в собственный ADR; телеметрия с дефолтами по стоимости; принцип ограниченных-in-memory-дефолтов (§4.2); кросс-адаптерная композиция через внедрённый `EngineRuntime` (§3.5 Паттерн C). Набор приёмки только-дефолты из §7 зелёный (`make ci`). Пины ADR-001 подняты v.3 → v.4. RU-twin отложен (batched). |
+| v.1 | 2026-06-09 | Руслан Габитов | **Принято.** Архитектура расширений приземлена через тот единственный фундаментальный SRD скелета расширений: девять контрактов расширений уровня движка в `pkg/` с упакованными дефолтами, сборка через функциональные опции, разделение публичного `EngineRuntime` / внутреннего `RuntimeEnvironment` и `ExpressionEngine`/`Clock`, связанные в исполнение. Ключевые решения свёрнуты в этот Draft до приёмки (без построчных строк): `EventHub` оставлен internal (не точка расширения); взаимодействие с человеком `TaskDistributor` отложено в собственный ADR; телеметрия с дефолтами по стоимости; принцип ограниченных-in-memory-дефолтов (§4.2); кросс-адаптерная композиция через внедрённый `EngineRuntime` (§3.5 Паттерн C). Набор приёмки только-дефолты из §7 зелёный (`make ci`). Ссылки на ADR-001 обновлены. RU-twin отложен (batched). |
 | v.2 | 2026-06-16 | Руслан Габитов | **§4.4.1 стартовое логирование пересмотрено.** Ослаблена позиция v.1 «обязательно, не опционально»: стартовый отчёт теперь два независимо отключаемых блока — `WithoutBanner()` и `WithoutStartupConfig()` — по-прежнему видимых по умолчанию (opt-out, никогда не opt-in). Прозу §4.4.1 приведено в соответствие с тем, что отгружено (баннер + по одной INFO-записи на расширение, вместо изначально иллюстрировавшейся одной структурированной строки `thresher.starting`); разделительная черта закрывает отчёт только если блок напечатался, так что подавление обоих полностью молчаливо. Строка решения §6 и строка приёмки §7 обновлены. Приземлено сопровождающим реализующим SRD. |
 | v.3 | 2026-12-26 | Руслан Габитов | **§4.4: `nil`-опция — ошибка** в каждом конструкторе, который принимает опции; конструктор без результата-ошибки её пропускает. До сих пор каждый конструктор решал сам, и большинство паниковало. |

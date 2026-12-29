@@ -30,7 +30,7 @@ flowchart LR
 `reserve-seat` and `charge-card` complete and enter the Transaction scope's
 **completion ledger**, each guarded by a **Compensation boundary** linked to its
 undo handler. Reaching the **Cancel End Event** aborts the Transaction in a
-fixed order (ADR-028 §2.3):
+fixed order (ADR-028, §2.3):
 
 1. **compensate** the completed activities — scope-wide, **reverse completion
    order**, so `refund-card` runs before `release-seat`, waiting for both;
@@ -47,7 +47,7 @@ Key semantics on display:
 - The **Cancel boundary** is a model-declared exit, always interrupting — it is
   resolved by the abort directly, never through the event bus.
 
-The Transaction also carries its two BPMN attributes (ADR-028 §2.7). The
+The Transaction also carries its two BPMN attributes (ADR-028, §2.7). The
 booking states `protocol="saga-v1"` through
 `activities.WithTransaction(activities.WithTransactionProtocol("saga-v1"))`;
 the model holds it (`tx.Transaction().Protocol()`), the engine never reads

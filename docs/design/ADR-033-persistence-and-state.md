@@ -6,7 +6,7 @@
 | Version | v.7 |
 | Date | 2026-12-27 |
 | Owner | Ruslan Gabitov |
-| Refines | [SAD-001](SAD-001-vision-and-architecture.md) §10 (save/restore as P0: "goroutines are the execution medium, persistence is the state of record"), [ADR-001](ADR-001-execution-model.md) (the runtime whose state this makes durable), [ADR-007](ADR-007-in-memory-long-waits.md) (the in-memory long-wait model — dehydration & wake-on-trigger — whose durable half this owns) |
+| Refines | [SAD-001](SAD-001-vision-and-architecture.md), §10 (save/restore as P0: "goroutines are the execution medium, persistence is the state of record"), [ADR-001](ADR-001-execution-model.md) (the runtime whose state this makes durable), [ADR-007](ADR-007-in-memory-long-waits.md) (the in-memory long-wait model — dehydration & wake-on-trigger — whose durable half this owns) |
 | Related | [ADR-006](ADR-006-events-and-subscriptions.md) (subscriptions), [ADR-013](ADR-013-instance-observability.md) (facts vs state), [ADR-014](ADR-014-message-handling.md) / [ADR-016](ADR-016-message-correlation.md) (correlation state), [ADR-017](ADR-017-channel-based-event-processing.md) (the loop as sole state owner), [ADR-021](ADR-021-service-task-execution-model.md) (the job queue's own durability), [ADR-023](ADR-023-sub-process-and-call-activity.md) (scopes, child instances), [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md) (iteration state), [ADR-026](ADR-026-compensation-events.md) (the completion ledger) |
 
 This ADR is the **Persistence & State ADR** that ADR-001, ADR-007 and the
@@ -31,11 +31,11 @@ lease is part of the record from the first one).
   (`process-lifecycle.md`). It is silent on persistence mechanics —
   the storage model is an engine concern, but the **transition points
   are normative**: they are where persisted state must be consistent.
-- **The engine's own commitments.** SAD-001 §10: save/restore is P0;
+- **The engine's own commitments.** SAD-001, §10: save/restore is P0;
   checkpoints align with lifecycle transitions; on restart the runtime
   queries the Repository for in-flight instances and rehydrates —
   "recovery should be straightforward and bounded, not a fragile
-  dance". ADR-001's invariant (relocated into ADR-007 §3): a track's
+  dance". ADR-001's invariant (relocated into ADR-007, §3): a track's
   continuation state is **fully described by position, track/step
   state, Scope data and lineage** — no hidden state on a token object;
   per-node resumable state is reached through a **per-node state
@@ -80,7 +80,7 @@ atomically per instance, containing only what cannot be re-derived:
    track/step state, lineage (fork parentage), and its scope path.
    Tokens are projections (ADR-001) — persisting the track table IS
    persisting the tokens.
-5. **Wait descriptors** — the per-node state contract of ADR-007 §3,
+5. **Wait descriptors** — the per-node state contract of ADR-007, §3,
    realized as serializable descriptors: a timer's absolute deadline
    and cycle position; a parked human task's id and
    announced/taken state; a message/signal wait's subscription key
@@ -146,7 +146,7 @@ explicit:
   message or re-announce a task whose pre-crash send raced the
   checkpoint. The receiving seams already tolerate this: a message
   finds no wait that has already fired (a non-interrupting boundary is the
-  exception, ADR-007 §2.5), the job queue reconciles by
+  exception, ADR-007, §2.5), the job queue reconciles by
   lock state (ADR-021 owns its own durability and reclaim), the task
   distributor re-announces parked tasks idempotently (the
   announce/take model of [ADR-020](ADR-020-human-interaction-execution-model.md)).
@@ -242,13 +242,13 @@ facade. The rule generalizes across every storage-backed module:
   never wraps or owns one. One handle, created by the embedder, feeds
   the engine's checkpoint store and any plugin's store alike — the
   existing composition rule promoted from adapters to all storage
-  users ([ADR-003](ADR-003-module-layout.md) §4.4: no cross-module
+  users ([ADR-003](ADR-003-module-layout.md), §4.4: no cross-module
   imports; the user composes shared resources at construction time).
 - **Namespaced schemas, per-module migrations.** Every storage-backed
   module owns a namespaced slice of the shared database (a schema or
   table prefix) with its own embedded migrations — DDL and dialect
   live inside the module's storage implementation, where they are
-  legitimate; the engine core stays storage-blind (the SAD-001 §3
+  legitimate; the engine core stays storage-blind (the SAD-001, §3
   G2 dependency posture — the zero-config engine keeps its in-memory
   defaults with no database anywhere).
 - **The `Migrator` capability convention** (optional, one method:
@@ -421,7 +421,7 @@ with the Distribution & Scale ADR (§5). The model:
   wakes an instance it has just dehydrated waits for the end of its own
   last save first.
 - **A message belongs to the engine that has the instance.** A message has
-  one receiver (ADR-006 §2.1), and its sender is told of no refusal: the
+  one receiver (ADR-006, §2.1), and its sender is told of no refusal: the
   broker has accepted the message already. An engine that has had the instance
   before may still be subscribed for it, and the broker may choose that engine.
   So an engine that is given a message for an instance it may not claim, or for
@@ -442,7 +442,7 @@ with the Distribution & Scale ADR (§5). The model:
   The engines of a group therefore share one message broker. This is the
   operator's contract, as deployment parity is.
 - **A signal is not returned.** It is given to everyone who waits for it when it
-  is thrown, and nobody keeps it (ADR-006 §2.4). The engine that has the
+  is thrown, and nobody keeps it (ADR-006, §2.4). The engine that has the
   instance receives the signals of its own reach.
 - **A claim that comes to nothing is given back.** If the instance
   cannot be rebuilt after the claim, the engine releases the lease, so
@@ -572,15 +572,15 @@ a refusal because nothing signals it. Hence the rule set:
 |---|---|
 | Transitions are the normative persist points ("engine MUST persist state" at transitions) | the vendored extract, `state-machines/activity-lifecycle.md` (BPMN §13.3.2, Fig. 13.2) |
 | The process-level lifecycle recovery re-enters | `state-machines/process-lifecycle.md` |
-| Save/restore is P0; checkpoint-at-transition; bounded recovery | SAD-001 §10 |
-| Track state = position + state + scope data + lineage; per-node state contract; immutable shared definitions | ADR-007 §3 (relocated from ADR-001) |
+| Save/restore is P0; checkpoint-at-transition; bounded recovery | SAD-001, §10 |
+| Track state = position + state + scope data + lineage; per-node state contract; immutable shared definitions | ADR-007, §3 (relocated from ADR-001) |
 | The loop as sole owner of instance state (the consistent-cut premise) | ADR-001, ADR-017 |
 | Correlation keys, the routing of a message | ADR-014, ADR-016 |
-| The job queue's own durability, lock reclaim | ADR-021 §2.4/§2.7 |
-| The completion ledger must survive (compensability of completed work) | ADR-026 §2.7 |
+| The job queue's own durability, lock reclaim | ADR-021, §2.4 and §2.7 |
+| The completion ledger must survive (compensability of completed work) | ADR-026, §2.7 |
 | The BPMN standard is silent on storage mechanics | no clause governs persistence in §13–§14; the extract covers only the state machines |
-| Instance-level distribution rides sticky ownership + persistence rehydration | SAD-001 §13 (preliminary; the future Distribution & Scale ADR's home) |
-| Composition at construction; no cross-module imports | ADR-003 §4.4 (the depguard-enforced rule §2.7 promotes) |
+| Instance-level distribution rides sticky ownership + persistence rehydration | SAD-001, §13 (preliminary; the future Distribution & Scale ADR's home) |
+| Composition at construction; no cross-module imports | ADR-003, §4.4 (the depguard-enforced rule §2.7 promotes) |
 
 ## 4. Alternatives considered
 
@@ -629,7 +629,7 @@ a refusal because nothing signals it. Hence the rule set:
   the instance record — which needs its own extraction/index design in
   the storage adapters (per §2.7's composition rule).
 - **Ledger nesting fidelity** — a completed child scope's ledger is
-  folded into its parent's entry (ADR-026 §2.1); the checkpoint
+  folded into its parent's entry (ADR-026, §2.1); the checkpoint
   flattens the fold into ordinal-ordered siblings, which preserves the
   reverse completion order the sweep runs by (§2.10 restores
   correctly) but loses the nesting and the display names. Cosmetic;
@@ -649,6 +649,6 @@ finalized); then suspend/resume and the engine pause.
 | v.5 | 2026-08-09 | Ruslan Gabitov | **Accepted** (landed via SRD-087: the unconditional child rule, the transitive claim, the finished cascade; make ci green, diff-coverage 96.3%). §2.10 gains **recovery affinity**: a parent and the children it awaits are ONE recoverable unit, so an engine claiming a parent claims its recorded call tree transitively in the same sweep, and an engine meeting a child first defers it to the parent's claim. This closes the multi-engine split that left a correctly-recovered parent unable to re-link a correctly-recovered child (#308): the failure was self-inflicted by claim granularity, not by anything wrong with either instance. Affinity is a claiming rule, not a distribution policy — §2.8's claim-first semantics and group scoping are unchanged, only the granularity of one claim grows. A child whose lease is genuinely held by a live engine stays unclaimable and the loud refusal stands. Cross-engine re-link proper (remote child handles, cross-engine completion and cancel) is explicitly NOT decided here and stays a §5 distribution concern. Implementation by the accompanying SRD. |
 | v.4 | 2026-08-06 | Ruslan Gabitov | **Composite-construct fidelity** (new §2.10, motivated by the capture-deferral stopgap and its silent siblings): faithful capture is the norm — a composite scope, sequential/parallel multi-instance, a Standard Loop, a resolving compensation sweep and an in-flight Call Activity all record their position in the document, and hydration rebuilds each at that position (never re-executing completed work); the deferral posture is retired (refusal remains only for unserializable data, loud). **Child instances are durable and symmetrically linked**: every instance — root or called child — checkpoints under the same repository/group; the parent records the call descriptor, the child the reverse linkage; recovery restores both ends (completion watch re-established, cancel cascade survives); a missing counterpart fails the restore loud — a child instance is state, not an effect, so duplicating one is designed out. §2.1 grows: item 5 covers both iteration strategies, item 6 adds the sweep position, new item 7 the call linkage; §2.2 clarifies re-enter applies to steps, not recorded composites. New §5 deferral: ledger nesting fidelity (flattening preserves sweep order; nesting/names cosmetic); the incident-store deferral refreshed to current truth — incidents are durable per instance since the incidents landing, what stays deferred is the cross-instance queryable surface. |
 | v.3 | 2026-08-04 | Ruslan Gabitov | Two partitioning principles, motivated by the first durable Repository adapter (postgres) — partitioning must be in the port's contract before a second implementation freezes it. **Engine groups** (§2.8): the group is part of the engine's configured identity (not storage wiring); records carry their creator's group and the recovery listing / wake claims are group-scoped, so several clusters may share one database without interference; an unnamed engine forms a single-engine group under its own id — clustering is explicit opt-in, never accidental (zero-config restart recovery unchanged); deployment parity becomes a per-group contract. **Tenant linkage** (§2.7): tenants partition data ownership orthogonally to groups — one instance belongs to exactly one tenant, one engine may serve many; unspecified → the default tenant (flag-designated in the registry, exactly one per engine group — never a reserved id); storage keeps a tenant registry (tenants table) that records reference; only the durable linkage lands here — tenant-scoped APIs, enforcement and lifecycle are a future Multi-tenancy ADR (new §5 deferral). §2.7's skeleton-growth list adds the group and the tenant to the record. |
-| v.2 | 2026-07-27 | Ruslan Gabitov | Pin refresh: ADR-007 authored in full and Accepted (v.2 — the in-memory dehydration & wake-on-trigger mechanism this ADR's §2.4/§2.5 delegated to), so the §Refines and §3-grounding pins move v.1 → v.2. No content change to the durable model. |
+| v.2 | 2026-07-27 | Ruslan Gabitov | References updated: ADR-007 authored in full and Accepted (the in-memory dehydration & wake-on-trigger mechanism this ADR's §2.4/§2.5 delegated to), so the references in *Refines* and in §3 now lead to it. No content change to the durable model. |
 | v.1 (Accepted) | 2026-07-27 | Ruslan Gabitov | Accepted with the first landing slice (the accompanying checkpoint/recovery SRD): the checkpoint document, the grown Repository (CAS + lease), consistent-cut capture, restart recovery with re-enter semantics and the recorded-deadline timers — all proven live, incl. the §2.8 fencing (a zombie engine's saves rejected) and the ADR-005-style incremental plan: dehydration/wake-on-trigger and suspend/resume ride the remaining slices. One §2.8 sharpening surfaced by the landing: deployment parity covers ELEMENT IDENTITY too — recovery requires stable node ids across engines (pinned ids or a serialized model). |
 | v.1 | 2026-07-26 | Ruslan Gabitov | Initial draft — the deferred Persistence & State conception: one checkpoint document per instance (identity + pinned version, status incl. `Suspended`, scope-tree data, the track table, per-node wait descriptors, the completion ledger; armed/routing state derived at hydration, never stored; schema-versioned, loud on unserializable values); the loop's consistent-cut checkpoint at the normative lifecycle transitions with a pluggable write mode; exactly-once state / at-least-once effects (correlation dedup, job-queue reclaim, idempotent re-announce); dehydration as the durable half of ADR-007's model (one model, two residency levels); wake-on-trigger hydration = single-instance recovery, per-wait-kind semantics (overdue timers fire once, tasks re-announce, subscriptions re-register); suspend/resume as status over the same machinery, engine pause filling the reserved observability slots; the Repository grows CAS + `Suspended` + opaque schema-versioned payloads. Event sourcing, persist-everything and hydration-before-durability rejected. The storage composition rule: the Repository is the checkpoint port only — one narrow port per storage consumer, the backend handle user-owned and shared at construction (no universal Repository, no db-driver seam in core — both named rejected alternatives), namespaced schemas with per-module migrations and the optional `Migrator` capability. Cluster-safe sharing (§2.8): per-instance ownership leases with CAS fencing, claim-first wake, lease-expiry orphan recovery, loud deployment-parity refusals — safety here, work distribution deferred to the Distribution & Scale ADR. Implementation rides the accompanying SRDs. |

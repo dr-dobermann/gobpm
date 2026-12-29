@@ -55,7 +55,7 @@ Before pushing, run `make ci` locally. It runs the same checks GitHub Actions ru
     no `go.mod`, since such an example is built but never run
   * `make tidy-check-all` — verifies every module's `go.mod` and `go.sum` are tidy
   * `make lint-all-modules` — runs `golangci-lint` (with the depguard
-    import-direction rules from ADR-003 §4.4) and `gofmt` on every module; use
+    import-direction rules from ADR-003, §4.4) and `gofmt` on every module; use
     `golangci-lint fmt` to fix formatting, not plain `gofmt`, since golangci
     simplifies by default and the two otherwise disagree
   * `make build-all` — builds every module

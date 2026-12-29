@@ -20,7 +20,7 @@ microseconds. What it can't give is a check by the compiler: for that a type get
 
 | | |
 |---|---|
-| BPMN category | data value adapter (ADR-011 §2.9.5) — an engine extension, not a BPMN element |
+| BPMN category | data value adapter (ADR-011, §2.9.5) — an engine extension, not a BPMN element |
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/data/adapters` |
 | Produces | a `data.Value` that also satisfies `data.Record` — a live view over a `*struct` |
 | Consumed by | every data seam unchanged: path walks, `values.SetPath`, `DiffValues`, conditions, mappings |

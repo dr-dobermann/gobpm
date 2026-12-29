@@ -6,12 +6,12 @@
 | Version | v.1 |
 | Date | 2026-08-25 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-024 v.5](ADR-024-process-interchange-converters.md) §2.9 (the artifact rows of the import-disposition table), [SAD-001 v.1.2](SAD-001-vision-and-architecture.md) §14 (the conformance scope; its model-only carrier statement lands with this record) |
+| Refines | [ADR-024](ADR-024-process-interchange-converters.md), §2.9 (the artifact rows of the import-disposition table), [SAD-001](SAD-001-vision-and-architecture.md), §14 (the conformance scope; its model-only carrier statement lands with this record) |
 
 > **Scope.** BPMN's §8.4.1 artifacts — **Association, Group, Text
 > Annotation** — become elements the model *carries*: held for BPMN loading
 > and round-trip, never executed. This is the model capability
-> [ADR-024](ADR-024-process-interchange-converters.md) §2.16 registers for
+> [ADR-024](ADR-024-process-interchange-converters.md), §2.16 registers for
 > the plain `<association>` (#323), delivered per its capability-first rule as the
 > capability's own decision record; the accompanying SRD lands it. Nothing
 > decided here runs.
@@ -41,10 +41,10 @@ Flows or Message Flows"* (§8.4.1). They are representation, not semantics:
 The engine's posture is two-sided. §2.3.1 lets execution ignore
 non-operational elements — artifacts have no token semantics. But §2.3.2
 obliges support for **import of Process diagrams**, and
-[ADR-024 v.5](ADR-024-process-interchange-converters.md) §2.8 guarantees a
+[ADR-024](ADR-024-process-interchange-converters.md), §2.8 guarantees a
 **semantic round-trip**, which can only re-emit what the model holds. The
 model holds none of the family, and the cost is recorded at the converter's
-edge: [ADR-024](ADR-024-process-interchange-converters.md) §2.16 — the
+edge: [ADR-024](ADR-024-process-interchange-converters.md), §2.16 — the
 annotation is skipped, the line to it is refused, and an ordinary annotated
 diagram fails to load.
 
@@ -60,7 +60,7 @@ preserved through interchange, and **never executed**. No engine decision
 reads an artifact; no artifact state exists on an instance.
 
 **This tier exists for BPMN loading, not for execution**, and
-[SAD-001](SAD-001-vision-and-architecture.md) §14 states that split at the
+[SAD-001](SAD-001-vision-and-architecture.md), §14 states that split at the
 architecture level: artifacts sit with the §2.3.2 loading obligation, on the
 opposite side of the table from the §2.3.1 semantics the engine animates.
 
@@ -91,7 +91,7 @@ states.
 
 The tag's second meaning — *"the Activity used for compensation"* (§8.4.1) —
 is execution semantics and already has its model representation: the
-compensation wiring of [ADR-026 v.1](ADR-026-compensation-events.md), the
+compensation wiring of [ADR-026](ADR-026-compensation-events.md), the
 boundary-attached handler and its resolved handler reference. **One document
 fact gets one model representation.** A consumed compensation association is
 not additionally materialized as an artifact — a second copy could disagree
@@ -110,16 +110,16 @@ sub-process, and a stricter rule would refuse conformant files.
 ### 2.6 The converter follows the model
 
 The import dispositions consume the capability (refining
-[ADR-024 v.5](ADR-024-process-interchange-converters.md) §2.9's artifact
+[ADR-024](ADR-024-process-interchange-converters.md), §2.9's artifact
 rows): `<textAnnotation>`, `<group>` and the plain `<association>` are
 **mapped** — parsed and preserved — in every context a container reads
 children, process-level and nested alike; `<category>` is consumed per §2.3.
 A reference the model cannot resolve — an association end or a
 `categoryValueRef` naming nothing the model holds — **degrades that one
-artifact to the ADR-024 §2.14 report**: the file loads, the artifact is
+artifact to the ADR-024, §2.14 report**: the file loads, the artifact is
 dropped, the host is told which reference failed. Never a refusal — refusing
 a file for a comment's line is the failure this capability ends — and never
-silence, because an artifact states something and ADR-024 §2.9 reserves
+silence, because an artifact states something and ADR-024, §2.9 reserves
 silent skipping for content whose absence changes nothing. The compensation
 shape keeps its existing reading (§2.4).
 
@@ -148,7 +148,7 @@ will read and does not advance the schedule.
 **Report-and-drop instead of carrying** (no model change; every plain
 association becomes a §2.14 report entry). Rejected: it fails both loading
 obligations — stripping every comment is not §2.3.2's "support of import",
-and ADR-024 §2.8 cannot re-emit what was never stored — and it leaves the
+and ADR-024, §2.8 cannot re-emit what was never stored — and it leaves the
 model unable to author an annotated definition.
 
 **Carry Association and TextAnnotation only** (the first draft of this
@@ -158,7 +158,7 @@ decision the first time a grouped diagram matters. The category machinery a
 Group needs is bounded by §2.3's embed-the-value rule.
 
 **A converter-local artifact type.** Rejected without new argument:
-[ADR-024](ADR-024-process-interchange-converters.md) §2.16 forbids the
+[ADR-024](ADR-024-process-interchange-converters.md), §2.16 forbids the
 converter compensating for a missing model capability.
 
 **An open, host-extensible artifact set** (§8.4.1's "MAY extend"). Rejected:
@@ -172,13 +172,13 @@ None. The one deliberate deferral — export re-emission — is scheduled in
 
 ## 6. References
 
-- [ADR-024 v.5](ADR-024-process-interchange-converters.md) — the disposition
+- [ADR-024](ADR-024-process-interchange-converters.md) — the disposition
   table §2.6 refines; the §2.14 report contract it reuses.
-- [ADR-024](ADR-024-process-interchange-converters.md) §2.16 — the capability
+- [ADR-024](ADR-024-process-interchange-converters.md), §2.16 — the capability
   register this answers and the capability-first ordering it obeys.
-- [ADR-026 v.1](ADR-026-compensation-events.md) — the compensation wiring
+- [ADR-026](ADR-026-compensation-events.md) — the compensation wiring
   that owns the tag's executable meaning (§2.4).
-- [SAD-001 v.1.2](SAD-001-vision-and-architecture.md) §14 — the conformance
+- [SAD-001](SAD-001-vision-and-architecture.md), §14 — the conformance
   posture; its loading-not-execution statement lands with this record (§2.1).
 - [conformance.md](../bpmn-spec/conformance.md) — the vendored scope extract
   whose visual-artifacts row this record re-classes.
@@ -189,4 +189,4 @@ None. The one deliberate deferral — export re-emission — is scheduled in
 
 | Version | Date | Author | Changes |
 |---|---|---|---|
-| v.1 | 2026-08-25 | Ruslan Gabitov | Initial decision. The model carries **the standard's three artifacts** — Association, TextAnnotation, Group — under the lanes-style model-only contract: held on `Process`/`SubProcess` for **BPMN loading and round-trip** (§2.3.2, ADR-024 §2.8), never executed (§2.3.1), never on an instance; SAD-001 §14 states the loading-not-execution split. The set is **closed** (§8.4.1's tool-extension point declined — an engine cannot re-emit a kind it does not know). A **Group embeds the CategoryValue it represents**; the Definitions-level `<category>` catalog is load-time resolution input, re-emitted from carried values, not a carried element. The **compensation association is not an artifact** (one fact, one representation — ADR-026's wiring owns it). Ends and direction follow §8.4.1 (both ends required, default direction `None`); **no containment rule is invented** where the standard is silent. Converter dispositions follow: map all three in every container context; an unresolvable reference degrades that one artifact to the ADR-024 §2.14 report — never a refusal, never silence. Export re-emission is an explicit scheduled debt (§2.7). |
+| v.1 | 2026-08-25 | Ruslan Gabitov | Initial decision. The model carries **the standard's three artifacts** — Association, TextAnnotation, Group — under the lanes-style model-only contract: held on `Process`/`SubProcess` for **BPMN loading and round-trip** (§2.3.2, ADR-024, §2.8), never executed (§2.3.1), never on an instance; SAD-001, §14 states the loading-not-execution split. The set is **closed** (§8.4.1's tool-extension point declined — an engine cannot re-emit a kind it does not know). A **Group embeds the CategoryValue it represents**; the Definitions-level `<category>` catalog is load-time resolution input, re-emitted from carried values, not a carried element. The **compensation association is not an artifact** (one fact, one representation — ADR-026's wiring owns it). Ends and direction follow §8.4.1 (both ends required, default direction `None`); **no containment rule is invented** where the standard is silent. Converter dispositions follow: map all three in every container context; an unresolvable reference degrades that one artifact to the ADR-024, §2.14 report — never a refusal, never silence. Export re-emission is an explicit scheduled debt (§2.7). |

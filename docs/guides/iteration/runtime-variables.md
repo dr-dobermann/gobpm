@@ -21,7 +21,7 @@ once because they explain the whole table:
   Those are three different things, so the guide keeps them apart:
   **instance** always means the *process* instance, an **iteration** is one
   pass of an iterating activity, and the **host** is the node that runs them
-  (SAD-001 §10.1).
+  (SAD-001, §10.1).
 - **Who needs to read it.** A `completionCondition` is evaluated outside any
   iteration, by the host, and a node inside an iterated Sub-Process reads from
   several scopes down.
@@ -183,4 +183,4 @@ way it reads any other datum.
 - [Standard Loop](standard-loop.md) · [Multi-Instance](multi-instance.md)
 - [Scope and data](../concepts/scope-and-data.md) — how a plain name and a
   `SOURCE/addr` path resolve differently
-- Design: [ADR-025 §2.9](../../design/ADR-025-activity-iteration-loop-and-multi-instance.md)
+- Design: [ADR-025, §2.9](../../design/ADR-025-activity-iteration-loop-and-multi-instance.md)

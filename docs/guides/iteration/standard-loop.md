@@ -87,9 +87,9 @@ type LoopCharacteristics interface {
 ```
 
 The interface is **sealed to the package** via an unexported marker method
-(ADR-025 §2.1): you don't implement it — you build one of the concrete kinds
+(ADR-025, §2.1): you don't implement it — you build one of the concrete kinds
 (`NewStandardLoop` here, or the Multi-Instance constructor) and hand it to
-`WithLoop`. The concrete kind selects the execution mechanism (ADR-025 §2.2);
+`WithLoop`. The concrete kind selects the execution mechanism (ADR-025, §2.2);
 an activity carries at most one.
 
 ## Build it
@@ -202,7 +202,7 @@ under [Multi-Instance](multi-instance.md#what-the-iterations-produce).
 ## Restarts
 
 A loop restored mid-flight resumes at its recorded pass (the position rides
-the instance checkpoint, ADR-033 §2.10), a task as well as a Sub-Process.
+the instance checkpoint, ADR-033, §2.10), a task as well as a Sub-Process.
 Completed passes never re-run, a declared array or map keeps their results,
 and the loop condition re-evaluates at the resumed pass over the restored
 data.

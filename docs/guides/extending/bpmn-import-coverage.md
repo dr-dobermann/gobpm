@@ -7,7 +7,7 @@ guide's [refusal outcome](converters.md#what-is-skipped-and-what-fails)
 does not list is the constructs behind it, and the two questions a refused
 file raises: is the refusal waiting on something, and what do I do today.
 
-Every refused construct is one of two kinds ([ADR-024 §2.16](../../design/ADR-024-process-interchange-converters.md)):
+Every refused construct is one of two kinds ([ADR-024, §2.16](../../design/ADR-024-process-interchange-converters.md)):
 
 - **Capability-blocked** — legal BPMN the engine could execute, refused
   because `pkg/model` lacks a capability. The refusal names the capability
@@ -39,7 +39,7 @@ Not defects; do not file them.
 | Construct | Why the engine will not take it | Do this instead |
 |---|---|---|
 | `<complexGateway>` | BPMN activates it by an `activationCondition` expression; the engine by per-incoming-flow token counts. Recovering counts from an arbitrary Boolean is not mechanical, and guessing changes *when* the gateway fires | build it programmatically with `WithActivationThreshold` or the activation triples |
-| `<adHocSubProcess>` | entered by a host-supplied `adhoc.Router` — a Go value deciding which activities run and in what order (ADR-035 §2.1); a file carries only a completion condition | build it programmatically with `activities.WithAdHoc` |
+| `<adHocSubProcess>` | entered by a host-supplied `adhoc.Router` — a Go value deciding which activities run and in what order (ADR-035, §2.1); a file carries only a completion condition | build it programmatically with `activities.WithAdHoc` |
 | a second `<inputSet>` / `<outputSet>` per direction | the engine models one set per direction | one set; several flavours of I/O are several tasks |
 | a collection `<itemDefinition>` whose `structureRef` does not resolve | the element type comes from an external XSD/WSDL the converter neither has nor fetches; a collection of an unknown type is a shape, not a value — the item imports as a single empty record and the loss is reported | build the collection's item in Go if it matters |
 | the Choreography and Conversation families | separate conformance classes: a Choreography is not a Process, and dropping one silently would import a different diagram than the one drawn | model the process each participant runs |
@@ -50,7 +50,7 @@ import verbatim onto the model (`Transaction().Method()` / `.Protocol()`);
 coordinator, and any other value — `store`, `image`, a URI — is carried and
 then refused by `RegisterProcess` as *no transaction coordinator is
 registered for this method*, the same moment a script format nothing claims
-is (ADR-028 §2.7). Model the undo as compensation handlers.
+is (ADR-028, §2.7). Model the undo as compensation handlers.
 
 ## Reading a refusal
 
@@ -67,5 +67,5 @@ programmatic route, and neither reads like the other.
 ## See also
 
 - [Interchange converters](converters.md) — the seam, the mapped families, the skipped and carried elements
-- Design: [ADR-024 — Process interchange: pluggable import/export converters](../../design/ADR-024-process-interchange-converters.md) §2.16 · [ADR-039 — Standard artifacts](../../design/ADR-039-standard-artifacts.md)
+- Design: [ADR-024](../../design/ADR-024-process-interchange-converters.md), §2.16 · [ADR-039 — Standard artifacts](../../design/ADR-039-standard-artifacts.md)
 - The import epic: [#335](https://github.com/dr-dobermann/gobpm/issues/335)

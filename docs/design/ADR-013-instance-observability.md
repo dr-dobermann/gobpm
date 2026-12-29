@@ -6,8 +6,8 @@
 | Version | v.3 |
 | Date | 2026-08-10 (v.2 accepted 2026-07-11) |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-002 v.2 Extension Architecture](ADR-002-extension-architecture.md) |
-| Siblings | [ADR-022 v.1 Error Propagation and Logging Policy](ADR-022-error-propagation-and-logging-policy.md) — the log channel this ADR's single producer echoes into |
+| Refines | [ADR-002 Extension Architecture](ADR-002-extension-architecture.md) |
+| Siblings | [ADR-022 Error Propagation and Logging Policy](ADR-022-error-propagation-and-logging-policy.md) — the log channel this ADR's single producer echoes into |
 
 > Conception, now landed by the accompanying wiring SRD; v.2 supersedes v.1 as
 > the accepted contract. The emission of `DataChange` came with the commit-diff of
@@ -23,7 +23,7 @@
 > event hub, process registration, instance, node, gateway decisions, events,
 > correlation, worker jobs, user tasks, boundaries, faults, data — emitted
 > through **one producer** that both feeds the observer stream and writes the
-> operator-log echo (levels per ADR-022 v.1), and adds the **engine-scope
+> operator-log echo (levels per ADR-022), and adds the **engine-scope
 > observer registry** so non-instance events are observable too: one consistent
 > view of gobpm. A **visibility-policy seam** (optional capabilities on the
 > authorization extension; pass-through when unimplemented) lets an embedder
@@ -65,8 +65,8 @@ async lossy delivery contract, and the engine lifecycle
 
 **But the landed coverage is deliberately minimal** — enough to see what
 happens inside one Instance, and no more. A completeness audit of both
-channels (the observer stream and the operator log, post the ADR-022 v.1
-remediation) shows:
+channels (the observer stream and the operator log, after the remediation that
+ADR-022 decided) shows:
 
 - The observer taxonomy carries **two event kinds**: the instance's lifecycle
   state (and not even `Created`), and a node-progress event **collapsed to a
@@ -78,7 +78,7 @@ remediation) shows:
   supersession, the whole external-worker job lifecycle, correlation
   decisions, user-task interactions, boundary-event arming and firing — all
   richly *logged* since ADR-022, none *observable*. The inverse also holds:
-  instance state flips reach observers but write **no log**, though ADR-022
+  instance state flips reach observers but write **no log**, though ADR-022,
   §2.4 names lifecycle milestones an `Info` concern.
 - Some transitions are silent on **both** channels: a gateway's branch
   decision, a user task being taken, boundary arm/disarm — and, sharpest, a
@@ -145,7 +145,7 @@ host's window into one instance:
 - **Node execution progress** — which nodes are active and their progress
   (entered → executing → left), reported by the nodes themselves (§2.2).
 - **Data read** — process properties + runtime variables, **read-only**, via
-  the public read-only data reader (ADR-011 v.5 §2.6; the "observe from outside"
+  the public read-only data reader (ADR-011, §2.6; the "observe from outside"
   use case ADR-010/011 deferred here).
 - **`WaitCompletion(ctx)`** — block until the instance finishes or `ctx` is done;
   returns the terminal state + any error (replaces the examples' `done` channel).
@@ -209,7 +209,7 @@ machine:
   it. Available now.
 - **`Suspend(ctx)` / `Resume(ctx)`** — pause/continue token movement.
   **Reserved**: they require the `Paused` state and suspend subsystem deferred by
-  ADR-001 §4.2; the handle declares them so the contract is stable, and they
+  ADR-001, §4.2; the handle declares them so the contract is stable, and they
   activate when that subsystem lands.
 
 This is distinct from the rejected mutating per-node listener (§4): control is a
@@ -245,7 +245,7 @@ The canonical catalog. Each **kind** names an object class; its **phases** are
 an open, standard-named set (§2.4 discipline — extend additively, consumers
 tolerate unknowns); **scope** says which observer registry sees it natively
 (§2.8 — engine-scope observers see everything); **log echo** is the operator-log
-level the single producer (§2.7) writes, per the ADR-022 v.1 §2.4 semantics.
+level the single producer (§2.7) writes, per the ADR-022, §2.4 semantics.
 
 | Kind | Object | Phases (open set; ⏳ = reserved slot) | Scope | Log echo |
 |---|---|---|---|---|
@@ -267,7 +267,7 @@ The table IS the listener contract: a listener implementation subscribes to
 kinds and switches on phases; both axes grow additively. The **emission
 completeness rule**: every failure and every transition named here MUST be
 emitted — an unemitted catalog transition is a defect of the same class as a
-silently discarded error (ADR-022 §2.6: accidental silence is worse than
+silently discarded error (ADR-022, §2.6: accidental silence is worse than
 noise).
 
 ### 2.7 One Reporter, two channels
@@ -279,13 +279,13 @@ v.1 emitted observer events and (since ADR-022) operator logs **independently**
 - The record is a **`Fact`** (§2.7a names the vocabulary). Every catalog
   transition is emitted by **one call** — `Report(fact)` on the runtime's
   `Reporter` — which **internally** (a) writes the operator-log echo at the
-  kind's §2.6 level, with the canonical ADR-022 §2.5 attribute keys, and (b)
+  kind's §2.6 level, with the canonical ADR-022, §2.5 attribute keys, and (b)
   hands the Fact to the observer registries of its scope (§2.8) under the v.1
   async lossy delivery contract.
 - **One call site per transition** means the log and the observer stream can
   never drift apart again: completeness is enforced at a single seam, and a
   reviewer checks *one* emission per catalog row, not two.
-- Downstream, the channels **stay separate** exactly as ADR-022 §2.7 requires
+- Downstream, the channels **stay separate** exactly as ADR-022, §2.7 requires
   — the log synchronous and reliable for operators, the observer stream
   best-effort, lossy, and non-blocking for programmatic listeners. v.2
   refines that rule to: *separate channels, single Reporter*.
@@ -362,7 +362,7 @@ phase/state string, the kind) and gains a flat **string-to-string details
 map** for kind-specific identifiers — a job id, a task id, the chosen gateway
 flows, a correlation key name, an error code. Two rules:
 
-- **The details keys ARE the ADR-022 §2.5 canonical log-attribute vocabulary**
+- **The details keys ARE the ADR-022, §2.5 canonical log-attribute vocabulary**
   (`instance_id`, `node_id`, `job_id`, `task_id`, `correlation_key`/`_value`,
   `error`, …). One vocabulary serves both channels, so a listener and a log
   dashboard correlate on the same names — and the §2.7 producer can write the
@@ -477,7 +477,7 @@ that ignores it sees one token per activity and nothing changes for it.
 Multi-Instance over three items appeared in this view as three tokens, because
 the projection was derived from the runtime objects executing the iterations.
 That reported the engine's mechanism rather than the model — an iterated
-activity holds one token (ADR-025 v.3 §2.9.1) — and it observed badly in both
+activity holds one token (ADR-025, §2.9.1) — and it observed badly in both
 directions: three tokens said how many iterations were parked but never *which*,
 with no ordinal and no counts, while a sequential Multi-Instance or a Standard
 Loop showed a single token that looked identical on pass 1 and pass 7. The
@@ -517,7 +517,7 @@ node-progress events, which name the activity — the iteration view answers
   corrupt execution; no hidden per-node control is introduced.
 - **The engine gains a real lifecycle.** `Shutdown` (forcing the 2.5 waiter
   question) and `UnregisterProcess` (fixing the leak).
-- **New public surface to keep stable** under ADR-002 §4.7 — the handle, channel,
+- **New public surface to keep stable** under ADR-002, §4.7 — the handle, channel,
   and control ops; kept narrow and forward-compatible.
 - **Cost: a projection + a channel threaded through the track + cancel wiring.**
   Bounded by read-only-observation + coarse-control constraints; the SRD stages
@@ -573,7 +573,7 @@ node-progress events, which name the activity — the iteration view answers
   additively.
 - **(v.2) Merge the channels — deliver log records to observers, or logs via
   an observer.** Rejected: the reliability contracts differ by design
-  (ADR-022 §2.7) — logs must not become lossy, and the stream must not become
+  (ADR-022, §2.7) — logs must not become lossy, and the stream must not become
   blocking; only the *producer* unifies.
 - **(v.2) Log everything instead of extending observers** (completeness on the
   log channel alone). Rejected: leaves programmatic listeners blind — logs are
@@ -606,7 +606,7 @@ Advisory, not gating — for the implementing SRD(s):
   coverage: the **canonical taxonomy** (§2.6 — kinds, phases, scopes, log-echo
   levels, reserved slots), the **single producer** over two still-separate
   channels (§2.7), the **engine-scope registry** receiving everything (§2.8),
-  the **details map keyed by the ADR-022 §2.5 vocabulary** with masking intact
+  the **details map keyed by the ADR-022, §2.5 vocabulary** with masking intact
   (§2.9), the three **corrections** to the landed minimum — un-collapsed
   node phases, first-class faults, data changes via the existing callback with
   no log echo (§2.10) — and the **visibility-policy seam** (optional
@@ -616,29 +616,29 @@ Advisory, not gating — for the implementing SRD(s):
 
 ## 7. References
 
-- [SAD-001 v.1 Vision & Architecture](SAD-001-vision-and-architecture.md) — the
+- [SAD-001 Vision & Architecture](SAD-001-vision-and-architecture.md) — the
   library-embedded-in-a-host goal that makes observability/control table stakes.
-- [ADR-001 v.6 Execution Model](ADR-001-execution-model.md) — the instance/track
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — the instance/track
   lifecycle whose states this ADR names per the standard and whose deferred
   states (`Failing`/`Paused`, §4.2 §9) the open vocabulary reserves slots for.
-- [ADR-002 v.2 Extension Architecture](ADR-002-extension-architecture.md) — the
+- [ADR-002 Extension Architecture](ADR-002-extension-architecture.md) — the
   engine-level extension catalogue (§4.2) observers register through; the §4.7
   public-API versioning this surface joins.
-- [ADR-006 v.2 Events & Subscriptions](ADR-006-events-and-subscriptions.md) — the
+- [ADR-006 Events & Subscriptions](ADR-006-events-and-subscriptions.md) — the
   waiter lifecycle (2.5) `Shutdown` must close; sibling.
-- [ADR-022 v.1 Error Propagation and Logging Policy](ADR-022-error-propagation-and-logging-policy.md)
+- [ADR-022 Error Propagation and Logging Policy](ADR-022-error-propagation-and-logging-policy.md)
   — the log channel's levels (§2.4), attribute vocabulary (§2.5), and the
   two-channel separation (§2.7) this ADR's single producer writes into and
   refines to "separate channels, single producer".
-- [ADR-010 v.2 Process Data Model](ADR-010-process-data-model.md) — the data
+- [ADR-010 Process Data Model](ADR-010-process-data-model.md) — the data
   plane (own lock → safe external reads) + §2.7 reads the handle's data view
   reuses; deferred "observe from outside" to here.
-- [ADR-011 v.5 Process Data Flow](ADR-011-process-data-flow.md) — the
+- [ADR-011 Process Data Flow](ADR-011-process-data-flow.md) — the
   no-hidden-control principle the read-only-observer rule follows; the public
   read surface the handle mirrors.
-- [ADR-012 v.1 Execution Layering](ADR-012-execution-layering.md) — the
+- [ADR-012 Execution Layering](ADR-012-execution-layering.md) — the
   public-contract surface this handle/channel extend (concurrent sibling).
-- [ADR-014 v.1 Message Handling](ADR-014-message-handling.md) — SendTask/
+- [ADR-014 Message Handling](ADR-014-message-handling.md) — SendTask/
   ReceiveTask report progress into this ADR's lifecycle channel.
 - BPMN 2.0 §13.3.2 (Activity lifecycle, spec p428–429) + §13.2/§13.5.6 (process
   lifecycle) — the state names this ADR aligns to (and extends as subsystems
@@ -651,6 +651,6 @@ Advisory, not gating — for the implementing SRD(s):
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.2 | 2026-07-11 | Ruslan Gabitov | Accepted (landed by the accompanying wiring SRD). **Observability completeness — one event seam, engine-wide.** v.1's landed form was deliberately minimal (two observer-event kinds, instance scope only); a two-channel completeness audit showed the observer stream and the ADR-022 operator logs each covering a different half of the engine, with some transitions (gateway decisions, task-taken, boundary arm/disarm, boundary-**caught** faults) silent on both. v.2 adds: the **canonical observable-event taxonomy** (§2.6 — 13 kinds across engine/hub/process/instance/node/gateway/event/correlation/job/task/boundary/fault/data, each with an open phase set, a scope, a log-echo level, and ⏳ reserved slots for pause/resume/incident/dehydration) with the **emission-completeness rule** (an unemitted catalog transition is a defect); the **single producer** — one `Report(fact)`-style call per transition that writes the log echo AND feeds the observer stream, refining ADR-022 §2.7 to *separate channels, single producer* (rejects the two-independent-emissions "mirroring rule" that let the channels drift); the **engine-scope observer registry** (receives everything, incl. all instances' events — one consistent view of gobpm) alongside v.1's instance scope; the **details map** keyed by the ADR-022 §2.5 canonical attribute vocabulary (one vocabulary across both channels; masking intact — ids/names/codes, never payload values); and three **corrections to the landed minimum** — un-collapsed node-progress phases (the 3-value token projection stays on the handle, not in the stream), first-class `Fault` (Thrown/Caught/Uncaught — a boundary-caught error becomes visible), and `DataChange` (⏳ deferred to the ADR-011 data-plane rework — its vocabulary is landed, its wiring rides that rework; observer-stream-only, no log echo when it lands). Adds the **visibility-policy seam** (§2.11): optional capabilities on the authorization extension — log redaction (working name `LogRedactor`) and per-recipient observation filtering (`ObservationFilter`), discovered by type assertion at wiring; unimplemented ⇒ pass-through (events reach the log/observers as-is, zero cost); the policy model (identities/tenants/classifications) deferred to the multi-tenancy/IAM work on the same extension. Non-goals updated (god-object split landed; OTel bridge + the policy model deferred); references re-pinned (ADR-001 v.5→v.6, ADR-006 v.1→v.2, ADR-022 v.1 added). Conception; the taxonomy wiring rides the accompanying SRD. |
-| v.1 | 2026-06-18 | Ruslan Gabitov | Accepted. Fixes audit 2.2 by building the observation-**and-control** mechanism: a public `InstanceHandle` (state, token movement, node execution progress, read-only data via the public reader (ADR-011 v.5), `WaitCompletion`, `Cancel` now / `Suspend`·`Resume` reserved), **one lifecycle channel that nodes/tasks publish progress into** (the seam future node/task work plugs into), and the engine lifecycle (`Shutdown`, `UnregisterProcess`, fixing the snapshots leak). Reconciles the unsettled-state concern: the **mechanism** is the stable contract while the **state/node vocabulary is named per the BPMN standard but kept an open set** — align names now, extend additively as `Failing`/`Paused`/`Compensating` subsystems land (no public-API churn; consumers forward-compatible). Observers are read-only over data/flow (no mutating listeners — hidden control, ADR-011); lifecycle control is coarse, explicit, engine-mediated. **Async delivery** (stdlib): best-effort lossy per-observer buffered channel + drain goroutine + non-blocking send + drop counter — the track never blocks on an observer; only terminal completion is a guaranteed, blockable signal (a closed `done` channel via `WaitCompletion`). Phased core: deferred lifecycle states/subsystems, fine-grained step control, waiter-shutdown mechanics (2.5 → ADR-006), persistence/history, and the Instance god-object split (2.3) are out of scope. Refines ADR-002 v.2; siblings ADR-001 v.5, ADR-006 v.1 (Accepted), ADR-010 v.2, ADR-011 v.5, ADR-012 v.1, ADR-014 v.1. Accepted at v.1 with pin/standard-claim corrections at acceptance: ADR-002 v.1→v.2; activity-lifecycle §13.2.2→§13.3.2 (the KB attributes it to §13.3.2, p428–429). Conception; implementation rides the SRD. |
-| v.3 | 2026-08-10 | Ruslan Gabitov | **Draft.** Adds §2.13 (numbered §2.11 at first) — the token view carries an optional **iteration view** for a token resting on an activity with loop characteristics: kind, the count fixed at activation (absent for a Standard Loop), the completed count, and one entry per live instance giving its ordinal and what it is doing (executing, waiting, or held by an incident). Absent for every non-iterated node, so a host that ignores it is unaffected. This realizes ADR-025 v.3 §2.9.1: an iterated activity holds ONE token, and iteration state is a property of it — where before, a parallel Multi-Instance over three items appeared as three tokens because the projection derived from the runtime objects executing the instances, reporting the engine's mechanism rather than the model, saying how many instances were parked but never which, and saying nothing at all for a sequential loop. The same shape is used by the durable record and by an incident's iteration section (ADR-036), so the three surfaces share one vocabulary and cannot disagree; the ordinal is the join key across them. §2.6's taxonomy is untouched — iteration state rides the snapshot, not the stream. §1.2 "What the engine has today" is re-tensed to "What the engine had at v.2's authoring": it is the baseline that motivated the v.2 taxonomy, and its complaints (two event kinds, a three-value token projection) were closed by §2.6, so a present-tense title made it read as a current gap. |
+| v.2 | 2026-07-11 | Ruslan Gabitov | Accepted (landed by the accompanying wiring SRD). **Observability completeness — one event seam, engine-wide.** v.1's landed form was deliberately minimal (two observer-event kinds, instance scope only); a two-channel completeness audit showed the observer stream and the ADR-022 operator logs each covering a different half of the engine, with some transitions (gateway decisions, task-taken, boundary arm/disarm, boundary-**caught** faults) silent on both. v.2 adds: the **canonical observable-event taxonomy** (§2.6 — 13 kinds across engine/hub/process/instance/node/gateway/event/correlation/job/task/boundary/fault/data, each with an open phase set, a scope, a log-echo level, and ⏳ reserved slots for pause/resume/incident/dehydration) with the **emission-completeness rule** (an unemitted catalog transition is a defect); the **single producer** — one `Report(fact)`-style call per transition that writes the log echo AND feeds the observer stream, refining ADR-022, §2.7 to *separate channels, single producer* (rejects the two-independent-emissions "mirroring rule" that let the channels drift); the **engine-scope observer registry** (receives everything, incl. all instances' events — one consistent view of gobpm) alongside v.1's instance scope; the **details map** keyed by the ADR-022, §2.5 canonical attribute vocabulary (one vocabulary across both channels; masking intact — ids/names/codes, never payload values); and three **corrections to the landed minimum** — un-collapsed node-progress phases (the 3-value token projection stays on the handle, not in the stream), first-class `Fault` (Thrown/Caught/Uncaught — a boundary-caught error becomes visible), and `DataChange` (⏳ deferred to the ADR-011 data-plane rework — its vocabulary is landed, its wiring rides that rework; observer-stream-only, no log echo when it lands). Adds the **visibility-policy seam** (§2.11): optional capabilities on the authorization extension — log redaction (working name `LogRedactor`) and per-recipient observation filtering (`ObservationFilter`), discovered by type assertion at wiring; unimplemented ⇒ pass-through (events reach the log/observers as-is, zero cost); the policy model (identities/tenants/classifications) deferred to the multi-tenancy/IAM work on the same extension. Non-goals updated (god-object split landed; OTel bridge + the policy model deferred); references updated (ADR-001, ADR-006; ADR-022 added). Conception; the taxonomy wiring rides the accompanying SRD. |
+| v.1 | 2026-06-18 | Ruslan Gabitov | Accepted. Fixes audit 2.2 by building the observation-**and-control** mechanism: a public `InstanceHandle` (state, token movement, node execution progress, read-only data via the public reader (ADR-011), `WaitCompletion`, `Cancel` now / `Suspend`·`Resume` reserved), **one lifecycle channel that nodes/tasks publish progress into** (the seam future node/task work plugs into), and the engine lifecycle (`Shutdown`, `UnregisterProcess`, fixing the snapshots leak). Reconciles the unsettled-state concern: the **mechanism** is the stable contract while the **state/node vocabulary is named per the BPMN standard but kept an open set** — align names now, extend additively as `Failing`/`Paused`/`Compensating` subsystems land (no public-API churn; consumers forward-compatible). Observers are read-only over data/flow (no mutating listeners — hidden control, ADR-011); lifecycle control is coarse, explicit, engine-mediated. **Async delivery** (stdlib): best-effort lossy per-observer buffered channel + drain goroutine + non-blocking send + drop counter — the track never blocks on an observer; only terminal completion is a guaranteed, blockable signal (a closed `done` channel via `WaitCompletion`). Phased core: deferred lifecycle states/subsystems, fine-grained step control, waiter-shutdown mechanics (2.5 → ADR-006), persistence/history, and the Instance god-object split (2.3) are out of scope. Refines ADR-002; siblings ADR-001, ADR-006 (Accepted), ADR-010, ADR-011, ADR-012, ADR-014. Accepted at v.1 with pin/standard-claim corrections at acceptance: the version of ADR-002; activity-lifecycle §13.2.2→§13.3.2 (the KB attributes it to §13.3.2, p428–429). Conception; implementation rides the SRD. |
+| v.3 | 2026-08-10 | Ruslan Gabitov | **Draft.** Adds §2.13 (numbered §2.11 at first) — the token view carries an optional **iteration view** for a token resting on an activity with loop characteristics: kind, the count fixed at activation (absent for a Standard Loop), the completed count, and one entry per live instance giving its ordinal and what it is doing (executing, waiting, or held by an incident). Absent for every non-iterated node, so a host that ignores it is unaffected. This realizes ADR-025, §2.9.1: an iterated activity holds ONE token, and iteration state is a property of it — where before, a parallel Multi-Instance over three items appeared as three tokens because the projection derived from the runtime objects executing the instances, reporting the engine's mechanism rather than the model, saying how many instances were parked but never which, and saying nothing at all for a sequential loop. The same shape is used by the durable record and by an incident's iteration section (ADR-036), so the three surfaces share one vocabulary and cannot disagree; the ordinal is the join key across them. §2.6's taxonomy is untouched — iteration state rides the snapshot, not the stream. §1.2 "What the engine has today" is re-tensed to "What the engine had at v.2's authoring": it is the baseline that motivated the v.2 taxonomy, and its complaints (two event kinds, a three-value token projection) were closed by §2.6, so a present-tense title made it read as a current gap. |

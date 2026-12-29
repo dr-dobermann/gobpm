@@ -40,7 +40,7 @@ func NewCallActivity(
 | Parameter | Meaning |
 |---|---|
 | `name` | the activity's diagram name (and default id source). |
-| `calledKey` | the registry key of the process to invoke. The registry is **not** consulted here — resolution happens at call time (ADR-023 §2.7), so the callable may be registered later or re-versioned. |
+| `calledKey` | the registry key of the process to invoke. The registry is **not** consulted here — resolution happens at call time (ADR-023, §2.7), so the callable may be registered later or re-versioned. |
 | `opts` | zero or more options (below): activity options plus the Call-Activity-specific `WithCalledVersion`. |
 
 It returns an error — never panics — on an invalid combination (e.g. a bad

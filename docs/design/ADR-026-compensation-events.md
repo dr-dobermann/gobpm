@@ -6,7 +6,7 @@
 | Version | v.1 |
 | Date | 2026-07-20 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-006 v.4](ADR-006-events-and-subscriptions.md) §2.2/§2.3 (the explicit deferral this ADR fulfills: the compensation-boundary eligibility window is decided there, the *handling* — throw resolution, reverse-order invocation, snapshot restore, presumed-abort, the `compensate-on-terminate` switch — is decided **here**), [ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md) (the boundary attachment model; Compensation was deferred from its 0.1.0 trigger scope), [ADR-023 v.2](ADR-023-sub-process-and-call-activity.md) (the execution-scope tree the completion ledger lives on), [ADR-013 v.2](ADR-013-instance-observability.md) (the reserved `Compensating` slot this ADR populates), [ADR-001 v.6](ADR-001-execution-model.md) §4 (the single-writer loop that owns all compensation state) |
+| Refines | [ADR-006](ADR-006-events-and-subscriptions.md), §2.2 and §2.3 (the explicit deferral this ADR fulfills: the compensation-boundary eligibility window is decided there, the *handling* — throw resolution, reverse-order invocation, snapshot restore, presumed-abort, the `compensate-on-terminate` switch — is decided **here**), [ADR-018](ADR-018-boundary-events-and-activity-interruption.md) (the boundary attachment model; Compensation was deferred from its 0.1.0 trigger scope), [ADR-023](ADR-023-sub-process-and-call-activity.md) (the execution-scope tree the completion ledger lives on), [ADR-013](ADR-013-instance-observability.md) (the reserved `Compensating` slot this ADR populates), [ADR-001](ADR-001-execution-model.md), §4 (the single-writer loop that owns all compensation state) |
 
 Compensation is the last event behavior of the events epic (#90): the mechanism
 by which a process **undoes work that already completed successfully**. It is
@@ -26,17 +26,17 @@ its scope.
 
 Three prior decisions constrain this ADR:
 
-- **ADR-006 v.4 §2.3** owns the *subscription-layer fact*: a compensation
+- **ADR-006, §2.3** owns the *subscription-layer fact*: a compensation
   boundary handler is **not a live subscription** — it becomes *eligible* when
   its guarded activity reaches `Completed` (a data snapshot is captured at that
   moment) and stays eligible until the **enclosing scope finishes**. The
   *handling* is explicitly delegated to this ADR.
-- **ADR-006 v.4 §2.2** fixes the terminate default: *Terminate runs NO
+- **ADR-006, §2.2** fixes the terminate default: *Terminate runs NO
   compensation* (§13.5.6 — "without compensation or event handling"); an
   optional, off-by-default `compensate-on-terminate` extension is to be decided
   **here**, including its activation scope (process-/instance-level, explicitly
   not a blunt engine-wide switch).
-- **ADR-001 v.6 §4 / ADR-023 v.2**: all instance state mutation happens on the
+- **ADR-001, §4 / ADR-023**: all instance state mutation happens on the
   single-writer loop, and the execution scope tree is the unit of containment,
   cancellation, and data visibility. Whatever records "what completed, in what
   order, with what data" belongs to the loop-owned scope state.
@@ -55,7 +55,7 @@ Three prior decisions constrain this ADR:
   to a **Compensation Activity** marked `isForCompensation = true`; or a
   **Compensation Event Sub-Process** (start event carrying
   `CompensateEventDefinition`) inside a Sub-Process.
-- ADR-006 §2.1 classifies Compensation under the **direct resolution** reach
+- ADR-006, §2.1 classifies Compensation under the **direct resolution** reach
   strategy — aimed at a specific Process/Activity instance, never published,
   never broadcast through the hub.
 
@@ -77,7 +77,7 @@ An entry is appended at the activity's `Completed` transition and carries:
 - the resolved handler reference.
 
 The ledger lives and dies with its scope **for normal completion of the
-enclosing scope**: per ADR-006 §2.3, eligibility ends when the enclosing scope
+enclosing scope**: per ADR-006, §2.3, eligibility ends when the enclosing scope
 finishes — at that point the ledger (and its snapshots) is discarded. While the
 scope that *threw* compensation is still open, the ledgers of its **completed
 child scopes** must still be reachable (a Sub-Process that completed inside the
@@ -88,7 +88,7 @@ rather than being dropped at child close. Activities that never completed
 principle (§13.5.5): only successfully completed work is compensable; anything
 else is presumed already undone.
 
-*Why a ledger and not a live subscription:* ADR-006 §2.3 already decided a
+*Why a ledger and not a live subscription:* ADR-006, §2.3 already decided a
 compensation boundary is not armed as a watcher — there is no live trigger to
 wait for. What the engine needs at throw time is a *record of the past* (what
 completed, in what order, with what data), and only the loop can own that
@@ -98,8 +98,8 @@ record race-free (ADR-001).
 
 Compensation is triggered **only** by a throw Compensation Event — an
 **Intermediate Throw** in normal flow or a **Compensation End Event**
-(§13.5.5; ADR-006 §2.2 keeps Terminate compensation-free). The throw resolves
-**directly** against the ledgers (the ADR-006 §2.1 direct-resolution strategy)
+(§13.5.5; ADR-006, §2.2 keeps Terminate compensation-free). The throw resolves
+**directly** against the ledgers (the ADR-006, §2.1 direct-resolution strategy)
 — never through the event hub:
 
 - **Targeted** (`activityRef` set): compensate exactly that activity — look up
@@ -137,7 +137,7 @@ an error.
   `CompensateEventDefinition` handles compensation **of its enclosing
   Sub-Process as a whole** — it is that Sub-Process's own compensation handler,
   invoked when the completed Sub-Process is compensated (targeted or swept by a
-  scope-wide throw). It reuses the ADR-023 §2.10 handler machinery — but is
+  scope-wide throw). It reuses the ADR-023, §2.10 handler machinery — but is
   **never hub-armed** (the Error/Escalation no-waiter pattern): it is recorded
   as the Sub-Process's handler in the parent's ledger entry at the
   Sub-Process's completion.
@@ -178,7 +178,7 @@ the normal commit path (compensation exists to change current state — e.g.
 issue a refund record — while *reading* what the completed work knew).
 Snapshots are per-ledger-entry; for a loop/MI activity each completed instance
 snapshots separately (per §13.5.5's per-instance rule — MI compensation
-specifics ride ADR-025 §2.10's deferral).
+specifics ride ADR-025, §2.10's deferral).
 
 ### 2.6 Unresolved compensation is logged, never silent, never a fault
 
@@ -186,21 +186,21 @@ A throw whose target has nothing to compensate — an `activityRef` that never
 completed or whose scope already closed, or a scope-wide sweep over an empty
 ledger — is a **non-fault no-op that is always logged** and emits an
 `Unresolved`-phase fact. This is the engine's cross-cutting
-uncaught-events-always-log rule (established for Escalation in ADR-006's §2.4
-lineage): the spec is silent on observability here, and a compensation throw
+uncaught-events-always-log rule (established for Escalation in ADR-006,
+§2.2): the spec is silent on observability here, and a compensation throw
 that silently does nothing is a debugging trap. Execution continues per §2.2.
 
 ### 2.7 Lifecycle & observability
 
-Compensation populates the state slot ADR-013 v.2 reserved:
+Compensation populates the state slot ADR-013 reserved:
 
 - Activity-side transitions (§13.5.5): `Completed → Compensating` when its
   handler is invoked; `Compensating → Compensated` on handler success;
   `Compensating → Failed` when the handler itself fails — the handler's failure
   is a **real fault** raised in the throwing scope's context and travels the
-  ADR-006 §2.6 Error chain (a broken undo must not vanish); `Compensating →
+  ADR-006, §2.6 Error chain (a broken undo must not vanish); `Compensating →
   Terminated` when an instance terminate interrupts an in-flight compensation
-  (ADR-006 §2.2's mandatory default).
+  (ADR-006, §2.2's mandatory default).
 - A dedicated **Compensation fact kind** with phases: `Thrown` (at the throw,
   with target/scope attribution), `Eligible` (a ledger entry recorded at
   `Completed`), `Compensating`/`Compensated` per handler invocation, and
@@ -214,7 +214,7 @@ Compensation populates the state slot ADR-013 v.2 reserved:
   scope's ledger, §2.1), **consumed** (`Compensating`/`Compensated` above), and
   **discarded** (`Discarded` — the enclosing scope finished and its ledger,
   with any never-compensated entries and their snapshots, is dropped; the
-  normal end of the ADR-006 §2.3 eligibility window, echoed at Debug). With
+  normal end of the ADR-006, §2.3 eligibility window, echoed at Debug). With
   these, an operator can reconstruct at any moment *what would compensate right
   now and in what order*, and audit where every entry went — recorded → folded*
   → consumed | discarded. Fact details carry the scope path, the activity, and
@@ -222,7 +222,7 @@ Compensation populates the state slot ADR-013 v.2 reserved:
 
 ### 2.8 `compensate-on-terminate` — decided, off by default
 
-ADR-006 §2.2 delegated the optional extension to this ADR. Decision:
+ADR-006, §2.2 delegated the optional extension to this ADR. Decision:
 
 - **Activation scope**: a **per-process registration option** (declared when
   the process is registered, so every instance of that definition behaves
@@ -259,7 +259,7 @@ ADR-006 §2.2 delegated the optional extension to this ADR. Decision:
   the error propagates. Mechanically this is §2.2's scope-wide sweep fired from
   the Error path instead of a Compensation throw — another consumer of the
   ledger, like Transaction-cancel. **Designed-for**: this conception leaves the
-  decided Error semantics (fault propagation up the scope chain, ADR-006 §2.6)
+  decided Error semantics (fault propagation up the scope chain, ADR-006, §2.6)
   unchanged; the auto-sweep joins the error path in a follow-up conception that
   must co-design with the Error chain's cancellation ordering. Until then the
   engine's error behavior remains the current conformant-subset one, called out
@@ -285,23 +285,23 @@ ADR-006 §2.2 delegated the optional extension to this ADR. Decision:
 | Trigger = throw Compensation Intermediate/End; `activityRef` targeted vs default-context scope-wide | [compensation.md](../bpmn-spec/semantics/compensation.md) (§13.5.5); [conformance.md](../bpmn-spec/conformance.md) positions row |
 | No in-flow Compensation Intermediate Catch; catch = Boundary or Event-Sub-Process start only | [conformance.md](../bpmn-spec/conformance.md); the model stub's position notes |
 | Handler forms: boundary + `Association` + `isForCompensation` activity; compensation event sub-process | [compensation.md](../bpmn-spec/semantics/compensation.md) (§13.5.5, §13.2.2) |
-| Eligible at `Completed`, snapshot captured then; eligibility ends with the enclosing scope | [ADR-006 v.4](ADR-006-events-and-subscriptions.md) §2.3 (the compensation-boundary row); [compensation.md](../bpmn-spec/semantics/compensation.md) |
+| Eligible at `Completed`, snapshot captured then; eligibility ends with the enclosing scope | [ADR-006](ADR-006-events-and-subscriptions.md), §2.3 (the compensation-boundary row); [compensation.md](../bpmn-spec/semantics/compensation.md) |
 | Reverse-order compensation; dependency inversion; MI parallel/sequential rules | [compensation.md](../bpmn-spec/semantics/compensation.md) (§13.5.5); [multi-instance.md](../bpmn-spec/semantics/multi-instance.md) §Compensation |
 | Presumed abort — only completed work compensates; error-driven default compensation for handler-less Sub-Processes | [compensation.md](../bpmn-spec/semantics/compensation.md) (§10.7) |
 | `waitForCompletion: boolean = true` | [event-definitions.md](../bpmn-spec/elements/event-definitions.md) (§10.4.5) |
-| Terminate runs no compensation; terminate interrupts `Compensating` | [ADR-006 v.4](ADR-006-events-and-subscriptions.md) §2.2; [event-handling.md](../bpmn-spec/semantics/event-handling.md) (§13.5.6) |
+| Terminate runs no compensation; terminate interrupts `Compensating` | [ADR-006](ADR-006-events-and-subscriptions.md), §2.2; [event-handling.md](../bpmn-spec/semantics/event-handling.md) (§13.5.6) |
 | Cancel/Transaction: cancel compensates completed inner work; Cancel only in Transaction | [event-handling.md](../bpmn-spec/semantics/event-handling.md) (§10.7, boundary table); [compensation.md](../bpmn-spec/semantics/compensation.md) |
-| `Completed → Compensating → Compensated/Failed/Terminated` lifecycle | [compensation.md](../bpmn-spec/semantics/compensation.md) (§13.5.5 state table); [ADR-013 v.2](ADR-013-instance-observability.md) reserved slots |
-| Direct-resolution reach (never hub-published) | [ADR-006 v.4](ADR-006-events-and-subscriptions.md) §2.1 strategy table |
+| `Completed → Compensating → Compensated/Failed/Terminated` lifecycle | [compensation.md](../bpmn-spec/semantics/compensation.md) (§13.5.5 state table); [ADR-013](ADR-013-instance-observability.md) reserved slots |
+| Direct-resolution reach (never hub-published) | [ADR-006](ADR-006-events-and-subscriptions.md), §2.1 strategy table |
 
 ## 4. Alternatives considered
 
-- **Hub-delivered compensation (the Signal pattern).** Rejected: ADR-006 §2.1
+- **Hub-delivered compensation (the Signal pattern).** Rejected: ADR-006, §2.1
   classifies Compensation as direct resolution — there is no waiting subscriber
   to deliver to; the catch side is a record of the past, not a live wait. A hub
   round-trip would add an async hop to what is a loop-local lookup.
 - **Arming the compensation boundary as a live watcher (the ADR-018 pattern).**
-  Rejected — contradicts ADR-006 §2.3's decided row (not a live subscription);
+  Rejected — contradicts ADR-006, §2.3's decided row (not a live subscription);
   a watcher over a completed activity has no window to watch.
 - **Deriving compensation order from the graph at throw time** (invert
   sequence-flow/data dependencies). Rejected: the
@@ -315,7 +315,7 @@ ADR-006 §2.2 delegated the optional extension to this ADR. Decision:
   constraint; per-process registration scope chosen (§2.8).
 - **Ledger as a separate global registry keyed by activity id** (instead of
   scope-owned with child folding). Rejected: eligibility is scope-bounded by
-  ADR-006 §2.3 — a scope-owned ledger makes the "discard when the enclosing
+  ADR-006, §2.3 — a scope-owned ledger makes the "discard when the enclosing
   scope finishes" rule structural instead of policed.
 
 ## 5. Consequences
@@ -333,10 +333,10 @@ proportional to completed compensable work for the life of the enclosing scope
 
 **Follow-ups this conception sets up:** default recursive compensation (§2.3),
 `compensate-on-terminate` activation (§2.8), Transaction/Cancel (#91, §2.9), MI
-compensation (ADR-025 §2.10).
+compensation (ADR-025, §2.10).
 
 ## Document History
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.1 | 2026-07-20 | Ruslan Gabitov | Draft conception. Fulfills ADR-006 v.4 §2.2/§2.3's explicit deferral: compensation handling = a loop-owned, scope-structured **completion ledger** (ordered compensable completions + per-entry **data snapshots** captured at `Completed`, folded child→parent at scope completion, discarded when the enclosing scope finishes) resolved **directly** by a throw Compensation Event — `activityRef`-targeted or scope-wide in **reverse completion order**, `waitForCompletion` parking the thrower; handlers = the boundary + `Association`/`isForCompensation` pair or the compensation Event Sub-Process, never hub-armed; unresolved throws logged (never silent, never a fault); `Completed → Compensating → Compensated/Failed/Terminated` fills ADR-013's reserved slots (handler failure = a real Error-chain fault); the **ledger's own lifecycle is observable** (recorded/`Eligible` → `Folded`* → consumed \| `Discarded`), making the observer stream the ledger's audit log. **Designed-for:** recursive default compensation of handler-less Sub-Processes; error-driven default compensation (§10.7 presumed-abort auto-sweep on a handler-less Sub-Process error); `compensate-on-terminate` as a per-process registration option (off by default). **Out of scope:** Cancel/Transaction (rides #91 on this machinery), Call Activity cross-instance compensation. Standard-grounded against §13.5.5/§10.7/§10.4.5/§13.5.6 via the vendored extract. Implementation rides the accompanying SRD. |
+| v.1 | 2026-07-20 | Ruslan Gabitov | Draft conception. Fulfills ADR-006, §2.2 and §2.3's explicit deferral: compensation handling = a loop-owned, scope-structured **completion ledger** (ordered compensable completions + per-entry **data snapshots** captured at `Completed`, folded child→parent at scope completion, discarded when the enclosing scope finishes) resolved **directly** by a throw Compensation Event — `activityRef`-targeted or scope-wide in **reverse completion order**, `waitForCompletion` parking the thrower; handlers = the boundary + `Association`/`isForCompensation` pair or the compensation Event Sub-Process, never hub-armed; unresolved throws logged (never silent, never a fault); `Completed → Compensating → Compensated/Failed/Terminated` fills ADR-013's reserved slots (handler failure = a real Error-chain fault); the **ledger's own lifecycle is observable** (recorded/`Eligible` → `Folded`* → consumed \| `Discarded`), making the observer stream the ledger's audit log. **Designed-for:** recursive default compensation of handler-less Sub-Processes; error-driven default compensation (§10.7 presumed-abort auto-sweep on a handler-less Sub-Process error); `compensate-on-terminate` as a per-process registration option (off by default). **Out of scope:** Cancel/Transaction (rides #91 on this machinery), Call Activity cross-instance compensation. Standard-grounded against §13.5.5/§10.7/§10.4.5/§13.5.6 via the vendored extract. Implementation rides the accompanying SRD. |

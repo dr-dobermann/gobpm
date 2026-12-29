@@ -213,7 +213,7 @@ instance.
 | `Observe(o) *Subscription` | subscribe to this instance's observation stream only. |
 | `Cancel(ctx) (InstanceState, error)` | request cancellation and wait for the terminal state. |
 
-`InstanceState` is an **open** vocabulary (ADR-013 §2.4) — the set grows
+`InstanceState` is an **open** vocabulary (ADR-013, §2.4) — the set grows
 additively (`Failing`/`Paused`/… as their subsystems land), so a consumer must
 tolerate unknown values. The states exercised today are `Created`, `Active`,
 `Dehydrated`, `Detached`, `Completed`, `Terminating`, `Terminated`.

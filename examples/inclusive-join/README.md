@@ -1,7 +1,7 @@
 # inclusive-join
 
 **Inclusive (OR) split — every true branch forks — and the OR-join**
-(ADR-005 §2.9 / §2.10).
+(ADR-005, §2.9 and §2.10).
 
 - the OR-split forks the **subset** of branches whose condition is true —
   not exactly one (XOR) and not all (AND);

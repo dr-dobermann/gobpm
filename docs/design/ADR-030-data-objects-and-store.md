@@ -6,9 +6,9 @@
 | Version | v.1 |
 | Date | 2026-07-24 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-011 v.7](ADR-011-process-data-flow.md) (the model-layer data-flow semantics — `ItemAwareElement`, the read-by-name resolver, the commit-diff `DataChange` facts a scope-resident DataObject rides), [ADR-010 v.2](ADR-010-process-data-model.md) (the runtime data plane — per-instance container scopes, seeding, copy/commit, walk-up resolution this integration reuses), [SAD-001 v.1](SAD-001-vision-and-architecture.md) §14.1 (the `DataObjectReference` deviation + BPMN-translation rules this ADR records) / G4 (the infrastructure-port pattern the Data Store follows) |
+| Refines | [ADR-011](ADR-011-process-data-flow.md) (the model-layer data-flow semantics — `ItemAwareElement`, the read-by-name resolver, the commit-diff `DataChange` facts a scope-resident DataObject rides), [ADR-010](ADR-010-process-data-model.md) (the runtime data plane — per-instance container scopes, seeding, copy/commit, walk-up resolution this integration reuses), [SAD-001](SAD-001-vision-and-architecture.md), §14.1 (the `DataObjectReference` deviation + BPMN-translation rules this ADR records) / G4 (the infrastructure-port pattern the Data Store follows) |
 
-> **Scope.** This decides two BPMN §10.4.1 data-element concerns: (1) promoting the **`DataObject`** from an association-wired object to a **scope-resident named container** (the "integration with the scope tree" the element still lacks), and (2) introducing the **`DataStore` / `DataStoreReference`** as an **engine-level infrastructure port** with an in-memory adapter. `DataObjectReference` is a deliberate non-implementation (SAD-001 §14.1); durable Data Store persistence is the future Persistence & State workstream. Implementation rides the accompanying SRDs.
+> **Scope.** This decides two BPMN §10.4.1 data-element concerns: (1) promoting the **`DataObject`** from an association-wired object to a **scope-resident named container** (the "integration with the scope tree" the element still lacks), and (2) introducing the **`DataStore` / `DataStoreReference`** as an **engine-level infrastructure port** with an in-memory adapter. `DataObjectReference` is a deliberate non-implementation (SAD-001, §14.1); durable Data Store persistence is the future Persistence & State workstream. Implementation rides the accompanying SRDs.
 
 ---
 
@@ -20,7 +20,7 @@ Two things are missing against **§10.4.1** ([data.md](../bpmn-spec/semantics/da
 
 1. **The DataObject is not a scope-resident named container.** §10.4.1 makes a `DataObject` a **diagram-visible variable** with scope-tree visibility — "accessible by the parent, its siblings, and their children" — and §10.4.2/§10.4.1 lets a DataAssociation name **"item-aware elements accessible in the current scope (DataObject, Property, Expression)."** gobpm's DataObjects live **outside** the scope tree: a `DataObject` cannot be added to a `Process`/`SubProcess`, is never seeded into the instance's container scopes, and cannot be **resolved by name** the way a `Property` can. So an expression or a by-name data reference cannot reach a DataObject — only a hand-wired object association can. The scope substrate to fix this **already exists** (Properties are seeded into the root scope at instance start and resolved by walk-up); the DataObject simply does not use it.
 
-2. **Data Store is absent.** §10.4.1's `DataStore` is **"persistent storage that outlives the Process instance,"** globally reusable, with a `DataStoreReference` as its in-flow handle. No type exists. Its *persistence* is durable storage — an explicit **ADR-011 §2.8 non-goal** left to ADR-033 — but the *element* (data shared across instances) is landable now behind an **infrastructure port** with an in-memory adapter, exactly as SAD-001 G4 prescribes for every infrastructure concern ("all behind interfaces; default in-memory").
+2. **Data Store is absent.** §10.4.1's `DataStore` is **"persistent storage that outlives the Process instance,"** globally reusable, with a `DataStoreReference` as its in-flow handle. No type exists. Its *persistence* is durable storage — an explicit **ADR-011, §2.8 non-goal** left to ADR-033 — but the *element* (data shared across instances) is landable now behind an **infrastructure port** with an in-memory adapter, exactly as SAD-001 G4 prescribes for every infrastructure concern ("all behind interfaces; default in-memory").
 
 `DataObjectReference` is **not** implemented — it is a diagram-interchange indirection with no execution capability gobpm lacks (see §2.7).
 
@@ -28,7 +28,7 @@ Two things are missing against **§10.4.1** ([data.md](../bpmn-spec/semantics/da
 
 ### 2.1 The Data Object becomes a scope-resident named container
 
-A `DataObject` declared in a `Process` or `SubProcess` is **registered on that container** and **seeded into the corresponding execution scope**, becoming a named variable resolvable by the engine's existing walk-up (§10.4). A DataObject is thereby a first-class scope citizen **alongside `Property`** — the difference from a Property is **visibility** (a DataObject is a diagram-visible variable; a Property is hidden engine state, §10.4.1), not mechanism. Read-by-name, walk-up resolution, and commit are the ones already realized for Properties (ADR-010 §data-plane, ADR-011 the reader).
+A `DataObject` declared in a `Process` or `SubProcess` is **registered on that container** and **seeded into the corresponding execution scope**, becoming a named variable resolvable by the engine's existing walk-up (§10.4). A DataObject is thereby a first-class scope citizen **alongside `Property`** — the difference from a Property is **visibility** (a DataObject is a diagram-visible variable; a Property is hidden engine state, §10.4.1), not mechanism. Read-by-name, walk-up resolution, and commit are the ones already realized for Properties (the data plane of ADR-010, §2.2; the reader of ADR-011).
 
 ### 2.2 Lifecycle is tied to the parent scope (§10.4.1)
 
@@ -92,12 +92,12 @@ A `DataStoreReference` is a **flow-scope `ItemAwareElement`** carrying a `dataSt
 
 ### 2.7 DataObjectReference — deferred, documented, not built
 
-`DataObjectReference` is **not implemented** — collapsed into the referenced `DataObject`. Both of its §10.4.1 purposes are diagram-motivated: *avoiding spaghetti wiring* has no meaning in a programmatic model, and *per-appearance `dataState`* is engine-defined (out of standard scope) and unused by gobpm's readiness-only `DataState`. Execution is **identical** to the DataObject, so the indirection would add API surface without capability. The deviation and the **BPMN→model translation rules** for the future XML parser (SAD-001 N7) are recorded in **SAD-001 §14.1**. Revisited on concrete demand (XML-import fidelity, or a divergent-state-per-point use case).
+`DataObjectReference` is **not implemented** — collapsed into the referenced `DataObject`. Both of its §10.4.1 purposes are diagram-motivated: *avoiding spaghetti wiring* has no meaning in a programmatic model, and *per-appearance `dataState`* is engine-defined (out of standard scope) and unused by gobpm's readiness-only `DataState`. Execution is **identical** to the DataObject, so the indirection would add API surface without capability. The deviation and the **BPMN→model translation rules** for the future XML parser (SAD-001 N7) are recorded in **SAD-001, §14.1**. Revisited on concrete demand (XML-import fidelity, or a divergent-state-per-point use case).
 
 ### 2.8 Non-goals & out of scope
 
 - **Durable Data Store persistence** — the in-memory adapter is the default; a durable (DB-backed) driver is the **Persistence & State** workstream. The port exists so it is a drop-in adapter.
-- **`DataObjectReference` + per-appearance `DataState`** — deferred (§2.7; SAD-001 §14.1).
+- **`DataObjectReference` + per-appearance `DataState`** — deferred (§2.7; SAD-001, §14.1).
 - **Data Store `capacity` enforcement** — advisory in the in-memory adapter.
 - **Full instance-state persistence / rehydration** — a separate epic (the engine stays in-memory-first toward v1.0.0).
 - **Collection extraction into Multi-Instance** — a `isCollection` DataObject, once scope-resident, feeds the **landed** MI mediator's `loopDataInputRef` by name with no new mechanism (verified in the SRD, not re-designed here).
@@ -128,13 +128,13 @@ All claims verified against [docs/bpmn-spec/semantics/data.md](../bpmn-spec/sema
 | **Model DataObject as a subtype of `Property`** | Conflates the **visible** DataObject with the **hidden** Property (§10.4.1 draws the distinction deliberately); different diagram semantics. They **share** the scope mechanism without sharing a type. |
 | **Keep the object side-channel + retarget associations per instance** | Implementation showed this needs new machinery — an `Association` target-setter, node association-accessors, and a clone-time retarget pass — for no real gain: per-instance cloning changes the read path regardless, so the "don't touch the write path" benefit is largely illusory. Routing DataObject flow through scope (§2.3) is simpler, removes the dead `Update()`, and matches §10.4.2. |
 | **Implement the Data Store durably now** | Durable persistence is the deferred Persistence & State workstream; an in-memory port unblocks the element immediately and makes the durable driver a drop-in adapter. |
-| **Implement `DataObjectReference`** | Diagram-motivated, no execution capability gobpm lacks; documented as a SAD-001 §14.1 deviation with translation rules instead. |
+| **Implement `DataObjectReference`** | Diagram-motivated, no execution capability gobpm lacks; documented as a SAD-001, §14.1 deviation with translation rules instead. |
 
 ## 5. Consequences
 
 - DataObjects become **scope-resident and name-resolvable**; DataObject and Property **unify at the scope layer** while staying distinct types (visible vs. hidden).
 - A new **`DataStore` infrastructure port** joins the SAD-001 port family (Repository / MessageBroker / …); **cross-instance data sharing** (in-memory) is available now, with durable adapters a future plug.
-- **SAD-001 §14.1** gains the `DataObjectReference` deviation + BPMN-translation rules (rides this change-set).
+- **SAD-001, §14.1** gains the `DataObjectReference` deviation + BPMN-translation rules (rides this change-set).
 - The conformance tracker **row 11** advances (DataObject execution + scope integration ✅; DataStore/DataStoreReference ✅ in-memory; DataObjectReference documented-deferred).
 - Landed by the accompanying SRDs: **DataObject scope integration** and the **Data Store port** (two SRDs on one branch).
 

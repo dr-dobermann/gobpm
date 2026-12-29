@@ -29,7 +29,7 @@ type DataStore interface {
     Put(ctx context.Context, name string, d data.Data) error
 
     // Capacity reports the store's nominal item capacity (BPMN §10.4.1). It is
-    // advisory in the in-memory adapter (ADR-030 §2.6) — a durable adapter may
+    // advisory in the in-memory adapter (ADR-030, §2.6) — a durable adapter may
     // enforce it.
     Capacity() int
 

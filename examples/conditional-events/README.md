@@ -1,6 +1,6 @@
 # conditional-events
 
-**Data-driven waiting without polling** — conditional events (ADR-006 v.3
+**Data-driven waiting without polling** — conditional events (ADR-006,
 §2.7 / SRD-048).
 
 A branch parks on an **intermediate conditional catch** whose condition reads

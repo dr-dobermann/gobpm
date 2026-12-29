@@ -57,7 +57,7 @@ flowchart LR
 
 ## The four worker outcomes
 
-Every job resolves to one of four outcomes ([ADR-021](../../design/ADR-021-service-task-execution-model.md) §2.6). They map one-to-one onto the four
+Every job resolves to one of four outcomes ([ADR-021](../../design/ADR-021-service-task-execution-model.md), §2.6). They map one-to-one onto the four
 worker-facing report methods:
 
 | Outcome | Report method | What the instance sees |

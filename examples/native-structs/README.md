@@ -1,7 +1,7 @@
 # native-structs
 
 The host's **own Go struct as process data** — native-struct adapters
-(ADR-011 §2.9.5).
+(ADR-011, §2.9.5).
 
 `adapters.Wrap(&order)` returns a **live** `Record` view — wrap, not convert:
 

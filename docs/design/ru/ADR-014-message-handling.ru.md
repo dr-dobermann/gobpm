@@ -6,7 +6,7 @@
 | Версия | v.2 |
 | Дата | 2026-06-14 (v.2 2026-08-08) |
 | Владелец | Руслан Габитов |
-| Уточняет | [ADR-001 v.5 Execution Model](ADR-001-execution-model.ru.md) |
+| Уточняет | [ADR-001 Execution Model](ADR-001-execution-model.ru.md) |
 
 > **Принято — реализовано** сопровождающими его приземляющими SRD (task-
 > половина: `SendTask`/`ReceiveTask` + `MessageWaiter`; event-половина:
@@ -15,7 +15,7 @@
 > остаются открытыми для своих именованных последователей. Решает, как gobpm
 > отправляет и принимает BPMN-сообщения: исполнители `SendTask` и `ReceiveTask`,
 > message throw/catch-события, их разделяемый **producer/consumer**-шов
-> (отложенный сюда из [ADR-011 v.5 §2.6](ADR-011-process-data-flow.ru.md)) и как
+> (отложенный сюда из [ADR-011, §2.6](ADR-011-process-data-flow.ru.md)) и как
 > оба ездят на брокере сообщений и машинерии ожидания событий. Охват
 > **фазовый**: этот ADR решает базовую send/receive-модель; вывод correlation-key
 > и message-triggered инстанцирование отложены к именованным последователям
@@ -78,7 +78,7 @@ BPMN 2.0 (§8.3.2 Correlation, §8.4 Messages & Operations, §10.3.x Tasks,
 
 ### 1.3 Почему сейчас
 
-ADR-011 v.5 §2.6 решил `Operation` у `ServiceTask` и явно **отложил
+ADR-011, §2.6 решил `Operation` у `ServiceTask` и явно **отложил
 node-уровневый message-handling-шов** (`MessageProducer` / `MessageConsumer`) к
 "исполнительскому SRD, где есть несколько реализаторов, чтобы зафиксировать его
 форму." Этот момент здесь: `SendTask`, `ReceiveTask` и throw/catch message events
@@ -117,7 +117,7 @@ track-resume, так что waiter, а не узел, владеет broker-по
 ### 2.2 Producer/consumer-шов, разделяемый задачами и message-событиями
 
 Обработка сообщений разделяется по **направлению**, как два узких контракта (шов,
-отложенный ADR-011 v.5):
+отложенный ADR-011):
 
 - **`MessageProducer`** — биндит свой `Message` из process scope и **публикует**
   его в брокер. Реализуется `SendTask` и **throw** message event.
@@ -161,7 +161,7 @@ event-processing-путь, который возобновляет зареги�
 несёт пришедший payload вместе со сработавшим определением к ДОСТАВКЕ:
 принимающее выполнение захватывает его и связывает из собственного контекста
 выполнения — никогда из состояния узла, которое N конкурентных выполнений
-одного разделяемого узла портили бы по построению (это решает ADR-006 v.5
+одного разделяемого узла портили бы по построению (это решает ADR-006,
 §2.9.1; v.2 синхронизирует формулировку). Это делает
 ожидание сообщения равноправным ожиданию таймера — одна waiter-абстракция, много
 видов триггеров — а не специальным путём.
@@ -221,7 +221,7 @@ per-instance-исполнительской модели, которую реш�
   timer-ожиданию через `MessageWaiter`; жизненный цикл трека, история и
   resume-путь не изменены — нет второго wait-механизма.
 - **Никаких скрытых ожиданий.** `ReceiveTask` ждёт видимо (это узел на
-  диаграмме); дедлайн — это boundary timer, согласно ADR-011 §2.3. Движок
+  диаграмме); дедлайн — это boundary timer, согласно ADR-011, §2.3. Движок
   никогда не блокируется на невидимом условии.
 - **Корреляция честна о своей фазе.** Name-match сейчас задокументирован как
   ограничение; шов несёт ключ, так что вывод приземляется позже без изменения
@@ -293,17 +293,17 @@ per-instance-исполнительской модели, которую реш�
 
 ## 7. Ссылки
 
-- [SAD-001 v.1 Vision & Architecture](../SAD-001-vision-and-architecture.md) — §14
+- [SAD-001](../SAD-001-vision-and-architecture.md), §14
   Conformance & Compliance Scope; цель BPMN Process Execution Conformance,
   которой служит этот messaging.
-- [ADR-001 v.5 Execution Model](ADR-001-execution-model.ru.md) — двухслойный
+- [ADR-001 Execution Model](ADR-001-execution-model.ru.md) — двухслойный
   рантайм, жизненный цикл трека и node-executor-контракт, в который этот
   messaging включается.
-- [ADR-006 v.1 Events & Subscriptions](../ADR-006-events-and-subscriptions.md) —
+- [ADR-006 Events & Subscriptions](../ADR-006-events-and-subscriptions.md) —
   концепция event-доставки и wait-узла; message events — это message-типизованный
   случай его catch/throw-модели. Sibling — этот ADR решает message-специфику,
   которую тот оставляет открытой.
-- [ADR-011 v.5 Process Data Flow](ADR-011-process-data-flow.ru.md) — §2.6 отложил
+- [ADR-011](ADR-011-process-data-flow.ru.md), §2.6 отложил
   node-уровневый `MessageProducer`/`MessageConsumer`-шов сюда; data-ассоциации,
   которые биндят сообщение к/из scope, — это его §2.4.
 - BPMN 2.0 §8.3.2 (Correlation), §8.4 (Messages & Operations), §10.3 (Tasks —
@@ -315,6 +315,6 @@ per-instance-исполнительской модели, которую реш�
 
 | Версия | Дата | Автор | Изменение |
 |---|---|---|---|
-| v.2 | 2026-08-08 | Руслан Габитов | **Синхронизация формулировки с ADR-006 v.5 §2.9.1** — «waiter несёт payload к узлу» в §2.5 описывала отставленный захват в состоянии узла: со времени SRD-085 payload — свойство ДОСТАВКИ, захватываемое принимающим выполнением и связываемое из его собственного контекста (слот на узле портился N конкурентными выполнениями по построению — случай параллельного MI). Ни один механизм, которым владеет ЭТОТ ADR, не меняется; контракт доставки живёт в ADR-006 v.5 §2.9. |
-| v.1 | 2026-06-14 | Руслан Габитов | Draft. Решает обработку сообщений: сообщения ходят через `MessageBroker` (внешний канал), пока EventHub остаётся внутренней машиной ожидания, смостённые новым `MessageWaiter` (равноправным timer-waiter'у); направленный **producer/consumer-шов** (`MessageProducer` = `SendTask` + throw message event; `MessageConsumer` = `ReceiveTask` + catch message event) несёт одну хореографию bind→publish / subscribe→bind на направление (шов, отложенный из ADR-011 v.5 §2.6). `SendTask` публикует и завершается; `ReceiveTask` ждёт через `MessageWaiter`, затем биндит payload в scope. **Фазовое ядро**: корреляция маршрутизирует по имени сообщения сейчас (вывод ключа отложен), а message-triggered инстанцирование отложено (§2.8); рудиментарное поле `Operation` на задачах убрано (send на базе service-operation — отложенная альтернатива). Уточняет ADR-001 v.5; sibling к ADR-006 v.1 и ADR-011 v.5. |
+| v.2 | 2026-08-08 | Руслан Габитов | **Синхронизация формулировки с ADR-006, §2.9.1** — слова «waiter несёт payload к узлу» в §2.5 описывали отставленный захват в состоянии узла: со времени SRD-085 payload — свойство ДОСТАВКИ, захватываемое принимающим выполнением и связываемое из его собственного контекста (слот на узле портился N конкурентными выполнениями по построению — случай параллельного MI). Ни один механизм, которым владеет ЭТОТ ADR, не меняется; контракт доставки живёт в ADR-006, §2.9. |
+| v.1 | 2026-06-14 | Руслан Габитов | Draft. Решает обработку сообщений: сообщения ходят через `MessageBroker` (внешний канал), пока EventHub остаётся внутренней машиной ожидания, смостённые новым `MessageWaiter` (равноправным timer-waiter'у); направленный **producer/consumer-шов** (`MessageProducer` = `SendTask` + throw message event; `MessageConsumer` = `ReceiveTask` + catch message event) несёт одну хореографию bind→publish / subscribe→bind на направление (шов, изначально отложенный из ADR-011, §2.6). `SendTask` публикует и завершается; `ReceiveTask` ждёт через `MessageWaiter`, затем биндит payload в scope. **Фазовое ядро**: корреляция маршрутизирует по имени сообщения сейчас (вывод ключа отложен), а message-triggered инстанцирование отложено (§2.8); рудиментарное поле `Operation` на задачах убрано (send на базе service-operation — отложенная альтернатива). Уточняет ADR-001; sibling к ADR-006 и ADR-011. |
 | v.1 | 2026-06-16 | Руслан Габитов | Статус Draft → **Accepted**: решённый охват полностью реализован task-half-SRD (`SendTask`/`ReceiveTask` + `MessageWaiter`) и event-half-SRD (промежуточные throw/catch message events + шов `MessageProducer`/`MessageConsumer` в `pkg/model/msgflow`). Без изменения содержания; отсрочки §2.8 (вывод correlation-key, message-triggered инстанцирование, boundary message events, messaging на базе service-operation) остаются открытыми для своих именованных последователей. Добавлен RU-twin. |

@@ -81,7 +81,7 @@ option** per task:
 
 | Type-specific option | Task | Effect |
 |---|---|---|
-| `WithCorrelationKey(key *bpmncommon.CorrelationKey)` | Send (`SndTaskOption`) | derive the key from the payload and stamp it on the published envelope so a keyed consumer can correlate (ADR-016 §2.2). Nil key = name-match only. |
+| `WithCorrelationKey(key *bpmncommon.CorrelationKey)` | Send (`SndTaskOption`) | derive the key from the payload and stamp it on the published envelope so a keyed consumer can correlate (ADR-016, §2.2). Nil key = name-match only. |
 | `WithInstantiate()` | Receive (`RcvTaskOption`) | mark the task instantiating — a flow-less, `instantiate=true` Receive Task starts a new instance on a matching message (BPMN §13.3.3), like a message start event. |
 
 > Boundary events are attached with the method `AddBoundaryEvent`, not a

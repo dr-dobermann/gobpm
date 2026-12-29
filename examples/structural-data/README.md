@@ -1,6 +1,6 @@
 # structural-data
 
-Reaching **into** a structural value by path (ADR-011 v.6 §2.9 / SRD-042 S1).
+Reaching **into** a structural value by path (ADR-011, §2.9 / SRD-042 S1).
 
 The `order` property is a **record** — `{id, total, items:[{sku, price}]}` — and
 two different consumers address into it through the **one** data-access seam:

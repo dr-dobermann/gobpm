@@ -6,16 +6,16 @@
 | Version | v.3 |
 | Date | 2026-12-28 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-011 v.7 Process Data Flow](ADR-011-process-data-flow.md) |
+| Refines | [ADR-011 Process Data Flow](ADR-011-process-data-flow.md) |
 
 > **Scope.** This decides where Go generics belong in the engine's data layer:
 > whether the `data.Value` / `data.Collection` interface family is
 > parameterized, where typed surfaces live instead, and what closes the last
 > untyped seam — extracting a typed payload from a bare `data.Value` at the
 > consumer edge. It does **not** re-decide data-flow semantics (what is
-> evaluated when data crosses a node — [ADR-011 v.7](ADR-011-process-data-flow.md))
+> evaluated when data crosses a node — [ADR-011](ADR-011-process-data-flow.md))
 > nor the runtime data plane (where data lives and who may touch it —
-> [ADR-010 v.2](ADR-010-process-data-model.md)). This is a *shape* policy over
+> [ADR-010](ADR-010-process-data-model.md)). This is a *shape* policy over
 > both.
 
 ## 1. Context
@@ -54,7 +54,7 @@ This exact shape recurs across the shipped examples and in host-side task
 code. The discarded comma-ok is the defect: a failed assertion silently yields
 the zero value, the process continues with wrong data, and the failure
 surfaces far from its cause — the same silent-zero class the engine's
-error-handling policy ([ADR-022 v.1](ADR-022-error-propagation-and-logging-policy.md))
+error-handling policy ([ADR-022](ADR-022-error-propagation-and-logging-policy.md))
 exists to prevent. The API shape *invites* the discard: the two-line comma-ok
 form is verbose enough that examples and users alike collapse it.
 
@@ -79,8 +79,8 @@ the job, for three composable reasons:
    reference (see `docs/bpmn-spec/elements/data.md` — `itemSubjectRef`,
    0..1, per element), so the data crossing one process is heterogeneous by
    construction; and the engine's decided data-access model resolves data by
-   *plain name at runtime* ([ADR-010 v.2 §2.7](ADR-010-process-data-model.md);
-   [ADR-011 v.7 §2.6](ADR-011-process-data-flow.md)). A scope therefore holds an `int` amount next to
+   *plain name at runtime* ([ADR-010, §2.7](ADR-010-process-data-model.md);
+   [ADR-011, §2.6](ADR-011-process-data-flow.md)). A scope therefore holds an `int` amount next to
    a `string` status next to a record; associations, path walks and
    expression inputs all traverse values whose types are unknown at compile
    time. In Go,
@@ -123,7 +123,7 @@ value kind:
   resulting value through the dynamic interface.
 
 **The twins of a list.** `Array.GetT` returns `[]T` and `UpdateT` takes `[]T`, by the
-rules of [ADR-011](ADR-011-process-data-flow.md) §2.9.8; a host iterates over the
+rules of [ADR-011](ADR-011-process-data-flow.md), §2.9.8; a host iterates over the
 result with an ordinary `range`. `Variable.GetP`, which returns a pointer to the
 payload, has no counterpart on a list: the elements move when the list grows, and
 the pointer would lead to discarded data. From a bare `Value`, `data.As[[]T]`
@@ -234,7 +234,7 @@ driver, matching the layer's phasing discipline.
    and the T-suffix twins already deliver typed access wherever the concrete
    is known — the wrapper adds a layer, not a capability.
 3. **Code-generated typed accessors per host type.** Rejected: the
-   adapters of ADR-011 §2.9.5 already handle per-type interop; generating
+   adapters of ADR-011, §2.9.5 already handle per-type interop; generating
    wrappers to save one assertion fails the proportionality test. The tables
    that a generator writes there describe a struct to the engine and give the
    host no typed accessors.
@@ -265,12 +265,12 @@ None.
 
 ## 7. References
 
-- [ADR-010 v.2 Process Data Model](ADR-010-process-data-model.md) — the
+- [ADR-010 Process Data Model](ADR-010-process-data-model.md) — the
   runtime data plane this policy shapes but does not re-decide.
-- [ADR-011 v.7 Process Data Flow](ADR-011-process-data-flow.md) — the
+- [ADR-011 Process Data Flow](ADR-011-process-data-flow.md) — the
   model-layer data semantics; §2.9 defines the value family and the dynamic
   concretes this policy governs.
-- [ADR-022 v.1 Error Propagation and Logging Policy](ADR-022-error-propagation-and-logging-policy.md)
+- [ADR-022 Error Propagation and Logging Policy](ADR-022-error-propagation-and-logging-policy.md)
   — the no-silent-discard rule the extraction edge enforces.
 - The Go Language Specification — method declarations admit no type
   parameters; interface types admit no covariance over type arguments.
@@ -279,6 +279,6 @@ None.
 
 | Version | Date | Author | Changes |
 |---|---|---|---|
-| v.3 | 2026-12-28 | Ruslan Gabitov | §4, item 3: the reason no longer calls the adapters "one-shot reflection", which they are not (ADR-011 §2.9.5). The decision is unchanged. |
+| v.3 | 2026-12-28 | Ruslan Gabitov | §4, item 3: the reason no longer calls the adapters "one-shot reflection", which they are not (ADR-011, §2.9.5). The decision is unchanged. |
 | v.2 | 2026-12-26 | Ruslan Gabitov | **§2.2: the typed twins of a list work on the whole list**; `Array.GetP` is removed with the cursor. |
 | v.1 | 2026-07-29 | Ruslan Gabitov | **Accepted** (landed via the accompanying SRD; `make ci` green, diff-coverage 100% of changed lines, the extraction helper at 100% file coverage). Initial decision: the `Value` interface family stays dynamic (erasure boundary is inherent to late-bound, heterogeneous BPMN data; Go interfaces cannot carry generic methods); generics are confined to the edges under the named **T-suffix typed-twin convention** (generic constructors, `XxxT` accessors, registration-time adapters); the missing consumer edge is closed by **`data.As[T]`** — nil-guarded, self-identifying typed extraction replacing the discard-prone hand assertion. Non-goals: `Value[T]`, typed plane, codegen accessors, `MustAs`. |

@@ -98,7 +98,7 @@ connection**, so a pool opened the obvious way silently enforces none of
 the group and tenant references. `Open` sets it in the DSN, where every
 connection the pool creates later inherits it; `New` verifies it on
 several connections and refuses if any lacks it. Set what you own,
-verify what you are handed (ADR-037 §2.2).
+verify what you are handed (ADR-037, §2.2).
 
 **It is not cluster-safe, and says so.** `ClusterCompatibility()`
 returns false, naming the single-writer limit and pointing at
@@ -118,7 +118,7 @@ are **not** environment-gated and run on every push.
 
 ## Engine groups
 
-Recovery is scoped to an **engine group** (ADR-033 §2.8): an
+Recovery is scoped to an **engine group** (ADR-033, §2.8): an
 engine lists, claims and recovers only its own group's instances.
 
 - **Ungrouped = solo.** Without options, an engine forms a
@@ -205,7 +205,7 @@ serialized.
 
 ## Sharing one store between engines
 
-Several engines MAY share one repository (ADR-033 §2.8). The rules:
+Several engines MAY share one repository (ADR-033, §2.8). The rules:
 
 - engines that should recover each other share an **engine group**
   (`WithEngineGroup`, above); groups never cross-list;
@@ -362,7 +362,7 @@ the class `errs.NotOwner` when another engine has the instance.
 ## Composite constructs restore at their position
 
 Every composite construct records its position in the checkpoint and
-restores **at that position** (ADR-033 §2.10) — nothing completed
+restores **at that position** (ADR-033, §2.10) — nothing completed
 ever re-executes, and no construct defers the capture:
 
 - A **composite scope** mid-body: the drained scope resumes its host

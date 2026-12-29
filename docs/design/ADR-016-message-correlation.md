@@ -6,7 +6,7 @@
 | Version | v.1 |
 | Date | 2026-06-16 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) |
+| Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
 > **Accepted** — the conception is decided; its first phases (2a key derivation,
 > 2b key-based instantiation-resolution) are implemented, while conversation-token
@@ -16,7 +16,7 @@
 > **message-to-instance resolution model** (route to an existing instance vs
 > instantiate a new one vs hold), and the **phasing** of correlation
 > (key-based now, conversation-token threading and context-based correlation
-> later). Carved out of [ADR-015 v.1](ADR-015-event-triggered-instantiation.md),
+> later). Carved out of [ADR-015](ADR-015-event-triggered-instantiation.md),
 > which keeps **event-triggered instantiation**; the two are siblings — ADR-015
 > owns *when a message creates an instance*, this ADR owns *which instance a
 > message belongs to*. Grounded in **BPMN 2.0 §8.4.2** (Correlation) and its
@@ -34,7 +34,7 @@ engine MUST decide (§8.4.2, p72):
 
 BPMN answers with **correlation**: values **extracted from the message payload
 itself** (an `orderID`, a `customerID`) identify the conversation a message
-belongs to — no technical sticky tokens. Phase-1 name-match (ADR-014 §2.6) — a
+belongs to — no technical sticky tokens. Phase-1 name-match (ADR-014, §2.6) — a
 message reaches a waiter subscribed to the same message name — cannot
 distinguish two running order processes both waiting for `"payment received"`.
 Correlation is the disambiguator.
@@ -216,7 +216,7 @@ is **silent** on the no-target case (§8.4.2: the engine "drops or holds the
 message per implementation policy"). This ADR owns **resolution**, not **message
 lifetime**: the disposition of a no-target message (drop / hold / TTL /
 dead-letter) and how a held message reaches a later consumer are **broker
-concerns** ([ADR-002 v.1](ADR-002-extension-architecture.md) / the future
+concerns** ([ADR-002](ADR-002-extension-architecture.md) / the future
 Distribution & Scale ADR). Two properties hold regardless of broker:
 
 - **Held buffering MUST be bounded** — a broker that holds no-target messages
@@ -244,7 +244,7 @@ flowchart LR
     P2c --> P3["Phase 3 — context-based correlation\n(predicate over process context; fan-out)"]
 ```
 
-- **Phase 1 (done)** — name match (ADR-014 §2.6).
+- **Phase 1 (done)** — name match (ADR-014, §2.6).
 - **Phase 2a (done)** — composite-key **derivation** from a payload (all
   properties required), and the producer setting the derived key on the outgoing
   message.
@@ -322,16 +322,16 @@ flowchart LR
   **§13.2 / §13.3.3 / §13.5.1** (instantiating start, receive task, start event),
   **§13.4.4 / §10.6.6** (event-based gateway), **§9.5.1** (Conversation, context
   only) — the governing standard, via the vendored extract.
-- [ADR-015 v.1 Event-triggered instantiation](ADR-015-event-triggered-instantiation.md)
+- [ADR-015 Event-triggered instantiation](ADR-015-event-triggered-instantiation.md)
   — sibling; consumes the resolution decision (§2.3) at the instance-starter.
-- [ADR-014 v.1 Message Handling](ADR-014-message-handling.md) — the
+- [ADR-014 Message Handling](ADR-014-message-handling.md) — the
   producer/consumer seam, the `MessageBroker`/`MessageWaiter`, and the
   `Envelope` key field this correlation rides on.
-- [ADR-006 v.1 Events & Subscriptions](ADR-006-events-and-subscriptions.md) — the
+- [ADR-006 Events & Subscriptions](ADR-006-events-and-subscriptions.md) — the
   EventHub-owned waiter lifecycle keyed receivers extend.
-- [ADR-002 v.1 Extension Architecture](ADR-002-extension-architecture.md) — the
+- [ADR-002 Extension Architecture](ADR-002-extension-architecture.md) — the
   `MessageBroker` boundary and bounded-in-memory defaults (§2.7).
-- [ADR-001 v.5 Execution Model](ADR-001-execution-model.md) — instances/tracks
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — instances/tracks
   the resolution model feeds.
 
 ## 7. Open questions
@@ -343,4 +343,4 @@ None.
 | Version | Date | Change |
 |---|---|---|
 | v.1 (Accepted) | 2026-06-16 | **Accepted** — conception decided; phases 2a (key derivation) and 2b (key-based instantiation-resolution) implemented by the landing SRD; phase-2c (conversation-token threading) and phase-3 (context-based correlation) decided-but-deferred (§2.8). |
-| v.1 | 2026-06-16 | Initial draft. Carved the correlation conception out of ADR-015 v.1 (object model, key-based mechanism, resolution model, conversation-token threading, context-based correlation, Conversation-less key declaration, no-target/bounded-buffer) and added the phasing (2a/2b/2c/3). |
+| v.1 | 2026-06-16 | Initial draft. Carved the correlation conception out of ADR-015 (object model, key-based mechanism, resolution model, conversation-token threading, context-based correlation, Conversation-less key declaration, no-target/bounded-buffer) and added the phasing (2a/2b/2c/3). |

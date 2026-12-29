@@ -7,11 +7,11 @@
 | Date | 2026-12-26 |
 | Owner | Ruslan Gabitov |
 | Supersedes | — |
-| Refines | [SAD-001 v.1 §11 Extension Model](SAD-001-vision-and-architecture.md) |
+| Refines | [SAD-001, §11 Extension Model](SAD-001-vision-and-architecture.md) |
 
 ## 1. Context
 
-SAD-001 §11 named an extension catalogue and said "Go-idiomatic: interfaces + functional options." This ADR locks the interface set, the assembly pattern, the public/internal split, the default-implementation policy, and the adapter-module conventions.
+SAD-001, §11 named an extension catalogue and said "Go-idiomatic: interfaces + functional options." This ADR locks the interface set, the assembly pattern, the public/internal split, the default-implementation policy, and the adapter-module conventions.
 
 The current code already has a partial extension surface, mostly in `internal/`:
 
@@ -28,13 +28,13 @@ Engine façade:
 - `pkg/thresher/thresher.go` exposes `Thresher.New(id string)` — single-arg constructor; **no way to inject extensions at construction**.
 - `Thresher` runs the instance registry + event registration but has no Repository, Logger, Tracer, Clock, or any other infrastructure-injection point.
 
-**Missing extension points** (per SAD-001 §11): `Repository`, `Logger`, `Tracer`, `MetricsRecorder`, `Clock`, `MessageBroker`, `AuthorizationProvider`, `WorkerDispatcher`. None of these have an interface anywhere yet.
+**Missing extension points** (per SAD-001, §11): `Repository`, `Logger`, `Tracer`, `MetricsRecorder`, `Clock`, `MessageBroker`, `AuthorizationProvider`, `WorkerDispatcher`. None of these have an interface anywhere yet.
 
 The decision below establishes the catalogue, the public/internal split, the assembly pattern, and how the existing extension surface evolves to fit.
 
 ## 2. Decision
 
-**Two-layer extension model. Engine-level extensions are registered once at `Thresher` construction via functional options; Instance-level context (the existing `RuntimeEnvironment`) is composed per-instance from engine-level extensions plus instance-scoped concerns. All extension interfaces live in `pkg/`; default implementations ship in core; production implementations live in `adapters/*` modules per SAD-001 §9.2.**
+**Two-layer extension model. Engine-level extensions are registered once at `Thresher` construction via functional options; Instance-level context (the existing `RuntimeEnvironment`) is composed per-instance from engine-level extensions plus instance-scoped concerns. All extension interfaces live in `pkg/`; default implementations ship in core; production implementations live in `adapters/*` modules per SAD-001, §9.2.**
 
 Summary table:
 
@@ -57,7 +57,7 @@ Summary table:
 |---|---|---|
 | **Go `plugin` package (.so files)** | Engine dlopen()s shared objects at runtime; users compile their plugin separately. | Rejected. Mac/Windows support is partial; version compatibility is fragile; conflicts with Go's static-binary value proposition; not idiomatic. |
 | **Generic interfaces + compile-time wiring** — chosen | Users implement Go interfaces; pass impls to engine constructor; standard `go build` produces one binary. | Selected. Native Go pattern; works on all platforms; debuggability and observability are normal Go semantics. |
-| **gRPC sidecar plugins (Hashicorp-style)** | Plugins are separate processes communicated with via gRPC. | Rejected for v.1. Heavyweight; introduces IPC failure modes for what is fundamentally an in-process library. Re-evaluable for the runtime layer's distribution story (per [SAD-001 §13](SAD-001-vision-and-architecture.md)) but not for core. |
+| **gRPC sidecar plugins (Hashicorp-style)** | Plugins are separate processes communicated with via gRPC. | Rejected for v.1. Heavyweight; introduces IPC failure modes for what is fundamentally an in-process library. Re-evaluable for the runtime layer's distribution story (per [SAD-001, §13](SAD-001-vision-and-architecture.md)) but not for core. |
 
 ### 3.2 Assembly pattern
 
@@ -145,13 +145,13 @@ The adapter imports only core's `EngineRuntime` + `Repository` interfaces — ne
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-The instance-level `RuntimeEnvironment` is what nodes see during execution. Per [ADR-001 v.4](ADR-001-execution-model.md)'s two-layer model (Instance + track; token is a projection of a track's step), it's passed to tracks; tracks read it for scope lookups, event production, etc.
+The instance-level `RuntimeEnvironment` is what nodes see during execution. Per [ADR-001](ADR-001-execution-model.md)'s two-layer model (Instance + track; token is a projection of a track's step), it's passed to tracks; tracks read it for scope lookups, event production, etc.
 
 ### 4.2 Engine-level extension catalogue
 
 | Interface | Purpose | Default impl | Status vs current code |
 |---|---|---|---|
-| `Repository` | Persist Process Instance state, history, message inbox, wait subscriptions. The save/restore foundation per ADR-001 v.4 §4.7 (runtime invariants) + the Persistence & State ADR. | in-memory (non-durable) | NEW — does not exist |
+| `Repository` | Persist Process Instance state, history, message inbox, wait subscriptions. The save/restore foundation per ADR-001, §4.7 (runtime invariants) + the Persistence & State ADR. | in-memory (non-durable) | NEW — does not exist |
 | `Logger` (core interface; `*slog.Logger` satisfies it directly) | Structured logging | `slog.Default()` — visible by default per [project memory](../../) | NEW |
 | `Tracer` (OTel-shaped, core-defined — **no OTel import**) | Distributed tracing spans | **no-op** (spans cost a per-event allocation, inert without a backend); opt in to an in-memory recent-spans ring or `adapters/otel/` | NEW |
 | `MetricsRecorder` (OTel-shaped, core-defined — **no OTel import**) | Counter / histogram / gauge instruments | **in-memory queryable registry** — visible by default, cheap, series-capped, `Snapshot()` for tests/diagnostics; swap to no-op or `adapters/otel/` | NEW |
@@ -159,7 +159,7 @@ The instance-level `RuntimeEnvironment` is what nodes see during execution. Per 
 | `MessageBroker` | Incoming-Message inbox; correlation routing per [docs/bpmn-spec/semantics/correlation.md](../bpmn-spec/semantics/correlation.md) | in-memory inbox | NEW |
 | `ExpressionEngine` | Evaluate `FormalExpression` (BPMN conditionExpression, gateway conditions, MI cardinality, etc.) | Go-native simple evaluator | EXTENDS — `data.FormalExpression` exists; engine wraps |
 | `AuthorizationProvider` | Authorize sensitive ops (start Process, claim UserTask, cancel Instance, …) | "allow all" | NEW |
-| `WorkerDispatcher` | Dispatch eligible Tasks (ServiceTask / GlobalTask) to remote workers per [SAD-001 §13.2](SAD-001-vision-and-architecture.md) | in-process local execution | NEW |
+| `WorkerDispatcher` | Dispatch eligible Tasks (ServiceTask / GlobalTask) to remote workers per [SAD-001, §13.2](SAD-001-vision-and-architecture.md) | in-process local execution | NEW |
 | `EventHub` | Central event distribution (existing rich interface) | in-memory hub (current implementation) | **INTERNAL** — execution plumbing, not an extension point: no substitution use-case (distribution lives at the boundaries — `MessageBroker`/`Repository`/`WorkerDispatcher`), and its contract carries FIX-001 internal-correctness subtleties. Stays in `internal/eventproc`; a future ADR can promote it if a pluggable hub is ever needed (internal→public is non-breaking; the reverse is not). |
 | `TaskDistributor` | UserTask routing to humans (composite of `Renderer` + `Registrator` concerns) | a no-op distributor | **DECIDED** by ADR-020, §2.2: a boundary that the embedder provides; it was not in the skeleton's contract set. |
 
@@ -243,7 +243,7 @@ type Instance struct {
     scope       scope.Scope
     eventProd   EventProducer
     rr          interactor.Registrator   // human interaction (internal; promotion deferred)
-    // ... per ADR-001 v.4
+    // ... per ADR-001
 }
 
 // Instance-local — direct (engine-level methods are promoted from the embedded
@@ -259,7 +259,7 @@ Track call sites are uniform: one reference, one call style for everything.
 ```go
 type track struct {
     inst *Instance                       // the ONLY external object track gets at construction
-    // ... per ADR-001 v.4
+    // ... per ADR-001
 }
 
 // Uniform call style — track doesn't need to know which call is "instance" vs "engine":
@@ -274,7 +274,7 @@ t.inst.Repository()                      // engine service — promoted from emb
 
 - The track already needs an Instance reference (for instance-scoped concerns like `Scope` and `ID`). Adding a SECOND reference for engine services duplicates plumbing for no gain.
 - Instance is the natural composition point — it knows the instance AND holds a reference to the engine config.
-- Track only ever has one external dependency: its owning Instance. Simpler for new contributors, simpler for testing, simpler in the goroutine plumbing per ADR-001 v.4.
+- Track only ever has one external dependency: its owning Instance. Simpler for new contributors, simpler for testing, simpler in the goroutine plumbing per ADR-001.
 - "Instance is for execution, not for holding runtime values" is satisfied by composition: Instance **embeds the Thresher's `EngineRuntime`** (the holder of the resolved values); the engine-level methods are promoted from it, not reimplemented. The runtime values are owned by the engine (`EngineRuntime`); Instance exposes them through embedding.
 
 The existing pattern (Instance implements RuntimeEnvironment) is preserved; this ADR's contribution to it is just the extended interface (the additional engine-level method set).
@@ -368,7 +368,7 @@ Every Engine-level interface has a default that:
 - **Tracer, MetricsRecorder, AuthorizationProvider**: no-op. Visible-by-default doesn't apply because Go stdlib has no sensible default for these; users opt in via adapters.
 - **Repository, MessageBroker**: in-memory, non-durable. Suitable for tests / embedded short-lived use; production swaps via adapter.
 - **Clock**: wall clock. Tests inject a fake clock for time-dependent BPMN behavior (Timer events).
-- **WorkerDispatcher**: in-process local execution. The "distribution is opt-in" stance from SAD-001 §13.
+- **WorkerDispatcher**: in-process local execution. The "distribution is opt-in" stance from SAD-001, §13.
 - **ExpressionEngine**: minimal Go-native evaluator supporting simple expressions; users plug in JUEL / FEEL / etc. via adapter.
 - **EventHub**: stays internal (`internal/eventproc/eventhub`) — execution plumbing, not a public extension (see §4.2).
 - **TaskDistributor**: a no-op distributor; the embedder provides a real one (ADR-020, §2.2).
@@ -377,7 +377,7 @@ Defaults are bundled in core. Adapter modules (`adapters/*`) provide production 
 
 ### 4.6 Adapter module conventions
 
-Per SAD-001 §9.2 multi-module monorepo:
+Per SAD-001, §9.2 multi-module monorepo:
 
 - Each adapter is its own Go module: `github.com/dr-dobermann/gobpm/adapters/<name>` with its own `go.mod`.
 - An adapter MUST implement one or more public extension interfaces from core (`pkg/`).
@@ -419,12 +419,12 @@ Pre-1.0 (where we are): interface evolution is freer per Go's semver convention.
 | EngineRuntime / RuntimeEnvironment split | `RuntimeEnvironment` (internal) with `scope.Scope` embed, `InstanceID()`, `EventProducer()`, `RenderRegistrator()` | **Factor `EngineRuntime`** (the engine-level extension accessors: `Logger`, `Tracer`, `MetricsRecorder`, `Clock`, `Repository`, `ExpressionEngine`, `MessageBroker`, `AuthorizationProvider`, `WorkerDispatcher`) → **public** (`pkg/`, path per ADR-003), implemented by `Thresher`. `RuntimeEnvironment` **stays internal**, embeds the public `EngineRuntime`, and keeps `scope.Scope`/`InstanceID()`/`EventProducer()`/`RenderRegistrator()` (all internal-typed). `EventHub`/`EventProducer` and human interaction stay internal. | Promote only `EngineRuntime` to `pkg/`; leave `RuntimeEnvironment` in `internal/renv`. |
 | Instance-as-RE-implementation | Already done in current code | Preserved; track sees only `*Instance` and calls uniform method set | No relationship change — Instance continues to implement the (extended) RuntimeEnvironment interface. Add the new engine-level delegate methods to Instance, each forwarding to the engine config. |
 | Thresher startup logging | No startup logging | Thresher emits a startup report (banner + per-extension configuration dump) over INFO records on every successful `New` call (§4.4.1) | `logStartupConfig` on Thresher. Visible by default; each block opt-out via `WithoutBanner()` / `WithoutStartupConfig()` (v.2). |
-| Repository interface | Does not exist | Define `Repository` in `pkg/` with checkpoint / load / list-in-flight methods per ADR-001 v.4 §4.7 + the Persistence & State ADR | Implement in-memory default. Add to `Thresher` config. |
+| Repository interface | Does not exist | Define `Repository` in `pkg/` with checkpoint / load / list-in-flight methods per ADR-001, §4.7 + the Persistence & State ADR | Implement in-memory default. Add to `Thresher` config. |
 | Logger / Tracer / MetricsRecorder | Do not exist | `Logger` = slog-satisfiable core interface; `Tracer`/`MetricsRecorder` = OTel-shaped core interfaces (no OTel import — SAD-001 G2) | Defaults: `slog.Default()` Logger; **in-memory queryable registry** Metrics (series-capped, `Snapshot()`); **no-op** Tracer (in-mem span-ring + OTel are opt-in). Real OTel in `adapters/otel/`. |
 | Clock | Does not exist | Define `Clock` interface in `pkg/` | Implement wall-clock default. Inject into Timer event handling. |
 | MessageBroker | Does not exist | Define in `pkg/` per [bpmn-spec/semantics/correlation.md](../bpmn-spec/semantics/correlation.md) | Implement in-memory inbox default. |
 | AuthorizationProvider | Does not exist | Define in `pkg/`; hook points at sensitive ops | Implement allow-all default. Identify hook-point call sites. |
-| WorkerDispatcher | Does not exist | Define in `pkg/` per [SAD-001 §13.2](SAD-001-vision-and-architecture.md) | Implement in-process dispatch default. |
+| WorkerDispatcher | Does not exist | Define in `pkg/` per [SAD-001, §13.2](SAD-001-vision-and-architecture.md) | Implement in-process dispatch default. |
 | ExpressionEngine | Partial: `data.FormalExpression` in `pkg/model/data/` | Wrap `FormalExpression` evaluation in `ExpressionEngine` interface at `pkg/` level | Promote / add ExpressionEngine. Default uses existing Go evaluator. |
 | EventHub | `internal/eventproc.EventHub` (not externally implementable) | **Stays internal** — execution plumbing, not an extension point (§4.2) | No change. |
 | TaskDistributor / RenderRegistrator | `internal/interactor.Registrator` + `Renderer` ecosystem | Not in the skeleton, **decided** by ADR-020, §2.2 — the cluster is interlocked and forces a model→tasks layering choice | No change in the skeleton; the internal cluster and `RenderRegistrator()` stay as-is. |
@@ -455,7 +455,7 @@ Pre-1.0 (where we are): interface evolution is freer per Go's semver convention.
 
 - **ADR-003 Module Layout**: defines where exactly each interface lives in the `pkg/` subdirectory tree. Likely candidates: `pkg/extension/` (single subpackage), or one subpackage per concern (`pkg/persistence`, `pkg/observability`, `pkg/auth`, `pkg/expression`, etc.).
 - **ADR-004 Runtime Environment Contract**: runtime layer wires production-grade adapters (postgres + otel + oidc + casbin + …) into the Engine via these extension options.
-- **ADR-001 Execution Model (v.3)**: `Repository` is the persistence interface the runtime invariants in ADR-001 v.4 §4.7 (and the Persistence & State ADR) target. `Logger` / `Tracer` / `MetricsRecorder` consume the instance's runtime event stream — the single `trackEvent` stream and the token-worded view derived from it (ADR-001 v.4 §4.3).
+- **ADR-001 Execution Model**: `Repository` is the persistence interface the runtime invariants in ADR-001, §4.7 (and the Persistence & State ADR) target. `Logger` / `Tracer` / `MetricsRecorder` consume the instance's runtime event stream — the single `trackEvent` stream and the token-worded view derived from it (ADR-001, §4.3).
 
 ## 7. Verification
 
@@ -509,7 +509,7 @@ These keys appear in production logs from day one. Skipping them during research
 ```
 thresher.engine.run
   └─ thresher.instance.run        (per Process Instance)
-       └─ thresher.track.execute  (per track per ADR-001 v.4)
+       └─ thresher.track.execute  (per track per ADR-001)
             └─ thresher.step      (per node visited)
                  └─ child spans   (HTTP / DB / etc. — user code)
 ```
@@ -605,7 +605,7 @@ When Thresher constructs and runs, it detects whether each registered extension 
 - `Start` is called during `Run` setup before instances are accepted.
 - `Stop` is called during engine shutdown after all instances are drained or terminated.
 - `HealthCheck` is exposed by the runtime layer (per ADR-004) for liveness/readiness endpoints.
-- `ClusterCompatibility` is queried by the runtime layer at startup when cluster mode is active; any `(false, reason)` return is a hard startup failure. (Substantive cluster design lives in the future Distribution & Scale ADR; per [SAD-001 §13.5](SAD-001-vision-and-architecture.md).)
+- `ClusterCompatibility` is queried by the runtime layer at startup when cluster mode is active; any `(false, reason)` return is a hard startup failure. (Substantive cluster design lives in the future Distribution & Scale ADR; per [SAD-001, §13.5](SAD-001-vision-and-architecture.md).)
 
 Adapters that don't implement them just work. This is progressive enhancement — small adapters stay simple; large adapters get lifecycle hooks when they need them.
 
@@ -639,18 +639,18 @@ Each major extension type SHOULD have a published conformance helper: `Repositor
 
 ### 8.5 Audit vs ops event separation
 
-Two distinct concerns are derived from the **single** in-memory runtime event stream (ADR-001 v.4 §4.3 — `trackEvent`, track → loop; there is no second live channel). They are two *views* of that stream, not two channels:
+Two distinct concerns are derived from the **single** in-memory runtime event stream (ADR-001, §4.3 — `trackEvent`, track → loop; there is no second live channel). They are two *views* of that stream, not two channels:
 
 | Concern | View / source | Durability | Examples |
 |---|---|---|---|
-| **Audit events** — compliance, must-not-lose | the **BPMN-observable, token-worded view** derived from the stream (split / merged / waiting / consumed — ADR-001 v.4 §4.3) | Durable; persistent subscriber required | "User X claimed UserTask Y", "Process started by Z", "Authorization denied: user=A action=cancel resource=instance/123" |
-| **Ops events** — diagnostics, may-lose-acceptable | the **raw track/step transitions** (`trackEvent` + track state machine — ADR-001 v.4 §4.2/§4.3) | Best-effort; Logger/Tracer/MetricsRecorder subscribers | "track entered TrackExecutingStep", "StepPrologued completed", "fork spawned a new track" |
+| **Audit events** — compliance, must-not-lose | the **BPMN-observable, token-worded view** derived from the stream (split / merged / waiting / consumed — ADR-001, §4.3) | Durable; persistent subscriber required | "User X claimed UserTask Y", "Process started by Z", "Authorization denied: user=A action=cancel resource=instance/123" |
+| **Ops events** — diagnostics, may-lose-acceptable | the **raw track/step transitions** (`trackEvent` + track state machine — ADR-001, §4.2 and §4.3) | Best-effort; Logger/Tracer/MetricsRecorder subscribers | "track entered TrackExecutingStep", "StepPrologued completed", "fork spawned a new track" |
 
 Audit subscribers SHOULD use durable transport (DB write per event, Kafka with ack, etc.). Ops subscribers MAY use best-effort transport (in-memory channels, UDP, fire-and-forget).
 
 Mixing the two (audit fields included in ops logs; ops noise included in audit trail) creates compliance friction (auditors don't want ops noise) and ops friction (audit channel becomes too quiet to diagnose with).
 
-**Note (re-grounded on the two-layer model).** ADR-002's earlier draft mapped "TokenEvent = audit / TrackEvent = ops" onto ADR-001's then-tentative three-layer model; ADR-001 v.4 collapsed to two layers (token is a projection, not a stored object / separate event channel). So the split is re-stated above as **two derived views of the one `trackEvent` stream** — audit = the token-worded projection, ops = the raw track/step transitions. The withdrawn/merged distinctions and any future compliance-relevant token states (e.g. "claimed", "delegated", "escalated") are produced by the gateway/events ADRs ([ADR-005](ADR-005-gateways-and-joins.md)/[ADR-006](ADR-006-events-and-subscriptions.md)); the audit view extends as those land. The boundary is provisional, not locked.
+**Note (re-grounded on the two-layer model).** ADR-002's earlier draft mapped "TokenEvent = audit / TrackEvent = ops" onto ADR-001's then-tentative three-layer model; ADR-001 collapsed to two layers (token is a projection, not a stored object / separate event channel). So the split is re-stated above as **two derived views of the one `trackEvent` stream** — audit = the token-worded projection, ops = the raw track/step transitions. The withdrawn/merged distinctions and any future compliance-relevant token states (e.g. "claimed", "delegated", "escalated") are produced by the gateway/events ADRs ([ADR-005](ADR-005-gateways-and-joins.md)/[ADR-006](ADR-006-events-and-subscriptions.md)); the audit view extends as those land. The boundary is provisional, not locked.
 
 ### 8.6 Backwards compatibility, deprecation, and sensitive data
 
@@ -676,8 +676,8 @@ This separation lets one runtime serve both "no classification needed" (internal
 
 ## 9. References
 
-- [SAD-001 Vision & Architecture](SAD-001-vision-and-architecture.md) — §11 Extension Model (this ADR refines); §6 Quality Attributes; §13 Distribution & Scale (preliminary)
-- [ADR-001 v.4 Execution Model](ADR-001-execution-model.md) — the runtime this extends: §4.7 runtime invariants the Repository persists (+ the Persistence & State ADR for durable checkpoint/rehydrate); §4.3 the single `trackEvent` stream + derived token-worded view that Logger / Tracer / MetricsRecorder / audit subscribers consume
+- [SAD-001](SAD-001-vision-and-architecture.md), §11 Extension Model (this ADR refines); §6 Quality Attributes; §13 Distribution & Scale (preliminary)
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — the runtime this extends: §4.7 runtime invariants the Repository persists (+ the Persistence & State ADR for durable checkpoint/rehydrate); §4.3 the single `trackEvent` stream + derived token-worded view that Logger / Tracer / MetricsRecorder / audit subscribers consume
 - [docs/bpmn-spec/semantics/correlation.md](../bpmn-spec/semantics/correlation.md) — MessageBroker contract for Message correlation
 - [docs/bpmn-spec/semantics/data.md](../bpmn-spec/semantics/data.md) — ExpressionEngine integration (FormalExpression evaluation)
 - Existing code:
@@ -692,6 +692,6 @@ This separation lets one runtime serve both "no classification needed" (internal
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.1 | 2026-06-09 | Ruslan Gabitov | **Accepted.** Extension architecture landed via the one foundational extension-skeleton SRD: nine engine-level extension contracts in `pkg/` with bundled defaults, functional-options assembly, the public `EngineRuntime` / internal `RuntimeEnvironment` split, and `ExpressionEngine`/`Clock` wired into execution. Key decisions folded into this Draft before acceptance (no per-round rows): `EventHub` kept internal (not an extension point); human-interaction `TaskDistributor` deferred to its own ADR; cost-tiered telemetry defaults; bounded-in-memory-defaults principle (§4.2); cross-adapter composition via injected `EngineRuntime` (§3.5 Pattern C). §7 defaults-only acceptance suite green (`make ci`). ADR-001 pins bumped v.3 → v.4. RU twin deferred (batched). |
+| v.1 | 2026-06-09 | Ruslan Gabitov | **Accepted.** Extension architecture landed via the one foundational extension-skeleton SRD: nine engine-level extension contracts in `pkg/` with bundled defaults, functional-options assembly, the public `EngineRuntime` / internal `RuntimeEnvironment` split, and `ExpressionEngine`/`Clock` wired into execution. Key decisions folded into this Draft before acceptance (no per-round rows): `EventHub` kept internal (not an extension point); human-interaction `TaskDistributor` deferred to its own ADR; cost-tiered telemetry defaults; bounded-in-memory-defaults principle (§4.2); cross-adapter composition via injected `EngineRuntime` (§3.5 Pattern C). §7 defaults-only acceptance suite green (`make ci`). The references to ADR-001 updated. RU twin deferred (batched). |
 | v.2 | 2026-06-16 | Ruslan Gabitov | **§4.4.1 startup logging revised.** Relax v.1's "required, not optional" stance: the startup report is now two independently opt-out blocks — `WithoutBanner()` and `WithoutStartupConfig()` — still visible by default (opt-out, never opt-in). Reconciles §4.4.1's prose with what shipped (a banner + one INFO record per extension, replacing the originally-illustrated single structured `thresher.starting` line); the separator closes the report only when a block printed, so suppressing both is fully silent. §6 decision row and §7 acceptance row updated. Landed by its accompanying implementing SRD. |
 | v.3 | 2026-12-26 | Ruslan Gabitov | **§4.4: a nil option is an error** in every constructor that takes options; one without an error result skips it. Until now each constructor decided for itself, and most of them panicked. |

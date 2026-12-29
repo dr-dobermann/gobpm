@@ -6,7 +6,7 @@
 | Version | v.1 |
 | Date | 2026-07-05 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-001 v.6 Execution Model](ADR-001-execution-model.md), [ADR-011 v.5 Process Data Flow](ADR-011-process-data-flow.md), [ADR-017 v.1 Channel-Based Event Processing](ADR-017-channel-based-event-processing.md) §2, [ADR-018 v.1 Boundary Events & Activity Interruption](ADR-018-boundary-events-and-activity-interruption.md), [ADR-020 v.1 Human-Interaction Execution Model](ADR-020-human-interaction-execution-model.md), [SAD-001 v.1](SAD-001-vision-and-architecture.md) §11, §13 |
+| Refines | [ADR-001 Execution Model](ADR-001-execution-model.md), [ADR-011 Process Data Flow](ADR-011-process-data-flow.md), [ADR-017](ADR-017-channel-based-event-processing.md), §2, [ADR-018 Boundary Events & Activity Interruption](ADR-018-boundary-events-and-activity-interruption.md), [ADR-020 Human-Interaction Execution Model](ADR-020-human-interaction-execution-model.md), [SAD-001](SAD-001-vision-and-architecture.md), §11, §13 |
 
 > **Accepted** — landed incrementally by its accompanying SRDs. Decides how a
 > **ServiceTask** — "the primary automation primitive" — executes on gobpm's park/resume core. A ServiceTask
@@ -15,8 +15,8 @@
 > **external workers** (a **wait node** that **enqueues a job** onto an asynchronous, Camunda-style
 > **fetch-and-lock** queue; workers **pull** the job, execute it, and **report** the outcome, which re-enters the
 > instance loop and resumes the parked track). The external path is **fully asynchronous and pull-based** — this
-> ADR **redefines** the `WorkerDispatcher` seam that [SAD-001 v.1 §11/§13.2](SAD-001-vision-and-architecture.md)
-> reserved from a blocking dispatch into a job queue, and **revises SAD-001 §13.2** ("direct dispatch, not a
+> ADR **redefines** the `WorkerDispatcher` seam that [SAD-001, §11 and §13.2](SAD-001-vision-and-architecture.md)
+> reserved from a blocking dispatch into a job queue, and **revises SAD-001, §13.2** ("direct dispatch, not a
 > queue" → async fetch-and-lock). It also decides how a worker's outcome is **classified** — combining the
 > protocol **code and response body** via a first-class, pluggable **`ErrorMapper`** whose rules map a fault to a
 > BPMN **Error** (interrupting → error chain), a **status variable** (non-interrupting → the task completes and a
@@ -49,9 +49,9 @@ Four concrete problems motivate this ADR:
 
 1. **A ServiceTask can only run one way today: synchronously, in-process, unbounded.** gobpm invokes the
    `Operation` directly on the track goroutine and blocks until it returns. That is correct for an in-process Go
-   operation (a `goOperation` — a Go closure, [ADR-011 v.5](ADR-011-process-data-flow.md)), but the call has **no
+   operation (a `goOperation` — a Go closure, [ADR-011](ADR-011-process-data-flow.md)), but the call has **no
    time bound and cannot be interrupted**: a hanging or non-cooperative operation wedges the track, and a
-   boundary timer / instance-abort ([ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md)) cannot
+   boundary timer / instance-abort ([ADR-018](ADR-018-boundary-events-and-activity-interruption.md)) cannot
    reach it. And a ServiceTask is *the* automation primitive (epic #78) — real automation calls **out-of-process
 	   workers** that finish **asynchronously**, which a blocking in-process call cannot model at all.
 
@@ -99,14 +99,14 @@ already have a synchronous, coupled path, so the external path has no reason to 
   Optionally **time-bounded and cancellable** via `WithTimeout` (§2.9).
 
 - **External workers.** The ServiceTask is a **wait node**. On activation it **parks** on the same cooperative
-  park/resume mechanism every event catch uses ([ADR-017 v.1](ADR-017-channel-based-event-processing.md) §2) —
+  park/resume mechanism every event catch uses ([ADR-017](ADR-017-channel-based-event-processing.md), §2) —
   the track transitions to *wait-for-event* and **yields its goroutine**. The engine **enqueues a
   job** onto an asynchronous **fetch-and-lock queue** (§2.4); a **worker pulls** it, executes it, and **reports**
   the outcome; the report re-enters the **instance loop** as a synthetic event, is routed to the parked track,
   and the track resumes — completes (success / status) or transitions `Failing → Failed` (fault). Decoupled,
   asynchronous, and — because the engine holds no live call, only a queued job + a parked track — **durable**.
 
-This mirrors how [ADR-020 v.1](ADR-020-human-interaction-execution-model.md) models a **UserTask**: a wait node
+This mirrors how [ADR-020](ADR-020-human-interaction-execution-model.md) models a **UserTask**: a wait node
 whose completion is an external event on a pluggable boundary. An external-worker ServiceTask is the same shape
 with the "actor" being a **worker** instead of a **human** — so it **reuses** the park/resume machinery rather
 than introducing new pause/resume mechanics.
@@ -156,7 +156,7 @@ Configuration options, and their engine-wide default forms on the Thresher (the 
 
 ### 2.3 The external-worker locus is valid **only on message-operations**
 
-A `goOperation` is an **in-process Go closure** ([ADR-011 v.5](ADR-011-process-data-flow.md)) — it cannot be
+A `goOperation` is an **in-process Go closure** ([ADR-011](ADR-011-process-data-flow.md)) — it cannot be
 serialized into a job and pulled by an out-of-process worker. The external-worker locus therefore requires the
 operation's contract be expressed as **in/out messages** (`Operation.inMessageRef` / `outMessageRef`,
 [service-interfaces.md](../bpmn-spec/elements/service-interfaces.md)). Applying `WithWorker` to a ServiceTask
@@ -203,7 +203,7 @@ who want Camunda's behaviour.)*
 
 **The interface is the contract; implementations are swappable (batteries-included default).** The job-queue
 operations above (`Enqueue` / `FetchAndLock` / report / `ExtendLock`) are the **standard `WorkerDispatcher`
-interface** — an extension point ([SAD-001 v.1 §11](SAD-001-vision-and-architecture.md)). gobpm ships a
+interface** — an extension point ([SAD-001, §11](SAD-001-vision-and-architecture.md)). gobpm ships a
 **batteries-included default implementation** (`localdispatcher`): an **in-memory** job store + a **local worker
 pool** that fetch-and-locks, needing zero extra infrastructure. It is *one* implementation of the interface, not
 the interface itself — an embedder can supply an alternative: a **durable** store (deferred, ADR-009) for
@@ -211,7 +211,7 @@ crash-surviving queues, or a **remote** adapter exposing `FetchAndLock` / report
 gRPC, deferred to ADR-004) for out-of-process / cross-host workers. The **engine side is identical** across all
 three — it only ever `Enqueue`s and consumes reports. The wire protocol and durable store are out of scope here.
 
-**Engine choice — fetch-and-lock (pull), Camunda-aligned. Revises SAD-001 §13.2.** This ADR **reverses** the
+**Engine choice — fetch-and-lock (pull), Camunda-aligned. Revises SAD-001, §13.2.** This ADR **reverses** the
 direct-dispatch ("not a queue") model first reserved in
 [SAD-001, §13.2](SAD-001-vision-and-architecture.md) in favour of Camunda 7's external-task fetch-and-lock,
 because pull is strictly better for gobpm's goals: (a) **decoupling** — the engine never needs to reach or
@@ -257,7 +257,7 @@ mechanism — **JSONPath for HTTP/JSON (deferred to ADR-004), gobpm expressions 
 output*, the other to *classify a fault*. Absent a mapping, the worker's `Complete` payload is taken as the
 `outMessage` directly (it must match the shape); a **required** output path the response does not satisfy is a
 **fault** (the worker's response violated the contract → technical, §2.6). The marshalling boundary is precisely
-the message contract SAD-001 §13.2 relies on ("inputs bounded by the activity's DataInputs, not the full instance
+the message contract SAD-001, §13.2 relies on ("inputs bounded by the activity's DataInputs, not the full instance
 context"). *(The input side is symmetric: `Job.Input` is the bound `inMessage` above; a request-shaping input
 mapping for a generic HTTP adapter rides with the transport — ADR-004.)*
 
@@ -286,7 +286,7 @@ decides which:
   `Failing → Failed` and propagates on the standard error-handling chain (up the scope chain to a matching Error
   **boundary event** / **event sub-process**, unresolved → an incident, ADR-036, §2.1;
   [event-handling.md](../bpmn-spec/semantics/event-handling.md) §1, §11; handled per
-  [ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md)). Never retried — a deterministic model
+  [ADR-018](ADR-018-boundary-events-and-activity-interruption.md)). Never retried — a deterministic model
   outcome. The mapped `errorCode` **should correspond to one of the `Operation`'s declared `errorRef` Errors** so
   a boundary event can catch it.
 
@@ -510,8 +510,8 @@ Every standard-claim below is verified against the vendored BPMN 2.0 extract and
 - **Transport, retry, classification, and timeout are NOT in BPMN.** BPMN models only the business fault
   (`errorRef`). The job queue, technical-vs-business classification, retry policy, mapping authority, and
   in-process timeout are engine extensions, reserved by
-  [SAD-001 v.1 §11/§13.2](SAD-001-vision-and-architecture.md). Defaults follow Camunda 7 (§1, §2.4–§2.9).
-- **Fetch-and-lock (pull), Camunda-aligned — revises SAD-001 §13.2** (was "direct dispatch, not a queue"): §2.4.
+  [SAD-001, §11 and §13.2](SAD-001-vision-and-architecture.md). Defaults follow Camunda 7 (§1, §2.4–§2.9).
+- **Fetch-and-lock (pull), Camunda-aligned — revises SAD-001, §13.2** (was "direct dispatch, not a queue"): §2.4.
 - **`ExtendLock` is capped** by a configurable `maxLockDuration` (generous-finite default), deviating from
   Camunda 7's effectively-unbounded `extendLock` — a liveness guard against a worker monopolising a job — §2.4.
 - **Default retry adds backoff** over Camunda 7's `PT0S` default — §2.7.
@@ -524,14 +524,14 @@ Every standard-claim below is verified against the vendored BPMN 2.0 extract and
   bundle engine-side (raw `{code, body}` back) for untrusted workers — §2.5, §2.6, §2.7.
 - **In-process `WithTimeout` is opt-in** (default unbounded, Camunda-aligned); it bounds the track, not the
   operation (Go cannot kill a goroutine) — §2.9.
-- **Retries-exhausted raises an incident, decided by ADR-036** — §2.8.
+- **Retries-exhausted raises an incident** (§2.8), decided by ADR-036.
 
 ## 4. Alternatives considered
 
 | # | Decision | Alternatives | Chosen — why |
 |---|---|---|---|
 | 1 | Locus selection | (a) explicit `WithWorker` option; (b) inferred from operation kind; (c) from the `implementation` attribute | **(a)** — running off-process is operationally weighty; the choice should be explicit and visible at build time, not silently derived. |
-| 2 | External transport model | (a) **async job queue / fetch-and-lock (pull)**; (b) direct dispatch (push) — the engine calls the worker; (c) push wrapped in an engine goroutine for async | **(a)** — pull decouples (no worker addressing), is **dehydration-friendly** (no held goroutine — a worker-waiting process is persistable, enabling ADR-009), and gives retry-as-re-enqueue + crash-resilience-as-lock-expiry for free. (b)/(c) hold a live call the engine can't persist. **Reverses SAD-001 §13.2.** |
+| 2 | External transport model | (a) **async job queue / fetch-and-lock (pull)**; (b) direct dispatch (push) — the engine calls the worker; (c) push wrapped in an engine goroutine for async | **(a)** — pull decouples (no worker addressing), is **dehydration-friendly** (no held goroutine — a worker-waiting process is persistable, enabling ADR-009), and gives retry-as-re-enqueue + crash-resilience-as-lock-expiry for free. (b)/(c) hold a live call the engine can't persist. **Reverses SAD-001, §13.2.** |
 | 3 | Execution-path shape | (a) full async wait node (park + resume on report); (b) synchronous dispatch on the track goroutine | **(a)** — workers complete asynchronously; only a wait node models that, and it reuses the ADR-017 / ADR-020 park machinery. |
 | 4 | Retry location & mechanism | (a) engine-level policy, **re-enqueue** with backoff; (b) model retries in the process graph; (c) sleep in a per-job goroutine | **(a)** — retries are infra, not model concern; re-enqueue needs no held goroutine and is persistable. |
 | 5 | Fault handling | (a) classify business vs technical; (b) treat every fault as a BPMN error | **(a)** — retrying a deterministic business rejection is wrong; faulting on a transient timeout is equally wrong. |
@@ -547,7 +547,7 @@ Every standard-claim below is verified against the vendored BPMN 2.0 extract and
 
 **Positive.**
 
-- The `WorkerDispatcher` seam ([SAD-001 v.1 §11/§13.2](SAD-001-vision-and-architecture.md)) is finally
+- The `WorkerDispatcher` seam ([SAD-001, §11 and §13.2](SAD-001-vision-and-architecture.md)) is finally
   **consumed** — ServiceTask gains a fully-async external-worker path.
 - **Dehydration-friendly** — the engine holds **no live call** for a worker-waiting task, only a queued job and a
   parked track: a process awaiting a worker is **persistable**, directly enabling the ADR-009 durability story
@@ -565,7 +565,7 @@ Every standard-claim below is verified against the vendored BPMN 2.0 extract and
 **Costs.**
 
 - ServiceTask gains a **wait-node path** (park diversion, synthetic completion event, event-processor role) —
-  mirroring the UserTask wait-node path ([ADR-020 v.1](ADR-020-human-interaction-execution-model.md)); more
+  mirroring the UserTask wait-node path ([ADR-020](ADR-020-human-interaction-execution-model.md)); more
   moving parts than a pure synchronous call.
 - **A job store with lock management** is real infrastructure even in-memory: lock duration, lock expiry,
   heartbeat/`ExtendLock`, retry timing. Bigger 0.1.x surface than a handler call.
@@ -614,7 +614,7 @@ is a **durable** job store (in-memory in 0.1.x → durable with **ADR-009**) and
 - **Deferred.**
   - **Remote transport** (HTTP long-poll / gRPC fetch-and-lock + report) **and the batteries-included HTTP/REST
     mapper binding** (`JSON body + JSONPath + HTTP-status`, shared by `ErrorMapper` / `WithOutputMapping`) → **ADR-004**
-    ([SAD-001 v.1 §13.2](SAD-001-vision-and-architecture.md)).
+    ([SAD-001, §13.2](SAD-001-vision-and-architecture.md)).
   - **Durable job store** and dehydration of worker-waiting / in-flight-timeout tasks → with the broader
     persistence work (**ADR-009**).
   - **Worker output validation / schemas** (defence against a dishonest worker) → future work (§2.6 honest limit).
@@ -624,11 +624,11 @@ is a **durable** job store (in-memory in 0.1.x → durable with **ADR-009**) and
 - **Upward:** [SAD-001](SAD-001-vision-and-architecture.md), §11 (extension table — `WorkerDispatcher`),
   §13.1 and §13.2 (task-level remote execution, worker model — **this ADR revised
   §13.2** to fetch-and-lock, and the parent records the revision).
-- **Sideways:** [ADR-001 v.6](ADR-001-execution-model.md) (execution model),
-  [ADR-011 v.5](ADR-011-process-data-flow.md) (operation / data-flow model),
-  [ADR-017 v.1](ADR-017-channel-based-event-processing.md) §2 (wait-node park/resume),
-  [ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md) (boundary error events, activity
-  interruption), [ADR-020 v.1](ADR-020-human-interaction-execution-model.md) (UserTask wait-node template).
+- **Sideways:** [ADR-001](ADR-001-execution-model.md) (execution model),
+  [ADR-011](ADR-011-process-data-flow.md) (operation / data-flow model),
+  [ADR-017](ADR-017-channel-based-event-processing.md), §2 (wait-node park/resume),
+  [ADR-018](ADR-018-boundary-events-and-activity-interruption.md) (boundary error events, activity
+  interruption), [ADR-020](ADR-020-human-interaction-execution-model.md) (UserTask wait-node template).
 - **BPMN 2.0 (vendored extract):** [tasks.md](../bpmn-spec/semantics/tasks.md) §13.3.3 (ServiceTask semantics,
   faults), [service-interfaces.md](../bpmn-spec/elements/service-interfaces.md) (Operation, `errorRef`),
   [event-handling.md](../bpmn-spec/semantics/event-handling.md) §10.5.1/.6/.7 (error propagation, scopes;
@@ -644,4 +644,4 @@ None.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.1 | 2026-07-05 | Ruslan Gabitov | Initial draft — two loci: in-process (default, synchronous, optional `WithTimeout` cancellation/timeout) and external workers (a wait node that **enqueues** onto an asynchronous **fetch-and-lock** job queue; workers pull, execute, report; report resumes the parked track). Redefines the `WorkerDispatcher` seam from a blocking dispatch to a job queue and **revises SAD-001 §13.2** (direct-dispatch → fetch-and-lock) for decoupling + dehydration. Outcome classification by **code + body** (worker self-classification + a first-class declarative `ErrorMapper` → BPMN Error / `WithStatus` status variable / technical), with a `WithWorkerTrust` trust knob (`WorkerTrusted` default / `EngineAuthoritative`) governing where the whole policy bundle (output mapping + classification + retry) runs — shipped to the worker (fewest round-trips, internal retries) or kept engine-side; JSONPath/HTTP binding deferred to ADR-004. Extendable retry policy (Camunda-aligned default 3× + backoff, retry = re-enqueue or worker-internal per trust). Incident-like retries-exhausted terminal. Remote transport, durable job store, first-class Incident, and worker output-validation deferred. |
+| v.1 | 2026-07-05 | Ruslan Gabitov | Initial draft — two loci: in-process (default, synchronous, optional `WithTimeout` cancellation/timeout) and external workers (a wait node that **enqueues** onto an asynchronous **fetch-and-lock** job queue; workers pull, execute, report; report resumes the parked track). Redefines the `WorkerDispatcher` seam from a blocking dispatch to a job queue and **revises SAD-001, §13.2** (direct-dispatch → fetch-and-lock) for decoupling + dehydration. Outcome classification by **code + body** (worker self-classification + a first-class declarative `ErrorMapper` → BPMN Error / `WithStatus` status variable / technical), with a `WithWorkerTrust` trust knob (`WorkerTrusted` default / `EngineAuthoritative`) governing where the whole policy bundle (output mapping + classification + retry) runs — shipped to the worker (fewest round-trips, internal retries) or kept engine-side; JSONPath/HTTP binding deferred to ADR-004. Extendable retry policy (Camunda-aligned default 3× + backoff, retry = re-enqueue or worker-internal per trust). Incident-like retries-exhausted terminal. Remote transport, durable job store, first-class Incident, and worker output-validation deferred. |

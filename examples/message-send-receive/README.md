@@ -1,7 +1,7 @@
 # message-send-receive
 
 **A SendTask publishes to the broker; a ReceiveTask waits and binds the
-payload** (SRD-013 / ADR-014 v.1).
+payload** (SRD-013 / ADR-014).
 
 - `send-order` binds the `order_out` process property and publishes it as
   the `order placed` message to the engine's MessageBroker;

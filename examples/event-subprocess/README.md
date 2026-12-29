@@ -1,7 +1,7 @@
 # event-subprocess
 
 **Composition: an interrupting Event Sub-Process** — a scope-armed handler
-(ADR-023 v.2 / SRD-052).
+(ADR-023 / SRD-052).
 
 An Event Sub-Process is a `SubProcess` marked `triggeredByEvent` that lives
 **inside** another scope. It is not entered by a token: it is **armed** while

@@ -6,7 +6,7 @@
 | Version | v.4 |
 | Date | 2026-08-25 |
 | Owner | Ruslan Gabitov |
-| Refines | [ADR-001 v.6 Execution Model](ADR-001-execution-model.md), [ADR-017 v.1 Channel-Based Event Processing](ADR-017-channel-based-event-processing.md) §2, [ADR-007 v.2.1 In-Memory Long Waits](ADR-007-in-memory-long-waits.md) §2.4, [SAD-001 v.1.1](SAD-001-vision-and-architecture.md) §6, §10, §11 |
+| Refines | [ADR-001 Execution Model](ADR-001-execution-model.md), [ADR-017](ADR-017-channel-based-event-processing.md), §2, [ADR-007](ADR-007-in-memory-long-waits.md), §2.4, [SAD-001](SAD-001-vision-and-architecture.md), §6, §10, §11 |
 
 This ADR decides how a **UserTask** and a **ManualTask** execute. A UserTask is a
 **wait node** whose trigger is a human action, announced through a pluggable
@@ -35,12 +35,12 @@ Three properties of human work shape every decision below.
 
 1. **A human wait is a long wait.** It is measured in hours and days, not
    milliseconds, so it must ride the engine's *one* park/resume mechanism
-   ([ADR-017 v.1](ADR-017-channel-based-event-processing.md),
-   [ADR-001 v.6](ADR-001-execution-model.md)) rather than a second, human-specific
+   ([ADR-017](ADR-017-channel-based-event-processing.md),
+   [ADR-001](ADR-001-execution-model.md)) rather than a second, human-specific
    one. Only then is a waiting task cooperatively cancellable, subject to the
    loop's single-writer discipline, and lifted by the dehydration layer that
    releases goroutines uniformly for events, long timers and human tasks alike
-   ([ADR-007 v.2.1](ADR-007-in-memory-long-waits.md) §2.4).
+   ([ADR-007](ADR-007-in-memory-long-waits.md), §2.4).
 
 2. **The engine must enforce resource assignment itself.** A UserTask's input data
    *is* instance data, so "who may read this task" is a security question, not
@@ -152,7 +152,7 @@ the distributor, and never consulted is worse than an unsupported element: an
 unsupported element can be rejected at registration, loudly, and the modeller
 learns immediately. A silently inert one looks like it works. The engine's own
 fail-loud-on-unusable-declaration stance
-([SAD-001 v.1.1](SAD-001-vision-and-architecture.md) §14.1's value-less item-aware
+([SAD-001](SAD-001-vision-and-architecture.md), §14.1's value-less item-aware
 element, rejected at registration rather than "admitted as a dead placeholder")
 applies to its own authorization surface too.
 
@@ -189,16 +189,16 @@ wait-node mechanism every event catch uses**, no new machinery. It:
 3. transitions the track to `TrackWaitForEvent` and parks it on the loop-fed
    channel (`evtCh`) — zero CPU, cooperatively cancellable via `ctx` — exactly as a
    Message/Timer/Signal catch parks
-   ([ADR-017 v.1 §2](ADR-017-channel-based-event-processing.md),
-   [ADR-006 v.6](ADR-006-events-and-subscriptions.md)).
+   ([ADR-017, §2](ADR-017-channel-based-event-processing.md),
+   [ADR-006](ADR-006-events-and-subscriptions.md)).
 
 **The wait then outlives the goroutine that reached it.** A human wait is the
 archetypal long wait, so as soon as every live track is parked on a dehydratable
 wait that an engine-level holder has accepted, and nothing pins the instance
 resident, the instance is **released**: each parked track's goroutine **ends**
 (`TrackDehydrated`), the loop settles the instance `Dehydrated` and writes a
-consistent-cut checkpoint ([ADR-007 v.2.1](ADR-007-in-memory-long-waits.md) §2.4,
-[SAD-001 v.1.1 §10](SAD-001-vision-and-architecture.md)). Nothing is withdrawn and
+consistent-cut checkpoint ([ADR-007](ADR-007-in-memory-long-waits.md), §2.4,
+[SAD-001, §10](SAD-001-vision-and-architecture.md)). Nothing is withdrawn and
 nothing is forgotten — the announcement stays in the embedder's inbox, and the
 engine's task registry keeps the identity, the frozen eligible set (§2.7) and the
 owner (§2.5.1). What is gone is only the goroutine.
@@ -233,7 +233,7 @@ that the release never happens. **The node's execution is continuous even when t
 goroutine is not**, which is exactly what makes releasing it safe.
 
 Cancelling a parked UserTask (e.g. an interrupting boundary event,
-[ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md)) is the
+[ADR-018](ADR-018-boundary-events-and-activity-interruption.md)) is the
 standard parked-waiter teardown — `ctx` cancel / `evtCh` close — plus a `Withdraw`
 to the distributor (§2.2).
 
@@ -286,7 +286,7 @@ state machine. The engine reports ownership as its own class of observable fact
 
 **Ownership operations do not require a resident instance.** A parked human task
 releases its instance's goroutines
-([ADR-007 v.2.1](ADR-007-in-memory-long-waits.md) §2.4) precisely because human
+([ADR-007](ADR-007-in-memory-long-waits.md), §2.4) precisely because human
 waits are long. Ownership operations are the ones most likely to arrive during such
 a wait, and they are exactly the ones that need nothing from the instance: after
 §2.7's freeze the eligible set is already materialized, and ownership is a single
@@ -303,7 +303,7 @@ by a race between candidates.
 
 **Ownership never resists cancellation.** The process outranks the human. When an
 interrupting boundary event fires
-([ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md)), the
+([ADR-018](ADR-018-boundary-events-and-activity-interruption.md)), the
 enclosing scope terminates, or the instance is aborted, an owned task is torn down
 and `Withdraw`n exactly as an unowned one is. Ownership grants an exclusive right
 to *complete* a task while it lives; it grants no claim on the task's continued
@@ -314,7 +314,7 @@ a claim is exclusivity against *other actors*, never against the process.
 ### 2.2 The `TaskDistributor` — a pluggable boundary (embedder-provided)
 
 Human routing is an **embedder concern**, injected like every other boundary
-([SAD-001 v.1.1 §6](SAD-001-vision-and-architecture.md): `MessageBroker`, `Clock`,
+([SAD-001, §6](SAD-001-vision-and-architecture.md): `MessageBroker`, `Clock`,
 …). The engine owns *when* a task becomes available and *who* may act on it; the
 embedder owns *how* it reaches a human (inbox, web form, mobile push — all valid,
 the spec mandates none). The boundary the engine calls **outward**:
@@ -509,7 +509,7 @@ completes more than once and each pass overwrites its entry, so the record names
 the **last** completer, which for N iterations is arbitrary. It stays that way for
 compatibility with every non-iterated model; the honest per-iteration source is
 `ITERATION_OWNERS` (§2.12,
-[ADR-025 v.5.1](ADR-025-activity-iteration-loop-and-multi-instance.md) §2.9.2),
+[ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md), §2.9.2),
 one entry per ordinal.
 
 The record is written **once per completion** and never mutated by anything else —
@@ -567,7 +567,7 @@ Authorization verdict for an `actor`:
 - **nothing declared at all** — no triad member and no human-kind role → **open**:
   any actor is authorized. This is BPMN's "unspecified performer" and the engine's
   default-permissive stance
-  ([SAD-001 v.1.1 §12](SAD-001-vision-and-architecture.md): "Default impl allows
+  ([SAD-001, §12](SAD-001-vision-and-architecture.md): "Default impl allows
   all") — the engine does not gratuitously restrict.
 
 A resolution that **fails** is not the same as one that finds nobody, and it must
@@ -579,7 +579,7 @@ The same verdict gates **both** `Take` and `Complete` (§2.3, §2.4), and every
 ownership operation checks its nominee against it (§2.5.2).
 
 > **Relationship to `AuthorizationProvider`.**
-> [SAD-001 v.1.1](SAD-001-vision-and-architecture.md) defines a coarse, cross-cutting
+> [SAD-001](SAD-001-vision-and-architecture.md) defines a coarse, cross-cutting
 > `AuthorizationProvider.Authorize(operation, …)` gate for sensitive operations
 > ("start process", "claim user task", "cancel instance"; default allow-all). That
 > is **orthogonal** to the assignment model: the provider answers "may this
@@ -645,7 +645,7 @@ responsibility: it owns identity, roles and organizational structure, and alread
 mediates every human interaction with the engine. This mirrors Camunda, which gates
 `setAssignee` through its own authorization framework rather than the task's
 candidate list, and it composes with
-[SAD-001 v.1.1](SAD-001-vision-and-architecture.md)'s coarse `AuthorizationProvider`
+[SAD-001](SAD-001-vision-and-architecture.md)'s coarse `AuthorizationProvider`
 gate for deployments wanting an engine-side check.
 
 **The nominee is still checked.** `Reassign` bypasses authority over the *caller*,
@@ -788,7 +788,7 @@ different moments. "Names nobody" is visible in the role itself, so the construc
 catches it at the line that wrote it. "Needs a directory" is a statement about the
 *engine*, not the role, and the natural place to apply an engine capability is where
 the engine accepts a process — the same principle as the value-less item-aware
-element ([SAD-001 v.1.1](SAD-001-vision-and-architecture.md) §14.1): a declaration
+element ([SAD-001](SAD-001-vision-and-architecture.md), §14.1): a declaration
 the engine can never satisfy is refused at build time rather than admitted and
 silently ignored at run time. Directory mode is registered as a deviation there, and
 the forward path is the directory subsystem §7 defers, at which point the same
@@ -943,7 +943,7 @@ A ManualTask is **non-operational** ([§13.1](../bpmn-spec/semantics/tasks.md):
 engine to "MAY ignore Manual Tasks / treat as no-op pass-through"). The engine
 treats it as a **pass-through**: the token flows straight to the outgoing sequence
 flow(s) with no descriptor, no distribution, and no wait. This matches
-[SAD-001 v.1.1 §15](SAD-001-vision-and-architecture.md) ("the engine treats it as a
+[SAD-001, §15](SAD-001-vision-and-architecture.md) ("the engine treats it as a
 pass-through … near-zero execution value").
 
 ### 2.11 `taskPriority` — the other instance attribute
@@ -979,13 +979,13 @@ one attribute at a time.
 **Any setter is an engine extension and is documented as one.** gobpm provides one
 (`WithTaskPriority`), because a write-only-by-nobody integer is useless: a priority
 may be declared on the UserTask. But it is registered in
-[SAD-001 v.1.1](SAD-001-vision-and-architecture.md) §14.2 as an extension, not
+[SAD-001](SAD-001-vision-and-architecture.md), §14.2 as an extension, not
 presented as standard behaviour, and the engine **assigns the value no meaning**: it
 does not sort, schedule, escalate, or route on it. The default is the typed zero.
 
 **It is deliberately not wired into any engine decision — in particular not Ad-Hoc
 routing.** An Ad-Hoc Sub-Process Router
-([ADR-035 v.1](ADR-035-adhoc-sub-process.md) §2.2) chooses which activities to
+([ADR-035](ADR-035-adhoc-sub-process.md), §2.2) chooses which activities to
 enable, and "priority" is a tempting input. Using it would mean inventing the
 ordering semantics the standard declined to give — a direction, a comparison, a
 tie-break — and shipping them under the standard's name, where a modeller coming
@@ -997,7 +997,7 @@ reported; it is not a control input.
 ### 2.12 An iterated UserTask is N ordinary tasks
 
 An activity carrying loop characteristics may be a UserTask, and
-[ADR-025 v.5.1](ADR-025-activity-iteration-loop-and-multi-instance.md) §2.15 decides what
+[ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md), §2.15 decides what
 that construct means. This section says what it means **here** — for the
 distributor, for the three ownership operations, and for an embedder building an
 inbox.
@@ -1028,7 +1028,7 @@ were sent" ambiguous — the same handle naming two units of work that are separ
 assigned, separately authorized and separately completed. `Withdraw` and `Complete`
 both name an id, so a reused one cannot say which pass it means.
 
-**Eligibility is resolved per iteration**, over that iteration's own data (ADR-025 v.5.1
+**Eligibility is resolved per iteration**, over that iteration's own data (ADR-025,
 §2.15). This is what makes the construct worth having: a fan-out whose iterations all
 offer the same candidate list is one task announced N times. The triad, its
 expression forms and §2.7's resolve-once-at-distribution rule are otherwise
@@ -1048,13 +1048,13 @@ the point; silently accepting their answer and discarding it is the failure this
 rule exists to prevent.
 
 **One actor may hold several iterations of one activity.** No guard forbids it, by
-decision rather than omission (ADR-025 v.5.1 §2.15b): "each participant answers once" is a
+decision rather than omission (ADR-025, §2.15b): "each participant answers once" is a
 business rule, and a supervisor covering two absences is a legitimate model. Where a
-model does require it, ADR-025 v.5.1 §2.6.1's `map` result keyed by the assignee with
+model does require it, ADR-025, §2.6.1's `map` result keyed by the assignee with
 `ErrorOnKeyRewrite` makes the second answer a fault — the rule expressed where the
 rule belongs.
 
-**Routing is by id; the account is by person.** ADR-025 v.5.1 §2.15 keeps the
+**Routing is by id; the account is by person.** ADR-025, §2.15 keeps the
 completion account keyed by *assignee*, because "2 of 5 approved, waiting on carol
 and dave" is the question a model and an operator both ask. That never becomes the
 addressing: a `Take`, a `Complete` and a `Withdraw` all name an engine-minted
@@ -1067,7 +1067,7 @@ terms of people.
 **The announcement carries the iteration's ordinal.** N iterations of one activity
 share a `NodeID` and differ only by an opaque `TaskID`, which is not something a
 person can be shown. The ordinal is the iteration's position in the fan-out — the
-same handle `ITERATION_OWNERS` is keyed by (ADR-025 v.5.1 §2.9.2) — so an inbox can
+same handle `ITERATION_OWNERS` is keyed by (ADR-025, §2.9.2) — so an inbox can
 label and order the work ("line 3 of 7") before anyone is authorized to see the data
 behind it. It is an ordinal, not task data, so it does not breach §2.2's rule that
 the pre-authorization announcement carries none. A lone task's ordinal is zero.
@@ -1082,7 +1082,7 @@ declares a `completionCondition`, which closes on the answers it did get and
 withdraws the rest.
 
 **Cancelling the activity withdraws every iteration.** An interrupting boundary event
-([ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md)), a terminating
+([ADR-018](ADR-018-boundary-events-and-activity-interruption.md)), a terminating
 enclosing scope, or an aborted process instance tears down all N parked tasks and
 `Withdraw`s each, under the same refusal rule as a `completionCondition`. Ownership
 grants no immunity here either (§2.1.1) — it never resists the process.
@@ -1099,7 +1099,7 @@ same `NodeID`, distinct `TaskID`s and distinct ordinals. Group an inbox by
 an iteration is an ordinary task.
 
 **Reading the outcome.** Per-iteration outputs assemble by the model's chosen
-strategy (ADR-025 v.5.1 §2.6.1) — positionally by ordinal, or keyed by assignee,
+strategy (ADR-025, §2.6.1) — positionally by ordinal, or keyed by assignee,
 which is the shape a review board wants. WHO acted is `RUNTIME/ITERATION_OWNERS`
 (activity id → ordinal → actual owner), readable during the activity and after it
 completes. The performer register of §2.4.2 keeps only the last completer, which for
@@ -1347,7 +1347,7 @@ pool — the §2.5.2 asymmetry — and materializes identity links at task creat
     from another engine would reasonably assume the standard defined them. An
     embedder wanting priority-ordered work sorts its own inbox on the reported
     value; an engine wanting priority-driven selection expresses it as its own
-    concept in a Router ([ADR-035 v.1](ADR-035-adhoc-sub-process.md) §2.2).
+    concept in a Router ([ADR-035](ADR-035-adhoc-sub-process.md), §2.2).
 
 22. **Refusing directory mode on *every* role kind.** One rule, no kind check, and
     one consistent story about what gobpm does with a `resourceRef`. Rejected: it
@@ -1389,9 +1389,9 @@ pool — the §2.5.2 asymmetry — and materializes identity links at task creat
 - **UserTask parks on the one shared wait-node mechanism**, so it is cooperatively
   cancellable like every catch, subject to the loop's single-writer discipline, and
   dehydratable with every other wait kind
-  ([ADR-007 v.2.1](ADR-007-in-memory-long-waits.md) §2.4).
+  ([ADR-007](ADR-007-in-memory-long-waits.md), §2.4).
 - **A parked UserTask is cancellable.** An interrupting boundary event
-  ([ADR-018 v.1](ADR-018-boundary-events-and-activity-interruption.md)) tears down
+  ([ADR-018](ADR-018-boundary-events-and-activity-interruption.md)) tears down
   the parked waiter and `Withdraw`s the task from the distributor — no orphaned
   goroutine, no orphaned inbox entry.
 - **Authorization is enforced, standard-grounded, and default-permissive.**
@@ -1430,7 +1430,7 @@ pool — the §2.5.2 asymmetry — and materializes identity links at task creat
   survival (§2.1.1). A restart rebuilds instances from durable state, and ownership
   is not part of it, so tasks return unowned and must be re-claimed — with strict
   completion that surfaces as a visible refusal, not a silent loss. Closing it
-  belongs with [ADR-033 v.5](ADR-033-persistence-and-state.md): a durable ownership
+  belongs with [ADR-033](ADR-033-persistence-and-state.md): a durable ownership
   record has no meaning until the tasks it refers to are themselves durable.
 - **A human-kind role that can never authorize is rejected, narrowly.** Directory
   mode fails at registration and a role naming nobody fails at construction
@@ -1469,7 +1469,7 @@ pool — the §2.5.2 asymmetry — and materializes identity links at task creat
   not-the-owner vs invalid-output), `task.completed`, `task.withdrawn`, and one per
   ownership transition — `task.claimed`, `task.unclaimed`, `task.reassigned`
   (carrying **both** parties) — through the existing instance observability channel
-  ([ADR-013 v.3](ADR-013-instance-observability.md)). Rejected completions are
+  ([ADR-013](ADR-013-instance-observability.md)). Rejected completions are
   security-relevant and should be observable without logging task payloads.
   Ownership transitions are the audit trail of human work and the input to "who sat
   on this task for three days". For an iterated activity, emit them per iteration —
@@ -1485,7 +1485,7 @@ pool — the §2.5.2 asymmetry — and materializes identity links at task creat
   `TaskID` is correct; one that appends duplicates the task once per Take.
 - **`AuthorizationProvider` composition.** Deployments needing coarse gates ("may
   this principal claim tasks at all?") wire
-  [SAD-001 v.1.1](SAD-001-vision-and-architecture.md)'s `AuthorizationProvider`
+  [SAD-001](SAD-001-vision-and-architecture.md)'s `AuthorizationProvider`
   alongside the assignment model; document the two-layer model for operators.
 - **Sensitive data in `TaskView`.** Since `Take` exposes instance data, embedders
   surfacing tasks to browsers should treat `TaskView.Data` as need-to-know and avoid
@@ -1508,14 +1508,14 @@ birth-ownership, strict completion and the `COMPLETED_BY` register
 (§2.4.1–§2.4.2, §2.5.1–§2.5.3); `TaskView` and rendering (§2.8–§2.9); ManualTask
 (§2.10); `taskPriority` (§2.11); and the human-interaction surface of an iterated
 UserTask (§2.12), whose iteration machinery is
-[ADR-025 v.5.1](ADR-025-activity-iteration-loop-and-multi-instance.md)'s to build.
+[ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md)'s to build.
 
 **Deferred — forward pointers, not decided here:**
 
 - **A directory/resource-query subsystem** (LDAP/DB-backed candidate resolution)
   beyond `FormalExpression` — an embedder concern; the pluggable path is the
   expression form and the actor's self-reported groups. It is a **registered
-  deviation** ([SAD-001 v.1.1](SAD-001-vision-and-architecture.md) §14.1) rather
+  deviation** ([SAD-001](SAD-001-vision-and-architecture.md), §14.1) rather
   than an unmarked absence, and it is what makes a `resourceRef` role unsatisfiable
   and therefore rejected at registration (§2.5.4). Landing it turns that rejection
   into execution with no model change.
@@ -1526,7 +1526,7 @@ UserTask (§2.12), whose iteration machinery is
   or via a role resolving to group identifiers — can be claimed by any member and
   reassigned to none. Closing it needs the same directory subsystem, for the same
   reason. Registered in
-  [SAD-001 v.1.1](SAD-001-vision-and-architecture.md) §14.1.
+  [SAD-001](SAD-001-vision-and-architecture.md), §14.1.
 - **A per-deployment pluggable authorization *policy*** (overriding the
   membership rule itself, not just its inputs). The check logic lives on the
   `UserTask` (§2.4); the triad + `FormalExpression` already covers dynamic candidate
@@ -1542,33 +1542,33 @@ UserTask (§2.12), whose iteration machinery is
   and does not grow a bulk API.
 - **Ownership surviving engine restart** — scoped to dehydration survival only
   (§2.1.1, §5); durability belongs with
-  [ADR-033 v.5](ADR-033-persistence-and-state.md).
+  [ADR-033](ADR-033-persistence-and-state.md).
 - **§10.4.3's instance-attribute expression binding**
   (`getActivityInstanceAttribute`). If implemented, it should be implemented
   uniformly for the instance attributes rather than one at a time (§2.11).
 
 ## 8. References
 
-- [ADR-001 v.6 Execution Model](ADR-001-execution-model.md) — park/resume, token lifecycle.
-- [ADR-017 v.1 Channel-Based Event Processing](ADR-017-channel-based-event-processing.md) §2 — the
+- [ADR-001 Execution Model](ADR-001-execution-model.md) — park/resume, token lifecycle.
+- [ADR-017](ADR-017-channel-based-event-processing.md), §2 — the
   wait-node core UserTask rides.
-- [ADR-006 v.6 Events & Subscriptions](ADR-006-events-and-subscriptions.md) — waiter registration model.
-- [ADR-007 v.2.1 In-Memory Long Waits](ADR-007-in-memory-long-waits.md) §2.4 — a parked human task
+- [ADR-006 Events & Subscriptions](ADR-006-events-and-subscriptions.md) — waiter registration model.
+- [ADR-007](ADR-007-in-memory-long-waits.md), §2.4 — a parked human task
   releases its instance's goroutines; the constraint behind §2.1.1.
-- [ADR-010 v.2 Process Data Model](ADR-010-process-data-model.md) — Property (`FORM_ID`) is a `data.Data`.
-- [ADR-011 v.7 Process Data Flow](ADR-011-process-data-flow.md) — scope binding of task outputs; the
+- [ADR-010 Process Data Model](ADR-010-process-data-model.md) — Property (`FORM_ID`) is a `data.Data`.
+- [ADR-011 Process Data Flow](ADR-011-process-data-flow.md) — scope binding of task outputs; the
   instance-data surface `completedBy` lands on (§2.4.2).
-- [ADR-013 v.3 Instance Observability](ADR-013-instance-observability.md) — task lifecycle signals,
+- [ADR-013 Instance Observability](ADR-013-instance-observability.md) — task lifecycle signals,
   including the ownership transitions of §6.
-- [ADR-018 v.1 Boundary Events & Activity Interruption](ADR-018-boundary-events-and-activity-interruption.md)
+- [ADR-018 Boundary Events & Activity Interruption](ADR-018-boundary-events-and-activity-interruption.md)
   — cancellation of a parked UserTask.
-- [ADR-025 Activity Iteration](ADR-025-activity-iteration-loop-and-multi-instance.md) §2.6.1, §2.9.2,
+- [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md), §2.6.1, §2.9.2,
   §2.15 — what an iterated activity means; §2.12 decides what it means for human work.
-- [ADR-033 v.5 Persistence & State](ADR-033-persistence-and-state.md) — durable state; owns the
+- [ADR-033 Persistence & State](ADR-033-persistence-and-state.md) — durable state; owns the
   restart-survival deferral (§5, §7).
-- [ADR-035 v.1 Ad-Hoc Sub-Process](ADR-035-adhoc-sub-process.md) §2.2 — the Router seam priority is
+- [ADR-035](ADR-035-adhoc-sub-process.md), §2.2 — the Router seam priority is
   deliberately NOT wired into (§2.11).
-- [SAD-001 v.1.1 Vision & Architecture](SAD-001-vision-and-architecture.md) §6 & §11 (`TaskDistributor`),
+- [SAD-001](SAD-001-vision-and-architecture.md), §6 & §11 (`TaskDistributor`),
   §12 (`AuthorizationProvider`), §10 (no goroutines on long waits), §15 (ManualTask pass-through), and
   §14.1–§14.2 (the registered deviations and extensions §2.5.4 and §2.11 rely on).
 - BPMN 2.0 [§13.3.3 UserTask](../bpmn-spec/semantics/tasks.md), [§13.1 ManualTask](../bpmn-spec/semantics/tasks.md),
@@ -1601,4 +1601,4 @@ None.
 | v.1 | 2026-07-02 | Initial version. UserTask decided as a **wait node** parking on the shared park/resume mechanism, with completion delivered as an external event through the instance loop; the `TaskDistributor` boundary and the authorization-gated `Take`/`Complete` entry points; the Camunda triad expressed over BPMN's `ResourceRole` (static identifiers or a `FormalExpression`); the `Actor` runtime identity; `Authorizer` + `OutputValidator` owned by the `UserTask` with the `Instance` as orchestrator; `TaskView` as the authorized snapshot; renderer multiplicity by identity; ManualTask as a no-op pass-through. |
 | v.2 | 2026-07-30 | **The ownership lifecycle.** Implements BPMN's `actualOwner` instance attribute (§10.3.4.1, Table 10.14) rather than inventing an ownership concept: `actualOwner` as runtime state distinct from design-time eligibility (§2.5.1); `Claim` (checked) / `Unclaim` (owner-only) / `Reassign` (unguarded at the task level, embedder-gated, nominee still checked) (§2.5.2); birth-ownership for a single resolved assignee (§2.5.3); strict owner-only completion as a third rejectable stage (§2.4.1); the durable `completedBy` register in the read-only `RUNTIME` subtree (§2.4.2); and ownership as an attribute of an `Active` activity — never a state, never resuming a token, never resisting cancellation, and served without hydrating a released instance (§2.1.1). **Contract change:** eligibility resolution moves from per-authorization-call to **once at distribution** (§2.7). |
 | v.3 | 2026-08-01 | **The standard-named roles.** A declared `HumanPerformer` / `PotentialOwner` becomes an authorization source, resolved at distribution and unioned into the eligible set under the `assignee` gate's precedence, with the subclass chain modelled as a **kind discriminator** rather than four types, and a human-kind role that can never authorize refused rather than carried inertly — directory mode at registration, a role naming nobody at construction (§2.5.4, §1.5). **Contract change:** a declared role is no longer inert. Adds `taskPriority` as a reader with no engine meaning and an extension setter (§2.11), and corrects §10.3.4.1's Table 8.49 → Table 10.4 erratum in §3. |
-| v.4 | 2026-08-25 | **An iterated UserTask is N ordinary tasks** (§2.12): each instance is an ordinary parked task with its own id, eligibility, `actualOwner`, `TaskView` and completion, so nothing in §2.1–§2.11 is special-cased and an embedder learns no new call; withdrawal on a `completionCondition` becomes a refusable outcome rather than a teardown detail; one actor may hold several instances by decision. Routing stays on the engine-minted `TaskID` while the completion account is kept by person; the announcement carries the instance's **ordinal**, so an inbox can label and order work before anyone is authorized to see the data behind it; an instance whose eligibility resolves to nobody holds the activity open, the fail-closed stance of §2.5 reaching its end; cancelling the activity withdraws every instance; and a superseded id names nothing. The iteration machinery this rests on is [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md) §2.15's to build — §2.12 is the human-interaction contract it must satisfy. Document rewritten for currency: the changelog preamble and the per-version annotations are removed (git carries the history), §7 is now scope-and-deferrals rather than a landed rollout plan, §4's alternatives are one continuous list, and every claim is re-grounded against the code. |
+| v.4 | 2026-08-25 | **An iterated UserTask is N ordinary tasks** (§2.12): each instance is an ordinary parked task with its own id, eligibility, `actualOwner`, `TaskView` and completion, so nothing in §2.1–§2.11 is special-cased and an embedder learns no new call; withdrawal on a `completionCondition` becomes a refusable outcome rather than a teardown detail; one actor may hold several instances by decision. Routing stays on the engine-minted `TaskID` while the completion account is kept by person; the announcement carries the instance's **ordinal**, so an inbox can label and order work before anyone is authorized to see the data behind it; an instance whose eligibility resolves to nobody holds the activity open, the fail-closed stance of §2.5 reaching its end; cancelling the activity withdraws every instance; and a superseded id names nothing. The iteration machinery this rests on is [ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md), §2.15's to build — §2.12 is the human-interaction contract it must satisfy. Document rewritten for currency: the changelog preamble and the per-version annotations are removed (git carries the history), §7 is now scope-and-deferrals rather than a landed rollout plan, §4's alternatives are one continuous list, and every claim is re-grounded against the code. |

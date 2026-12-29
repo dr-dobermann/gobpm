@@ -49,7 +49,7 @@ you construct; `pkg/model/foundation` is the root every element embeds.
 | `pkg/model/gateways` | `gateways` | gateway implementations (exclusive/parallel/inclusive/complex/event-based). |
 | `pkg/model/data` | `data` | the data model — `ItemDefinition`, `ItemAwareElement`, `Property`, `Parameter`, `DataState`, associations, paths, `FormalExpression`; typed payload extraction `As[T]` (ADR-034). |
 | `pkg/model/data/values` | `values` | the concrete `Value` kinds (`Collection`/`Record`/`Map`) and path helpers (`SetPath`, `Walk`, `DiffValues`). |
-| `pkg/model/data/adapters` | `adapters` | `Wrap(&yourStruct)` — a live `data.Record` view over a host Go struct (ADR-011 §2.9.5). |
+| `pkg/model/data/adapters` | `adapters` | `Wrap(&yourStruct)` — a live `data.Record` view over a host Go struct (ADR-011, §2.9.5). |
 | `pkg/model/data/goexpr` | `goexpr` | the Go-native `FormalExpression` implementation (a Go func as the evaluation core). |
 | `pkg/model/data_objects` | `dataobjects` | BPMN `DataObject` — a per-instance, scope-resident named container. |
 | `pkg/model/data_stores` | `datastores` | BPMN `DataStoreReference` — the flow-scope handle to the engine-global Data Store. |
@@ -111,7 +111,7 @@ See [Part 6 — Extending gobpm](../extending/id-generator.md).
 > `pkg/observability`'s `Logger` is satisfied directly by `*slog.Logger` — the
 > default engine logs to `slog.Default()`, so observability is on unless you opt
 > out. Core never imports OpenTelemetry; the OTel-shaped `Tracer`/`MetricsRecorder`
-> bind through the planned `adapters/otel` module (ADR-002 §4.2).
+> bind through the planned `adapters/otel` module (ADR-002, §4.2).
 
 ## Optional adapter modules — `adapters/…`
 
