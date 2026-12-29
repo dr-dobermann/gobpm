@@ -251,10 +251,9 @@ func (inst *Instance) spawnInitial(
 		return false
 	}
 
-	// a stopped ad-hoc container with nothing live completes here — the spawns
-	// above have counted every restored track into its scope, so the drain check
-	// is over the real accounting.
-	ls.completeRestoredAdHoc(ctx)
+	// a scope with nothing live is over — the spawns above have counted every
+	// restored track into its scope, so the check is over the real accounting.
+	ls.drainRestoredScopes()
 
 	return true
 }
@@ -285,7 +284,16 @@ func (inst *Instance) start(
 
 // goesOn reports whether the loop has something to wait for.
 func (ls *loopState) goesOn() bool {
-	return ls.active > 0 || ls.awaitsRetry() || ls.awaitsArm()
+	return ls.active > 0 || ls.awaitsRetry() || ls.awaitsArm() ||
+		ls.awaitsOperator()
+}
+
+// awaitsOperator reports whether an incident keeps the loop alive although nothing
+// runs. Without a repository there is no record to come back from, so the instance
+// has to stay where the operator reaches it (ADR-036, §2.2).
+func (ls *loopState) awaitsOperator() bool {
+	return !ls.stopping && ls.inst.cpOwner == "" &&
+		(ls.inst.openIncidents() > 0 || ls.inst.deadLetters() > 0)
 }
 
 // loop is the single owner of the Instance's lifecycle state (the tracks
@@ -317,6 +325,12 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 	done := ctx.Done()
 	for ls.goesOn() {
 		done = ls.drainCancel(done)
+
+		// the cancel may have taken the only reason to wait, and then no event
+		// would come to end the select
+		if !ls.goesOn() {
+			break
+		}
 
 		select {
 		case <-done:
@@ -524,6 +538,10 @@ func (ls *loopState) interrupt(t *track) {
 var continuations = set.New(
 	evFork, evParked, evWaiting, evTaskWaiting, evJobWaiting, evCallWaiting)
 
+// scopeThrows are the events that a track throws at the scope it runs in.
+var scopeThrows = set.New(
+	evScopeTerminate, evTransactionCancel, evEscalate, evCompensate)
+
 // settled adjusts an event that a track sent before it noticed that it was
 // interrupted, and reports whether the event still counts. Work it would begin is
 // dropped, and a failure is only its end: nobody is left to catch it.
@@ -539,6 +557,15 @@ func (ls *loopState) settled(ev trackEvent) (trackEvent, bool) {
 
 	if ev.kind == evFailed {
 		ev.kind = evEnded
+	}
+
+	if ev.track.scopeGone && scopeThrows.Has(ev.kind) {
+		ls.inst.Logger().Warn("a throw of a canceled scope is dropped",
+			observability.AttrTrackID, ev.track.ID(),
+			observability.AttrScopePath, string(ev.track.scopePath),
+			"event", ev.kind.String())
+
+		return ev, false
 	}
 
 	return ev, !continuations.Has(ev.kind)
@@ -564,6 +591,7 @@ func (ls *loopState) spawn(ctx context.Context, t *track) {
 	}
 
 	ls.active++
+	t.running = true
 	ls.incScope(t)
 
 	// Seed the track's initial position on the loop goroutine, BEFORE its run goroutine starts
@@ -717,6 +745,10 @@ func (ls *loopState) forget() {
 // apply applies one track→loop event to the loop-owned state on the loop
 // goroutine. Called only by loop().
 func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
+	if trackEnds.Has(ev.kind) {
+		ev.track.running = false
+	}
+
 	if ls.detached {
 		ls.applyDetached(ev)
 
@@ -1394,6 +1426,8 @@ func (ls *loopState) applyParked(ev trackEvent) {
 // loop-owned views and its boundaries disarmed; an incident keeps both (ADR-036,
 // §2.4). Called only from apply.
 func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
+	ls.dropUnattached(ctx, ev.track)
+
 	caught := ls.matchErrorBoundary(ctx, ev.track) ||
 		ls.matchErrorScopeChain(ctx, ev.track)
 

@@ -259,8 +259,8 @@ func (ls *loopState) raiseIncident(ctx context.Context, t *track) {
 
 	inc := ls.inst.openIncidentAt(node.ID(), t.scopePath, t.scopeSeg)
 
-	// a failed track leaves its count to the incident as the pin. One that has a
-	// pin already, because an operator has retried it twice, needs no other.
+	// a failed track leaves its count to the incident as the pin. The incident may
+	// have one already, from another token that failed at the same node.
 	pinned := inc != nil && !inc.attempting
 
 	if inc == nil {
@@ -511,6 +511,15 @@ func (ls *loopState) handleIncidentRequest(
 		return
 	}
 
+	// every operation would act on a step that is being executed (ADR-036, §2.3)
+	if inc.attempting {
+		req.resp <- errs.New(
+			errs.M("incident %q takes no operation while its retry runs", req.id),
+			errs.C(errorClass, errs.InvalidState))
+
+		return
+	}
+
 	var err error
 
 	switch req.op {
@@ -527,6 +536,7 @@ func (ls *loopState) handleIncidentRequest(
 	ls.inst.refreshIncidentsSnap()
 	ls.rearmIncidentRetryTimer()
 	ls.maybeCheckpoint(ctx, evIncident)
+	ls.confirmOwner(ctx)
 
 	// the save may have found that the operation belongs to another engine
 	if lost := ls.inst.LossErr(); lost != nil {

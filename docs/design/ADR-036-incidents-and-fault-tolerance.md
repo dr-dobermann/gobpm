@@ -115,7 +115,10 @@ Consequences, stated as contract:
   holds no goroutine at all and is quiescent like any all-waiting instance
   (ADR-007); one holding a *scheduled* retry stays resident until the
   deadline — its dehydration is the wait-holder integration of a later
-  slice, and either way there is never a goroutine per retry.
+  slice, and either way there is never a goroutine per retry. Without a
+  repository there is no record from which the instance could come back
+  (ADR-033, §2.2). Then its loop stays, with the one goroutine it has, and the
+  operations of §2.6 and a cancel reach it there.
 - **Completion waits.** An instance cannot complete while an incident is
   open on it; resolution (§2.6) is what un-sticks it.
 
@@ -150,6 +153,16 @@ count and unchanged cause make that visible rather than noisy).
 execution runs. It is closed as resolved once that execution has completed the failed
 node. If it fails there again, the same incident counts one more attempt; if a handler
 catches that failure, the incident is closed as overtaken (§2.4).
+
+**While a retry runs, the operator can't act on the incident.** *Retry now*, *resolve*
+and *give up* are refused, and the error says that a retry is running; the incident can
+still be queried. A retry that is only scheduled doesn't run yet, so all three are
+accepted, and each of them replaces the schedule. A second retry would
+execute the step twice at the same time, with every effect it has outside the engine;
+*resolve* would let the process go on beside the step, and *give up* would close an
+incident whose step may still succeed. The same holds when the instance has come back
+after a restart and the retry runs again. The operator waits for the retry to end, or
+cancels the instance.
 
 ### 2.4 Interactions — the three contract questions
 
@@ -266,6 +279,9 @@ The engine owns the *primitives*; any operator UX composes them:
 | **Retry now** | Spawn the fresh execution immediately (§2.3), regardless of the policy's remaining attempts |
 | **Resolve** | Close the incident as handled-outside-the-engine: a fresh track spawns from the node's **outgoing flows** — as if the node completed with the scope's current data, without re-executing it — the operator asserts the work's effect exists |
 | **Give up** | Close as dead-lettered (§2.5); the track is cancelled, and the operator may then cancel the instance |
+
+The last three act on an incident without a running retry, a scheduled one included; while
+a retry runs they are refused (§2.3).
 
 **A dead-lettered incident still holds its scope.** Neither the scope nor the instance
 completes by itself after *Give up*. The scope ends only if it is canceled from outside,

@@ -96,6 +96,9 @@ type scopeEntry struct {
 	tx     *activities.TransactionCharacteristics
 	node   flow.Node
 	parent scope.DataPath
+	// endPending is the phase of an end from inside (endScopeEarly) that came before
+	// the re-attach, which completes it too; empty if there was none.
+	endPending observability.Phase
 	// queue holds the open requests waiting for this path to free — a second
 	// host reached the same composite while this scope was open. Each carries
 	// its own reply channel, deferred until completeScope serves it; the
@@ -352,14 +355,6 @@ func (ls *loopState) adoptRestoredScopes(initial []*track) error {
 				errs.C(errorClass, errs.InvalidState))
 		}
 
-		pins := 0
-
-		for _, inc := range ls.inst.incidents {
-			if inc.scopePath == path && incidentHoldsScope(inc) {
-				pins++
-			}
-		}
-
 		// a FANNED-OUT instance's scope carries its ordinal in its own segment, so
 		// the entry is rebuilt from the path alone — no open-set record, and no
 		// group to belong to. Its drain waits for the re-attach exactly as a serial
@@ -377,15 +372,73 @@ func (ls *loopState) adoptRestoredScopes(initial []*track) error {
 			node:        node,
 			tx:          bindTransaction(node),
 			parent:      parent,
-			active:      pins,
+			active:      ls.incidentPins(path),
 			awaitAttach: true,
 			instance:    ord >= 0,
 			ordinal:     max(ord, 0),
+			endPending:  ls.recordedEnding(path),
 		}
 		ls.waiting[host.ID()] = struct{}{}
+		host.resumesPass = ord < 0 && standardLoopOf(node) != nil
 	}
 
 	return nil
+}
+
+// incidentPins counts the incidents that hold a scope open.
+func (ls *loopState) incidentPins(path scope.DataPath) int {
+	pins := 0
+
+	for _, inc := range ls.inst.incidents {
+		if inc.scopePath == path && incidentHoldsScope(inc) {
+			pins++
+		}
+	}
+
+	return pins
+}
+
+// recordedEnding is the phase of a scope that was ended from inside before the record was
+// taken, and empty for every other one.
+func (ls *loopState) recordedEnding(path scope.DataPath) observability.Phase {
+	for i := range ls.inst.restoredScopes {
+		if rec := &ls.inst.restoredScopes[i]; rec.Path == string(path) {
+			return observability.Phase(rec.Ending)
+		}
+	}
+
+	return ""
+}
+
+// drainRestoredScopes marks the restored scopes in which nothing is left. The record was
+// taken when their work had ended and before they were closed: a drain or an end from
+// inside that waited for the host, the canceled work of an Ad-Hoc container, a
+// Transaction that has left through its parent. No event will come from such a scope, so
+// the re-attach of its host completes it. An offer of an Ad-Hoc container waits for a
+// person, and an abort has a teardown of its own. Runs on the loop goroutine, after the
+// spawns have counted the tracks in.
+func (ls *loopState) drainRestoredScopes() {
+	for _, entry := range ls.scopes {
+		offers := entry.adHoc != nil && len(entry.adHoc.offered) > 0
+
+		if entry.active == 0 && !entry.aborting && !offers {
+			entry.drainPending = entry.awaitAttach
+		}
+	}
+}
+
+// dropUnattached cancels the restored scopes of a host that leaves its activity without
+// having attached to them: it has failed before that. Nobody would ever end them.
+func (ls *loopState) dropUnattached(ctx context.Context, host *track) {
+	for path, entry := range ls.scopes {
+		if entry.host != host || !entry.awaitAttach {
+			continue
+		}
+
+		ls.cancelScope(ctx, path, observability.PhaseCanceled)
+		delete(ls.waiting, host.ID())
+		ls.serveScopeQueue(ctx, path, entry)
+	}
 }
 
 // adoptLegacyLeafGroup resumes a SCHEMA-5 parallel LEAF fan-out. Its
@@ -799,6 +852,10 @@ func (ls *loopState) decScopePinned(ctx context.Context, path scope.DataPath) {
 // drained (ADR-023, §2.4 — no tokens remain) and completes. Runs on the loop
 // goroutine.
 func (ls *loopState) decScope(ctx context.Context, t *track) {
+	if t.scopeGone {
+		return
+	}
+
 	entry, ok := ls.scopes[t.scopePath]
 	if !ok {
 		return
@@ -843,29 +900,12 @@ func (ls *loopState) completeScope(
 	path scope.DataPath,
 	entry *scopeEntry,
 ) {
-	// A sequential Multi-Instance captures the draining instance's output item
-	// before the child scope closes — the last point its data is readable, and a
-	// loop-side step the off-loop decorator cannot do. A no-op for a non-MI
-	// scope (host.miState nil).
-	if err := ls.captureSequentialOutput(ctx, entry, path); err != nil {
-		ls.inst.fail(err)
-		ls.stopAll()
-
+	// a completion condition that was met ends the iteration, also if nothing was left
+	// to cancel
+	early := entry.adHoc != nil && entry.adHoc.stopped
+	if !ls.takeIteration(ctx, entry, path, early) {
 		return
 	}
-
-	// The OPENING INSTANCE's own capture — read here for the same reason as the
-	// one above, and handed over by the drain close below rather than by a lock.
-	if err := ls.captureIterationOutput(ctx, entry, path); err != nil {
-		ls.inst.fail(err)
-		ls.stopAll()
-
-		return
-	}
-
-	// One serial pass completed — advance the loop-owned iteration mirror before
-	// the runner resumes.
-	ls.markIterDrain(entry)
 
 	// A completing composite enters the parent's completion ledger (its own
 	// handler and/or its folded child ledger, ADR-026, §2.1) — recorded here,
@@ -990,28 +1030,7 @@ func (ls *loopState) cancelScope(
 		return // already closed/canceled — a late signal is benign.
 	}
 
-	// a canceled scope's eligibility window closes with it: its completion
-	// ledger (and every ledger under it) discards — the canceled work's
-	// completed activities are no longer compensable (ADR-028, §2.3).
-	ls.discardLedgers(path)
-
-	// a compensation running there is abandoned too: the end of its handler must
-	// not start the next one in a closed scope.
-	for id, run := range ls.sweeps {
-		if underScope(run.sweep.path, path) {
-			delete(ls.sweeps, id)
-		}
-	}
-
-	// stop the subtree's tracks and clear their loop state.
-	for _, t := range ls.inst.tracks {
-		if !underScope(t.scopePath, path) {
-			continue
-		}
-
-		t.stop()
-		ls.interrupt(t)
-	}
+	ls.stopScopeWork(path)
 
 	// close deepest-first: collect the subtree entries, longest path first.
 	sub := []scope.DataPath{}
@@ -1049,8 +1068,12 @@ func (ls *loopState) cancelScope(
 		ls.reportAdHocSettled(entry, observability.PhaseCanceled)
 	}
 
-	// the failed steps of the scope are canceled with it, and nobody is asked about
-	// them any more (ADR-036, §2.4). Their pins went with the scope.
+	ls.overtakeScopeIncidents(ctx, path)
+}
+
+// overtakeScopeIncidents closes the incidents of a scope that is canceled: its failed
+// steps are canceled with it, and nobody is asked about them any more (ADR-036, §2.4).
+func (ls *loopState) overtakeScopeIncidents(ctx context.Context, path scope.DataPath) {
 	ls.overtakeIncidents(ctx, func(inc *incident) bool {
 		return underScope(inc.scopePath, path)
 	})
@@ -1067,8 +1090,68 @@ func (ls *loopState) terminateScope(ctx context.Context, path scope.DataPath) {
 		return
 	}
 
-	ls.cancelScope(ctx, path, observability.PhaseTerminated)
+	ls.endScopeEarly(ctx, path, entry, observability.PhaseTerminated)
+}
+
+// endScopeEarly ends a scope from inside before it has drained, and its host goes on: a
+// Terminate End Event, or the completion condition of an Ad-Hoc Sub-Process.
+//
+// The host of a restored scope may not have re-attached yet. Its state can't be read
+// then, and it would open the scope anew and run the body a second time. So everything in
+// the scope ends at once, and the re-attach ends the scope itself.
+func (ls *loopState) endScopeEarly(
+	ctx context.Context, path scope.DataPath, entry *scopeEntry,
+	phase observability.Phase,
+) {
+	if entry.awaitAttach {
+		entry.endPending = phase
+
+		for p := range ls.scopes {
+			if p != path && underScope(p, path) {
+				ls.cancelScope(ctx, p, phase)
+			}
+		}
+
+		ls.stopScopeWork(path)
+		ls.disarmScopeHandlers(path)
+		ls.overtakeScopeIncidents(ctx, path)
+
+		return
+	}
+
+	if !ls.takeIteration(ctx, entry, path, true) {
+		return
+	}
+
+	ls.cancelScope(ctx, path, phase)
 	ls.releaseScopeHost(ctx, path, entry)
+}
+
+// stopScopeWork ends the work of a scope and of those under it: its ledgers, its
+// compensations and its tracks with their loop state.
+func (ls *loopState) stopScopeWork(path scope.DataPath) {
+	// a canceled scope's eligibility window closes with it: its completion
+	// ledger (and every ledger under it) discards — the canceled work's
+	// completed activities are no longer compensable (ADR-028, §2.3).
+	ls.discardLedgers(path)
+
+	// a compensation running there is abandoned too: the end of its handler must
+	// not start the next one in a closed scope.
+	for id, run := range ls.sweeps {
+		if underScope(run.sweep.path, path) {
+			delete(ls.sweeps, id)
+		}
+	}
+
+	for _, t := range ls.inst.tracks {
+		if !underScope(t.scopePath, path) {
+			continue
+		}
+
+		t.stop()
+		ls.interrupt(t)
+		t.scopeGone = true
+	}
 }
 
 // reportScope emits one scope-lifecycle fact (ADR-013, §2.6).

@@ -13,6 +13,7 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
 	"github.com/dr-dobermann/gobpm/internal/scope"
+	"github.com/dr-dobermann/gobpm/pkg/adhoc"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
@@ -33,7 +34,7 @@ import (
 // a durable wait. Inner ids are pinned for deterministic Router
 // scripts and assertions.
 func adHocSnapshot(
-	t *testing.T, key string, r *scriptedRouter, gate *atomic.Int32,
+	t *testing.T, key string, r adhoc.Router, gate *atomic.Int32,
 	op service.Operation, adHocOpts ...options.Option,
 ) *snapshot.Snapshot {
 	t.Helper()

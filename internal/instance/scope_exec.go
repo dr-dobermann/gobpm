@@ -147,6 +147,10 @@ func (e *scopeExec) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		return nil, err
 	}
 
+	if err := e.capture.failed(); err != nil {
+		return nil, err
+	}
+
 	// A composite's outgoing flow is selected by RE-RUNNING its node once
 	// the body is done — the body ran in the child scope, and the node
 	// execution is what picks the flow (the same rule a decorator's exit
@@ -188,6 +192,12 @@ func (e *scopeExec) factOrdinal() int {
 func (e *scopeExec) awaitDrain(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
+		// a fanned-out iteration that has drained is complete, and the loop has
+		// taken its result: it isn't counted among the canceled ones
+		if e.segment != "" && e.drained() {
+			return nil
+		}
+
 		return ctx.Err()
 
 	case <-e.t.instance.loopDone:
@@ -308,15 +318,25 @@ func (ls *loopState) handleCancelIterations(
 // tolerates the same absence — the leaf reads a frame that may legitimately
 // hold nothing, this reads a scope the body was required to write.
 func (ls *loopState) captureIterationOutput(
-	ctx context.Context, entry *scopeEntry, path scope.DataPath,
+	ctx context.Context, entry *scopeEntry, path scope.DataPath, early bool,
 ) error {
 	c := entry.capture
-	if c == nil || c.item == "" {
+	if c == nil {
+		return nil
+	}
+
+	c.err = ls.takeResult(ctx, c, entry.node, path)
+
+	if c.item == "" {
 		return nil
 	}
 
 	d, err := ls.inst.sc.plane.GetData(path, c.item)
 	if err != nil {
+		if early {
+			return nil
+		}
+
 		return err
 	}
 
@@ -324,6 +344,68 @@ func (ls *loopState) captureIterationOutput(
 	c.filled = true
 
 	return nil
+}
+
+// drained reports whether the scope of this execution has drained already.
+func (e *scopeExec) drained() bool {
+	select {
+	case <-e.drain:
+		return true
+
+	default:
+		return false
+	}
+}
+
+// takeIteration takes what an iteration has produced before its scope closes: the last
+// point where the data is readable, and a step that the decorator can't do off the loop.
+// It reports whether the instance goes on.
+//
+// early says that the scope is ended from inside, by a Terminate End Event or by the
+// completion condition of an Ad-Hoc Sub-Process. The iteration is completed for its
+// activity all the same, and an output that it didn't reach is a gap and no error
+// (ADR-025, §2.6.1).
+func (ls *loopState) takeIteration(
+	ctx context.Context, entry *scopeEntry, path scope.DataPath, early bool,
+) bool {
+	err := ls.captureSequentialOutput(ctx, entry, path, early)
+	if err == nil {
+		err = ls.captureIterationOutput(ctx, entry, path, early)
+	}
+
+	if err != nil {
+		ls.inst.fail(err)
+		ls.stopAll()
+
+		return false
+	}
+
+	// One serial pass completed — advance the loop-owned iteration mirror before
+	// the runner resumes. A pass whose result couldn't be taken hasn't completed.
+	if entry.capture.failed() == nil {
+		ls.markIterDrain(entry)
+	}
+
+	return true
+}
+
+// takeResult adds the iteration whose scope drains to the declared result of its
+// activity. The frame stands at that scope, so the key of a map sees what the
+// iteration produced (ADR-025, §2.6.1).
+func (ls *loopState) takeResult(
+	ctx context.Context, c *iterationCapture, node flow.Node, path scope.DataPath,
+) error {
+	if c.results == nil {
+		return nil
+	}
+
+	f, err := ls.inst.sc.openFrameAt("iteration-result", node.ID(), path)
+	if err != nil {
+		return err
+	}
+	defer f.Discard()
+
+	return c.results.take(ctx, ls.inst, f, c.ord)
 }
 
 // state reports this instance in the iteration vocabulary.

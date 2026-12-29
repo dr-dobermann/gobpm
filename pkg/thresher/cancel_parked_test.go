@@ -56,6 +56,16 @@ func stepProc(
 	t *testing.T, key string, run func() error, opts ...options.Option,
 ) *process.Process {
 	t.Helper()
+
+	return stepCtxProc(t, key, func(context.Context) error { return run() }, opts...)
+}
+
+// stepCtxProc is stepProc with a step that sees its context.
+func stepCtxProc(
+	t *testing.T, key string, run func(ctx context.Context) error,
+	opts ...options.Option,
+) *process.Process {
+	t.Helper()
 	require.NoError(t, data.CreateDefaultStates())
 
 	p, err := process.New(key, foundation.WithID(key))
@@ -65,9 +75,9 @@ func stepProc(
 	require.NoError(t, err)
 
 	op, err := gooper.New(key+"-op",
-		func(context.Context, service.DataReader, *data.ItemDefinition,
+		func(ctx context.Context, _ service.DataReader, _ *data.ItemDefinition,
 		) (*data.ItemDefinition, error) {
-			return nil, run()
+			return nil, run(ctx)
 		})
 	require.NoError(t, err)
 
@@ -180,30 +190,6 @@ func TestCancelOfAnInstanceThatWaitsForAnOperator(t *testing.T) {
 			require.EqualValues(t, 1, runs.Load(), "the step isn't repeated")
 		})
 	}
-}
-
-func TestCancelWithoutARepositorySaysItCannotReachTheInstance(t *testing.T) {
-	var (
-		runs   atomic.Int32
-		broken atomic.Bool
-	)
-
-	broken.Store(true)
-
-	p := failingProc(t, "cancel-volatile", &runs, &broken)
-
-	th, stop := runEngine(t, p)
-	defer stop()
-
-	h := startParkedOnIncident(t, th, p)
-
-	ctx := shortCtx(t)
-	_, err := h.Cancel(ctx)
-	require.NoError(t, ctx.Err(), "the answer comes at once")
-
-	var ae *errs.ApplicationError
-	require.ErrorAs(t, err, &ae)
-	require.True(t, ae.HasClass(errs.OperationFailed))
 }
 
 func TestCancelRefusesANilContext(t *testing.T) {

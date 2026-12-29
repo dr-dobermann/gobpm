@@ -133,7 +133,7 @@ func TestErrorBoundaryNoMatchFaults(t *testing.T) {
 	inst, _, excEndID := errorGuardedInstance(
 		t, &recordingProducer{}, raiseOp(t, "E2"), "E1") // boundary catches E1, op raises E2
 
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.Equal(t, Active, inst.State(),
 		"an uncaught activity error opens an incident, not an instance fault")

@@ -244,9 +244,8 @@ func (inst *Instance) takeFiredArm(p *PendingTrigger) (*PendingTrigger, error) {
 	return nil, nil
 }
 
-// withRestoredIdentity keeps the instance's recorded id and switches New
-// into restore mode (no start-track seeding — Restore rebuilds the
-// track table itself).
+// withRestoredIdentity keeps the instance's recorded id and switches New into
+// restore mode: New leaves out what belongs to a launch (Instance.launch).
 func withRestoredIdentity(id string) Option {
 	return func(cfg *newConfig) {
 		cfg.restoredID = id

@@ -301,6 +301,9 @@ emitted — an unemitted catalog transition is a defect of the same class as a
 silently discarded error (ADR-022, §2.6: accidental silence is worse than
 noise).
 
+An instance reports `Created` once, when it is launched. An instance that is rebuilt from
+its durable record reports `Hydrated` or `Recovered` instead.
+
 What the kinds of the constructs carry:
 
 - **`Rules` and `Script`.** Every Invoked is followed by one other fact of the same task.

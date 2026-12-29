@@ -204,6 +204,7 @@ func (ls *loopState) handleTaskRequest(ctx context.Context, req taskRequest) {
 		// it may start an activity that waits from its birth, and the save may find
 		// that another engine has the instance
 		ls.saveIfDue(ctx)
+		ls.confirmOwner(ctx)
 
 		if lost := ls.inst.LossErr(); lost != nil {
 			err = lost
@@ -275,6 +276,7 @@ func (ls *loopState) completeTask(
 	// instance, the task there is its own, so the save tells whose it is first
 	// (ADR-033, §2.8).
 	ls.checkpointNow(ctx)
+	ls.confirmOwner(ctx)
 
 	if lost := ls.inst.LossErr(); lost != nil {
 		req.reply <- taskReply{err: lost}

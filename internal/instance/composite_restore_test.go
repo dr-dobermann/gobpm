@@ -779,6 +779,7 @@ func restoreExpectFault(
 	restored, err := Restore(doc, s, scope.EmptyDataPath,
 		cpRuntime(t), ep, nil, nil)
 	require.NoError(t, err)
+	savesItsRecord(t, restored)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

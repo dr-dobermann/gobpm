@@ -5,6 +5,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
+	"github.com/dr-dobermann/gobpm/internal/enginert"
+	"github.com/dr-dobermann/gobpm/internal/eventproc"
+	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
+	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
@@ -15,7 +21,6 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
-	"github.com/stretchr/testify/require"
 )
 
 // SRD-059 M3 — the compensation throw and the sweep: targeted + scope-wide
@@ -329,7 +334,13 @@ func TestCompensateHandlerFailureFaults(t *testing.T) {
 	linkAll(t, [2]flow.Element{start, a}, [2]flow.Element{a, throw},
 		[2]flow.Element{throw, end})
 
-	inst, _ := observeInstance(t, p)
+	s, err := snapshot.New(p)
+	require.NoError(t, err)
+
+	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
+		&capturingProducer{procs: map[string]eventproc.EventProcessor{}}, nil)
+	require.NoError(t, err)
+	runToLoopExit(t, inst)
 
 	// revised by SRD-079 FR-2: the handler's uncaught fault opens an incident
 	// at the handler node — the operator retries the handler — instead of

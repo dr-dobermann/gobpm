@@ -137,7 +137,7 @@ func TestFaultTriple(t *testing.T) {
 		rec := &obsRecorder{}
 		inst.AddObserver(rec.record)
 
-		runToDone(t, inst)
+		runToLoopExit(t, inst)
 
 		phases := rec.phasesOf(observability.KindFault)
 		require.True(t, phases[observability.PhaseThrown], "the fault is Thrown")
@@ -153,7 +153,7 @@ func TestFaultTriple(t *testing.T) {
 		rec := &obsRecorder{}
 		inst.AddObserver(rec.record)
 
-		runToDone(t, inst)
+		runToLoopExit(t, inst)
 
 		phases := rec.phasesOf(observability.KindFault)
 		require.True(t, phases[observability.PhaseThrown], "the fault is Thrown")

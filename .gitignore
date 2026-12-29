@@ -104,3 +104,6 @@ __pycache__/
 
 # macOS Finder metadata
 .DS_Store
+
+# The order of work on the open issues, kept on this machine only.
+/.issue_priority

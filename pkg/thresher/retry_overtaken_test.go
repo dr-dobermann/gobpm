@@ -344,42 +344,6 @@ func TestACanceledRetryDoesNotResolveItsIncident(t *testing.T) {
 	require.NotEqual(t, "resolved", h.Incidents()[0].State)
 }
 
-// FIX-052 T-7: an operator retries twice before the first retry has ended, and both
-// fail. One incident keeps the Sub-Process open once.
-func TestTwoRetriesAtOnceKeepOnePin(t *testing.T) {
-	var tries atomic.Int32
-
-	r := retriedProcess(t, sigDef(t, "stop"), false, func() error {
-		if tries.Add(1) < 4 {
-			return errors.New("the step fails")
-		}
-
-		return nil
-	})
-	th, h, dist, _ := retriedOnce(t, r, memrepo.New(), clocktest.New(dehydrationEpoch))
-
-	retry := func() string {
-		before := lastTask(dist)
-
-		require.NoError(t, h.RetryIncident(shortCtx(t), h.Incidents()[0].ID))
-		require.Eventually(t, func() bool { return lastTask(dist) != before },
-			5*time.Second, time.Millisecond)
-
-		return lastTask(dist)
-	}
-
-	for i, task := range []string{lastTask(dist), retry()} {
-		answerTask(t, th, task, "B")
-		require.Eventually(t, func() bool {
-			return h.Incidents()[0].Attempts == i+2
-		}, 5*time.Second, time.Millisecond)
-	}
-
-	answerTask(t, th, retry(), "C")
-	completes(t, h)
-	require.EqualValues(t, 1, r.after.Load())
-}
-
 func completes(t *testing.T, h *thresher.InstanceHandle) {
 	t.Helper()
 

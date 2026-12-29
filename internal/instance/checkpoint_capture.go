@@ -117,11 +117,14 @@ func (ls *loopState) checkpointNow(ctx context.Context) {
 	}
 }
 
-// moveOwed reports whether a track has made a move that the loop has yet to hear of and
-// that a record must not show alone. Its event is on the way, and the save follows it.
-func (ls *loopState) moveOwed() bool {
+// eventOwed reports whether a track has done something that the loop has yet to hear of
+// and that a record must not show alone: a move that owes more (track.movesOwed), or its
+// end. Without the track the record would show its scope as open with nothing in it, or
+// a failure without its incident. The event is on the way, and the save follows it.
+func (ls *loopState) eventOwed() bool {
 	for _, t := range ls.inst.tracks {
-		if t.movesOwed.Load() > 0 {
+		if t.movesOwed.Load() > 0 ||
+			t.running && !t.interrupted && !liveTrackStates[t.currentState()] {
 			return true
 		}
 	}
@@ -144,9 +147,9 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 		return saveImpossible
 	}
 
-	// asked after the capture: a track may have moved while it was read. After the
+	// asked after the capture: a track may have moved or ended while it was read. After the
 	// last step no event follows, and the record of an end shows no move.
-	if !persistedStatusOf(inst, st).IsTerminal() && ls.moveOwed() {
+	if !persistedStatusOf(inst, st).IsTerminal() && ls.eventOwed() {
 		ls.saveDue = true
 
 		return saveUndecided
@@ -245,6 +248,8 @@ func (ls *loopState) captureDocument(
 			if entry.instance {
 				rec.Ordinal = entry.ordinal
 			}
+
+			rec.Ending = string(entry.endPending)
 		}
 
 		doc.Scopes = append(doc.Scopes, rec)

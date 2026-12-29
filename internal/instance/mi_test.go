@@ -331,7 +331,7 @@ func TestMultiInstanceCardinalityEvalError(t *testing.T) {
 	mi := mustSeqMI(t, activities.WithCardinality(cardExprBoom(t)))
 
 	inst := miSubProcessInstance(t, &count, mi)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a cardinality evaluation error faults the instance")
@@ -346,7 +346,7 @@ func TestMultiInstanceNonIntCardinality(t *testing.T) {
 	mi := mustSeqMI(t, activities.WithCardinality(cardExprLyingInt(t)))
 
 	inst := miSubProcessInstance(t, &count, mi)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a non-integer cardinality result faults the instance")
@@ -368,7 +368,7 @@ func TestMultiInstanceNonCollectionRef(t *testing.T) {
 		data.ReadyDataState)
 
 	inst := miSubProcessInstance(t, &count, mi, notACollection)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a non-collection loopDataInputRef faults the instance")
@@ -383,7 +383,7 @@ func TestMultiInstanceMissingCollectionRef(t *testing.T) {
 	mi := mustSeqMI(t, activities.WithInputCollection("absent", "item"))
 
 	inst := miSubProcessInstance(t, &count, mi)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a missing loopDataInputRef faults the instance")
@@ -537,7 +537,7 @@ func TestMultiInstanceNonBoolCompletion(t *testing.T) {
 		activities.WithCompletionCondition(me))
 
 	inst := miSubProcessInstance(t, &count, mi)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a non-boolean completionCondition faults the instance")

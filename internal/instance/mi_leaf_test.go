@@ -391,6 +391,7 @@ func TestLeafMISequentialOpFailure(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	savesItsRecord(t, inst)
 	require.NoError(t, inst.Run(ctx))
 
 	select {
@@ -426,6 +427,7 @@ func TestLeafMISequentialCondFailure(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	savesItsRecord(t, inst)
 	require.NoError(t, inst.Run(ctx))
 
 	select {
@@ -945,6 +947,7 @@ func TestLeafMISequentialMissingOutput(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	savesItsRecord(t, inst)
 	require.NoError(t, inst.Run(ctx))
 
 	select {

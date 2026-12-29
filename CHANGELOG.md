@@ -186,6 +186,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An instance of a process with a required input comes back** from its record: when the
+  event that it waits for wakes it, and when another engine takes it over. It was refused
+  with "required input … is unbound at launch" and stayed active in the store for ever. Such
+  instances go on when an engine with this version starts. (#444)
+- **`InstanceState Created` is reported once for an instance.** Every return from the
+  record reported it again; `Hydrated` and `Recovered` tell of a return. (#444)
+- **An incident can be handled without a repository.** The instance left memory although
+  there was no record to come back from, so every operation on its incident and `Cancel`
+  returned an error, and `WaitCompletion` waited for ever. It stays in memory now, with one
+  goroutine, until the incident is resolved, the instance is canceled or the engine
+  stops. (#440)
+- **An iterated Sub-Process publishes its declared result.** The array or the map of a
+  Standard Loop or of a Multi-Instance stayed empty. A key that is empty opens an incident
+  now, as it does for a task. The key of a parallel one can use `ITERATION_NUMBER`,
+  `ITERATION_ID` and `ITERATION_MODE`. (#411)
+- **An iteration of a Sub-Process that ends by a Terminate End Event, or by the completion
+  condition of an Ad-Hoc Sub-Process, keeps its output**, and an output that it didn't
+  reach is empty and no longer ends the instance. A branch that it canceled could be
+  counted in the next iteration, which then ended before its work was done; and after a
+  restart the iteration could be executed again. (#411)
+- **An instance whose record was taken just as a Sub-Process ended goes on after a restart.**
+  It waited for the end of the Sub-Process for ever. Such records that are already in the
+  store are read rightly too. (#411)
+- **A Standard Loop that tests first doesn't leave an open pass after a restart.** The
+  condition was tested again for a pass that had begun, and if it was false by then, the
+  process went on beside the open Sub-Process. (#411)
+- **An incident takes no operation while its retry runs.** `RetryIncident`,
+  `ResolveIncident` and `DropIncident` return an error of the class `errs.InvalidState`
+  then. A second retry executed the step twice at once, and the process went on
+  twice. (#447)
 - **The guides and the README say what an uncaught error really does.** One of an activity
   opens an incident and the instance stays alive; an uncaught Error End Event ends the
   instance in error. They said that the instance always ends. The engine has not
@@ -253,8 +283,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ended and stayed as it was; a called instance outside memory outlived its
   cancelled caller and ran on when its timer fired. Both now end `Terminated`.
   `Cancel` and `Shutdown` no longer wait for a retry that is scheduled for later.
-  Without a repository, `Cancel` of an instance that waits for an operator returns
-  an error at once.
 - **An engine that starts after the deadline of a released timer recovers the
   instance** (#405). The last save before an instance left memory lost the
   deadline: a passed one made the recovery fail, and a duration started anew.

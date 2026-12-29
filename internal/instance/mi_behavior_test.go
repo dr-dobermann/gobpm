@@ -182,7 +182,7 @@ func TestMultiInstanceComplexConditionError(t *testing.T) {
 				activities.WithComplexBehavior(cbd))
 
 			inst, _ := miBehaviorInstance(t, countOp(t, &count), mi)
-			runToDone(t, inst)
+			runToLoopExit(t, inst)
 
 			// revised by SRD-079 FR-1: the evaluation error surfaces as an
 			// incident (or as an instance fault on the driver that fails
@@ -218,7 +218,7 @@ func TestMultiInstanceBehaviorPropagateError(t *testing.T) {
 
 			inst, prod := miBehaviorInstance(t, countOp(t, &count), mi)
 			prod.propagateErr = errRegRejected
-			runToDone(t, inst)
+			runToLoopExit(t, inst)
 
 			// revised by SRD-079 FR-1: the propagation failure surfaces as
 			// an incident (or, on the driver that fails before the incident

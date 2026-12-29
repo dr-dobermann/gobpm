@@ -199,13 +199,10 @@ func (ls *loopState) routeAdHoc(
 		entry.adHoc.stopped = true
 
 		if entry.active > 0 && spec.CancelsRemaining() {
-			// cancelScope leaves the host's fate to its caller (a boundary
-			// resumes through the exception flow, a scoped Terminate resumes
-			// directly). An ad-hoc container COMPLETES when its condition fires,
+			// An ad-hoc container COMPLETES when its condition fires,
 			// so the host is resumed here — otherwise it would stay parked with
 			// nothing left to wake it.
-			ls.cancelScope(ctx, path, observability.PhaseCanceled)
-			ls.releaseScopeHost(ctx, path, entry)
+			ls.endScopeEarly(ctx, path, entry, observability.PhaseCanceled)
 		}
 
 		return
@@ -601,26 +598,6 @@ func (ls *loopState) adoptRestoredAdHoc(initial []*track) error {
 	}
 
 	return nil
-}
-
-// completeRestoredAdHoc completes a restored container that has nothing left
-// to drive its drain: a stopped container captured in its cancel window — the
-// completion condition fired and cancelScope ran, but the canceled tracks
-// settled before the capture — restores with no live work, no offer and no
-// further routing, so nothing will ever call completeScope. The seedAdHoc
-// empty-first-answer rule applied at adoption: the drain condition is already
-// met. Runs on the loop goroutine, after the spawns counted tracks in.
-func (ls *loopState) completeRestoredAdHoc(ctx context.Context) {
-	for path, entry := range ls.scopes {
-		if entry.adHoc == nil || !entry.adHoc.stopped {
-			continue
-		}
-
-		if entry.active == 0 && len(entry.adHoc.running) == 0 &&
-			len(entry.adHoc.offered) == 0 && !ls.stopping {
-			ls.completeScope(ctx, path, entry)
-		}
-	}
 }
 
 // spawnAdHoc starts one routed activity as its own track in the Ad-Hoc scope,

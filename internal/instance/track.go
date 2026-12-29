@@ -392,6 +392,16 @@ type track struct {
 	// interrupted says that the loop has ended this track from outside
 	// (loopState.interrupt). Loop-owned, like cancel.
 	interrupted bool
+	// scopeGone says that the scope of this track was canceled with it. The next
+	// iteration may have opened one under the same path, and what this track still
+	// reports doesn't concern that one. Loop-owned.
+	scopeGone bool
+	// resumesPass says that a restored Standard Loop finds the scope of its pass open.
+	// Set before the track is spawned, taken by its own goroutine.
+	resumesPass bool
+	// running says that the goroutine of this track was started and that the loop has not
+	// heard of its end. The loop alone reads and writes it.
+	running bool
 	// woken marks a continuation-fork track spawned to WAKE a dehydrated wait
 	// (ADR-007, §2.3): it re-enters the wait node with the trigger already
 	// present in evtCh and fires through it, so it must NOT be re-armed as a

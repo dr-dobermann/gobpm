@@ -113,8 +113,13 @@ func TestFailedTrackFailsInstance(t *testing.T) {
 
 	ep := mockeventproc.NewMockEventProducer(t)
 
-	inst, err := instance.New(
-		s, scope.EmptyDataPath, enginert.Default(), ep, nil)
+	rt := enginert.Default()
+	require.NoError(t,
+		rt.Repository().RegisterGroup(context.Background(), "engine-T"))
+
+	// with a record to come back from, the instance leaves memory
+	inst, err := instance.New(s, scope.EmptyDataPath, rt, ep, nil,
+		instance.WithCheckpointing("engine-T", "engine-T", time.Minute))
 	require.NoError(t, err)
 
 	ctx, cc := context.WithCancel(context.Background())

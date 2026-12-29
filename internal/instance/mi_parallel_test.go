@@ -367,7 +367,7 @@ func TestParallelMultiInstanceNonBoolCompletion(t *testing.T) {
 		activities.WithCompletionCondition(me))
 
 	inst := miSubProcessInstance(t, &count, mi)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a non-boolean completionCondition faults the instance")
@@ -406,7 +406,7 @@ func TestParallelMultiInstanceCardinalityError(t *testing.T) {
 	mi := mustParallelMI(t, activities.WithCardinality(cardExprBoom(t)))
 
 	inst := miSubProcessInstance(t, &count, mi)
-	runToDone(t, inst)
+	runToLoopExit(t, inst)
 
 	require.NotEqual(t, Completed, inst.State(),
 		"a cardinality evaluation error faults the instance")

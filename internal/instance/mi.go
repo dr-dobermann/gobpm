@@ -110,7 +110,7 @@ func (it miIterator) kind() string {
 // from completeScope before the child scope closes. A no-op for a non-MI scope or
 // a Multi-Instance that assembles no output. Runs on the loop goroutine.
 func (ls *loopState) captureSequentialOutput(
-	ctx context.Context, entry *scopeEntry, childPath scope.DataPath,
+	ctx context.Context, entry *scopeEntry, childPath scope.DataPath, early bool,
 ) error {
 	st := entry.host.miState
 	if st == nil || st.staging == nil {
@@ -127,6 +127,10 @@ func (ls *loopState) captureSequentialOutput(
 
 	d, err := ls.inst.sc.plane.GetData(childPath, st.outputItem)
 	if err != nil {
+		if early {
+			return st.staging.SetAtT(entry.host.loopCounterSnap(), nil)
+		}
+
 		return err
 	}
 
