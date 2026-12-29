@@ -668,28 +668,9 @@ func New(
 		return nil, err
 	}
 
-	// Seed the initial root data: the born-from-event payload (resolving the
-	// fired start node) and/or the Call Activity inputs.
-	bornStart, serr := inst.seedInitialData(&cfg)
-	if serr != nil {
-		return nil, serr
-	}
-
-	// Announced only now: a launch the scope load or the I/O contract refuses
-	// (ADR-040, §2.2) never existed, so it must not leave a Created fact with
-	// no transition after it.
-	inst.announceCreated()
-
-	// Seed the conversation key BEFORE createTracks: createTracks parks an
-	// in-instance receiver reached directly off the born start, and the receiver
-	// must subscribe keyed to this conversation, so the key has to be present
-	// first.
-	inst.corr.associate(cfg.convKeyName, cfg.convKeyValue)
-
-	// A restored instance rebuilds its track table from the checkpoint (ADR-033,
-	// §2.5) — start seeding would double-run the entry nodes.
+	// Restore gives a rebuilt instance its data, keys and tracks from the record.
 	if cfg.restoredID == "" {
-		if err := inst.createTracks(bornStart, cfg.bornEvent); err != nil {
+		if err := inst.launch(&cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -699,6 +680,33 @@ func New(
 	inst.trackCount.Store(int64(len(inst.tracks)))
 
 	return &inst, nil
+}
+
+// launch does what happens once in the life of an instance, before any token exists: it
+// takes the delivered data in and binds them through the contract, announces the
+// instance and creates its first tracks. A restored instance doesn't come through here:
+// its inputs are in the record as data of the root scope and are never bound again
+// (ADR-040, §2.9, item 3), it is not created a second time (ADR-013, §2.6), and its
+// entry nodes would run twice.
+func (inst *Instance) launch(cfg *newConfig) error {
+	// The born-from-event payload (resolving the fired start node) and/or the
+	// Call Activity inputs.
+	bornStart, err := inst.seedInitialData(cfg)
+	if err != nil {
+		return err
+	}
+
+	// Announced only now: a launch the I/O contract refuses (ADR-040, §2.2) never
+	// existed, so it must not leave a Created fact with no transition after it.
+	inst.announceCreated()
+
+	// Seed the conversation key BEFORE createTracks: createTracks parks an
+	// in-instance receiver reached directly off the born start, and the receiver
+	// must subscribe keyed to this conversation, so the key has to be present
+	// first.
+	inst.corr.associate(cfg.convKeyName, cfg.convKeyValue)
+
+	return inst.createTracks(bornStart, cfg.bornEvent)
 }
 
 // seedInitialData commits the instance's construction-time root data and returns

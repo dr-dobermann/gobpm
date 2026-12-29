@@ -186,6 +186,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An instance of a process with a required input comes back** from its record: when the
+  event that it waits for wakes it, and when another engine takes it over. It was refused
+  with "required input … is unbound at launch" and stayed active in the store for ever. Such
+  instances go on when an engine with this version starts. (#444)
+- **`InstanceState Created` is reported once for an instance.** Every return from the
+  record reported it again; `Hydrated` and `Recovered` tell of a return. (#444)
 - **The guides and the README say what an uncaught error really does.** One of an activity
   opens an incident and the instance stays alive; an uncaught Error End Event ends the
   instance in error. They said that the instance always ends. The engine has not

@@ -78,13 +78,13 @@ them twice.
 
 ### §3.2 Changes by file
 
-#### §3.2.1 `docs/design/ADR-013-instance-observability.md` and its Russian text
+#### §3.2.1 `docs/design/ADR-013-instance-observability.md`
 
 No document says how often `Created` is reported, and an observer sees it. ADR-013 is a
 Draft, so §2.6 gets the rule without a new version:
 
 > An instance reports `Created` once, when it is launched. An instance that is rebuilt from
-> its record reports `Hydrated` or `Recovered` instead.
+> its durable record reports `Hydrated` or `Recovered` instead.
 
 #### §3.2.2 `internal/instance/instance.go`
 
@@ -118,8 +118,10 @@ came back (42) or the one of the launch (21).
 | T-4 | T-1 with an optional input, once delivered and once not | the step after the timer finds the delivered value; the input that was not delivered is absent |
 | T-5 | `TestARestoredInstanceIsCreatedOnce`: a process without a contract, one instance woken by its timer, another taken over by a second engine | both complete; `Created` is reported once from the launch to the end of the first; the second engine reports `Recovered` and no `Created` |
 
-The facts of one instance are counted when the observer has got its `Completed`: an observer
-gets the facts in their order, but later than the instance reports them (ADR-013 v.3 §2.2).
+`Created` is counted when the observer has got `Completed`: an observer gets the facts in
+the order of their reports, but later (ADR-013 v.3 §2.2). `Hydrated` and `Recovered` are
+awaited on their own, because the engine reports them after it has started the instance
+again, so `Completed` may come first.
 
 T-1 to T-4 fail on master with the error of §1.1: the process of T-4 has the required input
 beside the optional one. T-5 fails there on the second `Created`.

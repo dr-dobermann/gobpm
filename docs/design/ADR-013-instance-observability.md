@@ -302,7 +302,7 @@ silently discarded error (ADR-022, §2.6: accidental silence is worse than
 noise).
 
 An instance reports `Created` once, when it is launched. An instance that is rebuilt from
-its record reports `Hydrated` or `Recovered` instead.
+its durable record reports `Hydrated` or `Recovered` instead.
 
 What the kinds of the constructs carry:
 
