@@ -17,10 +17,10 @@ var dirWords = map[data.Direction]string{
 }
 
 // itemOf returns the item an item-bearing definition carries — a Message,
-// Signal, Error or Escalation payload (semantics/data.md p217) — or nil for
+// Signal, Error or Escalation payload (BPMN §10.4.1) — or nil for
 // a definition that carries none: a Timer, a Conditional, a Link, and an
 // item with no structure, which has no value to carry — "if absent, payload
-// does not flow" (p217), so it declares no parameter.
+// does not flow" (BPMN §10.4.1), so it declares no parameter.
 func itemOf(def flow.EventDefinition) *data.ItemDefinition {
 	items := def.GetItemsList()
 	if len(items) == 0 || items[0].Structure() == nil {
@@ -82,7 +82,7 @@ func payloadParamErr(def flow.EventDefinition, err error) error {
 }
 
 // autoParameters declares one parameter per item-bearing definition, in
-// definition order — the standard's binding rule (p217): the order of the
+// definition order — the standard's binding rule (BPMN §10.4.1): the order of the
 // definitions and the order of the parameters is the correspondence.
 func autoParameters(
 	defs []flow.EventDefinition, dir data.Direction,
@@ -150,7 +150,7 @@ func pairDeclared(
 // WithDataOutputs declares a catch event's data outputs — the parameters
 // the triggering element's payload lands in and its output associations
 // push from (ADR-011, §2.5). They pair with the event's item-bearing
-// definitions in order and must carry those definitions' items (p217); a
+// definitions in order and must carry those definitions' items (BPMN §10.4.1); a
 // definition left undeclared keeps its auto-declared parameter.
 func WithDataOutputs(params ...*data.Parameter) CatchOption {
 	return func(ce *catchEvent) error {
@@ -180,7 +180,7 @@ func (o ThrowOption) IsNil() bool {
 // WithDataInputs declares a throw event's data inputs — the parameters its
 // input associations fill when it fires and the thrown element is copied
 // from (ADR-011, §2.5). They pair with the event's item-bearing definitions
-// in order and must carry those definitions' items (p217); a definition
+// in order and must carry those definitions' items (BPMN §10.4.1); a definition
 // left undeclared keeps its auto-declared parameter.
 func WithDataInputs(params ...*data.Parameter) ThrowOption {
 	return func(te *throwEvent) error {

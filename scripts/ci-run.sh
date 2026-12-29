@@ -78,7 +78,7 @@ timings="$CI_DIR/timings.tsv"
 # this guard is what makes the dry run harmless instead.
 # ${MAKEFLAGS:-} because `set -u` makes a bare expansion fatal when the script
 # is run directly rather than through make — which its own usage line invites,
-# and which an independent review caught crashing on line one.
+# and which would crash on line one.
 #
 # Only the FIRST word carries short flags; long options are separate words
 # (verified: `s --no-print-directory`), so matching the first word alone cannot
@@ -229,8 +229,7 @@ for step in "${steps[@]}"; do
 	# trap until the current FOREGROUND command finishes. A SIGTERM arriving
 	# during a multi-minute `make test-core` sat pending for the rest of that
 	# step, so the handler ran long after whoever sent the signal had concluded
-	# nothing happened — measured 2026-08-08, and the reason T-7 exists. `wait`
-	# is interruptible, so the trap fires at once.
+	# nothing happened. `wait` is interruptible, so the trap fires at once.
 	"$MAKE" "$step" &
 	step_pid=$!
 	wait "$step_pid"

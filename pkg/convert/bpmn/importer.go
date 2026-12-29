@@ -1381,8 +1381,9 @@ func (p *parser) parseOperation(interfaceID string, se xml.StartElement) error {
 // parseOperationChild handles one child of <bpmn:operation>. The
 // standard gives the element exactly three children — inMessageRef,
 // outMessageRef and errorRef — so every one of them is declared: the
-// first two are parsed, errorRef is a skip this slice does not bind, and
-// anything else is refused rather than swallowed by a lenient default.
+// first two are parsed, errorRef is skipped, because the import does not
+// bind it, and anything else is refused rather than swallowed by a lenient
+// default.
 func (p *parser) parseOperationChild(spec *opSpec, se xml.StartElement) error {
 	if se.Name.Space != nsBPMN {
 		return p.skipElement()

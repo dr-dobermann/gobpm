@@ -147,7 +147,7 @@ func (ec *endConfig) setEscalation(eed *EscalationEventDefinition) error {
 
 // setMessage implements messageAdder for the endConfig. The message
 // payload's data input is declared by newThrowEvent from the definition,
-// with every other item-bearing trigger's (p217).
+// with every other item-bearing trigger's (BPMN §10.4.1).
 func (ec *endConfig) setMessage(med *MessageEventDefinition) error {
 	ec.defs = append(ec.defs, med)
 

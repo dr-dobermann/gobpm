@@ -66,8 +66,8 @@ const (
 
 	// notExpressible refuses an element whose XML form and model form do
 	// not correspond — the engine executes it, and no mechanical reading
-	// of the document can produce it. Neither waiting nor a later slice
-	// helps; the reason names what to do instead.
+	// of the document can produce it. A later version of the converter can't
+	// change that; the reason names what to do instead.
 	notExpressible
 )
 

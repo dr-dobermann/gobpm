@@ -195,7 +195,7 @@ func (sc *startConfig) setEscalation(
 
 // setMessage implements messageAdder interface. The message payload's data
 // output is declared by newCatchEvent from the definition, with every other
-// item-bearing trigger's (p217).
+// item-bearing trigger's (BPMN §10.4.1).
 func (sc *startConfig) setMessage(med *MessageEventDefinition) error {
 	sc.defs = append(sc.defs, med)
 

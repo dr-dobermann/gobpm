@@ -469,7 +469,7 @@ func newCatchEvent(
 
 	// the payload parameters first — one per item-bearing definition, in
 	// order — so a catch option that declares them explicitly has the
-	// definitions to pair with (p217).
+	// definitions to pair with (BPMN §10.4.1).
 	outputs, err := autoParameters(defs, data.Output)
 	if err != nil {
 		return nil, err

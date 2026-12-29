@@ -118,7 +118,7 @@ type xmlInterface struct {
 }
 
 // xmlOperation is a <bpmn:operation> under an interface. Message refs are
-// not re-emitted in this slice (nil messages on import).
+// not exported, so the operation is imported again without messages.
 type xmlOperation struct {
 	XMLName xml.Name
 	ID      string `xml:"id,attr"`
@@ -291,7 +291,7 @@ func buildDefinitions(ctx context.Context, p *process.Process) (*xmlDefinitions,
 
 // interfacesXML groups discovered operations under a single synthetic
 // interface so re-import can resolve operationRef. One interface per process
-// is enough for this slice (message bindings deferred).
+// is enough, because the export carries no message of an operation.
 func interfacesXML(processID string, ops map[string]service.Operation) []xmlInterface {
 	if len(ops) == 0 {
 		return nil

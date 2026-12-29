@@ -130,12 +130,12 @@ type bearingDef struct {
 }
 
 // adoptedItems pairs each parameter with the item of the definition at
-// its position — the standard's correspondence is by order (p217) — and
+// its position — the standard's correspondence is by order (BPMN §10.4.1) — and
 // refuses one past the item-bearing definitions. A parameter that names an
 // itemSubjectRef must name the one its definition's element named in the
 // file (a message's itemRef, an escalation's structureRef): the model
 // carries a placeholder for both, so the file's two references are the
-// only pair p217's MUST can be checked on.
+// only pair that the MUST of BPMN §10.4.1 can be checked on.
 func adoptedItems(
 	owner string, asm *assembly, defs []flow.EventDefinition,
 	specs []defSpec, params []paramSpec,
