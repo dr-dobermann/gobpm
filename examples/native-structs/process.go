@@ -18,27 +18,6 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
 )
 
-// Order is the HOST's own type — the engine navigates it live, through the
-// gobpm tags (ADR-011, §2.9.5): no conversion, no parallel model.
-type Order struct {
-	ID     string `gobpm:"id"`
-	Secret string `gobpm:"-"`
-	Items  []Item `gobpm:"items"`
-	Total  int    `gobpm:"total"`
-}
-
-// Item is a nested host type — slice elements surface as live sub-records.
-type Item struct {
-	SKU   string `gobpm:"sku"`
-	Price int    `gobpm:"price"`
-}
-
-// Receipt is the host type the tasks commit — the commit-diff runs over the
-// wrapped instances and reports per-path DataChange facts.
-type Receipt struct {
-	Sum int `gobpm:"sum"`
-}
-
 // buildProcess assembles start → quote → reprice → XOR{order.total > 100 →
 // premium | default → standard}; the condition reaches INTO the wrapped host
 // struct by path.

@@ -36,7 +36,8 @@ var mustCall = regexp.MustCompile(`\bMust[A-Z]\w*[([]`)
 // classified error through the fault machinery, never crash the engine.
 // Defining Must* twins (fixture surface) stays legal; calling one does not,
 // with no exceptions. Tests and examples are structurally out of scope (the
-// walk covers only pkg/ and internal/ and skips *_test.go).
+// walk covers only pkg/ and internal/ and skips *_test.go and testdata, which only
+// tests use).
 //
 // A failure names the offending path:line — convert the call to the New*
 // constructor and propagate the error (the FIX-026 reference pattern:
@@ -51,6 +52,10 @@ func TestNoMustCallsInLibrary(t *testing.T) {
 			func(path string, d os.DirEntry, err error) error {
 				if err != nil {
 					return err
+				}
+
+				if d.IsDir() && d.Name() == "testdata" {
+					return filepath.SkipDir
 				}
 
 				if d.IsDir() || !strings.HasSuffix(path, ".go") ||

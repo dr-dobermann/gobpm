@@ -70,7 +70,7 @@ func buildProcess() (*process.Process, error) {
 // quoteTask is the worker-dispatched task whose output mapping ASSEMBLES a nested
 // «order» record from the worker's flat body: three rules sharing the head
 // "order" produce one output value — a record with a total and an items list —
-// instead of three flat variables (ADR-011, §2.9.5, assembly-by-head).
+// instead of three flat variables (ADR-011, §2.9.3, assembly-by-head).
 func quoteTask() (*activities.ServiceTask, error) {
 	st, err := activities.NewServiceTask("quote",
 		service.MustOperation("quote-op", nil, nil, nil),

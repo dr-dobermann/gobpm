@@ -124,7 +124,7 @@ type Record interface {
 ```
 
 `SetField`'s shape enforcement is the implementation's own: the dynamic
-`values.Record` accepts a new field, while a reflection/codegen adapter over a
+`values.Record` accepts a new field, while the adapter of a
 native struct rejects an unknown name (see [the three tiers](#the-three-tiers)).
 
 ## Map — the data-keyed capability
@@ -231,14 +231,12 @@ interfaces — it never knows which tier answers (ADR-011 §2.9.5):
 | Tier | How you get it | When | Reflection |
 |---|---|---|---|
 | dynamic | `values.Record` / `values.Array` / `values.Map` | engine-assembled data, any depth, zero boilerplate | none |
-| reflection adapter | `adapters.Wrap(&yourStruct)` | wrap your own Go struct as a live record, zero boilerplate | once per type, at first `Wrap`, off the execution path |
-| codegen adapter | `go:generate` a static adapter (pre-empts the reflection builder) | per-type upgrade — a renamed field fails the build, not the run | none |
+| reflection adapter | `adapters.Wrap(&yourStruct)` | wrap your own Go struct as a live record, zero boilerplate | at every access; its fields are found once per type |
+| table | `go generate` writes it, or `adapters.Describe` by hand; `adapters.Wrap` finds it | per-type upgrade — a renamed field fails the build, not the run | none for the fields |
 
 `adapters.Wrap(ptr any) (data.Value, error)` returns a **live** `data.Record`
 view over your struct — wrap, not convert — so every data seam consumes it
-through the ordinary capability interfaces. This is the one place the engine's
-anti-reflection stance is deliberately relaxed, and the relaxation is bounded to
-that once-per-type type walk. Native structs have their own page:
+through the ordinary capability interfaces. Native structs have their own page:
 [Native Go structs](native-structs.md); registering a custom factory is
 [Custom Value type](../extending/value-type.md).
 

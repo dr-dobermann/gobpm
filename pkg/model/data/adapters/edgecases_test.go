@@ -1,6 +1,7 @@
 package adapters_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
@@ -101,6 +102,7 @@ func TestEdgeCases(t *testing.T) {
 
 		all := col.GetAll(ctxb()) // falls back to the raw nil element
 		require.Len(t, all, 2)
+		require.Equal(t, (*Shipping)(nil), all[1])
 	})
 
 	t.Run("collection coercion", func(t *testing.T) {
@@ -219,4 +221,29 @@ func TestEdgeCases(t *testing.T) {
 			map[string]any{"ship": map[string]any{"zone": "Z-1"}})
 		require.ErrorContains(t, err, "nil")
 	})
+}
+
+// TestMustWrapPanics: MustWrap panics where Wrap returns an error.
+func TestMustWrapPanics(t *testing.T) {
+	require.Panics(t, func() { adapters.MustWrap(nil) })
+}
+
+// TestFieldName covers the rule of the tag.
+func TestFieldName(t *testing.T) {
+	for tag, want := range map[reflect.StructTag]string{
+		``:                   "Go",
+		`json:"x"`:           "Go",
+		`gobpm:""`:           "Go",
+		`gobpm:",later"`:     "Go",
+		`gobpm:"x"`:          "x",
+		`gobpm:"x,later"`:    "x",
+		`json:"y" gobpm:"x"`: "x",
+		`gobpm:"-,"`:         "-",
+		`gobpm:"-"`:          "",
+		`json:"y" gobpm:"-"`: "",
+	} {
+		got, ok := adapters.FieldName("Go", tag)
+		require.Equal(t, want, got, tag)
+		require.Equal(t, want != "", ok, tag)
+	}
 }
