@@ -346,10 +346,10 @@ it, whether the activity is a task or a Sub-Process. No key is evaluated then. T
 is looked up as any other datum, from the iteration outwards, so one that the iteration
 wrote into the enclosing scope, or found there, is its result.
 
-**An iteration of a Sub-Process that ends from inside before its scope has drained is
-completed**, by a Terminate End Event or by the completion condition of an Ad-Hoc
-Sub-Process. It gives what it has produced until then, to the output collection and to a
-declared result; what it didn't reach is a gap.
+**An iteration of a Sub-Process that is ended from inside is completed**: by a Terminate
+End Event, or by the completion condition of an Ad-Hoc Sub-Process, whether or not another
+activity still runs then. It gives what it has produced until then, to the output
+collection and to a declared result; what it didn't reach is a gap.
 
 **The visibility barrier (§2.6) covers a declared result.** An array or a map
 publishes to the enclosing scope once, at activity completion — never

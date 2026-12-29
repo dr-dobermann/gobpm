@@ -539,8 +539,9 @@ func (ls *loopState) interrupt(t *track) {
 var continuations = set.New(
 	evFork, evParked, evWaiting, evTaskWaiting, evJobWaiting, evCallWaiting)
 
-// scopeEnds are the events by which a track ends the scope it runs in.
-var scopeEnds = set.New(evScopeTerminate, evTransactionCancel)
+// scopeThrows are the events that a track throws at the scope it runs in.
+var scopeThrows = set.New(
+	evScopeTerminate, evTransactionCancel, evEscalate, evCompensate)
 
 // settled adjusts an event that a track sent before it noticed that it was
 // interrupted, and reports whether the event still counts. Work it would begin is
@@ -559,7 +560,12 @@ func (ls *loopState) settled(ev trackEvent) (trackEvent, bool) {
 		ev.kind = evEnded
 	}
 
-	if ev.track.scopeGone && scopeEnds.Has(ev.kind) {
+	if ev.track.scopeGone && scopeThrows.Has(ev.kind) {
+		ls.inst.Logger().Warn("a throw of a canceled scope is dropped",
+			observability.AttrTrackID, ev.track.ID(),
+			observability.AttrScopePath, string(ev.track.scopePath),
+			"event", ev.kind.String())
+
 		return ev, false
 	}
 

@@ -38,12 +38,18 @@ func startHeldRetry(
 		outcome: make(chan error, 1),
 	}
 
-	p := stepProc(t, key, func() error {
+	p := stepCtxProc(t, key, func(ctx context.Context) error {
 		if r.runs.Add(1) == 1 {
 			return errors.New("the step fails")
 		}
 
-		return <-r.outcome
+		select {
+		case err := <-r.outcome:
+			return err
+
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}, opts...)
 
 	th, _ := waitEngine(t, key, memrepo.New(), r.clk, membroker.New(),
@@ -201,15 +207,10 @@ func TestCancelEndsARunningRetry(t *testing.T) {
 	r.retry(t, 2)
 	refusesAll(t, r.h)
 
-	// the step doesn't look at its context, so it is let go after the cancel
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		r.outcome <- errors.New("canceled")
-	}()
-
 	st, err := r.h.Cancel(shortCtx(t))
 	require.NoError(t, err)
 	require.Equal(t, thresher.StateTerminated, st)
+	require.Equal(t, 1, r.h.Incidents()[0].Attempts, "the retry didn't fail first")
 }
 
 // FIX-058 T-7: the retry of the operator takes the place of the scheduled one.

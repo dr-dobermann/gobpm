@@ -382,6 +382,22 @@ func endedEarly(
 	lch activities.LoopCharacteristics,
 ) *snapshot.Snapshot {
 	t.Helper()
+
+	var r adhoc.Router
+	if adHoc {
+		r = atOnce{"work", "slow"}
+	}
+
+	return endedEarlyBy(t, key, r, op, lch, nil)
+}
+
+// endedEarlyBy takes the Router, nil for the Terminate End Event. With a gate the event
+// comes after a catch that waits for it, and "slow" doesn't run.
+func endedEarlyBy(
+	t *testing.T, key string, r adhoc.Router, op service.Operation,
+	lch activities.LoopCharacteristics, gate *atomic.Int32,
+) *snapshot.Snapshot {
+	t.Helper()
 	require.NoError(t, data.CreateDefaultStates())
 
 	p, err := process.New(key, foundation.WithID(key))
@@ -396,8 +412,8 @@ func endedEarly(
 	opts := []options.Option{
 		foundation.WithID(key + "-body"), activities.WithLoop(lch),
 	}
-	if adHoc {
-		opts = append(opts, activities.WithAdHoc(bothAtOnce{}),
+	if r != nil {
+		opts = append(opts, activities.WithAdHoc(r),
 			activities.WithAdHocCompletion(boolExpr(t, true)))
 	}
 
@@ -420,11 +436,13 @@ func endedEarly(
 		activities.WithoutParams(), foundation.WithID("slow"))
 	require.NoError(t, err)
 
-	for _, e := range []flow.Element{work, slow} {
-		require.NoError(t, body.Add(e))
+	require.NoError(t, body.Add(work))
+
+	if gate == nil {
+		require.NoError(t, body.Add(slow))
 	}
 
-	if !adHoc {
+	if r == nil {
 		bStart, err := events.NewStartEvent("b-start")
 		require.NoError(t, err)
 
@@ -435,8 +453,19 @@ func endedEarly(
 		}
 
 		link(t, bStart, work)
-		link(t, bStart, slow)
-		link(t, work, stop)
+
+		if gate == nil {
+			link(t, bStart, slow)
+			link(t, work, stop)
+		} else {
+			catch, err := events.NewIntermediateCatchEvent("b-catch",
+				gatedCond(t, gate), foundation.WithID(key+"-b-catch"))
+			require.NoError(t, err)
+			require.NoError(t, body.Add(catch))
+
+			link(t, work, catch)
+			link(t, catch, stop)
+		}
 	}
 
 	for _, e := range []flow.Element{start, body, end} {
@@ -452,15 +481,15 @@ func endedEarly(
 	return s
 }
 
-// bothAtOnce starts work and slow, and nothing more.
-type bothAtOnce struct{}
+// atOnce starts its activities together, and nothing more.
+type atOnce []string
 
-func (bothAtOnce) Next(_ context.Context, s adhoc.State) ([]string, error) {
+func (r atOnce) Next(_ context.Context, s adhoc.State) ([]string, error) {
 	if len(s.Completed)+len(s.Running) > 0 {
 		return nil, nil
 	}
 
-	return []string{"work", "slow"}, nil
+	return r, nil
 }
 
 // FIX-057 T-8: an iteration that ends from inside is completed and gives what it has.
@@ -544,7 +573,9 @@ func TestALateTrackDoesNotTouchTheNextPass(t *testing.T) {
 
 	late.scopePath, late.interrupted, late.scopeGone = path, true, true
 
-	for _, kind := range []trackEventKind{evScopeTerminate, evTransactionCancel} {
+	for _, kind := range []trackEventKind{
+		evScopeTerminate, evTransactionCancel, evEscalate, evCompensate,
+	} {
 		_, counts := ls.settled(trackEvent{kind: kind, track: late})
 		require.False(t, counts)
 	}
@@ -565,4 +596,55 @@ func TestALateTrackDoesNotTouchTheNextPass(t *testing.T) {
 	late.scopeGone = false
 	ls.recordLeafCompletion(moved, left)
 	require.Len(t, ls.ledgers[path], 1)
+}
+
+// FIX-057 T-8: the condition ends an iteration also if nothing else runs.
+func TestAConditionMetByTheLastActivityLeavesAGap(t *testing.T) {
+	for kind, lc := range mappedKinds(t, noBlank,
+		activities.WithOutputCollection("list", "out")) {
+		if kind == "standard loop" {
+			continue
+		}
+
+		t.Run(kind, func(t *testing.T) {
+			var runs [3]atomic.Int32
+
+			inst := resultInstance(t, endedEarlyBy(t, "alone", atOnce{"work"},
+				writesOut(t, &runs, 1), lc, nil))
+			runToDone(t, inst)
+
+			require.Equal(t, Completed, inst.State())
+			requireSlots(t, inst, "list", "v0", nil, "v2")
+		})
+	}
+}
+
+// FIX-057 T-10: the wait of a restored body is over at once, so the Terminate End Event
+// is mostly reached before the host has attached to the scope.
+func TestARestoredPassThatTerminatesIsNotRunAgain(t *testing.T) {
+	for kind, lc := range mappedKinds(t, noBlank) {
+		if kind == "parallel" {
+			continue
+		}
+
+		t.Run(kind, func(t *testing.T) {
+			var (
+				runs [3]atomic.Int32
+				gate atomic.Int32
+			)
+
+			s := endedEarlyBy(t, "again", nil, writesOut(t, &runs), lc, &gate)
+			doc := captureAt(t, s, func(d *checkpoint.Document) bool {
+				return openScope(d) && atCatch(d, "again") == 1
+			})
+
+			gate.Store(1000)
+
+			for range 30 {
+				requireMap(t, restoreToDone(t, doc, s), allThree)
+			}
+
+			require.EqualValues(t, 1, runs[0].Load())
+		})
+	}
 }

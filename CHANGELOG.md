@@ -202,9 +202,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now, as it does for a task. The key of a parallel one can use `ITERATION_NUMBER`,
   `ITERATION_ID` and `ITERATION_MODE`. (#411)
 - **An iteration of a Sub-Process that ends by a Terminate End Event, or by the completion
-  condition of an Ad-Hoc Sub-Process, keeps its output**, and doesn't end the next
-  iteration. A branch that it canceled could be counted in the next one, which then ended
-  before its work was done. (#411)
+  condition of an Ad-Hoc Sub-Process, keeps its output**, and an output that it didn't
+  reach is empty and no longer ends the instance. A branch that it canceled could be
+  counted in the next iteration, which then ended before its work was done; and after a
+  restart the iteration could be executed again. (#411)
 - **An incident takes no operation while its retry runs.** `RetryIncident`,
   `ResolveIncident` and `DropIncident` return an error of the class `errs.InvalidState`
   then. A second retry executed the step twice at once, and the process went on
@@ -276,8 +277,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ended and stayed as it was; a called instance outside memory outlived its
   cancelled caller and ran on when its timer fired. Both now end `Terminated`.
   `Cancel` and `Shutdown` no longer wait for a retry that is scheduled for later.
-  Without a repository, `Cancel` of an instance that waits for an operator returns
-  an error at once.
 - **An engine that starts after the deadline of a released timer recovers the
   instance** (#405). The last save before an instance left memory lost the
   deadline: a passed one made the recovery fail, and a duration started anew.

@@ -458,8 +458,9 @@ func (h *InstanceHandle) lookForOwner(ctx context.Context) error {
 // state at once.
 //
 // An instance that has left memory has no loop to observe a cancellation, so the
-// request rides a rebuild, like an incident operation. That needs a repository:
-// without one there is nothing to rebuild from, and the error says so. An instance that
+// request rides a rebuild, like an incident operation. Without a repository no instance
+// leaves memory. A step that doesn't look at its context runs to its end, and Cancel
+// waits for it until ctx is done. An instance that
 // another engine has is not canceled: the error has the class errs.NotOwner. If the end
 // can't be saved, Cancel returns errs.NotSaved, as WaitCompletion does.
 func (h *InstanceHandle) Cancel(ctx context.Context) (InstanceState, error) {

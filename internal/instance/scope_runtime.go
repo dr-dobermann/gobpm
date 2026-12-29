@@ -96,6 +96,9 @@ type scopeEntry struct {
 	tx     *activities.TransactionCharacteristics
 	node   flow.Node
 	parent scope.DataPath
+	// endPending is the phase of an end from inside (endScopeEarly) that came before
+	// the re-attach, which completes it too; empty if there was none.
+	endPending observability.Phase
 	// queue holds the open requests waiting for this path to free — a second
 	// host reached the same composite while this scope was open. Each carries
 	// its own reply channel, deferred until completeScope serves it; the
@@ -847,7 +850,10 @@ func (ls *loopState) completeScope(
 	path scope.DataPath,
 	entry *scopeEntry,
 ) {
-	if !ls.takeIteration(ctx, entry, path, false) {
+	// a completion condition that was met ends the iteration, also if nothing was left
+	// to cancel
+	early := entry.adHoc != nil && entry.adHoc.stopped
+	if !ls.takeIteration(ctx, entry, path, early) {
 		return
 	}
 
@@ -987,16 +993,7 @@ func (ls *loopState) cancelScope(
 		}
 	}
 
-	// stop the subtree's tracks and clear their loop state.
-	for _, t := range ls.inst.tracks {
-		if !underScope(t.scopePath, path) {
-			continue
-		}
-
-		t.stop()
-		ls.interrupt(t)
-		t.scopeGone = true
-	}
+	ls.stopScopeTracks(path)
 
 	// close deepest-first: collect the subtree entries, longest path first.
 	sub := []scope.DataPath{}
@@ -1052,12 +1049,46 @@ func (ls *loopState) terminateScope(ctx context.Context, path scope.DataPath) {
 		return
 	}
 
+	ls.endScopeEarly(ctx, path, entry, observability.PhaseTerminated)
+}
+
+// endScopeEarly ends a scope from inside before it has drained, and its host goes on: a
+// Terminate End Event, or the completion condition of an Ad-Hoc Sub-Process.
+//
+// The host of a restored scope may not have re-attached yet. Its state can't be read
+// then, and it would open the scope anew and run the body a second time. So the work is
+// stopped at once, and the re-attach ends the scope.
+func (ls *loopState) endScopeEarly(
+	ctx context.Context, path scope.DataPath, entry *scopeEntry,
+	phase observability.Phase,
+) {
+	if entry.awaitAttach {
+		entry.endPending = phase
+		ls.stopScopeTracks(path)
+
+		return
+	}
+
 	if !ls.takeIteration(ctx, entry, path, true) {
 		return
 	}
 
-	ls.cancelScope(ctx, path, observability.PhaseTerminated)
+	ls.cancelScope(ctx, path, phase)
 	ls.releaseScopeHost(ctx, path, entry)
+}
+
+// stopScopeTracks stops the tracks of a scope and of those under it, and clears their
+// loop state.
+func (ls *loopState) stopScopeTracks(path scope.DataPath) {
+	for _, t := range ls.inst.tracks {
+		if !underScope(t.scopePath, path) {
+			continue
+		}
+
+		t.stop()
+		ls.interrupt(t)
+		t.scopeGone = true
+	}
 }
 
 // reportScope emits one scope-lifecycle fact (ADR-013, §2.6).

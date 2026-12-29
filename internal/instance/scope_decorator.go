@@ -300,9 +300,13 @@ func (ls *loopState) reattachScope(
 
 	req.reply <- scopeReply{scopePath: child}
 
-	// a drain that arrived before the re-attach completes now — the roundtrip
+	// a drain or an end that arrived before the re-attach completes now — the roundtrip
 	// above is the fence that makes the host state loop-readable.
-	if entry.drainPending {
+	switch {
+	case entry.endPending != "":
+		ls.endScopeEarly(ctx, child, entry, entry.endPending)
+
+	case entry.drainPending:
 		entry.drainPending = false
 		ls.completeScope(ctx, child, entry)
 	}

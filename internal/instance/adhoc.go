@@ -199,17 +199,10 @@ func (ls *loopState) routeAdHoc(
 		entry.adHoc.stopped = true
 
 		if entry.active > 0 && spec.CancelsRemaining() {
-			// cancelScope leaves the host's fate to its caller (a boundary
-			// resumes through the exception flow, a scoped Terminate resumes
-			// directly). An ad-hoc container COMPLETES when its condition fires,
+			// An ad-hoc container COMPLETES when its condition fires,
 			// so the host is resumed here — otherwise it would stay parked with
 			// nothing left to wake it.
-			if !ls.takeIteration(ctx, entry, path, true) {
-				return
-			}
-
-			ls.cancelScope(ctx, path, observability.PhaseCanceled)
-			ls.releaseScopeHost(ctx, path, entry)
+			ls.endScopeEarly(ctx, path, entry, observability.PhaseCanceled)
 		}
 
 		return

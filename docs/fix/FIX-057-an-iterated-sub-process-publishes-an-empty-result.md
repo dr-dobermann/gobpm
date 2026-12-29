@@ -84,11 +84,16 @@ reads what an iteration leaves in its scope. The document is a Draft, so the ver
   (`terminateScope`) and the completion condition of an Ad-Hoc Sub-Process (`routeAdHoc`)
   end the scope without `completeScope`, so the result, the item of the output collection
   and the position of the pass were lost. Both paths take them before the scope is closed.
-  An output that isn't there is a gap.
+  An output that isn't there is a gap, also if the condition was met when nothing else ran:
+  the iteration ended by `completeScope` then, and the missing item ended the instance.
+- New `endScopeEarly` for both paths. The host of a restored scope may not have attached to
+  it yet. The work is stopped then, and the attach ends the scope (`endPending`); before,
+  the host opened the scope anew and the pass ran twice.
 - New mark `scopeGone` of a track whose scope was canceled with it. Passes in turn open
   their scopes under one path, and the late end of a branch of the last pass was counted in
   the scope of the next one, which was closed before its work was done. `decScope`,
-  `settled` and `recordLeafCompletion` leave out what such a track still reports.
+  `settled` and `recordLeafCompletion` leave out what such a track still reports. A late
+  escalation or compensation of it is dropped with a warning in the log.
 - The array gets an empty slot for every pass that is missing before the one it takes. A
   record of an earlier engine has an array without any.
 - `awaitDrain`: a fanned-out iteration that has drained and is canceled at the same moment
@@ -122,8 +127,9 @@ from the number of its iteration.
 | T-5 | iteration 0 is done, iteration 1 waits inside its open Sub-Process; the instance is saved and restored | every iteration has its value once, and the body of iteration 0 ran once |
 | T-6 | a parallel Multi-Instance with an output collection and a map | both are filled |
 | T-7 | a fanned-out iteration has drained when its context is canceled | it ends as completed |
-| T-8 | every iteration ends by a Terminate End Event, or by the completion condition of an Ad-Hoc Sub-Process while another activity runs | the result and the output collection have the values; a pass that didn't write one is a gap |
+| T-8 | every iteration ends by a Terminate End Event, or by the completion condition of an Ad-Hoc Sub-Process while another activity runs | the result and the output collection have the values; a pass that didn't write one is a gap, also when the condition is met and nothing else runs |
 | T-9 | a record with an empty array and two completed passes | the third pass gets its slot, the first two are empty |
+| T-10 | a restored pass ends by a Terminate End Event before its host has attached | the pass isn't run again, and its output is there |
 
 T-1 to T-3, T-5 and T-6 fail on master with an empty result.
 

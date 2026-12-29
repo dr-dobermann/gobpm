@@ -361,8 +361,8 @@ func (e *scopeExec) drained() bool {
 // point where the data is readable, and a step that the decorator can't do off the loop.
 // It reports whether the instance goes on.
 //
-// early says that the scope ends before it has drained, by a Terminate End Event or by
-// the completion condition of an Ad-Hoc Sub-Process. The iteration is completed for its
+// early says that the scope is ended from inside, by a Terminate End Event or by the
+// completion condition of an Ad-Hoc Sub-Process. The iteration is completed for its
 // activity all the same, and an output that it didn't reach is a gap and no error
 // (ADR-025, §2.6.1).
 func (ls *loopState) takeIteration(

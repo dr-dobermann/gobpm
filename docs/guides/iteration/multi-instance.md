@@ -335,6 +335,12 @@ A Standard Loop gets `WithLoopResultArray(name, item)` and
 `WithLoopResultMap(…)` — BPMN gives a loop no output aggregation at all, so
 those are an engine extension.
 
+An iteration that wrote no `item` leaves a gap: an empty slot of the array of a loop, or
+no entry in the map. For an output collection a missing item is an error. An iteration of
+a Sub-Process that a Terminate End Event or the completion condition of an Ad-Hoc
+Sub-Process ends is completed: what it has written until then counts, and what it
+didn't reach is a gap, in an output collection too.
+
 ### The map's key is the iteration's own
 
 ```go
