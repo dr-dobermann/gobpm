@@ -1828,6 +1828,18 @@ func (t *track) stop() {
 	t.stopIt.Store(true)
 }
 
+// cancelRun marks the track as interrupted and cancels its context, so that what its step
+// still returns is thrown away. Loop goroutine only.
+func (t *track) cancelRun() {
+	t.joinGate.Lock()
+	t.interrupted = true
+	t.joinGate.Unlock()
+
+	if t.cancel != nil {
+		t.cancel()
+	}
+}
+
 // errStopped unwinds a unit whose track was taken away while it waited — a
 // cancellation, a terminate, or the loop closing its channel. awaitTrigger
 // has already set the terminal state; the goroutine's remaining job is to
