@@ -38,16 +38,20 @@ type ledgerEntry struct {
 	// reverse-compensation order's authority (ADR-026, §2.4).
 	ordinal         int
 	handlerEventSub bool
+	// inherited marks the copy that a compensation handler has of an entry of the
+	// Sub-Process it undoes (ADR-026, §2.2). A record has no copies: the handler runs again.
+	inherited bool
 }
 
-// cloneLedger copies the entries with all that is folded into them. The snapshots are
-// shared, nothing changes them.
-func cloneLedger(book []*ledgerEntry) []*ledgerEntry {
+// inheritLedger copies the entries, with all that is folded into them, for the handler
+// that undoes their Sub-Process. The snapshots are shared, nothing changes them.
+func inheritLedger(book []*ledgerEntry) []*ledgerEntry {
 	out := make([]*ledgerEntry, 0, len(book))
 
 	for _, le := range book {
 		c := *le
-		c.folded = cloneLedger(le.folded)
+		c.inherited = true
+		c.folded = inheritLedger(le.folded)
 		out = append(out, &c)
 	}
 
@@ -156,6 +160,8 @@ func (ls *loopState) recordScopeCompletion(
 	// itself, isn't compensated any more
 	if entry.host != nil {
 		if _, undoes := ls.sweeps[entry.host.ID()]; undoes {
+			ls.reportDiscarded(path, child)
+
 			return
 		}
 	}
@@ -264,19 +270,28 @@ func (ls *loopState) discardLedgers(path scope.DataPath) {
 			continue
 		}
 
-		for _, le := range book {
-			ls.inst.report(observability.Fact{
-				Kind:     observability.KindCompensation,
-				Phase:    observability.PhaseDiscarded,
-				NodeID:   le.activityID,
-				NodeName: le.activityName,
-				Details: map[string]string{
-					observability.AttrScopePath: string(p),
-					observability.AttrOrdinal:   strconv.Itoa(le.ordinal),
-				},
-			})
+		ls.reportDiscarded(p, book)
+		delete(ls.ledgers, p)
+	}
+}
+
+// reportDiscarded reports the entries of a book that is dropped. The copies of a handler
+// were never reported eligible, so they aren't reported here either.
+func (ls *loopState) reportDiscarded(path scope.DataPath, book []*ledgerEntry) {
+	for _, le := range book {
+		if le.inherited {
+			continue
 		}
 
-		delete(ls.ledgers, p)
+		ls.inst.report(observability.Fact{
+			Kind:     observability.KindCompensation,
+			Phase:    observability.PhaseDiscarded,
+			NodeID:   le.activityID,
+			NodeName: le.activityName,
+			Details: map[string]string{
+				observability.AttrScopePath: string(path),
+				observability.AttrOrdinal:   strconv.Itoa(le.ordinal),
+			},
+		})
 	}
 }
