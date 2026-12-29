@@ -196,7 +196,8 @@ of the touched packages are run 15 times with the race detector.
 | Documents | `32735c0e` | with FIX-065 |
 | Code | `8d0538c0` | T-1 to T-7 |
 | Review of the documents | `5f8b16ed` | the ADR, the guides and this document |
-| Review of the code | the next commit | the flow back to an activity; T-8, T-9 |
+| Review of the code | `592d1fe6` | the flow back to an activity; T-8, T-9 |
+| Series of runs | the next commit | the step of the activity is canceled before its waits end; `TestInterruptingBoundaryDiscardsIgnoredCtxResult` checks the order |
 
 ### §8.2 Where the work differs from the first draft
 

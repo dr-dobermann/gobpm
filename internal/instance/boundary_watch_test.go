@@ -44,6 +44,7 @@ type recordingProducer struct {
 	regErr       error
 	unregErr     error
 	propagateErr error
+	onUnreg      func()
 }
 
 func (r *recordingProducer) RegisterEvent(
@@ -69,6 +70,10 @@ func (r *recordingProducer) UnregisterEvent(
 ) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	if r.onUnreg != nil {
+		r.onUnreg()
+	}
 
 	r.unreg = append(r.unreg, defID)
 	r.unregBy = append(r.unregBy, p.ID())

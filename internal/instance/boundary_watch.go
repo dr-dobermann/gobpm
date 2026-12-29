@@ -138,10 +138,12 @@ func (ls *loopState) applyBoundary(ctx context.Context, ev trackEvent) {
 }
 
 // leaveBy starts a token at what follows a boundary event. If the event ends its activity,
-// the waits of the activity and of the events around it end first: the flow may lead back to
-// the activity, and its new token waits for the same messages. Loop goroutine only.
+// the step of the activity is canceled first, so that it can't commit a result any more. Then
+// the waits of the activity and of the events around it end: the flow may lead back to the
+// activity, and its new token waits for the same messages. Loop goroutine only.
 func (ls *loopState) leaveBy(ctx context.Context, host *track, bev flow.BoundaryEvent) {
 	if bev.CancelActivity() {
+		host.cancelRun()
 		ls.flipNotParked(host)
 		ls.disarmBoundaries(host.ID())
 	}

@@ -541,13 +541,7 @@ func (ls *loopState) finish(ctx context.Context) {
 // A restored track has no cancel until it is spawned, and a track spawned before
 // it may already interrupt it.
 func (ls *loopState) interrupt(t *track) {
-	t.joinGate.Lock()
-	t.interrupted = true
-	t.joinGate.Unlock()
-
-	if t.cancel != nil {
-		t.cancel()
-	}
+	t.cancelRun()
 
 	// a dead track has nothing at a join, and it has no position
 	if _, live := ls.position[t.ID()]; live {

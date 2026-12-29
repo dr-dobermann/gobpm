@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dr-dobermann/gobpm/internal/enginert"
@@ -149,10 +150,13 @@ func TestInterruptingBoundaryDiscardsIgnoredCtxResult(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 
+	var stepCtx context.Context
+
 	op, err := gooper.New("blocking-ignore",
-		func(_ context.Context, _ service.DataReader,
+		func(ctx context.Context, _ service.DataReader,
 			_ *data.ItemDefinition,
 		) (*data.ItemDefinition, error) {
+			stepCtx = ctx
 			close(started)
 			<-release // ignore ctx — return only when the test releases
 
@@ -160,7 +164,10 @@ func TestInterruptingBoundaryDiscardsIgnoredCtxResult(t *testing.T) {
 		})
 	require.NoError(t, err)
 
-	ep := &recordingProducer{}
+	// the step is canceled before anything else ends, so that its result can't slip through
+	ep := &recordingProducer{onUnreg: func() {
+		assert.Error(t, stepCtx.Err(), "the step is canceled before the boundary is disarmed")
+	}}
 	inst, normalEndID, excEndID, sigDef := guardedServiceInstance(t, ep, op)
 
 	fireWhenRunning(t, inst, ep, started, sigDef)
