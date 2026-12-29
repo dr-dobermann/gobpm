@@ -215,7 +215,11 @@ the second table there. The header names two differences from the release: `code
   that only code puts a comma before the section.
 - The paragraph on `ref-check` names the living documents. For a changed section the
   author now also reads the places in other documents, and in their twins.
-- `CONTRIBUTING.md` follows the new name of the section.
+- The same section says that a section has one numbered list and no repeated names of
+  rows if something refers to an item or a row.
+- The section on twins says that no tool compares the languages, so the check of a
+  translation compares the structure too.
+- `CONTRIBUTING.md` follows the new name of the section and names what is checked.
 
 ## §4 Verification
 
@@ -268,6 +272,7 @@ branch is only what is compared. Any other difference is an error.
 - Known limits, which stay with the reader:
   - a reference to an existing section that says something else;
   - a place after other words, such as a title: it is not checked;
+  - a version after the place, `ADR-001, §1 v.2`: `refcheck` does not see it;
   - *Scope* in the table of SAD-001 can still fall behind its ADR;
   - a twin that lacks a change of its document: only its references are checked.
 

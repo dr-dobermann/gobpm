@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # This is scripts/refcheck.sh of refcheck v0.3.0
-# (github.com/dr-dobermann/refcheck) with one difference: the variable code
-# does not leave out *_test.go, since the tests here refer to real documents.
+# (github.com/dr-dobermann/refcheck) with two differences. The variable code
+# does not leave out *_test.go, since the tests here refer to real documents. The
+# variable living names the documents of this repository that are still edited.
 #
 # Checks the references to the design documents of this repository and shows
 # the places that refer to a changed or removed point.
@@ -30,7 +31,12 @@ code=(. ":!$docs" ':!*.md')
 # Documents that are still edited, such as "$docs/ADR-*.md": their references are
 # checked together with the code. Leave out those that are not edited after
 # their landing. The documents of the utility name invented ones in examples.
-living=()
+# These are the SAD, the ADRs, their translations, the two lists beside them, the
+# guides, the READMEs and CONTRIBUTING.md. Left out are the records of one landing
+# or of their time (docs/srd, docs/fix, docs/audit, docs/analytics, docs/camunda7,
+# docs/backlog.md, CHANGELOG.md), the extract of the standard (docs/bpmn-spec),
+# and CLAUDE.md, which shows wrong forms as examples.
+living=("$docs/*.md" 'docs/guides/*.md' 'examples/*.md' 'README*.md' CONTRIBUTING.md)
 
 set -Eeuo pipefail
 # The order of the output and the letters around an identifier depend on the

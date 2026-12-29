@@ -552,18 +552,27 @@ func TestRefcheckScriptMatchesPin(t *testing.T) {
 			"the local differences that its header names in again")
 }
 
-// The local differences of scripts/refcheck.sh from its release: the header
-// and the files that are searched.
+// The local differences of scripts/refcheck.sh from its release: the header,
+// the files that are searched and the documents that are still edited.
 const (
 	refcheckShebang = "#!/usr/bin/env bash\n"
 	refcheckHeader  = "# This is scripts/refcheck.sh of refcheck %s\n" +
-		"# (github.com/dr-dobermann/refcheck) with one difference: the variable code\n" +
-		"# does not leave out *_test.go, since the tests here refer to real documents.\n" +
+		"# (github.com/dr-dobermann/refcheck) with two differences. The variable code\n" +
+		"# does not leave out *_test.go, since the tests here refer to real documents. The\n" +
+		"# variable living names the documents of this repository that are still edited.\n" +
 		"#\n"
 
 	refcheckReleaseCode = "# The tests of the utility are full of invented identifiers.\n" +
 		"code=(. \":!$docs\" ':!*.md' ':!*_test.go')\n"
 	refcheckLocalCode = "code=(. \":!$docs\" ':!*.md')\n"
+
+	refcheckReleaseLiving = "living=()\n"
+	refcheckLocalLiving   = "# These are the SAD, the ADRs, their translations, the two lists beside them, the\n" +
+		"# guides, the READMEs and CONTRIBUTING.md. Left out are the records of one landing\n" +
+		"# or of their time (docs/srd, docs/fix, docs/audit, docs/analytics, docs/camunda7,\n" +
+		"# docs/backlog.md, CHANGELOG.md), the extract of the standard (docs/bpmn-spec),\n" +
+		"# and CLAUDE.md, which shows wrong forms as examples.\n" +
+		"living=(\"$docs/*.md\" 'docs/guides/*.md' 'examples/*.md' 'README*.md' CONTRIBUTING.md)\n"
 )
 
 // TestRefcheckScriptIsTheRelease compares scripts/refcheck.sh with the script of
@@ -600,6 +609,7 @@ func TestRefcheckScriptIsTheRelease(t *testing.T) {
 	for _, diff := range [][2]string{
 		{refcheckShebang, refcheckShebang + fmt.Sprintf(refcheckHeader, header[1])},
 		{refcheckReleaseCode, refcheckLocalCode},
+		{refcheckReleaseLiving, refcheckLocalLiving},
 	} {
 		require.Equal(t, 1, strings.Count(want, diff[0]),
 			"the release has no place for a local difference: %s", diff[0])

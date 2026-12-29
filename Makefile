@@ -376,9 +376,9 @@ link-check:
 	linkcheck -root .
 .PHONY: link-check
 
-# Reference gate: a reference from code to a SAD or an ADR must name a
-# section that exists. The step also shows the code that refers to a section
-# changed since COVER_BASE, and passes: whether the code still fits is for the
+# Reference gate: a reference from code or a living document to a SAD or an ADR
+# must name a section that exists. The step also shows the places that refer to a
+# section changed since COVER_BASE, and passes: whether they still fit is for the
 # author to check. scripts/refcheck.sh comes from the refcheck release that
 # REFCHECK_VERSION names; internal/lintcfg's TestRefcheckScriptMatchesPin fails
 # when only one of the two is updated.
