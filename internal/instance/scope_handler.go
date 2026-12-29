@@ -18,12 +18,13 @@ import (
 // A Conditional-start handler is loopOwned — no hub waiter; its condWatch is
 // armed on the loop and fires through the conditional sweep instead.
 type scopeHandlerWatch struct {
-	inst      *Instance
-	handler   flow.Node            // the event-sub SubProcess node
-	start     flow.EventNode       // its single triggered start
-	def       flow.EventDefinition // the start's trigger definition
-	path      scope.DataPath       // the enclosing scope this handler guards
-	loopOwned bool                 // Conditional — armed via a condWatch, not the hub
+	inst    *Instance
+	handler flow.Node            // the event-sub SubProcess node
+	start   flow.EventNode       // its single triggered start
+	def     flow.EventDefinition // the start's trigger definition
+	path    scope.DataPath       // the enclosing scope this handler guards
+	messageAddress
+	loopOwned bool // Conditional — armed via a condWatch, not the hub
 	// registered says that the hub delivers the trigger to this watch.
 	registered bool
 	// interrupting is the triggered start's isInterrupting: an interrupting fire
@@ -98,6 +99,12 @@ func (ls *loopState) armScopeHandlers(
 			interrupting: interrupting,
 		}
 
+		if err := ls.addressWatch(w, start, path); err != nil {
+			ls.failHandlerArm(n, path, ws, err)
+
+			return
+		}
+
 		// A Conditional, Error, Escalation, or Compensation start is not a hub
 		// waiter: the Conditional is loop-owned (armed as a condWatch below); an
 		// Error is caught by the scope-chain walk (ADR-023, §2.6) at the throw site
@@ -120,14 +127,7 @@ func (ls *loopState) armScopeHandlers(
 
 		default:
 			if err := ls.inst.RegisterEvent(w, def); err != nil {
-				ls.inst.fail(errs.New(
-					errs.M("arm event sub-process handler %q failed", n.ID()),
-					errs.C(errorClass, errs.OperationFailed),
-					errs.E(err)))
-
-				// the stop withdraws what was armed before the failure
-				ls.scopeHandlers[path] = append(ls.scopeHandlers[path], ws...)
-				ls.stopAll()
+				ls.failHandlerArm(n, path, ws, err)
 
 				return
 			}
@@ -153,6 +153,20 @@ func (ls *loopState) armScopeHandlers(
 			ls.armCondScopeHandler(ctx, w)
 		}
 	}
+}
+
+// failHandlerArm fails the instance over a handler that can't be armed. The stop withdraws
+// what was armed before it. Runs on the loop goroutine.
+func (ls *loopState) failHandlerArm(
+	n flow.Node, path scope.DataPath, armed []*scopeHandlerWatch, err error,
+) {
+	ls.inst.fail(errs.New(
+		errs.M("arm event sub-process handler %q failed", n.ID()),
+		errs.C(errorClass, errs.OperationFailed),
+		errs.E(err)))
+
+	ls.scopeHandlers[path] = append(ls.scopeHandlers[path], armed...)
+	ls.stopAll()
 }
 
 // handlersArmed reports whether an Event Sub-Process waits for a trigger that only

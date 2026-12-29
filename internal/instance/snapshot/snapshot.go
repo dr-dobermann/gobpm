@@ -2,6 +2,8 @@
 package snapshot
 
 import (
+	"slices"
+
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
@@ -9,6 +11,7 @@ import (
 	dataobjects "github.com/dr-dobermann/gobpm/pkg/model/data_objects"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/model/msgflow"
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
@@ -342,9 +345,9 @@ func correlationKeys(p *process.Process) []*bpmncommon.CorrelationKey {
 }
 
 // cloneAfterCheck validates the node for the snapshot and returns its
-// clone. The only check here is checkUncorrelatedParallelMessage;
-// everything else the snapshot rejects is structural and belongs to the
-// whole-process passes.
+// clone. The only checks here are checkUncorrelatedParallelMessage and
+// checkParallelBody; everything else the snapshot rejects is structural and
+// belongs to the whole-process passes.
 func cloneAfterCheck(n flow.Node) (flow.Node, error) {
 	// A parallel Multi-Instance over an uncorrelated Message catch or an
 	// external-worker task is refused: nothing would say which of its waiting
@@ -353,7 +356,75 @@ func cloneAfterCheck(n flow.Node) (flow.Node, error) {
 		return nil, err
 	}
 
+	if err := checkParallelBody(n, false); err != nil {
+		return nil, err
+	}
+
 	return cloneNode(n)
+}
+
+// checkParallelBody refuses a wait for a message in the body of a parallel activity, at
+// any depth, that declares no iteration correlation: a catch event, a Receive Task, a
+// boundary event or the start of an Event Sub-Process (ADR-006, §2.9.3). parallel says
+// that the container of n stands in such a body itself.
+func checkParallelBody(container flow.Node, parallel bool) error {
+	inner, ok := container.(nodeLister)
+	if !ok {
+		return nil
+	}
+
+	if _, fansOut := parallelMultiInstance(container); fansOut {
+		parallel = true
+	}
+
+	for _, n := range inner.Nodes() {
+		if err := checkUncorrelatedParallelMessage(n); err != nil {
+			return err
+		}
+
+		if parallel && waitsWithoutKey(n) {
+			return errs.New(
+				errs.M("%q waits for a message in the body of a PARALLEL "+
+					"Multi-Instance and declares no iteration correlation: nothing "+
+					"says which iteration a message belongs to. Declare one with "+
+					"WithIterationCorrelation; a message for all iterations belongs "+
+					"to a boundary event of the Multi-Instance itself", n.Name()),
+				errs.C(errorClass, errs.InvalidObject),
+				errs.D(observability.AttrNodeID, n.ID()))
+		}
+
+		if err := checkParallelBody(n, parallel); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// waitsWithoutKey reports whether n waits for a message and doesn't tell its iterations
+// apart. An Event-Based Gateway waits for its arms and has no place for a key, so
+// neither it nor an arm is reported: the instance itself refuses two such waits at once.
+func waitsWithoutKey(n flow.Node) bool {
+	en, ok := n.(flow.EventNode)
+	if !ok || !hasMessageTrigger(en) || declaresIterationCorrelation(n) {
+		return false
+	}
+
+	if _, throws := n.(msgflow.MessageProducer); throws ||
+		en.EventClass() == flow.EndEventClass || waitsForArms(n) {
+		return false
+	}
+
+	return !slices.ContainsFunc(n.Incoming(), func(in *flow.SequenceFlow) bool {
+		return waitsForArms(in.Source().Node())
+	})
+}
+
+// waitsForArms reports whether n is an Event-Based Gateway.
+func waitsForArms(n flow.Node) bool {
+	_, waits := n.(flow.EventNode)
+
+	return waits && n.NodeType() == flow.GatewayNodeType
 }
 
 // checkUncorrelatedParallelMessage refuses the ONE iterated waiting shape

@@ -630,10 +630,9 @@ func TestAnIterationThatCannotBeCompared(t *testing.T) {
 		it   *exec.WaitIteration
 		text string
 	}{
-		"no key":     {def, exec.WaitNode, &exec.WaitIteration{Value: "a"}, "without a key"},
-		"a boundary": {def, exec.WaitBoundary, it, "only for the message catch"},
+		"no key": {def, exec.WaitNode, &exec.WaitIteration{Value: "a"}, "without a key"},
 		"a signal": {wakeSignalDef(t, "go"), exec.WaitNode, it,
-			"only for the message catch"},
+			"only for a message"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.ErrorContains(t,

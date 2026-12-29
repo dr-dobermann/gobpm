@@ -184,7 +184,7 @@ func sameIteration(a, b *exec.WaitIteration) bool {
 // checkIteration refuses an iteration that a message can't be compared with. Only the
 // message catch of a node tells its iterations apart (ADR-006, §2.9.3).
 func checkIteration(
-	eDef flow.EventDefinition, kind exec.WaitKind, iteration *exec.WaitIteration,
+	eDef flow.EventDefinition, iteration *exec.WaitIteration,
 ) error {
 	if iteration == nil {
 		return nil
@@ -194,9 +194,8 @@ func checkIteration(
 		return errNoHold("HoldSubscription: an iteration without a key isn't allowed")
 	}
 
-	if kind != exec.WaitNode || eDef.Type() != flow.TriggerMessage {
-		return errNoHold("HoldSubscription: an iteration is allowed only for the " +
-			"message catch of a node")
+	if eDef.Type() != flow.TriggerMessage {
+		return errNoHold("HoldSubscription: an iteration is allowed only for a message")
 	}
 
 	return nil

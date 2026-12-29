@@ -67,8 +67,8 @@ type PendingTrigger struct {
 	// into the woken track's scope before it fires; nil for a timer (a
 	// message binds its payload through the node's ProcessEvent).
 	Data []data.Data
-	// Boundary says that the trigger belongs to a boundary over the track, which
-	// EDef names. The track itself waits again (ADR-007, §2.3).
+	// Boundary says that the trigger belongs to a boundary over the track, armed with
+	// Armed or, without it, with EDef. The track itself waits again (ADR-007, §2.3).
 	Boundary bool
 }
 
@@ -244,9 +244,24 @@ func (inst *Instance) takeFiredArm(p *PendingTrigger) (*PendingTrigger, error) {
 			errs.D(observability.AttrTrackID, p.TrackID))
 	}
 
-	inst.firedArm = &heldArm{trackID: p.TrackID, defID: p.EDef.ID()}
+	if isMessage(p.EDef) &&
+		inst.corr.validateAndAssociate(context.Background(), p.EDef) {
+		return nil, foreignMessage(p)
+	}
+
+	inst.firedArm = &heldArm{trackID: p.TrackID, defID: p.ArmedID(), eDef: p.EDef}
 
 	return nil, nil
+}
+
+// foreignMessage refuses a wake whose message belongs to another conversation (ADR-016,
+// §2.4).
+func foreignMessage(p *PendingTrigger) error {
+	return errs.New(
+		errs.M("Restore: the trigger belongs to another conversation"),
+		errs.C(errorClass, CorrelationDropClass),
+		errs.D(observability.AttrTrackID, p.TrackID),
+		errs.D(observability.AttrEventDefinitionID, p.EDef.ID()))
 }
 
 // withRestoredIdentity keeps the instance's recorded id and switches New into
@@ -617,11 +632,7 @@ func (inst *Instance) continuationTrack(
 	// conversation; this is the authoritative decision.
 	if pending.EDef.Type() == flow.TriggerMessage &&
 		inst.corr.validateAndAssociate(context.Background(), pending.EDef) {
-		return nil, errs.New(
-			errs.M("Restore: the trigger belongs to another conversation"),
-			errs.C(errorClass, CorrelationDropClass),
-			errs.D(observability.AttrTrackID, rec.ID),
-			errs.D(observability.AttrEventDefinitionID, pending.EDef.ID()))
+		return nil, foreignMessage(pending)
 	}
 
 	// preload the trigger: run() enters awaitTrigger, reads it, and fires the

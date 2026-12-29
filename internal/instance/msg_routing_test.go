@@ -21,7 +21,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
-	"github.com/dr-dobermann/gobpm/pkg/model/options"
+	"github.com/dr-dobermann/gobpm/pkg/model/gateways"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
@@ -78,9 +78,9 @@ func itemExpr() data.FormalExpression {
 }
 
 // routedMIProcess builds a parallel MI whose body waits at a shared
-// message catch; withIterCorr toggles the FR-3 declaration.
+// message catch.
 func routedMIProcess(
-	t *testing.T, key string, got chan<- string, withIterCorr bool,
+	t *testing.T, key string, got chan<- string,
 ) (*snapshot.Snapshot, string) {
 	t.Helper()
 
@@ -119,14 +119,9 @@ func routedMIProcess(
 			values.NewVariable(""), foundation.WithID("confirm_in"))),
 		nil)
 
-	catchOpts := []options.Option{foundation.WithID(key + "-catch")}
-	if withIterCorr {
-		catchOpts = append(catchOpts,
-			events.WithIterationCorrelation("iterKey", itemExpr()))
-	}
-
 	catch, err := events.NewIntermediateCatchEvent("confirm-wait", med,
-		catchOpts...)
+		foundation.WithID(key+"-catch"),
+		events.WithIterationCorrelation("iterKey", itemExpr()))
 	require.NoError(t, err)
 
 	reportOp, err := gooper.New(key+"-report",
@@ -232,7 +227,7 @@ func firedConfirm(
 func TestIterationRoutingInInstance(t *testing.T) {
 	got := make(chan string, 2)
 
-	s, catchID := routedMIProcess(t, "mr-ok", got, true)
+	s, catchID := routedMIProcess(t, "mr-ok", got)
 
 	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
 		&recordingProducer{}, nil)
@@ -288,61 +283,48 @@ func TestIterationRoutingInInstance(t *testing.T) {
 }
 
 // A held wait says which iteration waits: its declared key, its value and its ordinal.
-// A wait for a signal, and one without a declared key, say nothing.
+// A wait for a signal says nothing.
 func TestAWaitNamesItsIteration(t *testing.T) {
 	sig, err := events.NewSignal("wi-sig", nil)
 	require.NoError(t, err)
 
-	for name, declared := range map[string]bool{"declared": true, "keyless": false} {
-		t.Run(name, func(t *testing.T) {
-			s, catchID := routedMIProcess(t, "wi-"+name, make(chan string, 2), declared)
-			inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
-				&recordingProducer{}, nil)
-			require.NoError(t, err)
+	s, catchID := routedMIProcess(t, "wi", make(chan string, 2))
+	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
+		&recordingProducer{}, nil)
+	require.NoError(t, err)
 
-			defID := registeredConfirmID(t, inst, catchID)
-			def := firedConfirm(t, defID, "a")
+	defID := registeredConfirmID(t, inst, catchID)
+	def := firedConfirm(t, defID, "a")
 
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			require.NoError(t, inst.Run(ctx))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, inst.Run(ctx))
 
-			waits := func(def flow.EventDefinition) map[string][]int {
-				got := map[string][]int{}
+	waits := func(def flow.EventDefinition) map[string][]int {
+		got := map[string][]int{}
 
-				if snap := inst.tracksSnap.Load(); snap != nil {
-					for _, tr := range *snap {
-						if it := tr.waitIteration(def); it != nil {
-							require.Equal(t, "iterKey", it.Key.Name)
-							got[it.Value] = it.Ordinals
-						}
-					}
+		if snap := inst.tracksSnap.Load(); snap != nil {
+			for _, tr := range *snap {
+				if it := tr.waitIteration(def); it != nil {
+					require.Equal(t, "iterKey", it.Key.Name)
+					got[it.Value] = it.Ordinals
 				}
-
-				return got
 			}
+		}
 
-			if !declared {
-				require.Eventually(t, func() bool {
-					return inst.State() == Terminated
-				}, 3*time.Second, time.Millisecond, "two waits without a key")
-				require.Empty(t, waits(def))
-
-				return
-			}
-
-			require.Eventually(t, func() bool { return len(waits(def)) == 2 },
-				3*time.Second, time.Millisecond)
-			require.Empty(t, waits(events.MustSignalEventDefinition(sig)))
-			require.Equal(t, map[string][]int{"a": {0}, "b": {1}}, waits(def))
-		})
+		return got
 	}
+
+	require.Eventually(t, func() bool { return len(waits(def)) == 2 },
+		3*time.Second, time.Millisecond)
+	require.Empty(t, waits(events.MustSignalEventDefinition(sig)))
+	require.Equal(t, map[string][]int{"a": {0}, "b": {1}}, waits(def))
 }
 
 // FIX-049 T-17: a hold brings the key of its own iteration only. That of another one
 // would call a message for which nobody waits yet.
 func TestAHoldBringsTheKeyOfItsIteration(t *testing.T) {
-	s, _ := routedMIProcess(t, "own-key", make(chan string, 2), true)
+	s, _ := routedMIProcess(t, "own-key", make(chan string, 2))
 	holders := newFakeHolders()
 	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
 		&recordingProducer{}, nil, WithWaitHolders(holders))
@@ -363,7 +345,7 @@ func TestAHoldBringsTheKeyOfItsIteration(t *testing.T) {
 // FIX-049 T-21: a refused hold of an iteration with a key fails its wait: a subscription of the
 // instance beside the holds of the others would give one message to two iterations.
 func TestARefusedHoldOfAnIterationFailsItsWait(t *testing.T) {
-	s, _ := routedMIProcess(t, "refused", make(chan string, 2), true)
+	s, _ := routedMIProcess(t, "refused", make(chan string, 2))
 	holders, hub := newFakeHolders(), &recordingProducer{}
 	holders.decline = true
 
@@ -433,7 +415,7 @@ func (fa *failingAdder) askedCount() int {
 func TestExtendReceiversDescendsDespiteAdderFailure(t *testing.T) {
 	got := make(chan string, 2)
 
-	s, _ := routedMIProcess(t, "mr-ext", got, true)
+	s, _ := routedMIProcess(t, "mr-ext", got)
 
 	adder := &failingAdder{recordingProducer: &recordingProducer{}}
 
@@ -450,29 +432,97 @@ func TestExtendReceiversDescendsDespiteAdderFailure(t *testing.T) {
 			"the adder's failure")
 }
 
-// TestKeylessRoutingRefusedInInstance is SRD-085 T-3's in-instance
-// half: the SECOND keyless subscription faults the instance loud.
-func TestKeylessRoutingRefusedInInstance(t *testing.T) {
-	got := make(chan string, 2)
+// FIX-066 T-4: two tokens that wait for one message without a key fail the instance,
+// wherever they wait.
+func TestTwoTokensAtOneMessageAreRefused(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
 
-	s, _ := routedMIProcess(t, "mr-nk", got, false)
-
-	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
-		&recordingProducer{}, nil)
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	require.NoError(t, inst.Run(ctx))
-
-	select {
-	case <-inst.Done():
-	case <-time.After(3 * time.Second):
-		t.Fatal("the refusal did not end the instance")
+	confirm := func() *events.MessageEventDefinition {
+		return events.MustMessageEventDefinition(
+			bpmncommon.MustMessage("confirm", data.MustItemDefinition(
+				values.NewVariable(""), foundation.WithID("confirm_in"))), nil)
 	}
 
-	require.NotEqual(t, Completed, inst.State())
-	require.ErrorContains(t, inst.LastErr(), "delivery would be ambiguous")
+	catch, err := events.NewIntermediateCatchEvent("catch", confirm())
+	require.NoError(t, err)
+
+	inner, err := activities.NewSubProcess("inner")
+	require.NoError(t, err)
+
+	bEnd, err := events.NewEndEvent("b-end")
+	require.NoError(t, err)
+
+	sig, err := events.NewSignal("go", nil)
+	require.NoError(t, err)
+
+	host, err := events.NewStartEvent("b-start")
+	require.NoError(t, err)
+
+	hold, err := events.NewIntermediateCatchEvent("hold",
+		events.MustSignalEventDefinition(sig))
+	require.NoError(t, err)
+
+	for _, e := range []flow.Element{host, hold, bEnd} {
+		require.NoError(t, inner.Add(e))
+	}
+
+	link(t, host, hold)
+	link(t, hold, bEnd)
+
+	bnd, err := events.NewBoundaryEvent("bnd", inner, confirm(), true)
+	require.NoError(t, err)
+
+	for name, n := range map[string]flow.Element{"catch": catch, "boundary": inner} {
+		t.Run(name, func(t *testing.T) {
+			p, err := process.New("two-" + name)
+			require.NoError(t, err)
+
+			start, err := events.NewStartEvent("start")
+			require.NoError(t, err)
+
+			end, err := events.NewEndEvent("end")
+			require.NoError(t, err)
+
+			left, err := gateways.NewExclusiveGateway()
+			require.NoError(t, err)
+
+			right, err := gateways.NewExclusiveGateway()
+			require.NoError(t, err)
+
+			for _, e := range []flow.Element{start, left, right, n, end} {
+				require.NoError(t, p.Add(e))
+			}
+
+			for _, g := range []*gateways.ExclusiveGateway{left, right} {
+				link(t, start, g)
+				link(t, g, n.(flow.SequenceTarget))
+			}
+
+			link(t, n.(flow.SequenceSource), end)
+
+			if name == "boundary" {
+				require.NoError(t, p.Add(bnd))
+				link(t, bnd, end)
+			}
+
+			s, err := snapshot.New(p)
+			require.NoError(t, err)
+
+			inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
+				&recordingProducer{}, nil)
+			require.NoError(t, err)
+			require.NoError(t, inst.Run(t.Context()))
+
+			select {
+			case <-inst.Done():
+			case <-time.After(3 * time.Second):
+				t.Fatal("the refusal didn't end the instance")
+			}
+
+			require.NotEqual(t, Completed, inst.State())
+			require.ErrorContains(t, inst.LastErr(), "iteration correlation")
+		})
+	}
 }
 
 // TestInstanceProcessID pins the discovery process axis on the
@@ -480,7 +530,7 @@ func TestKeylessRoutingRefusedInInstance(t *testing.T) {
 func TestInstanceProcessID(t *testing.T) {
 	got := make(chan string, 2)
 
-	s, _ := routedMIProcess(t, "mr-pid", got, true)
+	s, _ := routedMIProcess(t, "mr-pid", got)
 
 	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
 		&recordingProducer{}, nil)
@@ -506,7 +556,7 @@ func TestInstanceProcessID(t *testing.T) {
 func TestIterationRoutingSurvivesRestore(t *testing.T) {
 	got := make(chan string, 2)
 
-	s, catchID := routedMIProcess(t, "mr-restore", got, true)
+	s, catchID := routedMIProcess(t, "mr-restore", got)
 
 	doc := captureAt(t, s, func(d *checkpoint.Document) bool {
 		parked := 0
@@ -587,7 +637,7 @@ func (e fixedExpr) Evaluate(context.Context, data.Source) (data.Value, error) {
 // TestIterationKeyRefuses (FIX-043): only a scalar is a key. Printed, a missing
 // key and an empty list would be equal for all iterations.
 func TestIterationKeyRefuses(t *testing.T) {
-	s, _ := routedMIProcess(t, "mr-key", nil, true)
+	s, _ := routedMIProcess(t, "mr-key", nil)
 
 	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
 		&recordingProducer{}, nil)

@@ -59,6 +59,7 @@ Most handlers need only the marker plus a triggered start:
 |---|---|---|
 | `activities.WithTriggeredByEvent()` | on the `SubProcess` | mark it a scope-armed handler — the one required option. |
 | `events.WithTimerTrigger(...)` (or `WithMessageTrigger`, `WithSignalTrigger`, `WithErrorTrigger`, `WithConditionalTrigger`) | on its Start Event | give the handler its trigger. |
+| `events.WithIterationCorrelation(keyName, expr)` | on its Start Event | a message starts the handler in the body of a **parallel** Multi-Instance: say which iteration a message is for. Without it the process is refused at registration. |
 | `events.WithNonInterrupting()` | on its Start Event | make the handler **fork** on each fire instead of cancelling the scope. |
 
 The interrupting-vs-non-interrupting mode is a property of the handler's **Start

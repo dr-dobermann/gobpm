@@ -54,8 +54,8 @@ func NewBoundaryEvent(
 It returns an error — never panics — on any invalid argument: a nil `host` or
 `def`, a trigger not allowed on a boundary, or a **non-interrupting Error
 boundary** (an Error boundary is always interrupting — BPMN §10.5.6). For a
-message trigger the payload output is registered so an arrived payload binds into
-scope on resume.
+message trigger, the item of the message is written into the scope of the guarded
+activity before the token leaves, so the steps of the exception flow can read it.
 
 Compensation is a distinct shape — it routes to a handler activity rather than an
 exception flow, so it has its own constructor:
@@ -79,11 +79,12 @@ interrupt — see [Compensation](compensation.md).
 
 A boundary event takes no interrupting/parallel *options* — the interrupting
 choice is the `cancelActivity` positional argument, and the trigger is the `def`
-argument. The only `baseOpts` you typically pass is an explicit id:
+argument. The `baseOpts` are few:
 
 | Option | When you reach for it |
 |---|---|
 | `foundation.WithID(id)` | pin a stable id instead of deriving one from `name`. |
+| `events.WithIterationCorrelation(keyName, expr)` | the boundary waits for a message in the body of a **parallel** Multi-Instance: say which iteration a message is for. Without it the process is refused at registration. See [Events in a parallel body](../iteration/multi-instance.md#events-in-a-parallel-body). |
 
 > The package-level `events.WithInterrupting()` / `events.WithNonInterrupting()`
 > / `events.WithParallel()` options configure **event sub-processes** and catch
@@ -95,7 +96,7 @@ The trigger is chosen by which `EventDefinition` you build and pass as `def`:
 | Trigger | Definition constructor | Notes |
 |---|---|---|
 | Timer | `NewTimerEventDefinition(tDate, tCycle, tDuration)` | fires a duration/instant after activity entry. |
-| Message | `NewMessageEventDefinition(msg, operation, …)` | payload binds into scope on resume. |
+| Message | `NewMessageEventDefinition(msg, operation, …)` | its item can be read on the exception flow. |
 | Signal | `NewSignalEventDefinition(signal)` | broadcast catch. |
 | Error | `NewErrorEventDefinition(cErr)` | always interrupting (§10.5.6). See [Error](error.md). |
 | Escalation | `NewEscalationEventDefinition(escalation)` | interrupting or not. See [Escalation](escalation.md). |
@@ -213,6 +214,9 @@ Behavior worth knowing:
 - **Non-interrupting fires alongside.** With `cancelActivity=false` the activity
   keeps running and a *parallel* token is emitted on the exception flow; it may
   fire more than once (ADR-018, §2.3).
+- **A message boundary belongs to the conversation of its instance.** If the instance
+  holds a correlation key, a message with another value doesn't fire the boundary. See
+  [Correlation & conversations](../operating/correlation.md).
 - **With a repository the boundary outlives the instance in memory.** The engine
   holds its deadline or its subscription, and brings the instance back for it. A
   boundary with a *repeating* timer keeps the instance in memory instead. See

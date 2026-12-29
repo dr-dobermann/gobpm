@@ -24,9 +24,12 @@ import (
 // which arbitrates the completion-vs-fire race and applies the fire on its
 // single-writer goroutine (ADR-018, §2.1).
 type boundaryWatch struct {
+	messageAddress
 	host     *track
 	boundary flow.BoundaryEvent
 	def      flow.EventDefinition
+	// trigger is what the wake of the instance came with, if it came for this boundary.
+	trigger flow.EventDefinition
 	// deadline/cycles pin a TIMER boundary's firing plan (ADR-007, §2.4).
 	// Set at arm — either resolved from the definition, or taken from the
 	// checkpoint when the arm follows a restore — and advanced by each firing of a
@@ -36,7 +39,9 @@ type boundaryWatch struct {
 	// formerHosts are the failed tracks whose place the host has taken as a retry.
 	// A trigger that was on its way when the retry began still names one of them.
 	formerHosts []string
-	cycles      int
+	// interval is the period of a repeating timer.
+	interval time.Duration
+	cycles   int
 	// defIndex is this definition's position within its boundary event — the
 	// half of the watch's durable identity that a model rebuild reproduces
 	// (see boundaryKey).
@@ -68,13 +73,13 @@ type boundaryWatch struct {
 	// fired marks a timer that has fired its last time. It guards nothing more and
 	// needs no holder.
 	fired bool
-	// interval is the period of a repeating timer.
-	interval time.Duration
 }
 
 // heldArm names the boundary that an engine-level holder fires: the track the hold
 // was taken for, and the definition the boundary was armed with.
 type heldArm struct {
+	// eDef is the trigger that has come, with what it carries.
+	eDef    flow.EventDefinition
 	trackID string
 	defID   string
 }
@@ -88,7 +93,18 @@ func (w *boundaryWatch) stands(a heldArm) bool {
 // FireBoundary hands the trigger of a held boundary to the loop, and reports whether
 // the loop took it: false means that the instance has left memory, and the trigger
 // has to bring it back. A boundary that isn't armed any more is dropped by the loop.
-func (inst *Instance) FireBoundary(trackID, eDefID string) (bool, error) {
+// eDefID names the definition that the boundary was armed with, and eDef is the trigger
+// with what it carries: the two differ for a signal.
+func (inst *Instance) FireBoundary(
+	trackID, eDefID string, eDef flow.EventDefinition,
+) (bool, error) {
+	if eDef == nil {
+		return false, errs.New(
+			errs.M("Instance.FireBoundary: a nil EventDefinition isn't allowed"),
+			errs.C(errorClass, errs.EmptyNotAllowed),
+			errs.D(observability.AttrTrackID, trackID))
+	}
+
 	if trackID == "" || eDefID == "" {
 		return false, errs.New(
 			errs.M("Instance.FireBoundary: an empty track or definition id "+
@@ -99,7 +115,7 @@ func (inst *Instance) FireBoundary(trackID, eDefID string) (bool, error) {
 	}
 
 	return inst.offer(trackEvent{
-		kind: evBoundary, arm: &heldArm{trackID: trackID, defID: eDefID},
+		kind: evBoundary, arm: &heldArm{trackID: trackID, defID: eDefID, eDef: eDef},
 	}), nil
 }
 
@@ -112,11 +128,18 @@ func (ls *loopState) applyBoundary(ctx context.Context, ev trackEvent) {
 		return
 	}
 
+	if isMessage(ev.eDef) {
+		ls.fireMessage(ctx, ev.eDef)
+
+		return
+	}
+
 	ls.fireBoundary(ctx, ev)
 }
 
 // fireHeldBoundary fires what a holder's trigger stands for. Two boundaries of one
-// activity may share a definition, and then both fire. Loop goroutine only.
+// activity may share the definition of a timer or a signal, and then both fire. A message
+// of another conversation fires none (ADR-016, §2.4). Loop goroutine only.
 func (ls *loopState) fireHeldBoundary(ctx context.Context, a heldArm) {
 	var armed []*boundaryWatch
 
@@ -133,11 +156,16 @@ func (ls *loopState) fireHeldBoundary(ctx context.Context, a heldArm) {
 			observability.AttrInstanceID, ls.inst.ID(),
 			observability.AttrTrackID, a.trackID,
 			observability.AttrEventDefinitionID, a.defID)
+
+		return
+	}
+
+	if isMessage(a.eDef) && ls.inst.corr.validateAndAssociate(ctx, a.eDef) {
+		return
 	}
 
 	for _, w := range armed {
-		ls.fireBoundary(ctx,
-			trackEvent{track: w.host, node: w.boundary, eDef: w.def})
+		w.fire(ctx, ls, a.eDef)
 	}
 }
 
@@ -256,6 +284,8 @@ func (ls *loopState) occurred(w *boundaryWatch) bool {
 	}
 
 	if a := ls.inst.firedArm; a != nil && w.stands(*a) {
+		w.trigger = a.eDef
+
 		return true
 	}
 
@@ -265,10 +295,16 @@ func (ls *loopState) occurred(w *boundaryWatch) bool {
 // armWatch gives the boundary the one source of its trigger: the engine's durable
 // holder, or the hub if no holder takes it. An arm without a holder keeps the
 // instance in memory (dehydratableParked), so a declined hold never loses a trigger.
+//
+// The boundary of an iteration that is told from others by its key fails instead, as the
+// wait of a track does (holdSubscription): one message could go to two of them if a
+// holder served one and the hub another.
 func (ls *loopState) armWatch(w *boundaryWatch) error {
-	w.held = ls.holdBoundary(w)
-	if w.held {
-		return nil
+	var err error
+
+	w.held, err = ls.holdBoundary(w)
+	if w.held || err != nil {
+		return err
 	}
 
 	if err := ls.inst.RegisterEvent(w, w.def); err != nil {
@@ -316,29 +352,36 @@ func (ls *loopState) spendDeadline(w *boundaryWatch) bool {
 // A loop-owned Conditional boundary is never holdable: its trigger is the
 // instance's own data commits, so nothing outside the loop could evaluate it —
 // exactly as a Conditional catch is unholdable (holdWait).
-func (ls *loopState) holdBoundary(w *boundaryWatch) bool {
+func (ls *loopState) holdBoundary(w *boundaryWatch) (bool, error) {
 	inst := ls.inst
 	if inst.waitHolders == nil || w.loopOwned {
-		return false
+		return false, nil
 	}
 
 	switch {
 	case w.def.Type() == flow.TriggerTimer:
 		if w.deadline.IsZero() || w.cycles > 1 {
-			return false
+			return false, nil
 		}
 
 		return inst.waitHolders.HoldTimer(
 			inst.ID(), w.host.ID(), w.def, w.deadline, w.cycles,
-			exec.WaitBoundary) == nil
+			exec.WaitBoundary) == nil, nil
 
 	case holdableSubscriptions.Has(w.def.Type()):
-		return inst.waitHolders.HoldSubscription(
-			inst.ID(), w.host.ID(), w.def, inst.CorrelationKeys(),
-			exec.WaitBoundary, nil) == nil
+		iteration := w.iteration()
+
+		err := inst.waitHolders.HoldSubscription(
+			inst.ID(), w.host.ID(), w.def, w.CorrelationKeys(),
+			exec.WaitBoundary, iteration)
+		if err != nil && iteration != nil {
+			return false, err
+		}
+
+		return err == nil, nil
 	}
 
-	return false
+	return false, nil
 }
 
 // releaseBoundaryHolds withdraws the engine-level holds this track's armed
@@ -368,7 +411,14 @@ func (ls *loopState) releaseBoundaryHolds(trackID string) {
 func (ls *loopState) retakeBoundaryHolds(trackID string) {
 	for _, w := range ls.watchers[trackID] {
 		if w.held {
-			w.held = ls.holdBoundary(w)
+			var err error
+
+			w.held, err = ls.holdBoundary(w)
+			if err != nil {
+				ls.failArm(w, w.boundary, err)
+
+				return
+			}
 		}
 	}
 }
@@ -479,7 +529,12 @@ func (ls *loopState) armBoundaries(
 func (ls *loopState) fireDue(
 	ctx context.Context, t *track, w *boundaryWatch,
 ) bool {
-	ls.fireBoundary(ctx, trackEvent{track: t, node: w.boundary, eDef: w.def})
+	eDef := w.def
+	if w.trigger != nil {
+		eDef = w.trigger
+	}
+
+	ls.fireBoundary(ctx, trackEvent{track: t, node: w.boundary, eDef: eDef})
 
 	if w.held || w.registered || w.fired ||
 		!armedFor(ls.watchers[t.ID()], w.boundary) {
@@ -539,6 +594,12 @@ func (ls *loopState) armOne(
 
 		w := &boundaryWatch{
 			host: t, boundary: bev, def: d, defIndex: di,
+		}
+
+		if err := ls.addressWatch(w, bev, t.scopePath); err != nil {
+			ls.failArm(w, node, err)
+
+			return ws, false
 		}
 
 		// Pin the firing plan BEFORE registering: the waiter reads the hint while
@@ -693,6 +754,16 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	// double-fire.
 	child, composite := ls.hostChildScope(ev.track)
 	if be.CancelActivity() && composite && ls.scopeInterrupted[child] {
+		return
+	}
+
+	if err := ls.bindBoundaryItem(ctx, ev.track, ev.node, ev.eDef); err != nil {
+		ls.inst.fail(errs.New(
+			errs.M("couldn't bind what boundary %q has got", ev.node.ID()),
+			errs.C(errorClass, errs.OperationFailed),
+			errs.E(err)))
+		ls.stopAll()
+
 		return
 	}
 

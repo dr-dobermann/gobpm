@@ -109,7 +109,7 @@ func TestHoldBoundaryDeclines(t *testing.T) {
 	t.Run("no holder registry", func(t *testing.T) {
 		ls := &loopState{inst: &Instance{}}
 
-		require.False(t, ls.holdBoundary(&boundaryWatch{def: sdef}),
+		require.False(t, holdsBoundary(t, ls, &boundaryWatch{def: sdef}),
 			"an engine without holders holds nothing")
 	})
 
@@ -121,7 +121,7 @@ func TestHoldBoundaryDeclines(t *testing.T) {
 		// the loop could ever evaluate it — the same reason a Conditional
 		// catch is unholdable.
 		require.False(t,
-			ls.holdBoundary(&boundaryWatch{def: sdef, loopOwned: true}),
+			holdsBoundary(t, ls, &boundaryWatch{def: sdef, loopOwned: true}),
 			"a loop-owned watch cannot be held by anything external")
 	})
 
@@ -141,7 +141,7 @@ func TestHoldBoundaryDeclines(t *testing.T) {
 
 		// the watch carries no resolved plan, so there is nothing to hand to
 		// the timer service.
-		require.False(t, ls.holdBoundary(&boundaryWatch{def: tdef}),
+		require.False(t, holdsBoundary(t, ls, &boundaryWatch{def: tdef}),
 			"there is no deadline to hand to the timer service")
 	})
 }
@@ -284,7 +284,7 @@ func TestHoldBoundaryTakes(t *testing.T) {
 		deadline: inst.now().Add(24 * time.Hour),
 	}
 
-	require.True(t, ls.holdBoundary(timed),
+	require.True(t, holdsBoundary(t, ls, timed),
 		"a timer boundary hands its deadline to the engine")
 
 	sig, err := events.NewSignal("break", nil)
@@ -295,7 +295,17 @@ func TestHoldBoundaryTakes(t *testing.T) {
 
 	signalled := &boundaryWatch{host: tr, boundary: bev, def: sdef, defIndex: 1}
 
-	require.True(t, ls.holdBoundary(signalled),
+	require.True(t, holdsBoundary(t, ls, signalled),
 		"a signal boundary hands its subscription to the engine")
 	require.Equal(t, 1, holders.subCount())
+}
+
+// holdsBoundary offers the boundary to the holders, and reports whether one took it.
+func holdsBoundary(t *testing.T, ls *loopState, w *boundaryWatch) bool {
+	t.Helper()
+
+	held, err := ls.holdBoundary(w)
+	require.NoError(t, err)
+
+	return held
 }

@@ -38,6 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: a wait for a message in the body of a parallel Multi-Instance needs an iteration
+  correlation** (#416, ADR-006 v.8). A process with a message catch, a `ReceiveTask`, a message
+  boundary or an Event Sub-Process that a message starts, without
+  `WithIterationCorrelation`, is refused at registration. *If one message has to stop all
+  iterations, put the boundary on the Multi-Instance activity itself.*
 - **Breaking: the contracts of a joining gateway in `pkg/exec` name the execution scope.**
   `Arrive`, `Record` and `Recheck` take the id of the scope first; `Arrive` also returns an
   error for a wrong parameter, and `Record` returns nothing else: it doesn't say any more
@@ -209,6 +214,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A message fires the boundary event of one iteration, not of all** (#416): that of its key. The
+  same holds for an Event Sub-Process.
+- **A message boundary and an Event Sub-Process take part in the conversation of their instance**
+  (#416). The message of another order could interrupt this one.
+- **The steps behind a message boundary can read the message** (#416). It was lost.
+- **A message End Event and a message Intermediate Throw Event can send a correlation key**,
+  as a Send Task does: `events.WithCorrelationKey` is accepted by them. Their messages went
+  out without a key and never reached the instance that waited by one. (#432)
 - **A joining gateway inside a Sub-Process joins the branches of each iteration.** All
   iterations shared one state of the gateway: behind an Inclusive or a Complex join the
   steps of the later iterations were left out without an error, and parallel iterations

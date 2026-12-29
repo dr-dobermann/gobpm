@@ -17,24 +17,29 @@ func TestFireBoundary(t *testing.T) {
 		triggers: make(chan trackEvent, 1), loopDone: make(chan struct{}),
 	}
 
+	def := sigDefN(t, "s")
+
 	for _, ids := range [][2]string{{"", "d"}, {"t", ""}} {
-		_, err := inst.FireBoundary(ids[0], ids[1])
+		_, err := inst.FireBoundary(ids[0], ids[1], def)
 		require.ErrorContains(t, err, "FireBoundary")
 	}
 
-	taken, err := inst.FireBoundary("t", "d")
+	_, err := inst.FireBoundary("t", "d", nil)
+	require.ErrorContains(t, err, "FireBoundary")
+
+	taken, err := inst.FireBoundary("t", "d", def)
 	require.NoError(t, err)
 	require.True(t, taken)
 
 	ev := <-inst.triggers
 	require.Equal(t, evBoundary, ev.kind)
-	require.Equal(t, heldArm{trackID: "t", defID: "d"}, *ev.arm)
+	require.Equal(t, heldArm{trackID: "t", defID: "d", eDef: def}, *ev.arm)
 
 	// nobody reads the events of an ended loop, and the caller has to know it
 	inst.triggers = make(chan trackEvent)
 	close(inst.loopDone)
 
-	taken, err = inst.FireBoundary("t", "d")
+	taken, err = inst.FireBoundary("t", "d", sigDefN(t, "s"))
 	require.NoError(t, err)
 	require.False(t, taken)
 }
@@ -227,7 +232,7 @@ func TestAnInstanceThatLeavesTakesNoTrigger(t *testing.T) {
 
 	close(inst.loopDone)
 
-	taken, err := inst.FireBoundary("t", "d")
+	taken, err := inst.FireBoundary("t", "d", sigDefN(t, "s"))
 	require.NoError(t, err)
 	require.False(t, taken)
 }

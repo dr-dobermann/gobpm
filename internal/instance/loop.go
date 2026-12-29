@@ -49,8 +49,8 @@ type loopState struct {
 	// seeded alongside waiting (by evWaiting / spawn) and a track is cleared from it the moment
 	// it flips out of waiting or ends, so an index entry never outlives its track.
 	msgIdx map[string][]msgSub
-	// served is the last message that an iteration got, by the id of its definition
-	// (dispatchMessage).
+	// served is the last message that an iteration or a watch got, by the id of its
+	// definition (dispatchMessage, fireMessage).
 	served map[string]flow.EventDefinition
 	// position is the loop-owned token-position view (ADR-017, §2): live trackID → its current
 	// node. Seeded at spawn, advanced by evMoved, and cleared when a track ends, is merged away,
@@ -876,7 +876,7 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 	case evScopeHandlerFire:
 		// a scope-armed Event Sub-Process handler's trigger fired — the scope-level
 		// peer of evBoundary (ADR-023, §2.10).
-		ls.fireScopeHandler(ctx, ev)
+		ls.applyHandlerFire(ctx, ev)
 
 	case evEscalate, evCompensate:
 		// a non-fault throw propagation: an escalation walks the scope chain

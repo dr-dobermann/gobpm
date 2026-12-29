@@ -95,7 +95,7 @@ func (t *Thresher) HoldSubscription(
 		return errNoHold("HoldSubscription: a nil EventDefinition isn't allowed")
 	}
 
-	if err := checkIteration(eDef, kind, iteration); err != nil {
+	if err := checkIteration(eDef, iteration); err != nil {
 		return err
 	}
 
@@ -230,8 +230,8 @@ func (t *Thresher) MoveWaits(instanceID, fromTrackID, toTrackID string) {
 	}
 }
 
-// pendingOf builds what the holder's wake carries. A boundary is named by the
-// definition it was armed with: a signal arrives with the definition of its sender.
+// pendingOf builds what the holder's wake carries. The definition that the wait was armed
+// with names it: a signal arrives with the definition of its sender.
 // The second result is h.again at this moment.
 func (t *Thresher) pendingOf(
 	h *subHolder, eDef flow.EventDefinition,
@@ -239,13 +239,10 @@ func (t *Thresher) pendingOf(
 	t.subMu.Lock()
 	defer t.subMu.Unlock()
 
-	p := &instance.PendingTrigger{TrackID: h.trackID, EDef: eDef, Armed: h.eDef}
-
-	if h.kind == exec.WaitBoundary {
-		p.EDef, p.Boundary = h.eDef, true
-	}
-
-	return p, h.again
+	return &instance.PendingTrigger{
+		TrackID: h.trackID, EDef: eDef, Armed: h.eDef,
+		Boundary: h.kind == exec.WaitBoundary,
+	}, h.again
 }
 
 // ReleaseWaits implements exec.WaitHolders: withdraw EVERY hold taken for a

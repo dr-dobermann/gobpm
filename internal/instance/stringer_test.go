@@ -16,7 +16,7 @@ import (
 // render would carry "corr" and "tracks", and it is that walk, not the
 // text, that reads engine state without synchronization (FIX-040).
 func TestStringerRendersIdentity(t *testing.T) {
-	s, _ := routedMIProcess(t, "stringer", make(chan string, 2), true)
+	s, _ := routedMIProcess(t, "stringer", make(chan string, 2))
 
 	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
 		&recordingProducer{}, nil)
