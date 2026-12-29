@@ -1,0 +1,156 @@
+# FIX-063 «A parallel Receive Task waits for one message only, and its key can't read the item»
+
+**Type:** FIX (one-shot; not rewritten after landing).
+**Status:** Draft.
+**Date:** 2026-12-30.
+**Author:** Ruslan Gabitov.
+**Branch:** `fix/iteration-waits` (issues #430, #420 and #445).
+**Paired doc:** FIX-064.
+**Upstream:** ADR-006 v.7 §2.9.3, §2.9.5; ADR-025 v.5.1 §2.15a; ADR-016 v.2 §2.4.
+
+**Grounded in (internal artifacts):**
+- `internal/instance/track.go`: `armWaiters`, `iterationKey`; `activity_exec.go`:
+  `parkIterations`; `loop.go`: `dispatchToParked`; `decorator_events.go`: `eventSubs`.
+
+---
+
+## §1 Symptoms
+
+A Receive Task is a parallel Multi-Instance over three items and names its key by
+`WithIterationCorrelation`.
+
+- **§1.1** The expression can't read the item of its iteration: the activity ends in an
+  incident (#420).
+- **§1.2** With an expression that reads nothing of the iteration, one message with a foreign key
+  completes the whole activity, and the results are `[zzz nil nil]`. With a repository the
+  right messages leave it active for ever (#430).
+- **§1.3** An interrupting boundary event ends the activity, and its subscription stays. The
+  next message with that key is lost there, and another instance waits in vain.
+
+---
+
+## §2 Root Cause Analysis
+
+- **§1.1** The key is computed when the token arrives at the activity. The iterations don't
+  exist yet, and the frame of the key has only the scope of the token.
+- **§1.2** `armWaiters` records each wait under the ordinal of the track, so all iterations are
+  one wait. The decorator, which is the subscriber, had no keys, so the loop didn't compare
+  them. With a repository the engine held the subscription instead of the decorator, and its
+  delivery went to the track, where no iteration takes it.
+- **§1.3** The subscription was withdrawn by the pass that took its message. Nothing withdrew it when
+  the activity ended in another way.
+- **Not caught:** the tests with a key had a message catch in a parallel Sub-Process, where
+  each iteration has a track of its own. ADR-006 §2.9.5 describes the decorator, and no test
+  had a parallel activity that waits for a message by itself.
+
+---
+
+## §3 Solution
+
+### §3.1 Alternatives considered
+
+| Alternative | Pros | Cons | Decision |
+|---|---|---|---|
+| A. The decorator keeps one subscription for each definition, with the keys of its waiting iterations, and the loop gives a message to one of them | it is what ADR-006 §2.9.5 decides; the hub learns nothing of iterations | the loop has one more way of delivery | chosen |
+| B. Each iteration subscribes by itself | the way of the Sub-Process | nobody owns the subscriptions, which §2.9.5 rejects; two of them with one key get one message twice | rejected |
+| C. Refuse such a model at registration | small | the model is right, and ADR-006 §2.9.3 allows it | rejected |
+
+### §3.2 Changes by file
+
+#### §3.2.1 `internal/instance/track.go`
+
+A wait for an event has two steps. `declareWait` computes the key over the data of the
+iteration, tells the decorator the key and the loop the wait. `armWaiters` subscribes. The arrival of
+the token at an iterated activity declares nothing: its iterations do.
+
+#### §3.2.2 `internal/instance/activity_exec.go`, `decorator_events.go`, `std_loop.go`
+
+- A parallel activity declares the waits of all iterations and subscribes once then, so a
+  message that is waiting in the broker finds the iteration it belongs to.
+- `eventSubs` keeps the key of each waiting iteration. The broker gets the keys of the
+  conversation and those keys.
+- When the decorator leaves the activity in any way, `endWaits` withdraws what is left. An
+  instance that leaves memory keeps its waits.
+- The identity of the subscriber has the track besides the instance and the node: two
+  iterations of an outer Sub-Process are two subscribers.
+- The engine doesn't hold the subscription of a parallel activity, so the instance stays in
+  memory, as with a plain Receive Task (#412).
+
+#### §3.2.3 `internal/instance/loop.go`
+
+- A wait names its iteration and its key. A message goes to the first of the waiting ones by the
+  order of ADR-006 §2.9.3, and to nobody if the key is foreign.
+- The gate of the conversation (ADR-016 §2.4) holds for an iterated Receive Task as for every
+  other wait for a message.
+- The hub brings one message to each subscriber. Two decorators of one node, in two iterations of an
+  outer activity, therefore bring it twice; the loop serves one iteration and drops the
+  second copy.
+
+---
+
+## §4 Verification
+
+### §4.1 Regression tests
+
+| # | Test | Assertion |
+|---|---|---|
+| T-1 | parallel and sequential, with and without a repository; a foreign key, then the keys in another order than the items | the foreign message completes nothing; the results stand at the places of their items |
+| T-2 | two items with one key | the first message goes to the lower ordinal, the second to the other |
+| T-3 | an item without a key | an incident; no subscription is left, and the next message serves another instance |
+| T-4 | a restart after one of three messages, parallel and sequential | the served iteration stays served, the other two wait and complete |
+| T-5 | an outer parallel Sub-Process runs the same Receive Task twice, with the same keys | one message ends one wait, and four messages complete the instance |
+| T-6 | an interrupting boundary event ends the activity, parallel and sequential, with and without a repository | the messages serve the next instance, and the engine holds no subscription |
+| T-7 | the message of a decorated wait in the loop | nobody waits: nothing changes; one of two waits: the track still waits; the second copy serves nobody |
+| T-8 | the subscriber of a parallel activity | one subscription with the keys of the waiting iterations; it is withdrawn after the last one |
+| T-9 | the hub refuses the subscription | an incident |
+
+T-1 to T-6 are in `pkg/thresher/iteration_receive_test.go`, T-7 is
+`TestAMessageGoesToOneIteration`, T-8 and T-9 are in `iteration_receive_test.go`, all in
+`internal/instance`.
+
+### §4.2 The gate
+
+The landing needs `make ci` to pass, judged by `.ci/last-run.json`; it runs every example.
+
+---
+
+## §5 Prevention
+
+The loop has one function that says which wait gets a message. The end of an activity withdraws
+its subscriptions in one place, whichever way it ends.
+
+### Known limits
+
+- A message that comes while the pass before is leaving its wait can be lost (#415). It concerns
+  a sequential activity whose messages come at once.
+- An instance with a parallel Receive Task doesn't leave memory (#412).
+- A sequential Receive Task without a key inside a parallel Sub-Process fails the instance:
+  two waits without a key are ambiguous (ADR-006 §2.9.3). The error says it.
+
+---
+
+## §6 Regressions and side effects
+
+- A message that belongs to another conversation no longer completes an iteration of a
+  Receive Task.
+- Rollback: together with FIX-064, which ends the waits by the same function. The record of an
+  instance has no new fields.
+
+---
+
+## §7 Related
+
+- FIX-049 repaired the keys of iterations in a Sub-Process and found #420.
+- FIX-064: the completion condition ends these waits.
+
+---
+
+## §8 Implementation summary
+
+To be filled after the landing.
+
+---
+
+## §9 Open questions
+
+None.

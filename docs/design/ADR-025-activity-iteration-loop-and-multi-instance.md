@@ -379,7 +379,9 @@ completes** (§13.3.7):
 Without a `completionCondition`, the activity completes when **all** iterations
 have completed. Cancellation is orderly: cancelled iterations do not contribute
 their `outputDataItem` (their slot stays at its pre-run value), and the output
-collection is still published atomically per §2.6.
+collection is still published atomically per §2.6. A restart doesn't open the activity
+again: once the condition has held, the restored activity starts no iteration, and what was
+still waiting is cancelled (engine choice; the standard knows no restart).
 
 ### 2.8 Behavior — events thrown as iterations complete
 
@@ -1682,7 +1684,10 @@ and the activity completes. For human work, cancelling an iteration means
 **withdrawing its task from the distributor** — a task nobody will accept
 must stop being offered, or a person acts on work the engine has already
 discarded. A late completion against a withdrawn iteration is refused, not
-counted. The *what* is the standard's; the *how* is this engine's.
+counted. The same holds for an iteration that waits for an event: its wait ends with the
+activity, and a message that comes later is free for another receiver. A completion that the
+engine accepted just before the condition held belongs to a cancelled iteration and isn't
+counted either. The *what* is the standard's; the *how* is this engine's.
 
 #### 2.15b Ownership operations are unchanged; three consequences are not
 
