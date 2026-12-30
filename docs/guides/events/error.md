@@ -8,7 +8,8 @@ description: Throw and catch a BPMN error; error boundary.
 A **BPMN error** is a modeled, named failure an activity raises to hand control
 to a handler instead of faulting the whole instance. Your Go code **throws** it
 as a typed `BpmnError` carrying a **code**; an **error boundary** attached to the
-activity — armed with an `Error` object of a matching `errorCode` — **catches**
+activity — armed with an `Error` object of a matching `errorCode`, or with none for any
+error — **catches**
 it and routes a token onto its exception flow. This is the structured way to
 model "payment declined", "gateway down", or any expected-but-exceptional
 outcome. This page is the developer reference — the trigger object, its
@@ -21,7 +22,7 @@ match behavior.
 |---|---|
 | BPMN category | Event → Error (`ErrorEventDefinition`, §10.5.6) |
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/events` |
-| Trigger type | `events.ErrorEventDefinition` (wraps a `bpmncommon.Error`) |
+| Trigger type | `events.ErrorEventDefinition` (wraps a `bpmncommon.Error`, or none to catch any error) |
 | Thrown value | `events.BpmnError` (a Go `error` with a `Code`) |
 | Trigger tag | `flow.TriggerError` (`ErrorEventDefinition.Type()`) |
 | Carried by | an **error boundary** (`events.BoundaryEvent`, always interrupting) |
@@ -45,6 +46,10 @@ func events.NewErrorEventDefinition(
     cErr *bpmncommon.Error,
     baseOpts ...options.Option,
 ) (*events.ErrorEventDefinition, error)
+
+func events.NewAnyErrorEventDefinition(
+    baseOpts ...options.Option,
+) (*events.ErrorEventDefinition, error)
 ```
 
 | Parameter | Meaning |
@@ -52,7 +57,7 @@ func events.NewErrorEventDefinition(
 | `name` | the error's diagram name (and default id source). |
 | `code` | the `errorCode` the engine matches — the identity of the error. |
 | `str` | optional `*data.ItemDefinition` describing the error payload structure; pass `nil` for a bare coded error. |
-| `cErr` | the `Error` object to wrap; `NewErrorEventDefinition(nil, …)` is rejected. |
+| `cErr` | the `Error` object to wrap; `NewErrorEventDefinition(nil, …)` is rejected. To catch any error, use `NewAnyErrorEventDefinition`. |
 
 Both return an error, never panic, on an invalid combination.
 
@@ -75,7 +80,7 @@ type BpmnError struct {
 
 | Member | Role |
 |---|---|
-| `Code` | the `errorCode`; must equal a boundary's `Error.ErrorCode()` to route. An empty code is rejected at construction — a BPMN Error is identified by its code, and an uncoded error can match no boundary. |
+| `Code` | the `errorCode`; must equal a boundary's `Error.ErrorCode()` to route, unless the boundary catches any error. An empty code is rejected at construction: a BPMN Error is identified by its code. |
 | `Err` | the optional wrapped cause. |
 | `Error() string` | renders the coded error (with the cause appended when set). |
 | `Unwrap() error` | exposes `Err`, so `BpmnError` plays with `errors.Is` / `errors.As`. |
@@ -96,6 +101,13 @@ Business Error:
 bpErr, _ := bpmncommon.NewError("gateway-down", "PaymentGatewayDown", nil)
 eed, _   := events.NewErrorEventDefinition(bpErr)
 boundary, _ := events.NewBoundaryEvent("pay-bnd", authorize, eed, true) // interrupting
+```
+
+A boundary for **any** BPMN error, whatever its code, has no `Error` at all:
+
+```go
+anyErr, _ := events.NewAnyErrorEventDefinition()
+rest, _   := events.NewBoundaryEvent("pay-any", authorize, anyErr, true)
 ```
 
 The guarded activity **raises** the matching error by returning a `BpmnError`
@@ -147,7 +159,7 @@ The engine drives the trigger and boundary — you rarely call these directly:
 
 | Method | Role |
 |---|---|
-| `ErrorEventDefinition.Error() *bpmncommon.Error` | the wrapped `Error` object (name, code, payload). |
+| `ErrorEventDefinition.Error() *bpmncommon.Error` | the wrapped `Error` object (name, code, payload), or nil if the definition catches any error. |
 | `ErrorEventDefinition.Type() flow.EventTrigger` | reports `flow.TriggerError`. |
 | `Error.ErrorCode() string` | the `errorCode` compared against a raised `BpmnError.Code`. |
 | `BoundaryEvent.CancelActivity() bool` | whether the boundary interrupts (always true for error). |
@@ -162,7 +174,12 @@ Behavior worth knowing:
   result at the interruption checkpoint, and routes a token onto the boundary's
   exception flow. **No match** up the enclosing scopes opens an
   [incident](../operating/incidents.md): the instance stays alive, and an operator can retry it.
-- A plain (untyped) `error` never routes — it opens an incident. Use it
+- **A boundary without a code catches any `BpmnError`.** If the activity also has a boundary
+  with the matching code, that one wins. An Error Event Sub-Process follows the same rule. An
+  inner scope is asked before an outer one, whatever the codes; the Process with its own
+  Error Event Sub-Process is the last.
+- An **Error End Event** needs a code: `NewEndEvent` refuses an error without one.
+- A plain (untyped) `error` never routes, not even to a boundary for any error — it opens an incident. Use it
   for genuinely unexpected bugs, and a `BpmnError` for modeled outcomes.
 - In a called process nothing opens an incident: the child fails, and the failure
   goes to the Call Activity of the caller. An error boundary there can catch a `BpmnError`;

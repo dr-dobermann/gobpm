@@ -10,6 +10,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	dataobjects "github.com/dr-dobermann/gobpm/pkg/model/data_objects"
+	"github.com/dr-dobermann/gobpm/pkg/set"
 )
 
 // dataFinder reports whether a data.Data item matches a lookup criterion.
@@ -26,7 +27,10 @@ type dataFinder func(data.Data) bool
 // requested container scope up to the plane's root — the structural
 // visibility (ADR-010, §2.1).
 type Scope struct {
-	scopes  map[DataPath]map[string]data.Data
+	scopes map[DataPath]map[string]data.Data
+	// passing are the scopes that keep no results (PassResults), with the names of
+	// their own.
+	passing map[DataPath]*set.Set[string]
 	sources map[string]data.SourceProvider
 	rt      RuntimeVarsSupplier
 	root    DataPath
@@ -63,6 +67,7 @@ func New(root DataPath, rt RuntimeVarsSupplier) (*Scope, error) {
 		scopes: map[DataPath]map[string]data.Data{
 			root: {},
 		},
+		passing: map[DataPath]*set.Set[string]{},
 		sources: sources,
 		rt:      rt,
 		root:    root,
@@ -445,15 +450,96 @@ func (p *Scope) dataByIDLocked(from DataPath, id string) (data.Data, error) {
 // set, its consumers decide what it means. A value that can't be compared — a
 // part of it can't be read, or it contains itself — refuses the whole batch.
 func (p *Scope) Commit(at DataPath, dd ...data.Data) ([]data.Change, error) {
-	if err := p.checkContained("Commit", at); err != nil {
+	return p.commit("Commit", at, dd, func(string) []DataPath {
+		return []DataPath{at}
+	})
+}
+
+// CommitResults stores what a step in the scope at has put out, as Commit does, but a
+// scope marked by PassResults passes it on to the scope around it.
+//
+// If such a scope holds the name itself, its datum is replaced too: the next step looks
+// there first, and it must see what this one has written (ADR-026, §2.5). The changes are
+// those of the scope that keeps the result.
+func (p *Scope) CommitResults(
+	at DataPath, dd ...data.Data,
+) ([]data.Change, error) {
+	return p.commit("CommitResults", at, dd, func(name string) []DataPath {
+		return p.resultPlaces(at, name)
+	})
+}
+
+// PassResults marks an open scope as one that keeps no results: what its steps put out
+// goes to the scope around it (ADR-023, §2.10). Only the names in own stay. The mark ends
+// with the scope.
+func (p *Scope) PassResults(path DataPath, own ...string) error {
+	if err := p.checkContained("PassResults", path); err != nil {
+		return err
+	}
+
+	if path == p.root {
+		return errs.New(
+			errs.M("PassResults: there is no scope around the root %q", path),
+			errs.C(errorClass, errs.InvalidParameter))
+	}
+
+	p.m.Lock()
+	defer p.m.Unlock()
+
+	if _, ok := p.scopes[path]; !ok {
+		return errs.New(
+			errs.M("PassResults: container scope %q isn't open", path),
+			errs.C(errorClass, errs.ObjectNotFound))
+	}
+
+	p.passing[path] = set.New(own...)
+
+	return nil
+}
+
+// resultPlaces returns the scopes that store a result of a step in at: first the one that
+// keeps it, then those on the way that hold the name. The caller holds the lock.
+func (p *Scope) resultPlaces(at DataPath, name string) []DataPath {
+	var holders []DataPath
+
+	path := at
+
+	for {
+		own, passes := p.passing[path]
+		if !passes || own.Has(name) {
+			break
+		}
+
+		if _, ok := p.scopes[path][name]; ok {
+			holders = append(holders, path)
+		}
+
+		// a marked scope isn't the root, so it has a scope around it
+		outer, err := path.DropTail()
+		if err != nil {
+			break
+		}
+
+		path = outer
+	}
+
+	return append([]DataPath{path}, holders...)
+}
+
+// commit stores the batch. places names the scopes of a datum: the first one keeps it, the
+// others get a copy. It is called under the lock.
+func (p *Scope) commit(
+	op string, at DataPath, dd []data.Data, places func(name string) []DataPath,
+) ([]data.Change, error) {
+	if err := p.checkContained(op, at); err != nil {
 		return nil, err
 	}
 
-	if err := p.checkWritable("Commit", at); err != nil {
+	if err := p.checkWritable(op, at); err != nil {
 		return nil, err
 	}
 
-	names, err := batchNames("Commit", dd)
+	names, err := batchNames(op, dd)
 	if err != nil {
 		return nil, err
 	}
@@ -465,10 +551,9 @@ func (p *Scope) Commit(at DataPath, dd ...data.Data) ([]data.Change, error) {
 	p.m.Lock()
 	defer p.m.Unlock()
 
-	vv, ok := p.scopes[at]
-	if !ok {
+	if _, ok := p.scopes[at]; !ok {
 		return nil, errs.New(
-			errs.M("Commit: container scope %q isn't open", at),
+			errs.M("%s: container scope %q isn't open", op, at),
 			errs.C(errorClass, errs.ObjectNotFound))
 	}
 
@@ -477,35 +562,65 @@ func (p *Scope) Commit(at DataPath, dd ...data.Data) ([]data.Change, error) {
 	// its second value then replaces the first one, not the stored one.
 	var changes []data.Change
 
-	batch := make(map[string]data.Data, len(dd))
+	batch := map[DataPath]map[string]data.Data{}
+	put := func(path DataPath, name string, d data.Data) {
+		if batch[path] == nil {
+			batch[path] = map[string]data.Data{}
+		}
+
+		batch[path][name] = d
+	}
 
 	for i, d := range dd {
-		pd, ok := batch[names[i]]
+		name := names[i]
+		pp := places(name)
+
+		prior, ok := batch[pp[0]][name]
 		if !ok {
-			pd, ok = vv[names[i]]
+			prior = p.scopes[pp[0]][name]
 		}
 
-		var prior data.Value
-		if ok {
-			prior = pd.Value()
-		}
-
-		diff, err := data.DiffValues(names[i], prior, d.Value())
+		diff, err := diffDatum(op, name, prior, d)
 		if err != nil {
-			return nil, errs.New(
-				errs.M("Commit: couldn't compare %q with its stored value",
-					names[i]),
-				errs.C(errorClass, errs.OperationFailed),
-				errs.E(err))
+			return nil, err
 		}
 
 		changes = append(changes, diff...)
-		batch[names[i]] = d
+		put(pp[0], name, d)
+
+		for _, path := range pp[1:] {
+			cp, err := cloneDatum(op, path, d)
+			if err != nil {
+				return nil, err
+			}
+
+			put(path, name, cp)
+		}
 	}
 
-	maps.Copy(vv, batch)
+	for path, vv := range batch {
+		maps.Copy(p.scopes[path], vv)
+	}
 
 	return changes, nil
+}
+
+// diffDatum compares a datum with the stored one, nil if there is none.
+func diffDatum(op, name string, prior, d data.Data) ([]data.Change, error) {
+	var old data.Value
+	if prior != nil {
+		old = prior.Value()
+	}
+
+	diff, err := data.DiffValues(name, old, d.Value())
+	if err != nil {
+		return nil, errs.New(
+			errs.M("%s: couldn't compare %q with its stored value", op, name),
+			errs.C(errorClass, errs.OperationFailed),
+			errs.E(err))
+	}
+
+	return diff, nil
 }
 
 // OpenScope opens a child container scope at path. The parent scope must
@@ -582,6 +697,7 @@ func (p *Scope) CloseScope(path DataPath) error {
 	}
 
 	delete(p.scopes, path)
+	delete(p.passing, path)
 
 	return nil
 }

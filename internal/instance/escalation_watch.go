@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/dr-dobermann/gobpm/internal/scope"
-	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
@@ -50,8 +49,8 @@ func (ls *loopState) reportEscalationThrown(ev trackEvent) {
 // non-interrupting-capable (ADR-018): an interrupting boundary cancels the
 // scope as a unit and the exception flow replaces the host's continuation (the
 // Error idiom), while a non-interrupting one spawns a parallel token on the
-// boundary's outgoing and the scope runs on. An empty escalationRef code on the
-// boundary catches ANY escalation (catch-all, BPMN §8.4.4). Returns false when
+// boundary's outgoing and the scope runs on. An event without a code catches any
+// escalation (ADR-006, §2.6). Returns false when
 // the chain misses up to the root. Runs on the loop goroutine.
 func (ls *loopState) matchEscalationScopeChain(
 	ctx context.Context,
@@ -59,11 +58,6 @@ func (ls *loopState) matchEscalationScopeChain(
 	code string,
 ) bool {
 	for path := t.scopePath; ; {
-		entry, ok := ls.scopes[path]
-		if !ok {
-			return false // above every open scope — the root reached.
-		}
-
 		// an event-sub Escalation handler INSIDE this scope catches before the
 		// Escalation boundary ON the scope host (ADR-023, §2.10: the inline handler
 		// is the more inner catcher), mirroring matchErrorScopeChain.
@@ -71,7 +65,12 @@ func (ls *loopState) matchEscalationScopeChain(
 			return true
 		}
 
-		if bev := escalationBoundaryOn(entry.node, code); bev != nil {
+		entry, ok := ls.scopes[path]
+		if !ok {
+			return false // the Process is the last level, and it has no boundary
+		}
+
+		if bev := boundaryFor(entry.node, escalationCodeOf, code); bev != nil {
 			ls.catchEscalationBoundary(ctx, path, entry, bev, code)
 
 			return true
@@ -93,7 +92,7 @@ func (ls *loopState) catchEscalationHandler(
 	path scope.DataPath,
 	code string,
 ) bool {
-	w := ls.escalationHandlerAt(path, code)
+	w := handlerFor(ls.scopeHandlers[path], escalationCodeOf, code)
 	if w == nil {
 		return false
 	}
@@ -118,24 +117,6 @@ func (ls *loopState) catchEscalationHandler(
 	}
 
 	return true
-}
-
-// escalationHandlerAt returns the armed event-sub Escalation handler at path
-// whose start's escalationRef catches the code (exact or catch-all, BPMN
-// §8.4.4), or nil — the scope-chain peer of escalationBoundaryOn, mirroring
-// errorHandlerAt.
-func (ls *loopState) escalationHandlerAt(
-	path scope.DataPath,
-	code string,
-) *scopeHandlerWatch {
-	for _, w := range ls.scopeHandlers[path] {
-		if eed, ok := w.def.(*events.EscalationEventDefinition); ok &&
-			escalationMatches(eed, code) {
-			return w
-		}
-	}
-
-	return nil
 }
 
 // catchEscalationBoundary fires a matched Escalation boundary. Non-interrupting
@@ -169,40 +150,6 @@ func (ls *loopState) catchEscalationBoundary(
 	// interrupting: the scope cancels as a unit and the exception flow replaces
 	// the host's continuation (the host is canceled).
 	ls.exitThrough(ctx, path, entry.host, bev)
-}
-
-// escalationBoundaryOn returns the node's Escalation boundary that catches an
-// escalation with the given code (an exact escalationRef match, or a catch-all
-// when the boundary's own code is empty — BPMN §8.4.4), or nil. The escalation
-// peer of errorBoundaryOn.
-func escalationBoundaryOn(node flow.Node, code string) flow.BoundaryEvent {
-	host, ok := node.(boundaryHoster)
-	if !ok {
-		return nil
-	}
-
-	for _, bev := range host.BoundaryEvents() {
-		for _, d := range bev.Definitions() {
-			if eed, ok := d.(*events.EscalationEventDefinition); ok &&
-				escalationMatches(eed, code) {
-				return bev
-			}
-		}
-	}
-
-	return nil
-}
-
-// escalationMatches reports whether a catcher's EscalationEventDefinition
-// catches an escalation with the given code: an exact code match, or a
-// catch-all when the catcher's own code is empty (BPMN §8.4.4).
-func escalationMatches(
-	eed *events.EscalationEventDefinition,
-	code string,
-) bool {
-	catcher := eed.Escalation().Code()
-
-	return catcher == "" || catcher == code
 }
 
 // reportUnresolvedEscalation logs an escalation that reached the scope-chain

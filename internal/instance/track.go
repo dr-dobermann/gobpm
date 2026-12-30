@@ -290,6 +290,10 @@ type track struct {
 	// checkFlows emits it AFTER its evMoved, so the predecessor's ledger entry
 	// (on that evMoved) is applied before the sweep resolves.
 	pendingCompensate *trackEvent
+	// wakeInput is what the trigger that woke a restored track has brought for its step:
+	// the outputs of a completed task. The loop commits it before the track runs.
+	wakeInput []data.Data
+
 	// compFrameSeed, on a compensation-handler track, is the ledger entry's data
 	// snapshot: seeded into each frame's INPUTS so reads are snapshot-first
 	// while Put/outputs still commit to the live scope (ADR-026, §2.5). Set by
@@ -357,8 +361,11 @@ type track struct {
 	// DeadlineHinter capability then overrides the waiter's evaluation.
 	timers        map[string]timerPlan
 	compScopeSeed []data.Data
-	loopCounter   int
-	m             sync.RWMutex
+	// compFolded are the entries of the Sub-Process that this handler undoes. Its scope gets
+	// a copy of them, for a throw in the handler (ADR-026, §2.2).
+	compFolded  []*ledgerEntry
+	loopCounter int
+	m           sync.RWMutex
 
 	// iterMu guards the fan-out registers below (parkedTaskIDs,
 	// pendingCompletions). Its own lock rather than m, because the capture
@@ -2410,11 +2417,11 @@ func (t *track) executeNodeAs(
 	defer f.Discard()
 
 	// A compensation-handler track reads the ledger entry's snapshot, not the
-	// current scope (ADR-026, §2.5): the snapshot params are seeded as frame
-	// INPUTS — resolved frame-first on reads, and never committed (Commit pushes
+	// current scope (ADR-026, §2.5): the snapshot params are local data of
+	// the frame — resolved frame-first on reads, and never committed (Commit pushes
 	// only outputs and puts, so writes go live).
 	if t.compFrameSeed != nil {
-		if serr := seedFrameInputs(f, t.compFrameSeed); serr != nil {
+		if serr := seedFrame(f, t.compFrameSeed); serr != nil {
 			return nil, serr
 		}
 	}

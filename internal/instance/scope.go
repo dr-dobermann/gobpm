@@ -210,10 +210,8 @@ func datumValue(value any) data.Value {
 	return values.NewVariable(value)
 }
 
-// bindValueAt commits a data.Value verbatim as a named Ready datum at path — the
-// counterpart of bindDataItemAt for a value that is already a data.Value (a
-// Multi-Instance publishes its assembled output collection through it, so the
-// datum's value IS the collection rather than a Variable wrapping it).
+// bindValueAt commits a data.Value verbatim as a named Ready datum at path, and nowhere
+// else — the counterpart of bindDataItemAt for a value that is already a data.Value.
 func (sc *instanceScope) bindValueAt(
 	path scope.DataPath, name string, value data.Value, itemOpts ...options.Option,
 ) error {
@@ -223,6 +221,21 @@ func (sc *instanceScope) bindValueAt(
 	}
 
 	_, err = sc.plane.Commit(path, datum)
+
+	return err
+}
+
+// bindResultAt commits a value that an iterated activity in the scope at path has put
+// together. It is a result of a step, so it goes where the results of that scope go.
+func (sc *instanceScope) bindResultAt(
+	path scope.DataPath, name string, value data.Value,
+) error {
+	datum, err := data.ReadyValueParameter(name, value)
+	if err != nil {
+		return datumErr("value", name, path, err)
+	}
+
+	_, err = sc.plane.CommitResults(path, datum)
 
 	return err
 }

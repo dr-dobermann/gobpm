@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.6 |
-| Date | 2026-12-29 |
+| Status | Draft |
+| Version | v.7 |
+| Date | 2026-12-30 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001](ADR-001-execution-model.md), [ADR-010](ADR-010-process-data-model.md), §2.2, [ADR-018](ADR-018-boundary-events-and-activity-interruption.md), §2.2 and §2.6, [ADR-006](ADR-006-events-and-subscriptions.md), §2.6 and §2.7, [ADR-019](ADR-019-definition-versioning.md), [SAD-001](SAD-001-vision-and-architecture.md), §15.3 |
 
@@ -336,7 +336,11 @@ scope, and adds exactly what the standard demands and forbids:
   instead.
 - **No boundary events** on it (§13.5.4).
 - **Runs in the parent's data context** (§13.5.4): its inner nodes read the
-  enclosing scope through the §2.4 walk-up, like any inner node.
+  enclosing scope through the §2.4 walk-up, like any inner node, and **write to it**: what a
+  step of the handler puts out stays after the handler has ended. Only the Data Objects that
+  the Event Sub-Process declares itself are its own and end with it, and so does the data
+  that the engine keeps for its iterations. This holds for every start, interrupting or not.
+  An embedded Sub-Process inside the handler keeps its own scope, as anywhere.
 
 **Arming — the boundary-watch pattern at scope granularity.** When a scope opens
 (§2.4, or the instance root at start), each event sub-process declared directly in
@@ -578,3 +582,4 @@ None.
 | v.4 | 2026-08-26 | The callee's side of the I/O mapping moves to [ADR-040](ADR-040-process-io-contract.md) and is pointed at rather than restated: the process's own declared inputs and outputs, launch binding, completion reading, and the launch-time by-name validation of the caller's parameters against the resolved callable. Pointers only; no execution semantics change. |
 | v.5 | 2026-08-28 | **The callable reference and its resolver seam** (§2.7): a `calledElement` may be qualified by the namespace of the document that declared the callable; a host-supplied resolver turns a reference into a registry key at call time, outside every engine lock; the default resolver keeps the unqualified case exact and refuses a qualified one by name. §2.7 also decides the **GlobalTask family** — a global task is a callable process whose body is that one task, registered under its id with the callable's `ioSpecification` as the process contract, so reuse stays by reference. Both are engine choices on ground the standard leaves to the tool. The document is also **rewritten for currency**: the version blockquote, the landed-slice rollout plan and the "when it lands" forward references are gone, §2.8 becomes the register of composites decided by their own ADRs, §2.4 stops prescribing who drives a composite's execution ([ADR-025](ADR-025-activity-iteration-loop-and-multi-instance.md), §2.12 owns that), and the cross-doc pins are re-verified. |
 | v.6 | 2026-12-29 | **Draft.** **§2.10: concurrent handlers share the payload of the trigger.** |
+| v.7 | 2026-12-30 | **Draft.** **§2.10: an Event Sub-Process writes to the enclosing scope.** v.6 named the reads only. |

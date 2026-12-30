@@ -3,6 +3,7 @@ package events
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
@@ -132,7 +133,15 @@ func (ec *endConfig) setCompensation(ced *CompensationEventDefinition) error {
 }
 
 // setError implements errorAdder interface.
+//
+// An End Event throws its error, so it needs a code (ADR-006, §2.6).
 func (ec *endConfig) setError(eed *ErrorEventDefinition) error {
+	if strings.TrimSpace(eed.ErrorCode()) == "" {
+		return errs.New(
+			errs.M("NewEndEvent: the error of end event %q has no code", ec.name),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
 	ec.defs = append(ec.defs, eed)
 
 	return nil

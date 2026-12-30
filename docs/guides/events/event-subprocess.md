@@ -223,6 +223,9 @@ Behavior worth knowing:
   own child scope **without** cancelling the scope, and it can re-fire unlimited
   times. The scope completes once its own work *and* every handler instance
   drain.
+- **It writes to the scope around it.** What a step of the handler puts out stays after the
+  handler has ended, and the scope sees it at once. The Data Objects that the handler declares
+  itself, and the data of its iterations, end with it.
 - **An armed handler keeps the instance in memory.** With a repository an idle
   instance leaves memory while it waits, but nothing outside it can receive the
   event of a handler. After a restart a handler with a duration timer counts its

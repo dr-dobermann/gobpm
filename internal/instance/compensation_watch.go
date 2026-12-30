@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"slices"
 	"strconv"
 
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
@@ -88,14 +89,14 @@ func (ls *loopState) applyCompensate(ctx context.Context, ev trackEvent) {
 	})
 
 	sweep := &compSweep{
-		path: ev.track.scopePath,
+		path: ls.compensatedScope(ev.track.scopePath, ev.compRef),
 		wait: ev.compWait,
 	}
 	if ev.compWait {
 		sweep.thrower = ev.track
 	}
 
-	sweep.queue = ls.collectCompensation(ev.track.scopePath, ev.compRef)
+	sweep.queue = ls.collectCompensation(sweep.path, ev.compRef)
 
 	if len(sweep.queue) == 0 {
 		ls.reportUnresolvedCompensation(ev)
@@ -118,27 +119,36 @@ func (ls *loopState) collectCompensation(
 ) []*ledgerEntry {
 	book := ls.ledgers[path]
 
-	if ref == "" {
-		delete(ls.ledgers, path)
+	if ref != "" {
+		rest, found := extractLedgerEntry(book, ref)
+		ls.ledgers[path] = rest
 
-		out := make([]*ledgerEntry, 0, len(book))
-		for i := len(book) - 1; i >= 0; i-- {
-			if book[i].handlerID != "" {
-				out = append(out, book[i])
-			}
+		if found == nil {
+			return nil
 		}
 
-		return out
+		return []*ledgerEntry{found}
 	}
 
-	rest, found := extractLedgerEntry(book, ref)
+	var out, rest []*ledgerEntry
+
+	// an entry without a handler only carries those folded into it, and a targeted throw
+	// may still ask for them (ADR-026, §2.11). In a compensation handler the throw means the
+	// Sub-Process that it undoes, and not what the handler has completed (ADR-026, §2.2)
+	undoes := ls.undoes(path)
+
+	for _, le := range book {
+		if le.handlerID == "" || undoes && !le.inherited {
+			rest = append(rest, le)
+		} else {
+			out = append(out, le)
+		}
+	}
+
+	slices.Reverse(out)
 	ls.ledgers[path] = rest
 
-	if found == nil || found.handlerID == "" {
-		return nil
-	}
-
-	return []*ledgerEntry{found}
+	return out
 }
 
 // extractLedgerEntry removes and returns the entry with activityID == ref,
@@ -149,7 +159,7 @@ func extractLedgerEntry(
 	ref string,
 ) ([]*ledgerEntry, *ledgerEntry) {
 	for i, le := range book {
-		if le.activityID == ref {
+		if le.activityID == ref && le.handlerID != "" {
 			return append(book[:i:i], book[i+1:]...), le
 		}
 
@@ -167,7 +177,13 @@ func extractLedgerEntry(
 // spawns its handler as a track (the runScopeHandler spawn shape). The sweep
 // advances on the handler track's evEnded and aborts on its evFailed.
 func (ls *loopState) runNextCompensation(ctx context.Context, sweep *compSweep) {
-	if ls.stopping || len(sweep.queue) == 0 {
+	if ls.stopping {
+		ls.returnToLedger(sweep)
+
+		return
+	}
+
+	if len(sweep.queue) == 0 {
 		ls.finishSweep(ctx, sweep)
 
 		return
@@ -210,16 +226,7 @@ func (ls *loopState) runNextCompensation(ctx context.Context, sweep *compSweep) 
 	}
 
 	ht.scopePath = sweep.path
-	if le.handlerEventSub {
-		// the handler is a compensation Event Sub-Process: it parks as a scope host
-		// and its fresh child scope is seeded with the snapshot at open (shadowing
-		// reads).
-		ht.compScopeSeed = le.snapshot
-	} else {
-		// a boundary-handler activity reads the snapshot through its frame
-		// inputs; its writes commit to the live scope (ADR-026, §2.5).
-		ht.compFrameSeed = le.snapshot
-	}
+	le.seedHandler(ht)
 
 	ls.sweeps[ht.ID()] = &sweepRun{sweep: sweep, entry: le}
 	ls.inst.trackCount.Add(1)
@@ -261,54 +268,6 @@ func (ls *loopState) compensationNodeByID(id string) (flow.Node, bool) {
 	}
 
 	return nil, false
-}
-
-// sweepRun ties a spawned handler track to its sweep and the entry it
-// compensates, for the evEnded/evFailed hooks.
-type sweepRun struct {
-	sweep *compSweep
-	entry *ledgerEntry
-}
-
-// compensationTrackEnded advances the sweep when a handler track finishes
-// (ADR-026, §2.7): an end reports Compensated, also for a handler that was
-// canceled, and runs the next entry unless the instance is stopping; a failure
-// aborts the sweep (#434) — the handler's fault travels the ordinary Error chain
-// (`Compensating → Failed`). When the sweep is over either way, finishSweep
-// resumes the thrower. Returns false when the track is not a sweep handler. Runs
-// on the loop goroutine.
-func (ls *loopState) compensationTrackEnded(
-	ctx context.Context,
-	t *track,
-	failed bool,
-) bool {
-	run, ok := ls.sweeps[t.ID()]
-	if !ok {
-		return false
-	}
-
-	delete(ls.sweeps, t.ID())
-
-	if failed {
-		ls.finishSweep(ctx, run.sweep)
-
-		return true
-	}
-
-	ls.inst.report(observability.Fact{
-		Kind:     observability.KindCompensation,
-		Phase:    observability.PhaseCompensated,
-		NodeID:   run.entry.activityID,
-		NodeName: run.entry.activityName,
-		Details: map[string]string{
-			observability.AttrScopePath: string(run.sweep.path),
-			observability.AttrOrdinal:   strconv.Itoa(run.entry.ordinal),
-		},
-	})
-
-	ls.runNextCompensation(ctx, run.sweep)
-
-	return true
 }
 
 // finishSweep resumes a wait-for-completion thrower once the sweep has
@@ -354,6 +313,8 @@ func (ls *loopState) adoptRestoredSweeps(ctx context.Context) error {
 	if err := ls.endHandlerCalls(); err != nil {
 		return err
 	}
+
+	var idle []*compSweep
 
 	for i := range ls.inst.restoredSweeps {
 		rec := &ls.inst.restoredSweeps[i]
@@ -416,7 +377,16 @@ func (ls *loopState) adoptRestoredSweeps(ctx context.Context) error {
 			sweep.queue = append(sweep.queue, entry)
 		}
 
-		ls.runNextCompensation(ctx, sweep)
+		if len(sweep.queue) == 0 {
+			idle = append(idle, sweep)
+		} else {
+			ls.runNextCompensation(ctx, sweep)
+		}
+	}
+
+	// an abort may wait for the others, so these are the last
+	for _, sweep := range idle {
+		ls.finishSweep(ctx, sweep)
 	}
 
 	return nil
@@ -450,26 +420,26 @@ func (ls *loopState) reportUnresolvedCompensation(ev trackEvent) {
 	})
 }
 
-// seedFrameInputs loads a compensation snapshot into an execution frame's
-// INPUT side (ADR-026, §2.5): reads resolve frame-first, and Commit pushes
-// only outputs and puts — so the snapshot is a pure read surface. Runs on the
+// seedFrame gives a compensation handler the snapshot of its activity as the local data
+// of its frame (ADR-026, §2.5): reads resolve there first, and a commit doesn't touch
+// them. They are copies, so another run of the handler reads the same. Runs on the
 // handler track's goroutine.
-func seedFrameInputs(f *scope.Frame, seed []data.Data) error {
-	params := make([]*data.Parameter, 0, len(seed))
+func seedFrame(f *scope.Frame, seed []data.Data) error {
+	local := make([]data.Data, 0, len(seed))
 
 	for _, d := range seed {
-		p, ok := d.(*data.Parameter)
-		if !ok {
+		cp, err := cloneNamed(d.Name(), d)
+		if err != nil {
 			return errs.New(
-				errs.M("compensation snapshot datum %q isn't a parameter",
-					d.Name()),
-				errs.C(errorClass, errs.TypeCastingError))
+				errs.M("couldn't copy %q of the compensation snapshot", d.Name()),
+				errs.C(errorClass, errs.OperationFailed),
+				errs.E(err))
 		}
 
-		params = append(params, p)
+		local = append(local, cp)
 	}
 
-	return f.InstantiateInputs(params)
+	return f.BindLocal(local...)
 }
 
 // applyThrowPropagation routes the non-fault throw propagations — Escalation

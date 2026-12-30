@@ -417,7 +417,7 @@ func TestEscalationHandlerBudgetSpentPropagates(t *testing.T) {
 		"a spent-budget interrupting handler does not catch")
 }
 
-// TestEscalationBoundaryOnNonHost: escalationBoundaryOn returns nil for a node
+// TestEscalationBoundaryOnNonHost: boundaryFor returns nil for a node
 // that cannot host boundaries (a plain flow node in the scope chain), the
 // defensive guard the scope walk relies on (SRD-058 FR-2).
 func TestEscalationBoundaryOnNonHost(t *testing.T) {
@@ -426,5 +426,5 @@ func TestEscalationBoundaryOnNonHost(t *testing.T) {
 	start, err := events.NewStartEvent("s")
 	require.NoError(t, err)
 
-	require.Nil(t, escalationBoundaryOn(start, "E"))
+	require.Nil(t, boundaryFor(start, escalationCodeOf, "E"))
 }

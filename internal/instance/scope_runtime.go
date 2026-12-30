@@ -1150,18 +1150,12 @@ func (ls *loopState) endScopeEarly(
 // stopScopeWork ends the work of a scope and of those under it: its ledgers, its
 // compensations and its tracks with their loop state.
 func (ls *loopState) stopScopeWork(path scope.DataPath) {
+	ls.breakOffSweeps(path, "")
+
 	// a canceled scope's eligibility window closes with it: its completion
 	// ledger (and every ledger under it) discards — the canceled work's
 	// completed activities are no longer compensable (ADR-028, §2.3).
 	ls.discardLedgers(path)
-
-	// a compensation running there is abandoned too: the end of its handler must
-	// not start the next one in a closed scope.
-	for id, run := range ls.sweeps {
-		if underScope(run.sweep.path, path) {
-			delete(ls.sweeps, id)
-		}
-	}
 
 	for _, t := range ls.inst.tracks {
 		if !underScope(t.scopePath, path) {

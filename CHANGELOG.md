@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: `events.NewEndEvent` refuses an error without a code** (#427). Such an End Event ended its
+  branch as if nothing had happened.
 - **Breaking: a wait for a message in the body of a parallel Multi-Instance needs an iteration
   correlation** (#416, ADR-006 v.8). A process with a message catch, a `ReceiveTask`, a message
   boundary or an Event Sub-Process that a message starts, without
@@ -220,6 +222,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A compensation handler that fails doesn't end the compensation** (#434, ADR-026, §2.11). The
+  other activities were never compensated, no fact named them, and a Transaction left through
+  its Cancel boundary as if all were undone. The rest waits for the incident now; a retry has
+  the snapshot of the activity, which it lost, and *resolve* goes on with the rest. If an Event
+  Sub-Process of the scope catches the error, it can compensate the rest.
+- **A compensation handler that is canceled is reported as `Terminated`** (#446), where the facts
+  said `Compensated`. A handler whose error is caught is reported as `Failed`.
+- **A throw in an Event Sub-Process compensates the scope around it**, in a compensation handler
+  the Sub-Process which it undoes. It looked into the Event Sub-Process itself, whose activities
+  only a throw that names them compensates now.
+- **The Cancel of a Transaction waits for a compensation that already runs in it** (ADR-028,
+  §2.3). The Transaction left at once, and the rest wasn't undone.
+- **A compensation of a whole scope leaves a completed Sub-Process without a handler in the
+  ledger**, so that a later throw can still name an activity in it.
+- **What an Event Sub-Process writes stays** (#435, ADR-023, §2.10). Its results went into a scope of
+  its own and were dropped with it, compensation included. They go to the scope around it now. Its
+  own Data Objects and the data of its iterations end with it, as before.
+- **A compensation handler at a boundary works in a process with properties or Data Objects**
+  (#435). It failed with "compensation snapshot datum isn't a parameter", or, if it had an input
+  with a name of the snapshot, with "duplicate parameter name".
+- **An Error event without a code catches any BPMN error** (#427), as BPMN Table 10.90 says; it
+  caught nothing. `events.NewAnyErrorEventDefinition` builds one without an `Error`, and the
+  import takes an `errorEventDefinition` without an `errorRef`. On one level the matching code
+  wins, for Escalations too. A technical failure still opens an incident.
+- **An Error or Escalation Event Sub-Process of the process itself starts** (#427). It was armed
+  and never asked.
 - **A message fires the boundary event of one iteration, not of all** (#416): that of its key. The
   same holds for an Event Sub-Process.
 - **A message boundary and an Event Sub-Process take part in the conversation of their instance**

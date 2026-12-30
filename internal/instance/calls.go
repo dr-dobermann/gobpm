@@ -298,7 +298,7 @@ func (ls *loopState) bindCallOutputs(entry *callEntry) error {
 		committed = append(committed, cloned)
 	}
 
-	_, err = ls.inst.sc.plane.Commit(entry.track.scopePath, committed...)
+	_, err = ls.inst.sc.plane.CommitResults(entry.track.scopePath, committed...)
 
 	return err
 }

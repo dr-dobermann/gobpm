@@ -320,7 +320,7 @@ func (ls *loopState) reattachScope(
 //
 //   - a compensation event-sub handler's ledger snapshot. Reads inside the
 //     handler resolve child-first, so the snapshot shadows the live parent
-//     data and the handler's own writes die with the scope (#435). It rides
+//     data, and what the handler writes goes to both (Scope.CommitResults). It rides
 //     the HOST, which is why the executor-driven open reaches it without the
 //     request naming it.
 //   - the composite's SubProcess-level Data Objects (ADR-030, §2.2).
@@ -329,6 +329,10 @@ func (ls *loopState) reattachScope(
 func (ls *loopState) seedOpenedScope(
 	req scopeRequest, child scope.DataPath,
 ) error {
+	if len(req.host.compFolded) > 0 {
+		ls.ledgers[child] = inheritLedger(req.host.compFolded)
+	}
+
 	if req.host.compScopeSeed != nil {
 		if _, err := ls.inst.sc.plane.Commit(
 			child, req.host.compScopeSeed...); err != nil {

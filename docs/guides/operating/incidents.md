@@ -46,7 +46,10 @@ boundary events carry over without re-arming: an SLA timer keeps ticking
 against the stuck node, also while the instance is out of memory and after a
 restart, and failing repeatedly never resets its clock. If the node is canceled, by
 its interrupting boundary or together with the scope around it, the incident closes
-as overtaken and no one has to answer it. With
+as overtaken and no one has to answer it. A
+[compensation handler](../events/compensation.md#when-a-handler-fails) is the exception: its
+retry reads the snapshot of the activity that it undoes, and after a restart of the engine the
+handler runs again instead of keeping its incident. With
 **no policy anywhere — the default — every incident waits for an operator.**
 
 ## The operator's surface

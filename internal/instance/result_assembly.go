@@ -204,7 +204,7 @@ func (a *resultAssembly) publish(host *track) error {
 	defer a.m.Unlock()
 
 	if a.byOrdinal != nil {
-		return host.instance.sc.bindValueAt(
+		return host.instance.sc.bindResultAt(
 			host.scopePath, a.strategy.Name(), a.byOrdinal)
 	}
 
@@ -214,7 +214,7 @@ func (a *resultAssembly) publish(host *track) error {
 			a.strategy.Name(), err)
 	}
 
-	return host.instance.sc.bindValueAt(
+	return host.instance.sc.bindResultAt(
 		host.scopePath, a.strategy.Name(), m)
 }
 

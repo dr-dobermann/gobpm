@@ -314,7 +314,7 @@ func TestCaptureArms(t *testing.T) {
 			require.Equal(t, "c", doc.Calls[0].ChildID)
 		})
 
-	t.Run("ledger entries flatten with their folded children",
+	t.Run("ledger entries carry what is folded into them",
 		func(t *testing.T) {
 			inst, ls, _ := newArmedInstance(t)
 
@@ -330,9 +330,15 @@ func TestCaptureArms(t *testing.T) {
 
 			doc, reason := ls.captureDocument(context.Background())
 			require.Empty(t, reason)
-			require.Len(t, doc.Ledgers, 2, "the folded child records too")
+			require.Len(t, doc.Ledgers, 1)
 			require.Equal(t, "book", doc.Ledgers[0].ActivityID)
-			require.Equal(t, "inner", doc.Ledgers[1].ActivityID)
+			require.Len(t, doc.Ledgers[0].Folded, 1)
+			require.Equal(t, "inner", doc.Ledgers[0].Folded[0].ActivityID)
+
+			back, err := ledgerEntryFromRecord(t.Context(), &doc.Ledgers[0])
+			require.NoError(t, err)
+			require.Len(t, back.folded, 1)
+			require.Equal(t, "inner", back.folded[0].activityID)
 		})
 
 	t.Run("an uncodable committed payload defers with encode context",

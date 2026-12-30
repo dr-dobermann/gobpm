@@ -64,7 +64,7 @@ type PendingTrigger struct {
 	// boundary guards.
 	TrackID string
 	// Data is prepared node input — a task's completion outputs — committed
-	// into the woken track's scope before it fires; nil for a timer (a
+	// as a result of the step before the woken track fires; nil for a timer (a
 	// message binds its payload through the node's ProcessEvent).
 	Data []data.Data
 	// Boundary says that the trigger belongs to a boundary over the track, armed with
@@ -303,9 +303,8 @@ func (inst *Instance) restoreScopes(
 }
 
 // restoreLedgers rebuilds the compensation ledger the loop adopts at start.
-// The capture flattens folded children; they restore as sibling entries under
-// their recorded scope path — the order holds, the nesting is lost (ADR-033,
-// §5).
+// A record of Schema 7 or earlier has the folded entries beside their parent, and they stay
+// there: only a targeted throw may tell them apart.
 func (inst *Instance) restoreLedgers(
 	ctx context.Context, doc *checkpoint.Document,
 ) error {
@@ -351,6 +350,15 @@ func ledgerEntryFromRecord(
 		if err != nil {
 			return nil, err
 		}
+	}
+
+	for i := range rec.Folded {
+		folded, err := ledgerEntryFromRecord(ctx, &rec.Folded[i])
+		if err != nil {
+			return nil, err
+		}
+
+		entry.folded = append(entry.folded, folded)
 	}
 
 	return entry, nil
@@ -550,17 +558,7 @@ func (inst *Instance) continuationTrack(
 		// its settle would skip the Router (ADR-035, §2.2).
 		adHocActivity: rec.AdHocActivity,
 		trailing:      newTrailingJoins(rec.Trailing),
-	}
-
-	if len(pending.Data) > 0 {
-		if _, err := inst.sc.plane.Commit(
-			t.scopePath, pending.Data...); err != nil {
-			return nil, errs.New(
-				errs.M("Restore: couldn't commit the trigger's prepared input"),
-				errs.C(errorClass, errs.OperationFailed),
-				errs.D(observability.AttrTrackID, rec.ID),
-				errs.E(err))
-		}
+		wakeInput:     pending.Data,
 	}
 
 	// A WOKEN ITERATED ACTIVITY keeps its executor set, exactly as a track

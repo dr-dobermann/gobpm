@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.1 |
-| Date | 2026-07-20 |
+| Status | Draft |
+| Version | v.2 |
+| Date | 2026-12-30 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-006](ADR-006-events-and-subscriptions.md), §2.2 and §2.3 (the explicit deferral this ADR fulfills: the compensation-boundary eligibility window is decided there, the *handling* — throw resolution, reverse-order invocation, snapshot restore, presumed-abort, the `compensate-on-terminate` switch — is decided **here**), [ADR-018](ADR-018-boundary-events-and-activity-interruption.md) (the boundary attachment model; Compensation was deferred from its 0.1.0 trigger scope), [ADR-023](ADR-023-sub-process-and-call-activity.md) (the execution-scope tree the completion ledger lives on), [ADR-013](ADR-013-instance-observability.md) (the reserved `Compensating` slot this ADR populates), [ADR-001](ADR-001-execution-model.md), §4 (the single-writer loop that owns all compensation state) |
 
@@ -114,6 +114,13 @@ Compensation is triggered **only** by a throw Compensation Event — an
   Sub-Process; a throw at process level compensates the process's completed
   activities.
 
+**A throw inside an Event Sub-Process** means the scope around it, not what the Event
+Sub-Process has completed itself. A targeted throw finds both. In a compensation handler the
+scope around it is over, and what was completed there is kept with the entry of the
+Sub-Process: the handler gets a copy of these entries, and its throw resolves against them.
+What the handler leaves of the copy, and what it has completed itself, ends with it. A second run of the handler gets the full
+copy again.
+
 **`waitForCompletion`** (spec default `true`) governs the throwing token:
 `true` — the throw **parks** until every invoked handler completes, then
 continues (End: then ends); `false` — fire-and-forget: handlers are launched
@@ -176,6 +183,12 @@ surface** — the handler sees the world as it was when the work finished, not
 the current state. Handler **writes** go to the *current* live scope through
 the normal commit path (compensation exists to change current state — e.g.
 issue a refund record — while *reading* what the completed work knew).
+
+A handler that is an Event Sub-Process may have several steps. A later step sees what an
+earlier one has written, and the snapshot for everything else. What its steps write goes
+to the enclosing scope, as with every Event Sub-Process
+([ADR-023, §2.10](ADR-023-sub-process-and-call-activity.md)).
+
 Snapshots are per-ledger-entry; for a loop/MI activity each completed iteration
 snapshots separately (per §13.5.5's per-instance rule). The engine doesn't compensate
 iterations yet.
@@ -196,22 +209,20 @@ Compensation populates the state slot ADR-013 reserved:
 
 - Activity-side transitions (§13.5.5): `Completed → Compensating` when its
   handler is invoked; `Compensating → Compensated` on handler success;
-  `Compensating → Failed` when the handler itself fails — the handler's failure
-  is a **real fault** raised in the throwing scope's context and travels the
-  ADR-006, §2.6 Error chain (a broken undo must not vanish); `Compensating →
-  Terminated` when an instance terminate interrupts an in-flight compensation
-  (ADR-006, §2.2's mandatory default).
+  `Compensating → Failed` when the handler itself fails and nothing can repeat it
+  (§2.11); `Compensating → Terminated` when the handler is canceled: with its scope, or
+  with the instance (ADR-006, §2.2's mandatory default).
 - A dedicated **Compensation fact kind** with phases: `Thrown` (at the throw,
   with target/scope attribution), `Eligible` (a ledger entry recorded at
-  `Completed`), `Compensating`/`Compensated` per handler invocation, and
-  `Unresolved` (§2.6, echoed at Warn). The Escalation kind's shape is the
+  `Completed`), `Compensating` and one of `Compensated`, `Failed` or `Terminated` per
+  handler invocation, and `Unresolved` (§2.6, echoed at Warn). The Escalation kind's shape is the
   precedent; `Compensating`/`Compensated` fill ADR-013's reserved names.
 - **The ledger itself is observable** — it is a new first-class runtime object
   (§2.1), so its *whole* lifecycle emits facts, not only the handler firings.
   Every transition an entry can take is covered: **recorded** (`Eligible`, at
   the activity's `Completed`, carrying the completion ordinal), **folded**
   (`Folded` — a completed child scope's entries reparented into the enclosing
-  scope's ledger, §2.1), **consumed** (`Compensating`/`Compensated` above), and
+  scope's ledger, §2.1), **consumed** (`Compensating` and what follows it, above), and
   **discarded** (`Discarded` — the enclosing scope finished and its ledger,
   with any never-compensated entries and their snapshots, is dropped; the
   normal end of the ADR-006, §2.3 eligibility window, echoed at Debug). With
@@ -278,6 +289,44 @@ ADR-006, §2.2 delegated the optional extension to this ADR. Decision:
 | Error without an error handler | auto-compensates the Sub-Process's completed children (§10.7 presumed abort) | designed-for (§2.9) — errors keep the decided fault-propagation semantics meanwhile |
 | Attribute name | `waitForCompletion` (§10.4.5) | the model aligns on the spec's name — the stub's divergent field naming is corrected by the landing SRD |
 
+### 2.11 A handler that fails
+
+The standard gives the state (`Compensating → Failed`, §13.5.5) and doesn't say what becomes
+of the other activities that wait for their compensation. A sweep must not lose them, so:
+
+| The error of the handler | The handler | The rest of the sweep |
+|---|---|---|
+| is caught by a boundary event of the handler itself | `Failed` | goes on after it |
+| is caught further out, by the scope of the sweep or by one around it | `Failed` | is **broken off**: the entries that haven't begun go back into the ledger |
+| isn't caught, and opens an incident ([ADR-036, §2.1](ADR-036-incidents-and-fault-tolerance.md)) | stays `Compensating` | **waits** for the incident |
+| isn't caught, and ends the instance: in a called process, thrown by an Error End Event, or a defect of the engine | `Failed` | is discarded with the ledger |
+
+An Event Sub-Process *of the scope of the sweep* is the second row, and leaves the scope open.
+One of a scope further out closes the inner scopes, and their ledgers are discarded.
+
+- **A handler whose own boundary event has caught the error is over**, and the activity counts
+  as treated: the flow behind the boundary event is the author's other way to undo it. The
+  sweep doesn't wait for that flow. If the flow itself has to belong to the handler, the
+  handler is a Sub-Process with the boundary event inside. An interrupting boundary event of
+  another kind ends the handler as `Terminated`, and the sweep goes on too, also if the
+  handler has an open incident.
+- **An incident holds the sweep.** A retry runs the failed step again: the handler itself, with
+  the snapshot of its entry, or the step inside it. After the handler has come to its end
+  the sweep goes on. *Resolve* counts the failed step as done. After *Give up* the sweep stays where it is, as every scope with a
+  dead letter does. Whoever waits for the sweep, a throw with `waitForCompletion` or the
+  abort of a Transaction, waits meanwhile.
+- **A sweep that is broken off is over**, and nothing waits for it any more. The catching
+  boundary event ends the scope, and its ledger is discarded with a fact for each entry. An
+  Error Event Sub-Process leaves the scope open: it can compensate the rest by a throw of its
+  own, and what it leaves is discarded when the scope ends.
+- **The same holds for every end of a scope with a running sweep**, by a boundary event, a
+  Terminate or an interrupting Event Sub-Process: the running handler is `Terminated`, the
+  rest goes back into the ledger.
+
+An entry of a completed Sub-Process without a handler of its own isn't consumed by a
+scope-wide throw. It stays in the ledger with the entries folded into it, and a targeted
+throw still finds them.
+
 ## 3. Standard grounding
 
 | Claim | Source |
@@ -339,4 +388,5 @@ compensation (ADR-025).
 
 | Version | Date | Author | Change |
 |---|---|---|---|
+| v.2 | 2026-12-30 | Ruslan Gabitov | **Draft.** **§2.2: what a throw inside an Event Sub-Process means.** **§2.11: what a failing handler does to its sweep.** v.1 let the fault travel and said nothing about the entries that hadn't begun; they were consumed without a fact. §2.5: a later step of a handler sees what an earlier one has written. §2.7: `Terminated` also for a handler that is canceled with its scope. |
 | v.1 | 2026-07-20 | Ruslan Gabitov | Draft conception. Fulfills ADR-006, §2.2 and §2.3's explicit deferral: compensation handling = a loop-owned, scope-structured **completion ledger** (ordered compensable completions + per-entry **data snapshots** captured at `Completed`, folded child→parent at scope completion, discarded when the enclosing scope finishes) resolved **directly** by a throw Compensation Event — `activityRef`-targeted or scope-wide in **reverse completion order**, `waitForCompletion` parking the thrower; handlers = the boundary + `Association`/`isForCompensation` pair or the compensation Event Sub-Process, never hub-armed; unresolved throws logged (never silent, never a fault); `Completed → Compensating → Compensated/Failed/Terminated` fills ADR-013's reserved slots (handler failure = a real Error-chain fault); the **ledger's own lifecycle is observable** (recorded/`Eligible` → `Folded`* → consumed \| `Discarded`), making the observer stream the ledger's audit log. **Designed-for:** recursive default compensation of handler-less Sub-Processes; error-driven default compensation (§10.7 presumed-abort auto-sweep on a handler-less Sub-Process error); `compensate-on-terminate` as a per-process registration option (off by default). **Out of scope:** Cancel/Transaction (rides #91 on this machinery), Call Activity cross-instance compensation. Standard-grounded against §13.5.5/§10.7/§10.4.5/§13.5.6 via the vendored extract. Implementation rides the accompanying SRD. |

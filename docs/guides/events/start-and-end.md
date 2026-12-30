@@ -91,7 +91,7 @@ Message, Signal, Compensation:
 | End trigger option | Effect |
 |---|---|
 | `WithTerminateTrigger(ted)` | terminate the whole instance; the instance settles `Terminated`. |
-| `WithErrorTrigger(eed)` | end the process in error, faulting the instance with the error code (§10.5.6). |
+| `WithErrorTrigger(eed)` | throw the error, which needs a code. If no scope around it catches it, the instance fails with that code (§10.5.6). |
 | `WithCancelTrigger(ced)` | abort the enclosing Transaction Sub-Process (BPMN §10.3.5) — valid only inside a transaction. |
 | `WithEscalationTrigger(eed)` · `WithMessageTrigger(med)` · `WithSignalTrigger(sed)` · `WithCompensationTrigger(ced)` | throw the corresponding event as the branch ends. |
 
@@ -185,8 +185,8 @@ Behavior worth knowing:
   reaches a plain end ends *its own* branch; a process may hold **several** end
   events and settles `Completed` once *every* live token has reached one. A
   `Terminate` end tears the whole instance down at once (`re.Terminate()`); a
-  `Cancel` end aborts the enclosing Transaction; an `Error` end faults the
-  instance with the error code. Terminate/Cancel are checked before the emit
+  `Cancel` end aborts the enclosing Transaction; an `Error` end throws
+  its error, and the instance fails with the code if nothing catches it. Terminate/Cancel are checked before the emit
   loop, so they win over a co-located trigger.
 
 > A plain end event ends only the branch that reached it. If other branches are

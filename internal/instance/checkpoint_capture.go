@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -296,7 +297,14 @@ func (ls *loopState) captureDocument(
 	doc.Calls = ls.callRecords()
 	doc.AdHoc = ls.adHocRecords()
 	doc.Boundaries = ls.boundaryRecords()
-	doc.Incidents = inst.incidentRecords()
+	// the sweep of a compensation handler that has failed runs it again after a restart
+	// (ADR-033, §2.10)
+	doc.Incidents = slices.DeleteFunc(inst.incidentRecords(),
+		func(r checkpoint.IncidentRecord) bool {
+			_, handler := ls.sweeps[r.TrackID]
+
+			return handler
+		})
 
 	return withoutHandlers(doc), ""
 }
@@ -352,6 +360,11 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 	var out []checkpoint.BoundaryRecord
 
 	for trackID, ws := range ls.watchers {
+		// a compensation handler runs anew after a restart, and arms its own
+		if _, handler := ls.sweeps[trackID]; handler {
+			continue
+		}
+
 		t, live := ls.inst.tracks[trackID]
 		if !live {
 			continue
@@ -383,9 +396,7 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 	return out
 }
 
-// ledgerRecords flattens one scope's ledger (folded children recurse
-// into their own records under the same scope path — the ordinal +
-// activity id keep them addressable).
+// ledgerRecords encodes the entries with what is folded into them.
 func ledgerRecords(
 	ctx context.Context, path string, entries []*ledgerEntry,
 ) ([]checkpoint.LedgerRecord, error) {
@@ -398,20 +409,12 @@ func ledgerRecords(
 		}
 
 		out = append(out, rec)
-
-		folded, err := ledgerRecords(ctx, path, e.folded)
-		if err != nil {
-			return nil, err
-		}
-
-		out = append(out, folded...)
 	}
 
 	return out, nil
 }
 
-// ledgerRecordOf encodes ONE ledger entry (folded children not included — the
-// sweep queue is 1:1 entry→handler run).
+// ledgerRecordOf encodes one ledger entry with what is folded into it.
 func ledgerRecordOf(
 	ctx context.Context, path string, e *ledgerEntry,
 ) (checkpoint.LedgerRecord, error) {
@@ -420,7 +423,13 @@ func ledgerRecordOf(
 		return checkpoint.LedgerRecord{}, err
 	}
 
+	folded, err := ledgerRecords(ctx, path, e.folded)
+	if err != nil {
+		return checkpoint.LedgerRecord{}, err
+	}
+
 	return checkpoint.LedgerRecord{
+		Folded:          folded,
 		ScopePath:       path,
 		ActivityID:      e.activityID,
 		ActivityName:    e.activityName,
@@ -466,11 +475,11 @@ func (ls *loopState) callRecords() []checkpoint.CallRecord {
 func (ls *loopState) sweepRecords(
 	ctx context.Context,
 ) ([]checkpoint.SweepRecord, string) {
-	if len(ls.sweeps) == 0 {
+	if len(ls.sweeps)+len(ls.aborts) == 0 {
 		return nil, ""
 	}
 
-	out := make([]checkpoint.SweepRecord, 0, len(ls.sweeps))
+	out := make([]checkpoint.SweepRecord, 0, len(ls.sweeps)+len(ls.aborts))
 
 	for _, run := range ls.sweeps {
 		rec := checkpoint.SweepRecord{
@@ -503,6 +512,13 @@ func (ls *loopState) sweepRecords(
 		}
 
 		out = append(out, rec)
+	}
+
+	// an abort that waits for the others has nothing to undo itself
+	for path, sweep := range ls.aborts {
+		out = append(out, checkpoint.SweepRecord{
+			ScopePath: string(path), TxHostTrack: sweep.txHost.ID(),
+		})
 	}
 
 	sort.Slice(out, func(i, j int) bool {

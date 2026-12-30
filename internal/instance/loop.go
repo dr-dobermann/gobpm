@@ -120,6 +120,9 @@ type loopState struct {
 	// sweep advances on the handler's evEnded and aborts on its evFailed.
 	// Loop-owned.
 	sweeps map[string]*sweepRun
+	// aborts are the aborts whose own sweep is over, by the scope of the Transaction: they
+	// wait for the other sweeps in it.
+	aborts map[scope.DataPath]*compSweep
 	// iter mirrors each own-iteration host's decorator position for the
 	// checkpoint capture (ADR-033, §2.10), keyed by host track id. Loop-owned;
 	// dropped when the host track ends.
@@ -194,7 +197,31 @@ func newLoopState(inst *Instance) *loopState {
 		dueScopes:        map[string]struct{}{},
 		ledgers:          map[scope.DataPath][]*ledgerEntry{},
 		sweeps:           map[string]*sweepRun{},
+		aborts:           map[scope.DataPath]*compSweep{},
 	}
+}
+
+// commitWakeInputs stores what the triggers have brought for the woken tracks. It waits for
+// the scopes, because a scope decides where the results of its steps go.
+func (ls *loopState) commitWakeInputs(initial []*track) error {
+	for _, t := range initial {
+		if len(t.wakeInput) == 0 {
+			continue
+		}
+
+		if _, err := ls.inst.sc.plane.CommitResults(
+			t.scopePath, t.wakeInput...); err != nil {
+			return errs.New(
+				errs.M("couldn't commit the input of a woken track"),
+				errs.C(errorClass, errs.OperationFailed),
+				errs.D(observability.AttrTrackID, t.ID()),
+				errs.E(err))
+		}
+
+		t.wakeInput = nil
+	}
+
+	return nil
 }
 
 // adoptRestored applies the checkpoint-rebuilt state the loop adopts at start
@@ -211,6 +238,10 @@ func (inst *Instance) adoptRestored(
 	}
 
 	err := ls.adoptRestoredScopes(initial)
+	if err == nil {
+		err = ls.commitWakeInputs(initial)
+	}
+
 	if err == nil {
 		err = ls.adoptRestoredAdHoc(initial)
 	}
@@ -411,7 +442,8 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 			ls.handleScopeRequest(ctx, req)
 		}
 
-		// a request may have taken a token off its node too
+		// a request may have ended a sweep or taken a token off its node too
+		ls.finishAborts(ctx)
 		ls.askJoins()
 	}
 
@@ -487,6 +519,7 @@ func (ls *loopState) finish(ctx context.Context) {
 	// the enclosing scope of every remaining ledger — the instance itself — is
 	// finishing: the eligibility window closes, remaining entries discard
 	// (ADR-006, §2.3).
+	ls.breakOffSweeps(inst.sc.root, "")
 	ls.discardLedgers(inst.sc.root)
 
 	// The result, at the one moment after the last token ended (ADR-040, §2.9):
@@ -793,6 +826,7 @@ func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 	}
 
 	ls.applyOwned(ctx, ev)
+	ls.finishAborts(ctx)
 	ls.askJoins()
 }
 
@@ -813,12 +847,15 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 		ls.applyMoved(ctx, ev)
 
 	case evEnded:
-		// a compensation-handler track's end advances its sweep — checked first,
-		// before the standard accounting.
-		ls.compensationTrackEnded(ctx, ev.track, false)
+		// the track has done its work. What follows may end its scope, and that would
+		// close its incident as overtaken.
+		ls.closeIncidentsAtTheEnd(ev.track)
+
+		// the end of a compensation handler advances its sweep, before the standard
+		// accounting
+		ls.compensationTrackEnded(ctx, ev.track)
 		ls.active--
 		delete(ls.iter, ev.track.ID())
-		ls.closeIncidentsAtTheEnd(ev.track)
 		ls.decScope(ctx, ev.track)
 		ls.flipNotParked(ev.track)
 		ls.clearPosition(ev.track)
@@ -854,10 +891,6 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 		ls.applyParked(ev)
 
 	case evFailed:
-		// a failing compensation handler aborts its sweep (the thrower resumes —
-		// its wait is over) and then faults through the ordinary Error chain below:
-		// `Compensating → Failed` (ADR-026, §2.7).
-		ls.compensationTrackEnded(ctx, ev.track, true)
 		ls.applyFailed(ctx, ev)
 
 	case evWaiting, evWaitArmed, evTaskWaiting, evJobWaiting, evCallWaiting,
@@ -1480,14 +1513,16 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 	// nobody would take the results.
 	ls.cleanupTask(ctx, ev.track)
 
-	caught := ls.matchErrorBoundary(ctx, ev.track) ||
-		ls.matchErrorScopeChain(ctx, ev.track)
+	caught := ls.catchError(ctx, ev.track)
 
 	incident := false
 
 	// an Error boundary interrupts the step: if this was a retry, the model has
 	// decided what the operator would have (ADR-036, §2.4).
 	if caught {
+		// if it was a compensation handler with a boundary event of its own, its sweep is
+		// still there and goes on (ADR-026, §2.11)
+		ls.endHandler(ctx, ev.track.ID(), observability.PhaseFailed)
 		ls.closeIncidentsOvertaken(ctx, ev.track.ID())
 	}
 
@@ -1504,7 +1539,9 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 		if isInvariantFailure(ev.track.lastErr) ||
 			isModeledErrorEnd(ev.track) ||
 			ls.inst.parentInstanceID != "" {
+			ls.markFailing(ev.track)
 			ls.failFromTrack(ev.track)
+			ls.endHandler(ctx, ev.track.ID(), observability.PhaseFailed)
 		} else {
 			ls.raiseIncident(ctx, ev.track)
 			incident = true

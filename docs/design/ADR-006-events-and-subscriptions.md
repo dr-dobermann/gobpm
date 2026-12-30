@@ -333,6 +333,29 @@ nested one. Matching is **per Event Declaration**: a catcher for `errorRef=X` do
 not consume `errorRef=Y` (multiplicity is tracked per `(activity, EventDefinition)`
 pair — §2.2).
 
+**A catcher without a code catches any Error** (Table 10.90, BPMN §10.5.4: "to any Error if a
+name is not specified"; Table 10.88, BPMN §10.5.3: "the same errorCode or no errorCode"). Such
+a catcher has no `errorRef`, or its `Error` has no `errorCode`. Two points the standard leaves
+open are engine choices:
+
+- **The matching code wins on one level.** If one activity, or one scope, has a catcher with
+  the code and one without, the one with the code gets the Error, whatever the order in the
+  model. The level still comes first: a catcher without a code further in wins over a
+  matching one further out. An Event Sub-Process inside a scope is further in than a boundary
+  event on that scope: they are two levels.
+- **Any Error means a BPMN Error**, one that has a code. A technical failure without a code is
+  no Error in this sense and opens an incident
+  ([ADR-036, §2.1](ADR-036-incidents-and-fault-tolerance.md)): a model that means "any
+  business error" must not swallow a defect of the program.
+
+An Escalation is matched by the same rules, up to the level of the Process: an event without
+a code catches any Escalation, and the matching code wins on one level.
+
+**A throw needs a code (engine choice).** The standard lets an Error End Event have no
+`errorRef`. The engine refuses it when it is built: nobody could tell its Error from another,
+and a silent end would hide it. An activity that returns an Error with an empty code has a
+technical failure.
+
 **Catch — an Error Boundary Event (always interrupting).** A matched Error boundary
 drives its guarded activity to `Failing` (§13.3.2; `activity-lifecycle.md`) and a
 token is generated on the boundary's **exception flow**; per §10.5.6 the activity
@@ -365,7 +388,7 @@ climbs through nested scopes is decided by
 flowchart TD
   T1[Error End Event throws Error E] --> P[propagate: climb the scope chain]
   T2[activity raises an error E: Active to Failing] --> P
-  P --> M{innermost enclosing catcher with errorRef = E?}
+  P --> M{innermost enclosing catcher with errorRef = E, or without a code?}
   M -->|Error Boundary matches| C[interrupting catch: activity Failing; token on exception flow]
   M -->|no match in any scope| F[unresolved Error, logged: incident for an activity, instance fault for an Error End Event]
 ```
@@ -890,4 +913,4 @@ landed it — these are delegations, not open questions.
 | v.1 | 2026-06-18 | Ruslan Gabitov | Accepted. Event-delivery & event-triggered-cancellation conception relocated from ADR-001 and authored in full: §2.1 external-signal delivery (single serialized inbound edge, per-instance subscription identity, publication/direct/propagation/implicit reach per §10.5.1), §2.2 cancellation-trigger nodes (Terminate End Event §13.5.6 over ADR-001's cascade; interrupting/non-interrupting boundary §10.5.6/§13.5.3; Error/Escalation propagation + handler multiplicity as engine notes), §2.3 wait-node subscription **lifecycle** (subscribe/unsubscribe per subscriber kind — in-flow on arrival/consume, non-compensation boundary on activity entry/exit, compensation boundary armed on `Completed` until enclosing scope finishes; §13.5.2/§13.5.3/§13.5.5; release mechanics delegated to ADR-007, compensation *handling* + the optional off-by-default `compensate-on-terminate` extension delegated to a future Compensation ADR; terminate runs **no** compensation by default per §13.5.6), §2.4 in-memory delivery contract (subscribe-before-publish, no-waiter no-op, broker-buffered messages, non-durable; remediates audit 2.4), §2.5 sole-hub waiter lifecycle (`WaitGroup`-synchronized shutdown, no self-removal, no leak on `Stop` error, single-lock registry; remediates audit 2.5). Standard-grounded against `docs/bpmn-spec/` (§10.5.1/§10.5.6/§10.5.7, §13.5.2/§13.5.3/§13.5.6). Refines ADR-001; siblings ADR-002, ADR-007, ADR-009, ADR-013, ADR-014. Conception; implementation rides the events-workstream SRD(s). |
 | v.6 | 2026-12-28 | Ruslan Gabitov | **Accepted.** §2.4: a message that a subscription has taken and given to nobody goes back to the broker. §2.9.3: of the iterations with an equal value, the one with the lowest ordinals gets the message. Adds §2.9.5 — for an activity carrying loop characteristics the registered SUBSCRIBER is the decorator (ADR-025, §2.13): one processor identity per iterated activity. Matching is untouched — the hub still resolves an envelope to exactly one subscription by correlation (§2.9.3) and serves a signal to every subscription (§2.9.2) — and so is the receiving execution, which still captures the payload into its own frame (§2.9.1); only the registered identity moves, and with it the responsibility to dispatch to the instance owning the matched subscription. The identity is what makes the set re-armable: a sequential iteration re-arms every pass, and after a restart every waiting instance must be re-armed before any delivery is accepted — not against loss, since the broker buffers an unmatched envelope until a matching subscription appears, but against a partially armed set matching an envelope into the WRONG instance — with each execution registering as itself, no party owns either, which is why the engine refuses an iterated WAITING activity today. The decorator holds ONE subscription per definition and fans an arriving delivery out to the instances waiting on it, rather than one subscription per instance: an ordinal discriminator in the hub's entry — the alternative first reached for — would put iteration vocabulary into registration, matching and unregistration, which is iteration knowledge in a driver (ADR-025, §2.13a). Under one subscription §2.9.4's pair identity needs no amendment. Dispatch is by the trigger's NATURE — Signal, Timer and Conditional reach every waiting instance (§2.9.2 already broadcasts a signal); a Message is point-to-point and reaches exactly one, the instance whose iteration correlation matches (§2.9.3) or, when instances are indistinguishable, the first still waiting IN ORDINAL ORDER, the only order available and therefore the specified one. Consequently a PARALLEL Multi-Instance over a Message catch requires an iteration correlation key: "first in ordinal order" is defensible where exactly one instance waits at a time and arbitrary where N do. Lifetime: registered while ANY instance awaits the definition. This is also what removes the arrival-armed defect that made an iterated waiting activity unsupported — a subscription scoped to the ACTIVITY outlives every pass, so there is no per-pass arming to forget, and a restart re-arms one subscription rather than N. §2.9's opening and §2.9.3 now refer to ADR-025, whose §2.2 replaced per-instance parallel scopes with a frame per iteration and a scope only where the activity is a scope host. Three stale claims refreshed at the bump, since a version re-asserts the whole document: scope-chain Error/Escalation propagation was written twice as future work ("lands with the sub-process/boundary workstream") when ADR-023, §2.6 has long decided it — both now refer to it, alongside references for the two other delegations (ADR-007, ADR-033); and §1.1's "the runtime today moves a track to TrackWaitForEvent but the delivery edge is missing" describes the pre-ADR baseline this document removed, so it is re-tensed to say so rather than reading as current. |
 | v.7 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.5: what happens when the broker refuses a correlation key.** |
-| v.8 | 2026-12-30 | Ruslan Gabitov | **Draft.** **§2.9.3: the correlation of iterations and of the conversation holds for every wait for a message**, for a boundary event and the start of an Event Sub-Process too. A wait without a key in the body of a parallel activity is refused at registration. §2.9.1: where the item of a boundary event is written. |
+| v.8 | 2026-12-30 | Ruslan Gabitov | **Draft.** **§2.9.3: the correlation of iterations and of the conversation holds for every wait for a message**, for a boundary event and the start of an Event Sub-Process too. A wait without a key in the body of a parallel activity is refused at registration. §2.9.1: where the item of a boundary event is written. **§2.6: a catcher without a code catches any Error**, and an Error End Event needs a code. |
