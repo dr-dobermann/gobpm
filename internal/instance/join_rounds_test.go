@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
@@ -578,41 +579,17 @@ func TestATrailingIncidentAfterARestart(t *testing.T) {
 	}
 }
 
-// A dead letter that is trailing can't bring the flow that the join still needs.
-func TestATrailingDeadLetterIsNotWaitedFor(t *testing.T) {
-	for _, trailing := range []bool{false, true} {
-		ls, join, ff := joinLoop(t, "complex 2")
-		root := ls.inst.sc.root
-		first := runningAt(t, ls, join, root)
-		require.False(t, arriveAt(t, ls, join, ff[0], first))
-		ls.parked[first.ID()] = join
-
-		dead := runningAt(t, ls, ff[1].Source().Node(), root)
-		dead.running = false
-
-		if trailing {
-			dead.trailing = newTrailingJoins([]string{join.ID()})
-		}
-
-		ls.recheckJoin(join, first)
-		require.Equal(t, trailing, ls.stopping)
-		require.False(t, first.currentStep().joined, "the join hasn't fired")
-
-		if trailing {
-			require.ErrorContains(t, ls.inst.LastErr(), "activation rule is unsatisfiable")
-		}
-	}
-}
-
 // FIX-061 T-14: a token on a Complex join that hasn't parked yet is waited for, unless it
-// is trailing.
+// is trailing. The guard isn't asked before that.
 func TestATokenOnItsWayToAComplexJoin(t *testing.T) {
 	for _, trailing := range []bool{false, true} {
-		ls, join, ff := joinLoop(t, "complex 2")
+		ls, join, ff := joinLoop(t, "complex 1")
 		root := ls.inst.sc.root
 		first := runningAt(t, ls, join, root)
-		require.False(t, arriveAt(t, ls, join, ff[0], first))
+		require.NoError(t, join.(exec.ActivationJoin).
+			Record(first.scopeID, ff[0].ID(), first.ID()))
 
+		first.parkCh = make(chan struct{}, 1)
 		ls.parked[first.ID()] = join
 		coming := runningAt(t, ls, join, root)
 
@@ -621,8 +598,8 @@ func TestATokenOnItsWayToAComplexJoin(t *testing.T) {
 		}
 
 		ls.recheckJoin(join, first)
-		require.Equal(t, trailing, ls.stopping,
-			"with nobody else to come the join can't fire")
+		require.Equal(t, trailing, first.currentStep().joined)
+		require.False(t, ls.stopping)
 	}
 }
 
@@ -636,10 +613,9 @@ func TestAnInterruptedTokenIsNotNoted(t *testing.T) {
 	require.False(t, ls.takeArrival(tr, join))
 	require.NoError(t, ls.inst.LastErr())
 
-	dec, err := join.(*gateways.ComplexGateway).Recheck(tr.scopeID, nil,
-		fixedFlowChecker{})
+	dec, err := join.(*gateways.ComplexGateway).Recheck(tr.scopeID, nil)
 	require.NoError(t, err)
-	require.False(t, dec.Fired || dec.Aborted, "nothing is noted")
+	require.False(t, dec.Fired, "nothing is noted")
 }
 
 // FIX-061 T-16: two tokens have come by one flow. The one that waits isn't given up while

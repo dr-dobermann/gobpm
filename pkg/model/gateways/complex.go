@@ -199,10 +199,9 @@ func WithActivation(triples ...Triple) ComplexOption {
 // Diverging, it is the inclusive split (ADR-005, §2.9) — it forks the conditionally-true
 // outgoing subset. Converging, it is an activation-driven synchronizing join: it owns
 // its arrival state, separate for each execution scope, under its own mutex (ADR-005,
-// §2.4 and §2.4.1, ADR-009) and decides fire / park / abort against its activation rule
-// — a disjunction of Triples — using a data-guard evaluator and reachability supplied by
-// the instance loop. Unlike at the OR-join, a token that is lost never makes it fire. It
-// aborts when no triple can be satisfied any more.
+// §2.4 and §2.4.1, ADR-009), and it fires or waits by its activation rule, a disjunction of
+// Triples, whose data guards the instance loop evaluates. Unlike at the OR-join, a token
+// that is lost never makes it fire.
 type ComplexGateway struct {
 	joinScopes
 	activation []Triple
@@ -313,14 +312,13 @@ func (cg *ComplexGateway) RequiresFlows() bool {
 		func(t Triple) bool { return len(t.required) != 0 })
 }
 
-// Recheck is the loop's activation decision for the scope scopeID (ADR-005, §2.11): it
-// fires when a triple is satisfied (the latest of the tokens that it takes is the
-// survivor), aborts when the rule is unsatisfiable, or waits. It runs after an arrival
-// parks and whenever a token of its scope leaves a node: that can make the rule
-// unsatisfiable, and a guard may have become true since. Atomic under the gateway's own
-// mutex.
+// Recheck is the loop's activation decision for the scope scopeID (ADR-005, §2.11): the
+// join fires when a triple is satisfied, and the latest of the tokens that it takes is the
+// survivor; otherwise it waits. It runs after an arrival parks and whenever a token of the
+// scope leaves a node, because a guard may have become true since. Atomic under the
+// gateway's own mutex.
 func (cg *ComplexGateway) Recheck(
-	scopeID string, eval exec.GuardEval, fc exec.FlowChecker,
+	scopeID string, eval exec.GuardEval,
 ) (exec.Decision, error) {
 	cg.mu.Lock()
 	defer cg.mu.Unlock()
@@ -330,99 +328,66 @@ func (cg *ComplexGateway) Recheck(
 		return exec.Decision{}, nil
 	}
 
-	return cg.decide(st, eval, fc)
+	return cg.decide(st, eval)
 }
 
-// decide evaluates the activation rule against the arrivals of one scope and
-// reachability. Fire when some triple is satisfied; abort when every triple is dead;
-// otherwise wait. The caller holds cg.mu.
+// decide takes the first triple that the arrivals of one scope satisfy. The caller holds
+// cg.mu.
 func (cg *ComplexGateway) decide(
-	st *joinState, eval exec.GuardEval, fc exec.FlowChecker,
+	st *joinState, eval exec.GuardEval,
 ) (exec.Decision, error) {
-	reachable, err := fc.CheckFlows(cg, st.unmarked(cg.Incoming()))
-	if err != nil {
-		// A reachability error is treated conservatively: wait (no fire, no abort).
-		return exec.Decision{}, nil
-	}
-
-	reachableIDs := flowIDSet(reachable)
-	anyAlive := false
-
 	for _, t := range cg.activation {
-		fireable, alive, err := evalTriple(st, t, eval, reachableIDs)
+		ok, err := satisfied(st, t, eval)
 		if err != nil {
 			return exec.Decision{}, err
 		}
 
-		if fireable {
-			taken := st.firing()
-			survivor := taken[len(taken)-1].trackID // the latest of them
-
-			flows := make([]string, len(taken))
-			for i, a := range taken {
-				flows[i] = a.flowID
-			}
-
-			return exec.Decision{
-				Fired:    true,
-				Survivor: survivor,
-				Merged:   absorbed(taken, survivor),
-				Flows:    flows,
-			}, nil
+		if !ok {
+			continue
 		}
 
-		if alive {
-			anyAlive = true
-		}
-	}
+		taken := st.firing()
+		survivor := taken[len(taken)-1].trackID // the latest of them
 
-	if !anyAlive {
-		// the arrivals stay: the loop fails the instance, and a later Recheck finds the
-		// same abort
-		return exec.Decision{Aborted: true}, nil
+		flows := make([]string, len(taken))
+		for i, a := range taken {
+			flows[i] = a.flowID
+		}
+
+		return exec.Decision{
+			Fired:    true,
+			Survivor: survivor,
+			Merged:   absorbed(taken, survivor),
+			Flows:    flows,
+		}, nil
 	}
 
 	return exec.Decision{}, nil
 }
 
-// evalTriple reports whether a triple fires now, and whether it can still fire later
-// (alive). While its count or a required flow is missing it doesn't fire, its guard isn't
-// asked, and it is alive as long as the reachable flows can bring what is missing. When
-// they are there, the guard decides, and a false one may still become true while a token
-// can come by a flow that has none: then the join is asked again (ADR-005, §2.11).
-func evalTriple(
-	st *joinState, t Triple, eval exec.GuardEval, reachableIDs map[string]bool,
-) (fireable, alive bool, err error) {
+// satisfied reports whether a triple holds now. Its guard is asked only when its count and
+// its required flows are there (ADR-005, §2.11).
+func satisfied(st *joinState, t Triple, eval exec.GuardEval) (bool, error) {
 	marked := map[string]bool{}
 	for _, a := range st.arrivals {
 		marked[a.flowID] = true
 	}
 
-	missing := len(marked) < t.count
-	alive = len(marked)+len(reachableIDs) >= t.count
+	if len(marked) < t.count {
+		return false, nil
+	}
 
 	for _, req := range t.required {
 		if !marked[req] {
-			missing = true
-			alive = alive && reachableIDs[req]
+			return false, nil
 		}
 	}
 
-	if missing {
-		return false, alive, nil
+	if t.cond == nil {
+		return true, nil
 	}
 
-	if t.cond != nil {
-		if fireable, err = eval(t.cond); err != nil {
-			return false, false, err
-		}
-
-		if !fireable {
-			return false, len(reachableIDs) > 0, nil
-		}
-	}
-
-	return true, true, nil
+	return eval(t.cond)
 }
 
 // Validate is the registration-time check (called by Process.Validate once the
@@ -468,19 +433,6 @@ func (cg *ComplexGateway) Validate() error {
 	}
 
 	return nil
-}
-
-// flowIDSet returns the set of ids of the given flows.
-func flowIDSet(flows []*flow.SequenceFlow) map[string]bool {
-	s := make(map[string]bool, len(flows))
-
-	for _, f := range flows {
-		if f != nil {
-			s[f.ID()] = true
-		}
-	}
-
-	return s
 }
 
 // interface checks

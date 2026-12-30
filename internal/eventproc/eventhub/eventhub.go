@@ -46,11 +46,16 @@ type (
 	// EventHub processes all registration requests from EventProcessors
 	// for specific eventDefinition.
 	// It keeps one eventWaiter per eventDefinition; the processors that are
-	// registered for the definition share it.
+	// registered for the definition share it. A timer is the exception: each processor
+	// has a waiter of its own, because the waiter is its schedule (ADR-006, §2.9.2).
 	EventHub struct {
-		ctx     context.Context
-		rt      renv.EngineRuntime
+		ctx context.Context
+		rt  renv.EngineRuntime
+		// waiters holds the registered waiters by waiterKey.
 		waiters map[string]eventproc.EventWaiter
+		// timerKeys gives the key of a timer in waiters by the id of its waiter, which is
+		// all that a waiter tells when it fires. Maintained under m alongside waiters.
+		timerKeys map[string]string
 		// signalIdx groups the registered signal waiters by signal name, so a thrown
 		// signal reaches its catchers by an O(1) name lookup instead of scanning every
 		// waiter (ADR-017, §2). One entry per waiter (per catch eDef.ID()), not per
@@ -83,6 +88,7 @@ func New(rt renv.EngineRuntime) (*EventHub, error) {
 	eh := &EventHub{
 		rt:        rt,
 		waiters:   map[string]eventproc.EventWaiter{},
+		timerKeys: map[string]string{},
 		signalIdx: map[string][]eventproc.EventWaiter{},
 		starting:  map[string]int{},
 		events:    []flow.EventDefinition{},
@@ -224,20 +230,12 @@ func (eh *EventHub) RegisterPersistentEvent(
 // boundary a host reaches: EventProcessor is a PUBLIC contract (pkg/eventproc),
 // so anything can implement it.
 //
-// Beyond the nil check it requires the processor's dynamic type to be
-// COMPARABLE. A waiter identifies its processors by value — slices.Index over
-// the interface — which is what makes a repeated registration idempotent and
-// lets one processor unregister without disturbing another. Identity by ID()
-// could not replace it: a snapshot clone preserves element ids, so two
-// instances of one process registering the same catch node present two
-// distinct processors carrying the SAME id, and matching on it would let one
-// instance unregister the other's wait.
-//
-// Go does not report false when two interface values of one uncomparable
-// dynamic type meet — it panics. A host implementing EventProcessor on a
-// struct with a slice or map field would therefore crash the hub on its SECOND
-// registration for a definition, inside a waiter, far from the call that
-// caused it. Refusing it here names the type and says what to do instead.
+// A processor is known by its ID: a second registration under one ID is the same
+// subscriber. Beyond the nil check the processor's dynamic type has to be COMPARABLE,
+// because Go panics when two interface values of one uncomparable type are compared, and
+// code that holds a processor may do that. A host that implements EventProcessor on a
+// struct with a slice or map field is refused here, where the error can name the type
+// and say what to do instead.
 func checkProcessor(ep eventproc.EventProcessor, method string) error {
 	if ep == nil {
 		return errs.New(
@@ -248,8 +246,8 @@ func checkProcessor(ep eventproc.EventProcessor, method string) error {
 	if t := reflect.TypeOf(ep); !t.Comparable() {
 		return errs.New(
 			errs.M("EventHub.%s: an EventProcessor of the uncomparable type "+
-				"%s isn't allowed — a waiter identifies its processors by "+
-				"value; register a pointer to it instead", method, t),
+				"%s isn't allowed — two of them can't be "+
+				"compared; register a pointer to it instead", method, t),
 			errs.C(errorClass, errs.InvalidParameter))
 	}
 
@@ -299,7 +297,9 @@ func (eh *EventHub) registerWaiter(
 	// FAST PATH — an existing waiter just gains a processor. The registry half
 	// runs under the lock; the joining processor's correlation keys reach the
 	// broker after it is released.
-	joined, w, err := eh.joinExistingWaiter(ep, eDef)
+	key := waiterKey(eDef, ep)
+
+	joined, w, err := eh.joinExistingWaiter(key, ep, eDef)
 	if err != nil {
 		return err
 	}
@@ -344,7 +344,7 @@ func (eh *EventHub) registerWaiter(
 			errs.E(err))
 	}
 
-	return eh.publishWaiter(ep, eDef, w)
+	return eh.publishWaiter(key, ep, eDef, w)
 }
 
 // endStart ends what joinExistingWaiter has begun by not finding a waiter: the new one is
@@ -452,10 +452,10 @@ func (eh *EventHub) undoFailedJoin(
 		"orphaned_processors", len(w.EventProcessors()))
 }
 
-// joinExistingWaiter adds ep to the waiter already serving eDef, if there is
+// joinExistingWaiter adds ep to the waiter already serving eDef under key, if there is
 // one. Registry work only, so it runs under eh.m.
 func (eh *EventHub) joinExistingWaiter(
-	ep eventproc.EventProcessor, eDef flow.EventDefinition,
+	key string, ep eventproc.EventProcessor, eDef flow.EventDefinition,
 ) (joined bool, w eventproc.EventWaiter, err error) {
 	eh.m.Lock()
 	defer eh.m.Unlock()
@@ -467,7 +467,7 @@ func (eh *EventHub) joinExistingWaiter(
 			errs.D(observability.AttrEventDefinitionID, eDef.ID()))
 	}
 
-	w, ok := eh.waiters[eDef.ID()]
+	w, ok := eh.waiters[key]
 	if !ok {
 		eh.starting[eDef.ID()]++
 
@@ -477,7 +477,7 @@ func (eh *EventHub) joinExistingWaiter(
 	err = w.AddEventProcessor(ep)
 	if errors.Is(err, eventproc.ErrWaiterOver) {
 		// it has ended and is about to say so
-		eh.dropWaiterLocked(eDef.ID(), w)
+		eh.dropWaiterLocked(key, w)
 		eh.starting[eDef.ID()]++
 
 		return false, nil, nil
@@ -502,12 +502,12 @@ func (eh *EventHub) joinExistingWaiter(
 // waiter's Stop unsubscribes from the host broker, which is the same foreign
 // call the build path must not hold the lock across.
 func (eh *EventHub) publishWaiter(
-	ep eventproc.EventProcessor, eDef flow.EventDefinition, w eventproc.EventWaiter,
+	key string, ep eventproc.EventProcessor, eDef flow.EventDefinition, w eventproc.EventWaiter,
 ) error {
 	eh.m.Lock()
 
 	stopped := eh.getState() == hubStopped
-	winner, lost := eh.waiters[eDef.ID()]
+	winner, lost := eh.waiters[key]
 
 	var addErr error
 
@@ -517,19 +517,13 @@ func (eh *EventHub) publishWaiter(
 
 	// the winner has ended already, so this one takes its place
 	if errors.Is(addErr, eventproc.ErrWaiterOver) {
-		eh.dropWaiterLocked(eDef.ID(), winner)
+		eh.dropWaiterLocked(key, winner)
 
 		lost, addErr = false, nil
 	}
 
 	if !stopped && !lost {
-		eh.waiters[eDef.ID()] = w
-
-		// A new signal waiter joins the name index; the join paths create no waiter
-		// and leave the index untouched.
-		if name, ok := signalName(eDef); ok {
-			eh.signalIdx[name] = append(eh.signalIdx[name], w)
-		}
+		eh.putWaiterLocked(key, w)
 	}
 
 	eh.m.Unlock()
@@ -610,6 +604,7 @@ func (eh *EventHub) Shutdown(ctx context.Context) error {
 	}
 	// Remove all up front: the registry is clean regardless of any Stop error.
 	eh.waiters = map[string]eventproc.EventWaiter{}
+	eh.timerKeys = map[string]string{}
 	eh.signalIdx = map[string][]eventproc.EventWaiter{}
 	eh.m.Unlock()
 
@@ -687,9 +682,11 @@ func (eh *EventHub) UnregisterEvent(
 	// registerWaiter find this waiter still mapped and attach a processor to it
 	// — after which this call would stop and unmap it, and that registration's
 	// events would never arrive, with no error anywhere.
+	own := timerKey(eDefID, ep.ID())
+
 	eh.m.Lock()
 
-	w, ok := eh.waiters[eDefID]
+	key, w, ok := eh.waiterOfLocked(eDefID, own)
 	if !ok {
 		eh.m.Unlock()
 
@@ -717,7 +714,7 @@ func (eh *EventHub) UnregisterEvent(
 	last := len(w.EventProcessors()) == 0
 	if last {
 		// Remove it here, under the same lock that observed it empty.
-		eh.dropWaiterLocked(eDefID, w)
+		eh.dropWaiterLocked(key, w)
 	}
 
 	eh.m.Unlock()
@@ -738,7 +735,7 @@ func (eh *EventHub) UnregisterEvent(
 			// Put it back — only if the key is still free, since a
 			// registration may have installed its own by now — which makes
 			// the failed unregistration atomic: nothing happened.
-			eh.remapUnstopped(eDefID, w)
+			eh.remapUnstopped(key, w)
 
 			return errs.New(
 				errs.M("waiter stop failed"),
@@ -892,7 +889,8 @@ func signalName(eDef flow.EventDefinition) (string, bool) {
 }
 
 // RemoveWaiter removes the waiter registered for eDefID from the
-// EventHub waiter's list.
+// EventHub waiter's list. A timer has no such waiter: it is removed with its processor
+// or by its last firing.
 func (eh *EventHub) RemoveWaiter(eDefID string) error {
 	eDefID = strings.TrimSpace(eDefID)
 	if eDefID == "" {
@@ -917,15 +915,76 @@ func (eh *EventHub) RemoveWaiter(eDefID string) error {
 	return nil
 }
 
+// waiterKey is the key of the waiter that serves ep for eDef: the id of the definition,
+// and for a timer also the processor, which has a schedule of its own (ADR-006, §2.9.2).
+func waiterKey(eDef flow.EventDefinition, ep eventproc.EventProcessor) string {
+	if eDef.Type() == flow.TriggerTimer {
+		return timerKey(eDef.ID(), ep.ID())
+	}
+
+	return eDef.ID()
+}
+
+// timerKey is the key of the timer eDefID of one processor.
+func timerKey(eDefID, epID string) string {
+	return eDefID + "\x1f" + epID
+}
+
+// waiterOfLocked finds the waiter that serves a processor for eDefID, and its key: the
+// shared one, or the timer under the key own. Caller holds eh.m.
+func (eh *EventHub) waiterOfLocked(
+	eDefID, own string,
+) (string, eventproc.EventWaiter, bool) {
+	if w, ok := eh.waiters[eDefID]; ok {
+		return eDefID, w, true
+	}
+
+	w, ok := eh.waiters[own]
+
+	return own, w, ok
+}
+
+// firedWaiterLocked finds the waiter waiterID of eDefID, and its key. For a definition
+// that isn't a timer it is the waiter that serves it now. Caller holds eh.m.
+func (eh *EventHub) firedWaiterLocked(
+	eDefID, waiterID string,
+) (string, eventproc.EventWaiter, bool) {
+	key, ok := eh.timerKeys[waiterID]
+	if !ok {
+		key = eDefID
+	}
+
+	w, ok := eh.waiters[key]
+
+	return key, w, ok
+}
+
+// putWaiterLocked installs a waiter under key, and in the index that finds it. Caller
+// holds eh.m.
+func (eh *EventHub) putWaiterLocked(key string, w eventproc.EventWaiter) {
+	eh.waiters[key] = w
+
+	eDef := w.EventDefinition()
+
+	if name, ok := signalName(eDef); ok {
+		eh.signalIdx[name] = append(eh.signalIdx[name], w)
+	}
+
+	if key != eDef.ID() {
+		eh.timerKeys[w.ID()] = key
+	}
+}
+
 // dropWaiterLocked takes a waiter the caller has ALREADY found under eh.m out
-// of the registry and its name index. It cannot fail, which is the point:
+// of the registry and its indexes. It cannot fail, which is the point:
 // UnregisterEvent's emptiness check and this removal must happen under ONE
 // acquisition, or a concurrent registration slips between them and attaches a
 // processor to a waiter this call is about to stop and unmap. Caller holds
 // eh.m.
-func (eh *EventHub) dropWaiterLocked(eDefID string, w eventproc.EventWaiter) {
+func (eh *EventHub) dropWaiterLocked(key string, w eventproc.EventWaiter) {
 	eh.removeWaiterFromIndex(w)
-	delete(eh.waiters, eDefID)
+	delete(eh.timerKeys, w.ID())
+	delete(eh.waiters, key)
 }
 
 // remapUnstopped puts back a waiter whose Stop failed, so a failed
@@ -933,19 +992,15 @@ func (eh *EventHub) dropWaiterLocked(eDefID string, w eventproc.EventWaiter) {
 // live subscription outside the map. It restores nothing if the key is taken:
 // a registration that installed its own waiter in the meantime owns the
 // definition now, and overwriting it would strand THAT one instead.
-func (eh *EventHub) remapUnstopped(eDefID string, w eventproc.EventWaiter) {
+func (eh *EventHub) remapUnstopped(key string, w eventproc.EventWaiter) {
 	eh.m.Lock()
 	defer eh.m.Unlock()
 
-	if _, taken := eh.waiters[eDefID]; taken {
+	if _, taken := eh.waiters[key]; taken {
 		return
 	}
 
-	eh.waiters[eDefID] = w
-
-	if name, ok := signalName(w.EventDefinition()); ok {
-		eh.signalIdx[name] = append(eh.signalIdx[name], w)
-	}
+	eh.putWaiterLocked(key, w)
 }
 
 // removeWaiterFromIndex drops a signal waiter from signalIdx in step with its removal
@@ -1011,7 +1066,8 @@ func (eh *EventHub) SignalCatchers(name string) int {
 // has reached a terminal state (Ended/Failed) and keeps a still-running one (a
 // persistent message waiter, or a timer mid-cycle). A waiter never removes
 // itself — it sets its own state and reports here. If another waiter has taken its
-// place, the report says nothing about that one.
+// place, the report says nothing about that one. An unknown one gets ObjectNotFound: its
+// last processor may have left before the report, and it has fired all the same.
 func (eh *EventHub) WaiterFired(eDefID, waiterID string) error {
 	eDefID = strings.TrimSpace(eDefID)
 	if eDefID == "" {
@@ -1028,9 +1084,7 @@ func (eh *EventHub) WaiterFired(eDefID, waiterID string) error {
 			errs.D(observability.AttrEventDefinitionID, eDefID))
 	}
 
-	if err := eh.retireFired(eDefID, waiterID); err != nil {
-		return err
-	}
+	err := eh.retireFired(eDefID, waiterID)
 
 	// After the unlock: the fact goes through the redactor, the filter and the logger of
 	// the host, and one of them may call the hub again.
@@ -1039,7 +1093,7 @@ func (eh *EventHub) WaiterFired(eDefID, waiterID string) error {
 		observability.AttrWaiterID:          waiterID,
 	})
 
-	return nil
+	return err
 }
 
 // retireFired removes the waiter that has fired if it has ended. Another one that has
@@ -1048,14 +1102,14 @@ func (eh *EventHub) retireFired(eDefID, waiterID string) error {
 	eh.m.Lock()
 	defer eh.m.Unlock()
 
-	w, ok := eh.waiters[eDefID]
+	key, w, ok := eh.firedWaiterLocked(eDefID, waiterID)
 
 	// A waiter serves before it is registered, and the broker may have kept a message
 	// for it. It mustn't take its early event for a sign that it is unknown and stop.
 	for !ok && eh.starting[eDefID] > 0 {
 		eh.started.Wait()
 
-		w, ok = eh.waiters[eDefID]
+		key, w, ok = eh.firedWaiterLocked(eDefID, waiterID)
 	}
 
 	if !ok {
@@ -1071,8 +1125,7 @@ func (eh *EventHub) retireFired(eDefID, waiterID string) error {
 
 	switch w.State() {
 	case eventproc.WSEnded, eventproc.WSFailed:
-		eh.removeWaiterFromIndex(w)
-		delete(eh.waiters, eDefID)
+		eh.dropWaiterLocked(key, w)
 	}
 
 	return nil

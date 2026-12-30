@@ -8,7 +8,6 @@ import (
 
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
-	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
 // errDehydrated unwinds a track whose executor the loop released while it
@@ -295,7 +294,7 @@ func (ls *loopState) handleCancelIterations(
 	ctx context.Context, req scopeRequest,
 ) {
 	for _, p := range ls.iterationScopesOf(req.host) {
-		ls.cancelScope(ctx, p, observability.PhaseCanceled)
+		ls.vacateScope(ctx, p)
 	}
 
 	if m, ok := ls.iter[req.host.ID()]; ok && req.conditionMet {

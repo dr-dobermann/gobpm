@@ -137,6 +137,10 @@ residency transition — never per checkpoint. See
 engine now. `engine_id` is the one that reports, `owner_engine_id` the one that has
 the instance, empty if none does. It is not an end of the instance.
 
+**`Stalled`** and **`Deadlocked`** (`KindScope`, Warn) say that nothing is left in a scope, or in the
+whole instance, but tokens that wait at joins. `waiting_joins` names the joins and the flows that
+have brought no token. See [What if a join can't fire](../gateways/index.md#what-if-a-join-cant-fire).
+
 ## The Observer contract
 
 An observer is the one interface a host implements to watch the engine:

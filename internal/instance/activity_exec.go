@@ -537,13 +537,11 @@ func (d *iterDecorator) awaits() awaitKind {
 	// each of them does. The rest of what they do is told by the tracks of their
 	// bodies.
 	if d.composite && len(fanned) > 0 {
-		for _, e := range fanned {
-			if e.awaits() != awaitScope {
-				return awaitNothing
-			}
+		if d.waitsForScopes(nil) {
+			return awaitScope
 		}
 
-		return awaitScope
+		return awaitNothing
 	}
 
 	// the iterations of a leaf share its track: the activity awaits whatever ANY of
@@ -568,6 +566,31 @@ func (d *iterDecorator) awaits() awaitKind {
 	}
 
 	return h.e.awaits()
+}
+
+// waitsForScopes says whether each iteration of a parallel composite waits: for the end of
+// its scope, or for the place of it if its ordinal is among queued.
+func (d *iterDecorator) waitsForScopes(queued map[int]struct{}) bool {
+	d.fannedMu.Lock()
+	fanned := d.fanned
+	d.fannedMu.Unlock()
+
+	for _, e := range fanned {
+		if e.awaits() == awaitScope {
+			continue
+		}
+
+		se, ok := e.(*scopeExec)
+		if !ok {
+			return false
+		}
+
+		if _, inQueue := queued[se.ord]; !inQueue {
+			return false
+		}
+	}
+
+	return len(fanned) > 0
 }
 
 // setFanned records the iteration set a parallel run is awaiting, so the

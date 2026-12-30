@@ -92,8 +92,7 @@ func TestComplexGuardNotBoolInstance(t *testing.T) {
 }
 
 // runToFailure runs p and asserts it terminates with a fatal error containing
-// wantErr (the Complex-join abort path; SRD-023). In-package, so the wiring's
-// abort/fail branches are recorded by the per-package coverage profile.
+// wantErr: the guard of its Complex join can't be evaluated.
 func runToFailure(t *testing.T, p *process.Process, wantErr string) {
 	t.Helper()
 
@@ -114,7 +113,7 @@ func runToFailure(t *testing.T, p *process.Process, wantErr string) {
 	require.Eventually(t,
 		func() bool { return inst.State() == Terminated },
 		5*time.Second, 5*time.Millisecond,
-		"the unsatisfiable Complex join must abort")
+		"the instance must fail")
 	require.ErrorContains(t, inst.LastErr(), wantErr)
 }
 
@@ -185,13 +184,12 @@ func TestComplexGuardInstance(t *testing.T) {
 	runToCompletion(t, p)
 }
 
-// TestComplexAbortInstance: a threshold-2 join with one branch diverted (XOR default)
-// can never reach 2, so the death-recheck aborts and the instance fails — exercises
-// recheckJoin's abort branch + fail() in-package.
-func TestComplexAbortInstance(t *testing.T) {
+// A threshold-2 join with one branch diverted (XOR default) can never reach 2, so its token
+// waits (ADR-005, §2.11).
+func TestComplexStandstillInstance(t *testing.T) {
 	_ = data.CreateDefaultStates()
 
-	p := amountProcess(t, "complex-abort", 500)
+	p := amountProcess(t, "complex-still", 500)
 
 	start, err := events.NewStartEvent("start")
 	require.NoError(t, err)
@@ -223,7 +221,11 @@ func TestComplexAbortInstance(t *testing.T) {
 	require.NoError(t, xor.UpdateDefaultFlow(df))
 	link(t, join, end1)
 
-	runToFailure(t, p, "unsatisfiable")
+	inst, cp := startJoins(t, p)
+	eventually(t, "the join can't fire",
+		func() bool { return len(cp.facts.stalled()) == 1 })
+	require.Equal(t, Active, inst.State())
+	require.NoError(t, inst.LastErr())
 }
 
 // TestComplexTrailingInstance: a threshold-1 join with an asymmetric diamond. A reaches

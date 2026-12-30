@@ -549,3 +549,51 @@ func reachedNode(inst *Instance, nodeID string) bool {
 
 	return false
 }
+
+// FIX-093 T-15: the hub still delivers for a visit that is over, and the host is at the same
+// activity again. The boundary event of the new visit isn't spent.
+func TestALateBoundaryOfAnEarlierVisit(t *testing.T) {
+	inst, host, _, _, _ := guardedHostInstance(t, &recordingProducer{}, nil)
+	tr, ls := bareTrack(t, inst, host), newLoopState(inst)
+
+	ls.armBoundaries(t.Context(), tr, host)
+	old := ls.watchers[tr.ID()][0]
+	ls.disarmBoundaries(tr.ID())
+	ls.armBoundaries(t.Context(), tr, host)
+
+	fire := func(w *boundaryWatch) {
+		ls.fireBoundary(t.Context(), trackEvent{
+			kind: evBoundary, track: tr, node: w.boundary, eDef: w.def, watch: w})
+	}
+
+	fire(old)
+	require.False(t, tr.interrupted)
+	fire(ls.watchers[tr.ID()][0])
+	require.True(t, tr.interrupted)
+}
+
+// FIX-093 T-16: a boundary event stays armed over the incident of its host. If no holder
+// takes it a second time, it waits at the hub, and the instance fails if the hub refuses.
+func TestABoundaryThatNoHolderTakesAgain(t *testing.T) {
+	p := &recordingProducer{}
+	inst, host, _, _, _ := guardedHostInstance(t, p, nil)
+	holders := newFakeHolders()
+	inst.waitHolders = holders
+	tr := bareTrack(t, inst, host)
+
+	for _, refused := range []error{nil, errRegRejected} {
+		holders.decline = false
+		ls := newLoopState(inst)
+		ls.position[tr.ID()] = host
+		ls.armBoundaries(t.Context(), tr, host)
+		require.True(t, ls.watchers[tr.ID()][0].held)
+
+		holders.decline, p.regErr = true, refused
+		ls.retakeBoundaryHolds(tr.ID())
+		require.Equal(t, refused != nil, inst.LastErr() != nil)
+
+		if refused == nil {
+			require.True(t, ls.watchers[tr.ID()][0].registered)
+		}
+	}
+}

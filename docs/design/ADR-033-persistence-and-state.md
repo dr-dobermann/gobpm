@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | Draft |
-| Version | v.9 **§2.2: a save follows every pass of a Standard Loop.** §2.4: the goroutines end with the whole instance, not one by one. |
+| Version | v.9 |
 | Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [SAD-001](SAD-001-vision-and-architecture.md), §10 (save/restore as P0: "goroutines are the execution medium, persistence is the state of record"), [ADR-001](ADR-001-execution-model.md) (the runtime whose state this makes durable), [ADR-007](ADR-007-in-memory-long-waits.md) (the in-memory long-wait model — dehydration & wake-on-trigger — whose durable half this owns) |
@@ -40,16 +40,14 @@ sharing one store** safe.
   a goroutine on a channel (ADR-017's model): that is cheap, but nothing
   survives a restart, and a UserTask that waits for three days holds
   its goroutine for three days. Nobody can suspend an instance either.
-- **The state to capture is spread over the runtime.** An instance's
-  in-flight state spans: the scope tree's data
-  ([ADR-010](ADR-010-process-data-model.md) / [ADR-011](ADR-011-process-data-flow.md)), the track table, event subscriptions and armed
-  handlers (ADR-006, ADR-023), conversation keys (ADR-016), iteration
-  state (ADR-025), the arrivals at the joins of every scope (ADR-005,
-  §2.4.1), the completion ledger with its data snapshots
-  (ADR-026), parked human tasks and enqueued jobs (ADR-020/021), and
-  open incidents (ADR-036).
-  Deciding **which of these is state-of-record and which is derivable**
-  is the heart of this ADR.
+- **The state to capture is spread over the runtime.** An instance's in-flight state spans: the
+  scope tree's data ([ADR-010](ADR-010-process-data-model.md) /
+  [ADR-011](ADR-011-process-data-flow.md)), the track table, event subscriptions and armed
+  handlers (ADR-006, ADR-023), conversation keys (ADR-016), iteration state (ADR-025), the
+  arrivals at the joins of every scope (ADR-005, §2.4.1), the trailing tokens of the Complex
+  joins (ADR-005, §2.10.1), the completion ledger with its data snapshots (ADR-026), parked human
+  tasks and enqueued jobs (ADR-020/021), and open incidents (ADR-036). Deciding **which of these
+  is state-of-record and which is derivable** is the heart of this ADR.
 
 ## 2. Decision
 
@@ -65,13 +63,11 @@ atomically per instance, containing only what cannot be re-derived:
 2. **Status**: the persisted lifecycle status — `Active`, active with
    incidents (ADR-036, §2.5), `Suspended`, or a terminal
    `Completed`/`Terminated`.
-3. **The scope tree's data**: every open scope's committed data (path,
-   datum name, value, state), parent links, and which track opened the
-   scope for which iteration — the ADR-011 data plane at its last
-   consistent commit. Values serialize through the engine's
-   canonical value model (single values, arrays, records, maps —
-   ADR-011); an unserializable payload is a **loud checkpoint
-   error**, not a silent skip.
+3. **The scope tree's data**: every open scope's committed data (path, datum name, value, state),
+   parent links, which track opened the scope for which iteration, and how a scope that is ended
+   from inside ends — the ADR-011 data plane at its last consistent commit. Values serialize
+   through the engine's canonical value model (single values, arrays, records, maps — ADR-011);
+   an unserializable payload is a **loud checkpoint error**, not a silent skip.
 4. **The track table**: per live track — position (node id), the
    track/step state, lineage (fork parentage), and its scope path.
    Tokens are projections (ADR-001) — persisting the track table IS
@@ -102,14 +98,20 @@ atomically per instance, containing only what cannot be re-derived:
    scope: of each token at the join, the incoming flow that brought it,
    and whether it is the survivor, which has passed the join and goes on;
    and of each token in the scope, for which Complex joins it is
-   trailing (ADR-005, §2.10.1). An open or a dead-lettered incident keeps this for
-   the token that has failed.
+   trailing (ADR-005, §2.10.1). An open or a dead-lettered incident keeps the
+   trailing joins of the token that has failed.
 9. **The routing state of an open Ad-Hoc Sub-Process**
    ([ADR-035](ADR-035-adhoc-sub-process.md)): what has completed, what is
    offered, and whether the routing has stopped.
-10. **The armed boundary events** (ADR-007, §2.4): which activity each one
-    guards, the deadline and the cycle position of a timer, and whether it
-    has fired for the last time.
+10. **The armed boundary events** (ADR-007, §2.4) with the activity that each
+    one guards, **and the timers and conditions of the armed Event
+    Sub-Processes** (ADR-023, §2.10) with the open scope that each one guards.
+    Of a timer the record holds the deadline, the cycle position and whether it
+    has fired for the last time; of a condition its last value. A timer whose
+    deadline passed while the instance was away fires at once, and a repeating
+    one then waits for its next cycle. A condition that was true in the record
+    fires only after it has been false (ADR-006, §2.7). The record also names
+    the scopes that an interrupting Event Sub-Process has taken.
 11. **The incidents** (ADR-036, §2.5), the dead-lettered ones too, and
     whether the scope in which the step failed is over.
 12. **What the instance tells of itself**: when it started, who completed
@@ -117,7 +119,9 @@ atomically per instance, containing only what cannot be re-derived:
     ended.
 
 Everything else is **derived at hydration by re-walking the re-cloned
-graph**: how a boundary event is armed, the event sub-processes, routing tables,
+graph**: how a boundary event or an Event Sub-Process is armed, and in which open
+scopes the Event Sub-Processes are armed (in none that an interrupting one has taken,
+and in none that is ending), routing tables,
 subscriptions re-registered from the wait descriptors, condition
 re-evaluation wiring. Node definitions are shared and immutable — they
 are never serialized; the registered process (at the pinned version)
@@ -129,7 +133,7 @@ is the schema, the checkpoint is the data. The document carries a
 - **The loop writes the record, and a record is a consistent cut.** The
   lifecycle state of the instance and its track registry change only on
   the event loop (ADR-001/ADR-017). A token works outside it: it commits the data of its
-  step, arrives at a join (ADR-009, §2.4) and moves on, and the loop hears
+  step, arrives at a Parallel or an Inclusive join (ADR-009, §2.4) and moves on, and the loop hears
   of it afterwards. So two rules keep a record whole:
   - A record has the data of a step and the position behind the step, or
     neither. Without the data a restore would go on from a step whose result
@@ -184,8 +188,8 @@ explicit:
 - **Effects are at-least-once.** Recovery may re-emit an outbound
   message or re-announce a task whose pre-crash send raced the
   checkpoint. The receiving seams already tolerate this: a message
-  finds no wait that has already fired (a non-interrupting boundary is the
-  exception, ADR-007, §2.5), the job queue reconciles by
+  finds no wait that has already fired (a non-interrupting boundary event or
+  Event Sub-Process is the exception, ADR-007, §2.5), the job queue reconciles by
   lock state (ADR-021 owns its own durability and reclaim), the task
   distributor re-announces parked tasks idempotently (the
   announce/take model of [ADR-020](ADR-020-human-interaction-execution-model.md)).
@@ -202,13 +206,13 @@ model** this ADR makes durable:
 - A track reaching a long wait writes its wait descriptor into the
   checkpoint (§2.2's wait transition), registers the in-memory
   subscription, and stays in its goroutine as long as another part of the
-  instance works. When every track is in a long wait, the whole instance
-  leaves memory: the goroutines and the loop end until a trigger arrives.
+  instance works. When every track is in a long wait and
+  every other wait has a holder (ADR-007, §2.4), the whole instance leaves memory: the goroutines and the loop end until a trigger arrives.
 - A token that waits at a join is no long wait: what it waits for is
   another token of its instance. So an instance doesn't dehydrate as long
   as one of its tokens waits at a join, also if all others are in long
-  waits. If nothing but incidents, and tokens at Parallel joins beside
-  them, is left of it, it leaves memory all the same (§2.8).
+  waits, and also if nothing is left but such tokens (ADR-005, §2.4.1): no trigger would
+  wake it. If nothing but incidents, and tokens at Parallel joins beside them, is left of it, it leaves memory all the same (§2.8).
 - The trigger path is unchanged for a resident instance (ADR-006
   delivery); for a released instance the trigger **hydrates first**
   (§2.5), then delivers.
@@ -233,7 +237,8 @@ model** this ADR makes durable:
   distributor, and its completion follows the normal path; a **message/signal wait**
   re-registers its subscription — a message that arrived while the
   engine was down waits at the broker, if the broker outlives the engine
-  (§2.8), and a signal thrown then is missed; an
+  (§2.8), and a signal thrown then is missed; a **condition** goes on from
+  its last value (§2.1, item 10); an
   **in-flight job** is enqueued again under its recorded id, because
   a queue in memory ends with the engine; where the queue has survived
   by its own contract (ADR-021), the id tells the worker and the
@@ -315,15 +320,13 @@ facade. The rule generalizes across every storage-backed module:
   adding a tenant column to an adapter that is in use is a breaking migration. It gives
   tenants no API, no isolation and no lifecycle (§5).
 
-The Repository itself has only what this model needs: the `Suspended`
-status; a **record version for compare-and-set** saves (the §2.3
-split-brain guard) plus the §2.8 ownership lease, the engine's
-**group** (§2.8 — listing is group-scoped) and the instance's
-**tenant** on the record (the engine stamps the default tenant); the checkpoint
-document as an opaque, schema-versioned byte payload (the
-serialization model is the engine's, the storage's job is bytes);
-listing filtered by status and ownership. History stores, inboxes and
-pagination are no part of it.
+The Repository itself has only what this model needs: the `Suspended` status; a **record version
+for compare-and-set** saves (the §2.3 split-brain guard) plus the §2.8 ownership lease, the
+engine's **group** (§2.8 — listing is group-scoped) and the instance's **tenant** on the record
+(an empty one means the default tenant, and the store resolves it); the checkpoint document as an
+opaque, schema-versioned byte payload (the serialization model is the engine's, the storage's job
+is bytes); listing filtered by status and ownership. History stores, inboxes and pagination are
+no part of it.
 
 ### 2.8 Many engines, one store — cluster-safe locking
 
@@ -372,8 +375,7 @@ Several engine processes MAY share one database. This layer owns the
   if anything else goes wrong.
 - **A lease is released when the instance leaves memory** and is not finished.
   It leaves memory when it dehydrates, when it is suspended, and when nothing
-  but incidents, and tokens at Parallel joins that wait for the branches of
-  those incidents, is left of it. The record then names no owner
+  but incidents, and tokens at Parallel joins beside them, is left of it. The record then names no owner
   and keeps the incarnation. A finished instance keeps its last owner in the
   record: nobody can claim it, and the record tells who finished it.
 - **CAS is the fencing token.** Every checkpoint save carries the
@@ -546,8 +548,9 @@ a refusal because nothing signals it. Hence the rule set:
   scope had drained resumes its host exactly once. Restore doesn't
   repeat work that the record shows as completed; a step completed after
   the last save runs again (§2.3). A running compensation handler is
-  the one exception: it starts again as a whole (below). A record is refused
-  only for data that can't be serialized (§2.1 item 3), and loudly.
+  the one exception: it starts again as a whole (below). No construct keeps
+  a record from being written: only data that can't be read or serialized
+  (§2.1 item 3) does, and loudly.
 - **A join goes on from where it stood.** What a restored token at a
   join does follows from the record:
 
@@ -561,8 +564,8 @@ a refusal because nothing signals it. Hence the rule set:
   goes back to the join of this iteration and counts in no other.
 
   An incident at a join node is always that of a survivor, because an
-  arrival can't fail. No join decides before all tokens and incidents of
-  the record are back.
+  arrival can't fail. No join that looks for tokens still on their way
+  decides before all tokens and incidents of the record are back.
 
   **A record shows a firing whole or not at all:** either all tokens of
   the join wait, or there is the survivor and none of the absorbed ones.
@@ -572,7 +575,8 @@ a refusal because nothing signals it. Hence the rule set:
   A compensation handler that runs when the record is written starts
   again from its beginning (§2.1, item 6), so its joins are empty then.
   The record therefore leaves out the scopes that the handler has opened,
-  with their data, tokens and incidents. It names the child instances that
+  with their data, tokens and incidents and with the boundary events and
+  Event Sub-Processes that are armed in them. It names the child instances that
   the handler has called, its own call included, and the restore cancels
   them before the handler starts again: the handler calls anew, and no
   child is left without a caller.
@@ -592,6 +596,11 @@ a refusal because nothing signals it. Hence the rule set:
   later counts there as a first one, as before. It
   may also hold a token that a scope left behind at a Parallel join when it
   ended; such a token is dropped if no scope is open under its path.
+  Nor does such a record hold the timers and conditions of the Event
+  Sub-Processes and the last value of a boundary event's condition. They
+  begin anew: the timer counts from the restore, and a condition that is
+  true fires. It doesn't name the interrupted scopes either, so the Event
+  Sub-Processes are armed there again.
 - **Child instances are durable, symmetrically linked.** Every
   instance the engine runs — root or called child — checkpoints under
   the same repository, the same engine group and the same discipline;
@@ -658,7 +667,7 @@ a refusal because nothing signals it. Hence the rule set:
 | The loop as sole owner of instance state (the consistent-cut premise) | ADR-001, ADR-017 |
 | Correlation keys, the routing of a message | ADR-014, ADR-016 |
 | The job queue's own durability, lock reclaim | ADR-021, §2.4 and §2.7 |
-| A join keeps its state on the node, apart for every scope | ADR-005, §2.4.1; ADR-009, §2.4 |
+| A join keeps its arrivals on the node, apart for every scope | ADR-005, §2.4.1; ADR-009, §2.4 |
 | An incident is durable | ADR-036, §2.5 |
 | The completion ledger must survive (compensability of completed work) | ADR-026, §2.7 |
 | The BPMN standard is silent on storage mechanics | no clause governs persistence in §13–§14; the extract covers only the state machines |
@@ -681,9 +690,9 @@ a refusal because nothing signals it. Hence the rule set:
 | K. **Keep a message for an instance of another engine and try again**, as with a timer | the wait stays held here too | an instance with an armed Event Sub-Process never leaves memory, so the message would wait here for as long as the instance runs there; it is lost if this engine crashes meanwhile | ❌ rejected |
 | L. **An acknowledgement in the `MessageBroker` port** | the broker itself repeats what was not processed, also after a crash | every broker of the users has to change; simple ones have no such notion | ❌ rejected |
 | M. **Report an end that is not saved at once, with the error** | no delay | a failure of the store that lasts a second makes another engine repeat the last steps | ❌ rejected |
-| N. **Save the progress between two waits behind the work**, in batches | less load on the store | a crash repeats every step since the last batch, and the host can't tell which; a service that has been paid for is called again | ❌ rejected — one save for each node |
+| N. **Save the progress between two waits behind the work**, in batches | less load on the store | a crash repeats every step since the last batch, and the host can't tell which; a service that has been paid for is called again | ❌ rejected — every node asks for its save at once, and only steps that end together share one |
 | O. **Hydrate a waiting instance only when its trigger comes**, also after a restart | a start with many waiting instances is quicker | the waits of a crashed engine are in its records only, so nobody would hear the trigger | ❌ rejected — a starting engine hydrates all and lets them go again |
-| F. **Checkpoint snapshot + derived arming + per-node wait descriptors** (chosen) | one writer, consistent cuts for free; bounded recovery; ADR-007 becomes a projection | requires the serialization discipline of §2.1 (canonical values, loud on unserializable) | ✅ chosen |
+| F. **Checkpoint snapshot + derived arming + per-node wait descriptors** (chosen) | one writer; bounded recovery; ADR-007 becomes a projection | requires the serialization discipline of §2.1 (canonical values, loud on unserializable) | ✅ chosen |
 
 ## 5. What this ADR doesn't decide
 
@@ -702,6 +711,8 @@ a refusal because nothing signals it. Hence the rule set:
 - **Incidents across instances** (#80). An incident is durable in the record of its instance,
   except one inside a running compensation handler (§2.10). An incident can't be found without
   reading the record of its instance.
+- **The order of arrival at a join.** The record doesn't keep it. If several tokens have come
+  by one flow, a firing after a restore may take another one of them than it would have taken.
 - **The nesting of the compensation ledger.** The ledger of a completed child scope is folded
   into the entry of its parent (ADR-026, §2.1). The record flattens it into siblings by their
   ordinals. This keeps the reverse order in which a sweep runs, and the display names. After a
@@ -711,7 +722,7 @@ a refusal because nothing signals it. Hence the rule set:
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.9 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1, item 8, and §2.10: the record keeps what a synchronizing join knows**: the incoming flow of a waiting token, the survivor, and which tokens are trailing. Without it a restart left steps out in silence, ran them twice, or left the instance waiting forever. §2.10 also says how a record of an earlier engine is read. **§2.1, items 9 to 11: the record also holds the state of an Ad-Hoc Sub-Process, the armed boundary events and the incidents**; the text counted them as derived or left them out. **§2.10: a record leaves out what a running compensation handler has opened; the handler starts again, and the instances that it has called are canceled.** **§2.2: which records are not written because a part would be missing**; the text said that all state changes on the loop. A record lies between two steps: it has the data of a step and the position behind it, or neither. §2.4: a token that waits at a join keeps its instance from dehydrating. §1: the state before this ADR is told as the past. **§2.2: a save follows the end of every node, and every save is synchronous**; the engine saved only when a token began to wait or ended, so a crash repeated all steps since. The write-behind mode and the lazy recovery (§2.5) are rejected alternatives now: N and O in §4. §5 says what the document doesn't decide and holds no plans. |
+| v.9 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1, item 8, and §2.10: the record keeps what a synchronizing join knows**: the incoming flow of a waiting token, the survivor, and which tokens are trailing. Without it a restart left steps out in silence, ran them twice, or left the instance waiting forever. §2.10 also says how a record of an earlier engine is read. **§2.1, items 9 to 11: the record also holds the state of an Ad-Hoc Sub-Process, the armed boundary events and Event Sub-Processes, and the incidents**; the text counted them as derived or left them out. **§2.10: a record leaves out what a running compensation handler has opened; the handler starts again, and the instances that it has called are canceled.** **§2.2: which records are not written because a part would be missing**; the text said that all state changes on the loop. A record lies between two steps: it has the data of a step and the position behind it, or neither. §2.4: a token that waits at a join keeps its instance from dehydrating. §1: the state before this ADR is told as the past. **§2.2: a save follows the end of every node, and every save is synchronous**; the engine saved only when a token began to wait or ended, so a crash repeated all steps since. The write-behind mode and the lazy recovery (§2.5) are rejected alternatives now: N and O in §4. §5 says what the document doesn't decide and holds no plans. |
 | v.8 | 2026-12-29 | Ruslan Gabitov | Accepted. **§2.2: an engine without a configured Repository writes no checkpoints.** **§2.7: when `Migrator` is called, and for which extension.** **§2.8: the recovery listing leaves out suspended instances.** |
 | v.7 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8: a message for an instance of another engine goes back to the broker; v.6 dropped it and relied on a repetition by the sender, who isn't told. A last save that fails is repeated while the lease is valid, and an end that could not be saved is reported with an error; v.6 made one attempt and reported the end as any other. A signal is dropped, not repeated. The engines of a group share one message broker. §2.3: correlation routes a message and doesn't recognize a repeated one. §2.5 and §2.6 no longer count on a sender that repeats a message either. |
 | v.6 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8 decides what v.5 left open about the ownership of an instance: when a lease is renewed and released, what a refused save means, what happens to a lost instance and to those who wait for it (the state `Detached`), when a trigger may claim, and the second listing after a start. §2.10: a claimable child whose caller another engine holds is no failure; a trigger finishes an interrupted cancel cascade as recovery does. §4: alternatives G to J. §5: the search for orphans while an engine runs. §2.5: a recovered job is enqueued again under its id. References to other documents lose their versions. Motivated by #405: two engines on one store could run one instance at the same time. |

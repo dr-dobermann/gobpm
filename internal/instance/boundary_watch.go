@@ -24,6 +24,8 @@ import (
 // which arbitrates the completion-vs-fire race and applies the fire on its
 // single-writer goroutine (ADR-018, §2.1).
 type boundaryWatch struct {
+	// cond is the subscription of a Conditional boundary. Nil for every other one.
+	cond     *condWatch
 	host     *track
 	boundary flow.BoundaryEvent
 	def      flow.EventDefinition
@@ -37,6 +39,8 @@ type boundaryWatch struct {
 	// A trigger that was on its way when the retry began still names one of them.
 	formerHosts []string
 	cycles      int
+	// interval is the period of a repeating timer.
+	interval time.Duration
 	// defIndex is this definition's position within its boundary event — the
 	// half of the watch's durable identity that a model rebuild reproduces
 	// (see boundaryKey).
@@ -68,8 +72,8 @@ type boundaryWatch struct {
 	// fired marks a timer that has fired its last time. It guards nothing more and
 	// needs no holder.
 	fired bool
-	// interval is the period of a repeating timer.
-	interval time.Duration
+	// met is the value of the condition in the record.
+	met bool
 }
 
 // heldArm names the boundary that an engine-level holder fires: the track the hold
@@ -201,6 +205,7 @@ func (w *boundaryWatch) ProcessEvent(
 		track: w.host,
 		node:  w.boundary,
 		eDef:  eDef,
+		watch: w,
 	})
 
 	return nil
@@ -220,8 +225,12 @@ func (w *boundaryWatch) ProcessEvent(
 // the waiter then works without a hint.
 func (ls *loopState) planBoundary(w *boundaryWatch) {
 	if rec, ok := ls.inst.takeBoundaryPlan(w.key()); ok {
-		w.deadline, w.cycles = rec.Timer.Deadline, rec.Timer.CyclesLeft
-		w.hinted, w.fired = true, rec.Fired
+		w.met = rec.Met
+
+		if rec.Timer != nil {
+			w.deadline, w.cycles = rec.Timer.Deadline, rec.Timer.CyclesLeft
+			w.hinted, w.fired = true, rec.Fired
+		}
 	}
 
 	if w.def.Type() != flow.TriggerTimer || w.fired {
@@ -364,11 +373,18 @@ func (ls *loopState) releaseBoundaryHolds(trackID string) {
 
 // retakeBoundaryHolds holds the boundaries of a failed track again. They stay armed
 // over its incident (ADR-036, §2.4), but the withdrawal of the track's own wait
-// takes every hold of the track, theirs included.
+// takes every hold of the track, theirs included. One that no holder takes this time waits
+// at the hub.
 func (ls *loopState) retakeBoundaryHolds(trackID string) {
 	for _, w := range ls.watchers[trackID] {
-		if w.held {
-			w.held = ls.holdBoundary(w)
+		if !w.held {
+			continue
+		}
+
+		if err := ls.armWatch(w); err != nil {
+			ls.failArm(w, ls.position[trackID], err)
+
+			return
 		}
 	}
 }
@@ -671,6 +687,11 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 		return // the host already completed and disarmed — the fire lost the race.
 	}
 
+	// the hub was still delivering when the host left, and it has come here again since
+	if ev.watch != nil && !slices.Contains(ls.watchers[hostID], ev.watch) {
+		return
+	}
+
 	if w := watchOf(ls.watchers[hostID], ev); w != nil && !ls.spendDeadline(w) {
 		return
 	}
@@ -691,8 +712,8 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	// interruption its scope allows. If an event-sub already interrupted that
 	// scope, this boundary fire is suppressed — the two cooperate rather than
 	// double-fire.
-	child, composite := ls.hostChildScope(ev.track)
-	if be.CancelActivity() && composite && ls.scopeInterrupted[child] {
+	child, opened := ls.hostChildScope(ev.track)
+	if be.CancelActivity() && opened && ls.scopeInterrupted[child] {
 		return
 	}
 
@@ -709,15 +730,10 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	})
 
 	if be.CancelActivity() {
-		// spend the scope's interrupting budget, so a later event-sub fire in the
-		// same scope is suppressed (ADR-023, §2.10).
-		if composite {
-			ls.scopeInterrupted[child] = true
-		}
-
 		// a composite host's open child scope dies with it (ADR-023, §2.5):
 		// cancel the subtree before the host, so the inner tracks stop and
-		// the scope closes as a unit.
+		// the scope closes as a unit. Its Event Sub-Processes are disarmed with it,
+		// so none of them fires after this event.
 		ls.cancelHostScope(ctx, ev.track)
 
 		ls.interrupt(ev.track)
@@ -728,9 +744,10 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	}
 }
 
-// hostChildScope returns the open child-scope path of a composite host and
-// whether the host is a composite at all — the scope path both the interrupting
-// boundary (the shared budget, ADR-023, §2.10) and cancelHostScope reference.
+// hostChildScope returns the scope that host has opened for its Sub-Process, and whether it
+// is open. Another token at the same activity computes the same path, so the owner is
+// compared: a token that waits for the place has no scope yet (ADR-025, §2.9.3a). An
+// iterated host has scopes of other names (iterationScopesOf).
 func (ls *loopState) hostChildScope(host *track) (scope.DataPath, bool) {
 	node, ok := ls.position[host.ID()].(scopeHost)
 	if !ok {
@@ -742,7 +759,9 @@ func (ls *loopState) hostChildScope(host *track) (scope.DataPath, bool) {
 		return "", false // an unopenable path can't hold an open scope.
 	}
 
-	return child, true
+	entry, open := ls.scopes[child]
+
+	return child, open && entry.host == host
 }
 
 // cancelHostScope cancels the open child scope of a composite host, if any —
@@ -755,7 +774,7 @@ func (ls *loopState) cancelHostScope(ctx context.Context, host *track) {
 	// teardown a fired completionCondition asks for.
 	if open := ls.iterationScopesOf(host); len(open) > 0 {
 		for _, p := range open {
-			ls.cancelScope(ctx, p, observability.PhaseCanceled)
+			ls.vacateScope(ctx, p)
 		}
 
 		return
@@ -766,7 +785,7 @@ func (ls *loopState) cancelHostScope(ctx context.Context, host *track) {
 		return
 	}
 
-	ls.cancelScope(ctx, child, observability.PhaseCanceled)
+	ls.vacateScope(ctx, child)
 }
 
 // exitThrough ends a composite host because of what happened in its scope at path:
@@ -776,10 +795,10 @@ func (ls *loopState) cancelHostScope(ctx context.Context, host *track) {
 func (ls *loopState) exitThrough(
 	ctx context.Context, path scope.DataPath, host *track, bev flow.BoundaryEvent,
 ) {
-	ls.cancelScope(ctx, path, observability.PhaseCanceled)
+	ls.vacateScope(ctx, path)
 
 	for _, p := range ls.iterationScopesOf(host) {
-		ls.cancelScope(ctx, p, observability.PhaseCanceled)
+		ls.vacateScope(ctx, p)
 	}
 
 	if bev != nil {

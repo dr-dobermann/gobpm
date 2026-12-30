@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`thresher.WithDeadlockPolicy`** (#452) says what becomes of an instance in which only tokens at
+  joins are left and that no event can move. `DeadlockWait`, the default, lets it wait.
+  `DeadlockTerminate` ends it with an error that names the joins and the flows without a token, which
+  suits development and tests.
+- **The facts `Stalled` and `Deadlocked` of a `Scope`** (#452), at Warn, with the attribute
+  `waiting_joins`.
 - **Tables for your own structs, written by `go generate`** (#407). `gobpm-adapters`
   describes a struct type field by field, so that a renamed field breaks the build and not
   a running process. `adapters.Describe` takes such a table by hand. `Wrap` stays as it is,
@@ -43,12 +49,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error for a wrong parameter, and `Record` returns nothing else: it doesn't say any more
   that the gateway has fired. `SynchronizingJoin` and
   `ActivationJoin` have two more methods, `Withdraw` and `EndScope`, from the new
-  `exec.JoinScopes`. `ReachabilityJoin` has no `IsTrailing` any more, and `Decision` names
-  the flows that have had a token. It concerns only those who implement a join themselves or
-  call these methods. (#448, #451)
-- **An instance fails if a token is left at a Parallel join** (#452), where it ended as
-  `Completed` and left out the steps behind the join. The error names the join and the flow
-  that has brought no token.
+  `exec.JoinScopes`. `ReachabilityJoin` has no `IsTrailing` any more, `Decision` names
+  the flows that have had a token and has no `Aborted`, and `ActivationJoin.Recheck` takes no `FlowChecker`.
+  These contracts are internal to the engine and no extension point: BPMN has a closed set of gateways.
+  (#448, #451, #452)
+- **An instance waits as long as a token stands at a join** (#452). With a token at a Parallel join
+  it ended as `Completed` and left out the steps behind the join. If the activation rule of a Complex
+  join couldn't be satisfied any more, it failed. By BPMN §13.2 it isn't complete while a token remains,
+  so it stays `Active` until something ends it. The new facts `Stalled` and `Deadlocked` tell where it
+  stands.
 - **A late token at an Inclusive join fires it once more** (#451), as BPMN §13.4.3 says. It
   was consumed.
 - **`gateways.WithRequired` refuses a blank id and a flow that is named twice.** A flow that was
@@ -159,13 +168,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under Apache-2.0. Without the statement, the pull request is not merged.
 
 - **Go 1.27 is now required.** *Consumers on Go 1.25 or 1.26 must upgrade.*
-  Every module declares `go 1.27` (the SQLite adapter was on `go 1.26.0`, the
-  rest on `go 1.25`) and pins `toolchain go1.27.4`. The move was prompted by
-  GO-2026-6859, an HTTP/1 server crash in `net/http` that go1.26.10 carries
-  and govulncheck reports as reachable, which turned every PR's vulnerability
-  scan red. Go 1.27 also brings a stdlib `uuid` package, so the root module no
-  longer requires `github.com/google/uuid` (its only use was a test). It stays
-  in `adapters/sqlite` as an indirect dependency of `modernc.org/libc`.
+  Every module declares `go 1.27` and pins `toolchain go1.27.5`; all were on `go 1.25` and
+  `go1.25.13`. Go 1.25 is out of support, and the earlier patches carry advisories that the
+  engine can reach: in `net/http` (GO-2026-6859, GO-2026-7052), `crypto/x509` (GO-2026-6809) and
+  `encoding/json` (GO-2026-7038). A test fails when a `go.mod` is left behind, and the
+  check workflow reads the version from `go.mod`. Go 1.27 also brings a stdlib `uuid`
+  package, so the root module no longer requires `github.com/google/uuid` (its only use was
+  a test). It stays in `adapters/sqlite` as an indirect dependency of `modernc.org/libc`.
+- **`adapters/sqlite` moves `modernc.org/sqlite` from 1.57.0 to 1.64.0.**
 
 - **Two fact details move to their vocabulary keys** (ADR-022 v.5).
   *Observers that read the old keys must switch.* The incident `retried`
@@ -185,18 +195,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scalar kind tags, which its encoder and decoder must spell alike; the
   expression language's `and`/`or`/`not`; the BPMN converter's § pins — and
   a `//nolint:gosec` that the new gosec no longer needs is removed.
-- **The pinned toolchain is `go1.26.10`, and `adapters/sqlite` now requires
-  Go 1.26.** Go 1.25 left support when 1.27 shipped, so `go1.25.13` was the
-  last patch that line will get and stdlib advisories against it could no
-  longer be cleared. The move went to `go1.26.9` first, then to `go1.26.10`
-  for GO-2026-6809, a `crypto/x509` advisory against 1.26.9. Every `go.mod`
-  moves together, as the parity rule requires, and a test now fails when one
-  is left behind; the check workflow reads the version from `go.mod`
-  (`go-version-file`), so a Go bump no longer touches it. The root module and
-  the other adapters still declare `go 1.25`; only `adapters/sqlite` raises
-  its floor to `go 1.26.0`, because `modernc.org/sqlite` 1.60 and its
-  `modernc.org/libc` 1.77 declare it — the adapter moves from 1.59.0 to
-  1.60.1 in the same change.
 
 ### Removed
 
@@ -214,6 +212,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   steps of the later iterations were left out without an error, and parallel iterations
   could hang. An Inclusive join also waited for branches of the neighbour iterations. A
   token left at a Parallel join by a pass that had ended counted in the next pass. (#448)
+- **An instance that fails or is terminated has no token at a Parallel join any more.** Its last
+  record and `GetTokens` still showed the token that had waited there. (#452)
 - **An Event Sub-Process whose start event leads straight to a joining gateway** counts
   that branch at the gateway. (#448)
 - **An Inclusive and a Complex join wait for a token that can come by a boundary event or
@@ -223,6 +223,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waited there for ever. A given-up incident holds the join like an open one. (#448)
 - **A canceled Transaction no longer asks its joins** while it is compensated. An
   Inclusive join there fired, and a Complex one failed the instance. (#448)
+- **An Event Sub-Process of a Sub-Process is armed again after a restart** (#452). Its trigger found
+  nobody. An interrupting one that was running in the Process when the engine stopped was armed a second time, and
+  another trigger canceled it.
+- **The timer and the condition of an Event Sub-Process survive a restart** (#452). The timer began
+  anew, one that had fired fired again, and a date that had passed meanwhile ended the instance with
+  an error. A condition that stayed true fired a second time, also at a boundary event.
+- **An interrupting Event Sub-Process works in every run of its Sub-Process** (#452): in the next pass
+  of a loop its trigger was ignored.
+- **Two tokens at one Sub-Process don't disturb each other** (#452). One of them waits for the place. Its
+  boundary event canceled the scope of the other one, or was ignored after an Event Sub-Process had
+  interrupted that scope. And if the first token left by a boundary event, by an error, an escalation,
+  a cancel or a completion condition, the waiting one hung for ever. A crash at the moment when the
+  place passes from one to the other ran the Sub-Process once more after the restart.
+- **Event Sub-Processes and what they have interrupted** (#452): after a restart a second run of a
+  non-interrupting one waited for the restored run, and an interrupting one ran again beside a
+  dead letter. A canceled step of a nested Sub-Process that ended late could close the next run of it.
+- **Each wait has its own timer** (#452). Two tokens at one activity with a timer, or parallel
+  iterations with a timer inside, shared the schedule of the first one: the later timer fired too
+  early, and a repeating one lost cycles. A timer that had worked sometimes left the error
+  `waiter isn't found` in the log.
 - **A joining gateway goes on after a restart.** The branches that had arrived, and which
   ones a Complex gateway had yet to consume, were lost: the instance hung, or the steps behind the
   gateway were left out or ran twice. (#450)
@@ -478,14 +498,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`data.MustProperty` applies its options.** It dropped them without an error.
 
 
-- **The Go toolchain is pinned to `go1.27.5`.** Two standard-library
-  vulnerabilities reachable from the engine were published against
-  `go1.27.4` — GO-2026-7052 in `net/http/internal/http2` and GO-2026-7038 in
-  `encoding/json`, both fixed in `go1.27.5` — and `govulncheck` has failed
-  the weekly `vuln` run on master since 2026-12-14 and would fail the
-  `vuln-core` step of every PR. Every `go.mod` moves together, as
-  `TestToolchainPinIsUniform` requires; the `go 1.27` language line is
-  unchanged.
 - **`TestMessageWaiterKeyedDelivery` no longer fails intermittently.** The
   waiter reports a fire to the hub only after `ProcessEvent` returns, but the
   test returned as soon as the processor saw the event, so on a slow runner

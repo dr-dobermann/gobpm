@@ -16,7 +16,7 @@ import (
 // outgoing flow whose condition is true. Converging, it is the inclusive **OR-join**
 // (ADR-005, §2.10) — a reachability-based exec.ReachabilityJoin: it owns its arrival
 // state, separate for each execution scope, under its own mutex (ADR-005, §2.4 and
-// §2.4.1, ADR-009), and the instance loop supplies reachability via an exec.FlowChecker,
+// §2.4.1, ADR-009), and the instance loop supplies reachability via a exec.FlowChecker,
 // re-checking the join when a token parks at it and whenever a token of its scope leaves
 // a node. Completion is count-only on Arrive (every incoming flow marked) or
 // reachability-based on Recheck (no live token can still reach an un-marked incoming

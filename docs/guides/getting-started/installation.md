@@ -29,8 +29,8 @@ flowchart LR
   go mod init example.com/my-process
   ```
 
-gobpm has a small dependency footprint — `github.com/google/uuid` at runtime,
-plus test-only libraries — so it adds little to your build graph.
+gobpm needs only the Go standard library at runtime. The libraries in its
+`go.mod` are for its tests, so it adds little to your build graph.
 
 ## Add it
 
