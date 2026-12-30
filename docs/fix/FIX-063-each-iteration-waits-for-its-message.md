@@ -26,6 +26,8 @@ A Receive Task is a parallel Multi-Instance over three items and names its key b
   right messages leave it active for ever (#430).
 - **§1.3** An interrupting boundary event ends the activity, and its subscription stays. The
   next message with that key is lost there, and another instance waits in vain.
+- **§1.4** One iteration has got its message, and the others still wait. A second message with its key,
+  meant for another instance, is taken and dropped, and that instance waits for ever.
 
 ---
 
@@ -39,6 +41,9 @@ A Receive Task is a parallel Multi-Instance over three items and names its key b
   delivery went to the track, where no iteration takes it.
 - **§1.3** The subscription was withdrawn by the pass that took its message. Nothing withdrew it when
   the activity ended in another way.
+- **§1.4** The decorator forgets the key of the served iteration, but the subscription at the broker keeps
+  it: a `messageWaiter` can add a key and never takes one away. The tests asked about the end of the activity
+  and not about the end of one wait.
 - **Not caught:** the tests with a key had a message catch in a parallel Sub-Process, where
   each iteration has a track of its own. ADR-006 §2.9.5 describes the decorator, and no test
   had a parallel activity that waits for a message by itself.
@@ -77,7 +82,25 @@ of the token at an iterated activity declares nothing: its iterations do.
 - The engine doesn't hold the subscription of a parallel activity. The instance stays in memory, as
   every instance with a Receive Task does (#412); to release this one, the hold is needed too.
 
-#### §3.2.3 `internal/instance/loop.go`
+#### §3.2.3 `internal/eventproc/eventhub`: `eventhub.go`, `waiters/message.go`
+
+When a wait with a key ends and the waiter has others, the hub asks the waiter to compare its keys with those of
+its processors. If the broker has a key that no processor names any more, the waiter ends its subscription, gives
+back to the broker what is left in the channel, and subscribes anew with the keys that remain. In between a message
+waits in the broker, so none is lost. The broker is called without a lock of the hub.
+A waiter makes one change of its keys at a time, an added key included, and each compares with the processors as they are then, so a late one
+can't bring a dead key back. A key that the conversation or another waiting iteration has too stays.
+
+The same step serves the iterations of a parallel Sub-Process with a message catch: there each track is a
+processor, and its key leaves with it.
+
+Rejected: a method `RemoveKey` of `messaging.Subscription`. Every adapter of a host would have to have it, and a
+broker whose key is a queue binding does the same work as for a new subscription.
+
+If the broker refuses the new subscription, the waiter fails, and every activity that still waits at it gets an incident,
+as when the broker refuses the first one.
+
+#### §3.2.4 `internal/instance/loop.go`
 
 - A wait names its iteration and its key. A message goes to the first of those that wait for
   its key, in the order of ADR-006 §2.9.3, and to nobody if none does.
@@ -105,6 +128,11 @@ of the token at an iterated activity declares nothing: its iterations do.
 | T-8 | the message of a decorated wait in the loop | nobody waits: nothing changes; one of two waits: the track still waits; the second copy serves nobody |
 | T-9 | the subscriber of a parallel activity | one subscription with the keys of the waiting iterations; it is withdrawn after the last one |
 | T-10 | the hub refuses the subscription | an incident |
+| T-11 | one of three iterations has got its message, and another instance waits with the same key; parallel Receive Task and parallel Sub-Process, with and without a repository | the second message with that key completes the other instance; the two other iterations still get theirs |
+| T-12 | two iterations have one key, and one of them is served | the key stays, and the second message serves the other |
+| T-13 | messages lie in the channel when the keys change | they are given back, and none is lost |
+| T-14 | the broker refuses the new subscription, and two activities still wait | an incident of each |
+| T-15 | two waits end at once, and a third begins | the broker has exactly the live keys |
 
 T-1 to T-7 are in `pkg/thresher/iteration_receive_test.go`. T-8 to T-10 are in `internal/instance`:
 T-8 is `TestAMessageGoesToOneIteration`, T-9 and T-10 are in its `iteration_receive_test.go`.
@@ -121,6 +149,10 @@ The loop has one function that says which wait gets a message. The end of an act
 its subscriptions in one place, whichever way it ends.
 
 ### Known limits
+
+- A message that the waiter has already taken from the channel when the wait of its key ends is dropped by the
+  loop, with a fact, instead of going back to the broker (#415).
+  The same happens to a message whose key the conversation has too, if no iteration waits for it any more.
 
 - A message that comes while the pass before is leaving its wait can be lost (#415). It concerns
   a sequential activity whose messages come at once.
