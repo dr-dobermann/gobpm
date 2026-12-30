@@ -2602,6 +2602,8 @@ func (t *track) finalizeNodeExecution(
 	// take this instance's own output before the commit makes the name a
 	// shared one (ADR-025, §2.6).
 	if ai.capture != nil {
+		f.ShowOutputs()
+
 		if cerr := ai.capture(f); cerr != nil {
 			return cerr
 		}
