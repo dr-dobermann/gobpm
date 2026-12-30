@@ -26,38 +26,54 @@ func (t *Thresher) InvokeProcess(
 	ctx context.Context,
 	call exec.ProcessCall,
 ) (exec.ChildProcess, error) {
-	// ctx reaches HOST code here — the callable resolver — so a nil one is
-	// the caller's bug to hear about, not a panic inside a host callback.
-	if ctx == nil {
-		return nil, errs.New(
-			errs.M("InvokeProcess: ctx is nil"),
-			errs.C(errorClass, errs.EmptyNotAllowed))
-	}
-
-	if call.Key == "" {
-		return nil, errs.New(
-			errs.M("InvokeProcess: empty called-process key isn't allowed"),
-			errs.C(errorClass, errs.EmptyNotAllowed))
-	}
-
-	if call.Version < 0 {
-		return nil, errs.New(
-			errs.M("InvokeProcess: version must be >= 0 (0 = latest), got %d",
-				call.Version),
-			errs.C(errorClass, errs.InvalidParameter))
-	}
-
-	if call.ParentInstanceID == "" || call.CallNodeID == "" {
-		return nil, errs.New(
-			errs.M("InvokeProcess: parent instance id and call node id are "+
-				"required for the call linkage"),
-			errs.C(errorClass, errs.EmptyNotAllowed))
+	if err := checkCall(ctx, call); err != nil {
+		return nil, err
 	}
 
 	if err := t.ensureStarted(); err != nil {
 		return nil, err
 	}
 
+	return t.invoke(ctx, call)
+}
+
+// checkCall refuses a call that names no process, no version or no caller.
+func checkCall(ctx context.Context, call exec.ProcessCall) error {
+	// ctx reaches HOST code here — the callable resolver — so a nil one is
+	// the caller's bug to hear about, not a panic inside a host callback.
+	if ctx == nil {
+		return errs.New(
+			errs.M("InvokeProcess: ctx is nil"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	if call.Key == "" {
+		return errs.New(
+			errs.M("InvokeProcess: empty called-process key isn't allowed"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	if call.Version < 0 {
+		return errs.New(
+			errs.M("InvokeProcess: version must be >= 0 (0 = latest), got %d",
+				call.Version),
+			errs.C(errorClass, errs.InvalidParameter))
+	}
+
+	if call.ParentInstanceID == "" || call.CallNodeID == "" {
+		return errs.New(
+			errs.M("InvokeProcess: parent instance id and call node id are "+
+				"required for the call linkage"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	return nil
+}
+
+// invoke starts the child of a call that has been checked.
+func (t *Thresher) invoke(
+	ctx context.Context, call exec.ProcessCall,
+) (exec.ChildProcess, error) {
 	key, rerr := t.resolveCallable(ctx, call)
 	if rerr != nil {
 		return nil, rerr
@@ -92,7 +108,7 @@ func (t *Thresher) InvokeProcess(
 	// launch path (ADR-033, §2.10): with a configured repository it checkpoints
 	// under this engine's lease and carries the parent linkage in its own record
 	// — a durable instance in its own right, re-linkable after a restart.
-	inst, err := instance.NewChild(s, &t.cfg, t, t.taskDist, t,
+	inst, err := instance.NewChild(s, &t.cfg, instanceSide{t}, t.taskDist, instanceSide{t},
 		call.Inputs, call.ParentInstanceID, call.CallNodeID,
 		t.instanceOptions(settled)...)
 	if err != nil {

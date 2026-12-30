@@ -2,13 +2,13 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.1 |
-| Date | 2026-06-16 |
+| Status | Draft |
+| Version | v.2 |
+| Date | 2026-12-30 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
-> **Accepted** — landed by its implementing SRD.
+> v.1 was landed by its implementing SRD; v.2 is a draft.
 > Decides **event-triggered instantiation**: the engine creating a
 > process instance when a *start trigger* fires — a **message start event** or an
 > unbounded (`instantiate=true`) `ReceiveTask` — via a definition-level
@@ -117,9 +117,19 @@ Decided properties:
   waiter (the in-instance receiver) is removed by the hub when nobody is subscribed to it
   any more (ADR-006, §2.9.4); a
   **persistent** waiter (the instance-starter) fires for *every* matching message
-  and is retained until `UnregisterProcess` (→ the hub unregisters it). This both
+  and is retained until the engine withdraws it: when its version is removed or superseded, at a pause
+  and at a stop. This both
   fixes the current waiter self-removal and gives instantiation its long-lived
   subscription with no new lifecycle machinery.
+- **A start that fails concerns its event only.** The message or the signal can be unfit: a
+  expression of its correlation key fails on it, or it doesn't fill a required input of the process. The
+  engine logs an error with the process, the start node and the cause, and drops the event,
+  because the next attempt would fail in the same way. The starter goes on and serves the next
+  one, and who has thrown a signal isn't told.
+- **A starter works only while the engine does.** During the start of the engine an event
+  waits (ADR-002, §4.8). While the engine is paused, and when it stops, the starter takes
+  nothing, and the broker keeps the message (ADR-013, §2.5). A signal has no keeper: one that waits
+  when the engine stops is lost, and the engine logs a warning.
 - **`createTracks` stops seeding instantiating start events.** A start event with
   an instantiating trigger no longer becomes an eager parked initial track; the
   instance is born from the starter when the trigger fires, with that start node
@@ -293,5 +303,6 @@ broker-quality guarantees remain deferred to named follow-ups.
 
 | Version | Date | Author | Change |
 |---|---|---|---|
+| v.2 | 2026-12-30 | Ruslan Gabitov | **Draft. §2.2: a start that fails concerns its event only**, and a starter works only while the engine does. One unfit message ended the subscription, and no later one started an instance. |
 | v.1 (Accepted) | 2026-06-16 | Ruslan Gabitov | **Accepted** — landed by its implementing SRD: the instance-starter (message start event + instantiate ReceiveTask), born-from-event seeding, and the manual-start opt-out, each milestone `make ci` green. |
 | v.1 | 2026-06-16 | Ruslan Gabitov | Draft. **Event-triggered instantiation**: a definition-level **instance-starter** registered at `RegisterProcess` as an engine-level event processor reusing the node-agnostic `MessageWaiter` as a **persistent** subscription; on a matching message it creates a new instance with the start node **born from the event** (pre-fired, payload bound). Owned by a **Thresher-hosted collaborator** (never on `Instance`); `createTracks` stops eagerly seeding instantiating start events. Entry points: message start event + instantiate `ReceiveTask` (event-based-gateway start deferred). Adds a **manual-start** registration mode (opt out of auto-instantiation; start-as-catch). The **correlation** conception (object model, key-based / context-based mechanisms, the message-to-instance resolution model, conversation-token threading, Conversation-less key declaration, no-target/bounded-buffer) was **carved out to the sibling [ADR-016](ADR-016-message-correlation.md)** while this ADR was still Draft; this ADR's starter consumes ADR-016's resolution decision. Refines ADR-001; siblings ADR-016, ADR-006, ADR-014; grounded in BPMN §13.2 / §13.3.3 / §13.5.1. |

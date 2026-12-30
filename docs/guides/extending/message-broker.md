@@ -166,11 +166,14 @@ func (s *chanSub) Unsubscribe() error { /* remove s from broker.subs[s.name] */ 
   that drops the oldest and warns once past the cap, so uncorrelated messages
   can't grow unbounded (ADR-002, §4.2). Tune with `WithMaxInbox(n)` (`n <= 0`
   disables the cap); silence its logger with `WithLogger(l)`.
+- A message for a subscriber whose channel is full waits in the inbox and follows, in its order, as
+  soon as there is room.
 - Delivery is most-specific, and `AddKey` grows a subscription's key-set at
   runtime for lazy secondary-key association.
 
 It is the model for your own: implement the two `MessageBroker` methods, honour
-the most-specific delivery rule, and bound any buffering.
+the most-specific delivery rule, and bound any buffering. Bring a busy subscriber later what it had
+no room for: the engine subscribes once and doesn't ask again.
 
 ## How the engine uses it
 

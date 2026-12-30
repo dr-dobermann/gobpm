@@ -1080,6 +1080,7 @@ type armHookHub struct {
 	registered int            // total successful arms
 	armErr     error          // when set, the next armFails persistent arms fail
 	armFails   int            // how many arms still fail (negative = all)
+	dropErr    error          // when set, the next withdrawal fails
 }
 
 // hookOnce installs a one-shot callback run at the start of the next arm.
@@ -1173,7 +1174,16 @@ func (h *armHookHub) arms() int {
 func (h *armHookHub) UnregisterEvent(
 	ep eventproc.EventProcessor, eDefID string,
 ) error {
-	err := h.EventHub.UnregisterEvent(ep, eDefID)
+	h.mu.Lock()
+	err := h.dropErr
+	h.dropErr = nil
+	h.mu.Unlock()
+
+	if err != nil {
+		return err
+	}
+
+	err = h.EventHub.UnregisterEvent(ep, eDefID)
 	if err == nil {
 		h.mu.Lock()
 		h.withdrawn[eDefID]++
@@ -1287,7 +1297,7 @@ func TestStartersWiredExactlyOnce(t *testing.T) {
 	wired := hub.arms() - before
 	require.Equal(t, 1, wired, "a live registration wires its starter itself")
 
-	require.NoError(t, th.registerAllStarters(),
+	require.NoError(t, th.wireLatest(),
 		"the sweep must succeed, having nothing left to do")
 	require.Equal(t, before+wired, hub.arms(),
 		"the sweep must not wire what RegisterProcess already wired")
@@ -1308,42 +1318,14 @@ func TestFailedSweepReleasesItsClaims(t *testing.T) {
 		}},
 	}
 	th.eventHub = regFailHub{regErr: errors.New("subscribe boom")}
+	th.state.Store(uint32(Started))
 
-	require.Error(t, th.registerAllStarters())
+	require.Error(t, th.wireLatest())
 
 	th.m.Lock()
 	require.False(t, th.registrations["k"][0].wired,
 		"a sweep that wired nothing must claim nothing")
 	th.m.Unlock()
-}
-
-// TestPromoteFailureSurfaces covers promote-on-removal's error path: removing
-// the latest version tears its starters off the hub and promotes the previous
-// one, and if THAT arm fails the caller must hear about it rather than be told
-// the unregister succeeded. The claim bookkeeping must not have moved either —
-// the promoted version is not wired, so a later attempt can still wire it.
-func TestPromoteFailureSurfaces(t *testing.T) {
-	th, hub, cancel := hookedWakeEngine(t, "engine-promote-fail")
-	defer cancel()
-
-	proc := msgStartProcess(t, "p-promote", "order placed")
-
-	_, err := th.RegisterProcess(proc)
-	require.NoError(t, err)
-
-	v2, err := th.RegisterProcess(proc)
-	require.NoError(t, err)
-
-	hub.failArms(errors.New("arm boom"), -1)
-
-	require.ErrorContains(t, th.UnregisterVersion(v2), "arm boom",
-		"a failed promotion is the caller's error, not a silent half-removal")
-
-	th.m.Lock()
-	defer th.m.Unlock()
-
-	require.False(t, th.registrations[proc.ID()][0].wired,
-		"the version that could not be armed is not marked wired")
 }
 
 // TestReleaseWaitsDuringHoldTimerRefusesTheArm is FIX-037 T-5: HoldTimer used

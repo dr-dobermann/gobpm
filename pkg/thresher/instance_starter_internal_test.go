@@ -379,7 +379,7 @@ func TestUnregisterProcessHubError(t *testing.T) {
 	th.eventHub = mh
 
 	reg := &ProcessRegistration{
-		key: s.ProcessID, version: 1, snapshot: s, starters: starters,
+		key: s.ProcessID, version: 1, snapshot: s, starters: starters, wired: true,
 	}
 
 	th.m.Lock()
@@ -408,6 +408,7 @@ func TestRunRegisterStartersError(t *testing.T) {
 		RegisterPersistentEvent(mock.Anything, mock.Anything).
 		Return(fmt.Errorf("hub rejected the subscription")).
 		Once()
+	mh.EXPECT().Shutdown(mock.Anything).Return(nil).Once()
 	th.eventHub = mh
 
 	th.m.Lock()
@@ -435,7 +436,7 @@ func TestRegisterProcessSupersedeHubErrors(t *testing.T) {
 
 		v1 := &ProcessRegistration{
 			key: s1.ProcessID, version: 1, snapshot: s1,
-			starters: scanInstantiatingStarts(s1, th),
+			starters: scanInstantiatingStarts(s1, th), wired: true,
 		}
 
 		th.m.Lock()
@@ -540,6 +541,10 @@ func corrStartProcess(t *testing.T, name, msgName, refName string) *process.Proc
 			d, err := ds.Find(ctx, "order_in")
 			if err != nil {
 				return nil, err
+			}
+
+			if d.Value().Get(ctx) == "no order" {
+				return nil, fmt.Errorf("the message has no order")
 			}
 
 			return values.NewVariable(fmt.Sprint(d.Value().Get(ctx))), nil

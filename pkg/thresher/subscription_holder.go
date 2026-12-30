@@ -148,7 +148,7 @@ func (t *Thresher) HoldSubscription(
 	t.subs[key] = h
 	t.subMu.Unlock()
 
-	if err := t.RegisterEvent(h, eDef); err != nil {
+	if err := (instanceSide{t}).RegisterEvent(h, eDef); err != nil {
 		t.dropHold(key, h, prev)
 
 		return err
@@ -296,7 +296,7 @@ func (t *Thresher) dropSubscriptions(match func(subKey, *subHolder) bool) {
 // error: the waiter may already be gone (a fired timer self-removes), and there
 // is nothing a caller could do with it.
 func (t *Thresher) withdraw(instanceID, trackID string, h *subHolder) {
-	if err := t.UnregisterEvent(h, h.eDef.ID()); err != nil {
+	if err := (instanceSide{t}).UnregisterEvent(h, h.eDef.ID()); err != nil {
 		t.cfg.logger.Debug("releasing a held subscription",
 			observability.AttrInstanceID, instanceID, observability.AttrTrackID, trackID,
 			observability.AttrEventDefinitionID, h.eDef.ID(), observability.AttrError, err.Error())

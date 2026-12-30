@@ -139,6 +139,11 @@ start, _ := events.NewStartEvent("order-received",
     events.WithCorrelationKey(key))
 ```
 
+A message on which the expression of the key fails starts nothing. The engine logs an error, "an event
+has started no instance and is dropped", with the process and the cause, and serves the next message. A
+message that only gives no value for the key starts an instance without a conversation, so a second such
+message starts another one. At a parallel start by an Event-Based Gateway it starts nothing.
+
 Only the producer is started explicitly; the handler is registered and left for
 the engine to instantiate:
 

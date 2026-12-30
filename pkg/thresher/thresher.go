@@ -56,7 +56,6 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
-	"github.com/dr-dobermann/gobpm/pkg/renv"
 	"github.com/dr-dobermann/gobpm/pkg/script"
 )
 
@@ -75,8 +74,8 @@ const (
 	// NotStarted represents a thresher that has not been started.
 	NotStarted
 	// Starting represents a thresher whose Run has claimed the start transition
-	// but whose EventHub is not yet accepting: a transient state between
-	// NotStarted and Started. Run publishes Started only after the hub is up.
+	// and hasn't finished: a transient state between NotStarted and Started. The recovered
+	// instances work already; the host can't start one yet (ADR-002, §4.8).
 	Starting
 	// Started represents a thresher that has been started and is accepting
 	// launches.
@@ -151,6 +150,9 @@ type instanceReg struct {
 //     lock, never under m). State() never takes a per-key lock, so it adds no
 //     deadlock risk.
 type Thresher struct {
+	// goingOn is there while a paused engine is about to go on (goOn). It is closed when
+	// that is decided.
+	goingOn atomic.Pointer[chan struct{}]
 	// engine holds the engine's own context and its cancel as ONE immutable
 	// pair, published atomically by Run and loaded by every user. It is
 	// deliberately NOT guarded by m — like state, and for the same reason: the
@@ -215,7 +217,11 @@ type Thresher struct {
 	m       sync.Mutex
 	wakeMu  sync.Mutex
 	subMu   sync.Mutex
-	state   atomic.Uint32 // a State; lock-free, NEVER accessed under m
+	// moving says that an UpdateState is at work.
+	moving atomic.Bool
+	state  atomic.Uint32 // a State; lock-free, NEVER accessed under m
+	// hubOpen says that the hub takes registrations although the engine is still Starting.
+	hubOpen atomic.Bool
 }
 
 // resolveIdentity settles the engine's id and group (ADR-033, §2.8): a blank
@@ -433,6 +439,9 @@ func (t *Thresher) logStartupConfig() {
 // immutable value so a reader can never see a context from one Run paired with
 // the cancel of another. Replaced wholesale on every Run.
 type engineCtx struct {
+	// open is closed when the engine has started: the events that start an instance wait
+	// for it (ADR-002, §4.8).
+	open   chan struct{}
 	ctx    context.Context
 	cancel context.CancelFunc
 }
@@ -452,9 +461,7 @@ func (t *Thresher) engineContext() (context.Context, bool) {
 // instanceContext derives the context an instance owns for its lifetime, from
 // the engine's own. Every launch path needs exactly this — the engine pair,
 // checked, then a cancel the caller retains in instanceReg.stop — so it lives
-// in one place rather than four copies of the same guard, three of which no
-// caller can reach (InvokeProcess and launchInstanceFromEvent are both gated on
-// a started engine long before they get here).
+// in one place rather than four copies of the same guard.
 //
 // The cancel MUST NOT be deferred by the caller: inst.Run is non-blocking, so a
 // deferred cancel would terminate the instance the moment the launch returns.
@@ -487,8 +494,11 @@ func (t *Thresher) State() State {
 	return State(t.state.Load())
 }
 
-// UpdateState sets new State ns for the Threasher if there is no any error. It
-// is lock-free (atomic store): state is never guarded by t.m.
+// UpdateState pauses the engine or lets a paused one go on (ADR-013, §2.5). A paused
+// engine has no subscriptions for the start events of its processes. If they can't be made
+// when the engine goes on, it stays paused and the error says why. If one can't be withdrawn
+// at the pause, the engine is paused all the same, and the error names it. While one call is
+// at work, another one is refused.
 func (t *Thresher) UpdateState(ns State) error {
 	if err := ns.Validate(); err != nil {
 		return errs.New(
@@ -497,36 +507,27 @@ func (t *Thresher) UpdateState(ns State) error {
 			errs.E(err))
 	}
 
-	// Claim the transition with a CAS, for the same reason Run and Shutdown
-	// claim theirs: between reading the current state and writing the new one, a
-	// concurrent Shutdown may have moved the engine on, and a plain Store would
-	// resurrect the state it left behind.
-	//
-	// A lost CAS re-reads and re-judges rather than failing. The question this
-	// method answers is "may the engine go there from where it IS", so the
-	// answer must be computed from where it is now — if a concurrent Shutdown
-	// moved it to Stopping, the retry refuses with that state named, which is
-	// the useful error; if another operator merely resumed it, pausing it again
-	// is a legitimate request that has no reason to fail.
-	for {
-		cur := t.State()
-		if !operatorTransitions[stateChange{from: cur, to: ns}] {
-			return errs.New(
-				errs.M("couldn't move the Thresher from %q to %q: UpdateState"+
-					" admits only the operator transitions (Started↔Paused);"+
-					" starting and stopping belong to Run and Shutdown",
-					cur.String(), ns.String()),
-				errs.C(errorClass, errs.InvalidState))
-		}
+	// a lock would be held while the broker is asked to subscribe (ADR-002, §4.8)
+	if !t.moving.CompareAndSwap(false, true) {
+		return errs.New(
+			errs.M("couldn't move the Thresher to %q: another UpdateState is at work", ns),
+			errs.C(errorClass, errs.InvalidState))
+	}
+	defer t.moving.Store(false)
 
-		if t.state.CompareAndSwap(uint32(cur), uint32(ns)) {
-			break
-		}
+	cur := t.State()
+
+	move, ok := operatorTransitions[stateChange{from: cur, to: ns}]
+	if !ok {
+		return errs.New(
+			errs.M("couldn't move the Thresher from %q to %q: UpdateState"+
+				" admits only the operator transitions (Started↔Paused);"+
+				" starting and stopping belong to Run and Shutdown",
+				cur.String(), ns.String()),
+			errs.C(errorClass, errs.InvalidState))
 	}
 
-	t.reportEngineState(ns)
-
-	return nil
+	return move(t)
 }
 
 // stateChange is one from→to pair of the engine lifecycle.
@@ -544,9 +545,9 @@ type stateChange struct {
 // would open RegisterEvent's `State() != Started` guard onto a hub that was
 // never started. Paused is a real operator state — Shutdown accepts it as a
 // live one.
-var operatorTransitions = map[stateChange]bool{
-	{from: Started, to: Paused}: true,
-	{from: Paused, to: Started}: true,
+var operatorTransitions = map[stateChange]func(*Thresher) error{
+	{from: Started, to: Paused}: (*Thresher).pause,
+	{from: Paused, to: Started}: (*Thresher).goOn,
 }
 
 // enginePhase maps a Thresher state to its observable phase (ADR-013, §2.6). A
@@ -588,172 +589,6 @@ func (t *Thresher) reportProcessLifecycle(
 	})
 }
 
-// Run starts Thresher event queue processing.
-func (t *Thresher) Run(ctx context.Context) error {
-	if ctx == nil {
-		return errs.New(
-			errs.M("empty context"),
-			errs.C(errorClass, errs.EmptyNotAllowed))
-	}
-
-	// Claim the start transition atomically: NotStarted -> Starting. A concurrent
-	// or repeat Run loses this CAS and is rejected. Starting is transient and not
-	// yet accepting — Started is published only after the hub is up, so no
-	// observer of Started ever sees a not-yet-ready hub.
-	if !t.state.CompareAndSwap(uint32(NotStarted), uint32(Starting)) {
-		return errs.New(
-			errs.M("couldn't start thresher from state %q (should be in NotStarted)",
-				t.State()),
-			errs.C(errorClass, errs.InvalidState))
-	}
-
-	t.reportEngineState(Starting)
-
-	// Derive the engine's own cancellable context: Shutdown cancels it to
-	// cascade-terminate every instance (launched under it) and unblock the hub
-	// Run, without touching the caller's ctx (ADR-001, §4.6). The caller
-	// canceling their ctx still propagates here. The engine context's cancel is
-	// stored on the Thresher and called by Shutdown (and the Run rollbacks) — the
-	// context lives for the engine's lifetime. Published as one immutable pair;
-	// the rollbacks below use the local `ec` rather than re-loading, so a retry
-	// that has already replaced the pair can never cancel the newer engine.
-	engCtx, engCancel := context.WithCancel(ctx)
-	ec := &engineCtx{ctx: engCtx, cancel: engCancel}
-	t.engine.Store(ec)
-
-	runCtx := ec.ctx
-
-	// Synchronously initialize the EventHub so that any subsequent RegisterEvent
-	// / UnregisterEvent / PropagateEvent call sees a fully constructed hub. The
-	// return of Start establishes a happens-before edge for all writes the hub
-	// performs during initialization. A hub spun up in a goroutine guarded only
-	// by a sleep would race: a sleep is not a memory barrier under the Go memory
-	// model.
-	if err := t.eventHub.Start(runCtx); err != nil {
-		// The start failed: cancel the engine context we just derived (it is
-		// otherwise abandoned — a retry Run reassigns t.ctx/engineCancel) and roll
-		// the claim back to NotStarted so a retry stays possible.
-		ec.cancel()
-		t.state.Store(uint32(NotStarted))
-
-		return errs.New(
-			errs.M("couldn't start eventHub"),
-			errs.C(errorClass, errs.OperationFailed),
-			errs.E(err))
-	}
-
-	go func() {
-		// Use the context captured at spawn (runCtx), not the stored engine pair: a
-		// rollback (hub-start or starter-registration failure) followed by a retry
-		// Run replaces that pair, and this goroutine must keep running against the
-		// context it was started with rather than the newer one.
-		//
-		// A context.Canceled return is the expected shutdown path (the engine's
-		// cancel or the caller's ctx); any other error is a genuine hub-loop
-		// failure and must not be swallowed.
-		if err := t.eventHub.Run(runCtx); err != nil &&
-			!errors.Is(err, context.Canceled) {
-			t.cfg.logger.Error("event hub run loop failed", observability.AttrError, err.Error())
-		}
-	}()
-
-	// Publish readiness: the hub is up and accepting.
-	t.state.Store(uint32(Started))
-	t.reportEngineState(Started)
-
-	// Register the persistent instance-starters for processes registered before
-	// Run (the hub only accepts registrations once Started). Processes
-	// registered after Run wire their starters in RegisterProcess.
-	if err := t.registerAllStarters(); err != nil {
-		// Reached Started but cannot auto-start the registered processes — roll the
-		// lifecycle back, so that a retry stays possible (the hub-Start path above
-		// does the same). The engine context is canceled to stop the live hub
-		// goroutine and the state returns to NotStarted; an observer may have seen
-		// Started meanwhile. registerStarters has undone its subscriptions, or its
-		// error says which undo failed.
-		ec.cancel()
-		t.state.Store(uint32(NotStarted))
-
-		return errs.New(
-			errs.M("couldn't register instance-starters at startup"),
-			errs.C(errorClass, errs.OperationFailed),
-			errs.E(err))
-	}
-
-	// Extension startup (#429): every wired seam implementing renv.Starter is
-	// started here, in the order lifecycleSeams fixes, when the engine is
-	// already Started and its instance-starters are registered. It precedes the
-	// migration hook below because an adapter that cannot start must not then be
-	// asked to prepare its storage.
-	if err := t.startSeams(runCtx); err != nil {
-		ec.cancel()
-		t.state.Store(uint32(NotStarted))
-
-		return errs.New(
-			errs.M("an extension refused to start"),
-			errs.C(errorClass, errs.OperationFailed),
-			errs.E(err))
-	}
-
-	// The storage migration hook (ADR-033, §2.7): a Repository that implements
-	// renv.Migrator prepares its own objects BEFORE the group registry is
-	// touched and recovery lists anything — a half-created schema must never
-	// look like an empty store. Its error aborts the start loud.
-	if t.cfg.repoSet {
-		if m, ok := t.cfg.Repository().(renv.Migrator); ok {
-			if err := m.Migrate(runCtx); err != nil {
-				ec.cancel()
-				t.state.Store(uint32(NotStarted))
-
-				return errs.New(
-					errs.M("the repository migration failed"),
-					errs.C(errorClass, errs.OperationFailed),
-					errs.E(err))
-			}
-		}
-	}
-
-	// The engine group (ADR-033, §2.8): establish it in the repository's
-	// registry — or, under WithExistingEngineGroup, assert it is already
-	// established, so a misspelled group refuses here instead of silently
-	// minting a fresh partition. Only with a Repository: a volatile engine
-	// writes no records.
-	if t.cfg.repoSet {
-		if err := t.ensureGroup(runCtx); err != nil {
-			ec.cancel()
-			t.state.Store(uint32(NotStarted))
-
-			return err
-		}
-	}
-
-	// The engine timer service (ADR-007, §2.4, #84): the durable holder a
-	// dehydratable timer hands its deadline to, so a released instance still
-	// fires. Started BEFORE recovery — a recovered instance re-arms its timers
-	// through this seam. Only with a Repository: without one there is no
-	// checkpoint to wake from, so nothing dehydrates and nothing needs holding.
-	if t.cfg.repoSet {
-		t.timerSvc = newTimerService(
-			t.cfg.Clock(), t.cfg.wakeBackoff, t.hydrateFromTimer)
-		go t.timerSvc.run(runCtx)
-	}
-
-	// Restart recovery (ADR-033, §2.5): with an explicitly configured
-	// Repository, claim and rehydrate the claimable in-flight instances. Every
-	// failure is per-instance and loud — recovery never blocks the start (an
-	// empty/fresh store recovers nothing).
-	if t.cfg.repoSet {
-		t.recoverInstances(runCtx)
-
-		// the leases of an engine that has just crashed are valid still
-		again := t.cfg.Clock().After(t.cfg.leaseTTL)
-
-		go t.recoverLater(runCtx, again)
-	}
-
-	return nil
-}
-
 // Shutdown gracefully stops the engine (ADR-013, §2.5): it flips to the terminal
 // Stopped state (rejecting further RegisterProcess/StartProcess/Run), cancels
 // the engine context — which cascade-terminates every running instance and
@@ -764,15 +599,17 @@ func (t *Thresher) Run(ctx context.Context) error {
 func (t *Thresher) Shutdown(ctx context.Context) error {
 	// Claim the stop transition atomically. Idempotent: a second Shutdown that
 	// finds Stopping/Stopped returns nil; one that finds NotStarted marks Stopped
-	// (nothing to tear down); Starting is rejected (cannot shut down mid-start —
-	// unreachable under the single-caller lifecycle). Started and Paused both own
-	// live engine resources, so both claim teardown.
+	// (nothing to tear down); Starting is rejected: a start is stopped by the context
+	// of Run. Started and Paused both own live engine resources, so both claim teardown.
 	switch st := t.State(); st {
 	case Stopped, Stopping:
 		return nil
 
 	case NotStarted:
-		t.state.Store(uint32(Stopped))
+		if !t.state.CompareAndSwap(uint32(st), uint32(Stopped)) {
+			return t.Shutdown(ctx) // Run has come in between
+		}
+
 		t.reportEngineState(Stopped)
 
 		return nil
@@ -784,9 +621,9 @@ func (t *Thresher) Shutdown(ctx context.Context) error {
 
 	case Started, Paused:
 		if !t.state.CompareAndSwap(uint32(st), uint32(Stopping)) {
-			// Lost the race to a concurrent Shutdown that already claimed
-			// teardown; that caller owns publishing Stopped.
-			return nil
+			// Another Shutdown has claimed the teardown, or the engine has been
+			// paused or resumed meanwhile, and then the teardown is still ours.
+			return t.Shutdown(ctx)
 		}
 
 		t.reportEngineState(Stopping)
@@ -923,7 +760,8 @@ func (t *Thresher) UnregisterEvent(
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
-	if t.State() != Started {
+	// a paused engine lets a wait be given up (ADR-013, §2.5)
+	if st := t.State(); st != Started && st != Paused {
 		return errs.New(
 			errs.M("thresher is not started"),
 			errs.C(errorClass, errs.InvalidState))
@@ -961,13 +799,19 @@ func (t *Thresher) PropagateEvent(
 	ctx context.Context,
 	eDef flow.EventDefinition,
 ) error {
-	st := t.State()
-	if st != Started {
+	if t.State() != Started {
 		return errs.New(
 			errs.M("thresher is not started"),
 			errs.C(errorClass, errs.InvalidState))
 	}
 
+	return t.propagate(ctx, eDef)
+}
+
+// propagate gives the event to the hub.
+func (t *Thresher) propagate(
+	ctx context.Context, eDef flow.EventDefinition,
+) error {
 	if eDef == nil {
 		return errs.New(
 			errs.M("empty event definition"),
@@ -1062,45 +906,20 @@ func (t *Thresher) RegisterProcess(
 
 	reg, prevLatest := t.appendVersionLocked(s, starters, rc.manualStart)
 
-	// The registry now holds a new latest version; if it displaced one, that
-	// prior latest is superseded (its auto-start stops — ADR-019, §2.5). A
-	// registry fact, independent of whether the hub is wired yet.
+	// The new version takes the automatic start over (ADR-019, §2.5). Before Run there is no
+	// hub to move it on, and a paused engine moves it when it goes on.
+	if err := t.supersede(prevLatest, reg); err != nil {
+		t.removeVersionLocked(reg)
+
+		return nil, err
+	}
+
 	if prevLatest != nil {
 		t.reportProcessLifecycle(observability.PhaseVersionSuperseded,
 			map[string]string{
 				observability.AttrProcessID: s.ProcessID,
 				observability.AttrVersion:   strconv.Itoa(prevLatest.version),
 			})
-	}
-
-	// Touch the EventHub OUTSIDE t.m: the hub path is independent of t.m, and
-	// holding the engine lock across an engine-subsystem call can deadlock.
-	// Before Run the hub isn't started yet, so registration is deferred to Run
-	// (registerAllStarters wires latest-only).
-	//
-	// The claim makes this path and Run's sweep idempotent against each other:
-	// Run publishes Started before it sweeps, so a registration landing between
-	// the two is visible to both, and without the claim both would wire it.
-	if t.State() == Started && t.claimWiringLocked(reg) {
-		// Latest-supersedes (ADR-019, §2.5): the new version takes over auto-start,
-		// so the previous latest's starters stop firing. A superseded version only
-		// finishes its already-running instances.
-		if prevLatest != nil {
-			if err := t.unregisterStarters(prevLatest.starters); err != nil {
-				// The previous version is still live on the hub; only the
-				// half-made registration has to go.
-				t.releaseWiringLocked(reg)
-				t.removeVersionLocked(reg)
-
-				return nil, err
-			}
-
-			t.releaseWiringLocked(prevLatest)
-		}
-
-		if err := t.registerStarters(starters); err != nil {
-			return nil, t.rollbackRegistration(reg, prevLatest, err)
-		}
 	}
 
 	t.reportProcessLifecycle(observability.PhaseRegistered,
@@ -1110,48 +929,6 @@ func (t *Thresher) RegisterProcess(
 		})
 
 	return reg, nil
-}
-
-// rollbackRegistration returns a key to its pre-call state after
-// registerStarters failed, and it is the difference between a failed
-// registration and a DEAD key.
-//
-// By this point the previous version's starters have already been withdrawn to
-// make way for the new ones, and the new ones did not go on. Returning here
-// would leave the key with no live starters at all — nothing auto-starts — and
-// with the failed version sitting as `latest`, so every later RegisterProcess
-// for that key would try to unregister starters that were never registered,
-// get ObjectNotFound, and fail. The key would be permanently unusable.
-//
-// So: drop the version just appended, and put the previous latest back on the
-// hub (ADR-019, §2.5). The version counter deliberately stays advanced — a
-// failed version number is not reused.
-func (t *Thresher) rollbackRegistration(
-	reg, prevLatest *ProcessRegistration, cause error,
-) error {
-	// registerStarters undoes its own subscriptions, so only the bookkeeping is
-	// left to undo here.
-	t.releaseWiringLocked(reg)
-	t.removeVersionLocked(reg)
-
-	if prevLatest == nil {
-		return cause
-	}
-
-	if err := t.registerStarters(prevLatest.starters); err != nil {
-		// A rollback failure JOINS the cause rather than replacing it
-		// (ADR-022, §2.2): the caller needs to know both that the
-		// registration failed and that the key is now without auto-start.
-		return errors.Join(cause, errs.New(
-			errs.M("couldn't restore the previous starters of %q after a"+
-				" failed registration — the key has no auto-start", reg.key),
-			errs.C(errorClass, errs.OperationFailed),
-			errs.E(err)))
-	}
-
-	t.setLatestWiredLocked(reg.key, true)
-
-	return cause
 }
 
 // UnregisterVersion removes ONE registered version — the one named by reg — by
@@ -1177,10 +954,7 @@ func (t *Thresher) UnregisterVersion(reg *ProcessRegistration) error {
 	// window between the two.
 	defer t.lockKey(reg.key)()
 
-	// promote holds the now-newest remaining version's starters when the latest
-	// is removed — it is promoted to the live auto-start version so the invariant
-	// "latest registration == live starter set" keeps holding.
-	found, wasLatest, promote := t.removeVersionLocked(reg)
+	found, next := t.versionAfterLocked(reg)
 	if !found {
 		return errs.New(
 			errs.M("registration %q (process %q v%d) isn't registered in this engine",
@@ -1188,35 +962,18 @@ func (t *Thresher) UnregisterVersion(reg *ProcessRegistration) error {
 			errs.C(errorClass, errs.ObjectNotFound))
 	}
 
-	// The version is out of the registry (the unregister fact); the hub teardown
-	// below is its consequence.
+	// the subscriptions first: if they can't be moved, nothing has changed (ADR-019, §2.5)
+	if err := t.supersede(reg, next); err != nil {
+		return err
+	}
+
+	t.removeVersionLocked(reg)
+
 	t.reportProcessLifecycle(observability.PhaseUnregistered,
 		map[string]string{
 			observability.AttrProcessID: reg.key,
 			observability.AttrVersion:   strconv.Itoa(reg.version),
 		})
-
-	// Maintain the hub subscriptions OUTSIDE t.m. Only the latest version's
-	// starters are live (latest-supersedes), so removing a superseded version
-	// touches nothing; before Run nothing is on the hub at all.
-	if t.State() == Started && wasLatest {
-		if err := t.unregisterStarters(reg.starters); err != nil {
-			return err
-		}
-
-		t.setLatestWiredLocked(reg.key, false)
-
-		// promote the now-newest remaining version to live auto-start (empty for
-		// a manual-start version or when the key had a single version).
-		if len(promote) > 0 {
-			if err := t.registerStarters(promote); err != nil {
-				return err
-			}
-
-			// the promoted version now owns the live starter set.
-			t.setLatestWiredLocked(reg.key, true)
-		}
-	}
 
 	return nil
 }
@@ -1242,120 +999,23 @@ func (t *Thresher) UnregisterProcess(key string) error {
 	// window between the two.
 	defer t.lockKey(key)()
 
-	// removeKeyLocked takes the key's versions out and forgets its counter. The
-	// latest version's starters are the only live ones (latest-supersedes); tear
-	// them down outside t.m, still under the lock of the key.
-	liveStarters, existed := t.removeKeyLocked(key)
-	if !existed {
+	regs := t.versionsLocked(key)
+	if len(regs) == 0 {
 		return errs.New(
 			errs.M("no registered version for process key %q", key),
 			errs.C(errorClass, errs.ObjectNotFound))
 	}
 
-	// Every version of the process is out of the registry.
+	for _, reg := range regs {
+		if err := t.unwire(reg); err != nil {
+			return err
+		}
+	}
+
+	t.removeKeyLocked(key)
+
 	t.reportProcessLifecycle(observability.PhaseUnregistered,
 		map[string]string{observability.AttrProcessID: key})
-
-	if t.State() == Started {
-		return t.unregisterStarters(liveStarters)
-	}
-
-	return nil
-}
-
-// registerStarters registers each instance-starter as a persistent subscription
-// on the engine EventHub. Called at the later of RegisterProcess (auto mode,
-// engine already Started) and Run (for processes registered before Run).
-//
-// If any subscription fails, the ones this call already subscribed are
-// unsubscribed before the error returns. A failure of that joins the error: then a
-// part of the subscriptions is still there.
-func (t *Thresher) registerStarters(starters []*instanceStarter) error {
-	applied := make([]*instanceStarter, 0, len(starters))
-
-	for _, st := range starters {
-		if err := t.eventHub.RegisterPersistentEvent(st, st.eDef); err != nil {
-			// roll back the ones already subscribed in this call; a rollback
-			// failure joins the cause rather than being swallowed (ADR-022,
-			// §2.2), so a partial-rollback leak is not silent.
-			var rollback error
-			for _, done := range applied {
-				rollback = errors.Join(rollback,
-					t.eventHub.UnregisterEvent(done, done.eDef.ID()))
-			}
-
-			return errs.New(
-				errs.M("couldn't register instance-starter subscription"),
-				errs.C(errorClass, errs.OperationFailed),
-				errs.D(observability.AttrProcessID, st.snapshot.ProcessID),
-				errs.D(observability.AttrEventDefinitionID, st.eDef.ID()),
-				errs.E(errors.Join(err, rollback)))
-		}
-
-		applied = append(applied, st)
-	}
-
-	return nil
-}
-
-// unregisterStarters tears down each instance-starter's persistent subscription
-// on the engine EventHub. Shared by UnregisterProcess and the latest-supersedes
-// teardown in RegisterProcess.
-//
-// If any teardown fails, the ones this call already unsubscribed are subscribed
-// again before the error returns. A failure of that joins the error: then a part of
-// the subscriptions is gone.
-func (t *Thresher) unregisterStarters(starters []*instanceStarter) error {
-	applied := make([]*instanceStarter, 0, len(starters))
-
-	for _, st := range starters {
-		if err := t.eventHub.UnregisterEvent(st, st.eDef.ID()); err != nil {
-			// roll back the ones already unsubscribed in this call; a rollback
-			// failure joins the cause rather than being swallowed (ADR-022,
-			// §2.2), so a partial-teardown leak is not silent.
-			var rollback error
-			for _, done := range applied {
-				rollback = errors.Join(rollback,
-					t.eventHub.RegisterPersistentEvent(done, done.eDef))
-			}
-
-			return errs.New(
-				errs.M("couldn't unregister instance-starter subscription"),
-				errs.C(errorClass, errs.OperationFailed),
-				errs.D(observability.AttrProcessID, st.snapshot.ProcessID),
-				errs.D(observability.AttrEventDefinitionID, st.eDef.ID()),
-				errs.E(errors.Join(err, rollback)))
-		}
-
-		applied = append(applied, st)
-	}
-
-	return nil
-}
-
-// registerAllStarters registers, at Run, the instance-starters of the LATEST
-// version of every process registered before Run (only the latest auto-starts —
-// latest-supersedes; the hub accepts registrations once Started).
-func (t *Thresher) registerAllStarters() error {
-	claimed := t.claimLatestRegistrationsLocked()
-
-	var starters []*instanceStarter
-	for _, reg := range claimed {
-		starters = append(starters, reg.starters...)
-	}
-
-	if err := t.registerStarters(starters); err != nil {
-		// Give every claim back. registerStarters undoes its subscriptions and Run rolls
-		// the whole start back, so leaving these versions marked wired would make
-		// the RETRY wire nothing — an engine that starts cleanly with no auto-start
-		// at all, which is worse than the double-wiring the claim exists to
-		// prevent.
-		for _, reg := range claimed {
-			t.releaseWiringLocked(reg)
-		}
-
-		return err
-	}
 
 	return nil
 }
@@ -1468,7 +1128,7 @@ func (t *Thresher) launchInstanceFromEvent(
 	settled := make(chan struct{})
 
 	inst, err := instance.NewFromEvent(
-		s, scope.EmptyDataPath, &t.cfg, t, t.taskDist, startNode.ID(), eDef,
+		s, scope.EmptyDataPath, &t.cfg, instanceSide{t}, t.taskDist, startNode.ID(), eDef,
 		keyName, keyVal, t.instanceOptions(settled)...)
 	if err != nil {
 		return errs.New(
@@ -1661,7 +1321,7 @@ func (t *Thresher) Instance(instanceID string) (*InstanceHandle, bool) {
 // event.
 func (t *Thresher) instanceOptions(settled chan struct{}) []instance.Option {
 	opts := []instance.Option{
-		instance.WithInvoker(t),
+		instance.WithInvoker(instanceSide{t}),
 		instance.WithSettledSignal(settled),
 		instance.WithCallReattacher(t.reattachChild),
 		instance.WithChildRelease(t.releaseChild),
@@ -1695,7 +1355,7 @@ func (t *Thresher) launchInstance(
 		opts = append(opts, instance.WithRootData(rootData))
 	}
 
-	inst, err := instance.New(s, scope.EmptyDataPath, &t.cfg, t, t.taskDist,
+	inst, err := instance.New(s, scope.EmptyDataPath, &t.cfg, instanceSide{t}, t.taskDist,
 		opts...)
 	if err != nil {
 		return nil, errs.New(

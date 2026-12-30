@@ -126,6 +126,7 @@ var conformanceTests = map[string]func(tb, messaging.MessageBroker){
 	"KeyedBeatsWildcard":           testKeyedBeatsWildcard,
 	"KeylessGoesToWildcard":        testKeylessGoesToWildcard,
 	"PointToPointSingleDelivery":   testPointToPointSingleDelivery,
+	"ManyMessagesAllArrive":        testManyMessagesAllArrive,
 	"AddKeyExtendsAndDrains":       testAddKeyExtendsAndDrains,
 	"AddKeyEmptyRejected":          testAddKeyEmptyRejected,
 	"UnsubscribeStopsDelivery":     testUnsubscribeStopsDelivery,
@@ -220,6 +221,28 @@ func testPublishThenSubscribeDrains(t tb, b messaging.MessageBroker) {
 
 	s := subscribe(t, b, "order", "k1")
 	expectEnvelope(t, s, "order", "k1")
+}
+
+// testManyMessagesAllArrive publishes more messages than a subscriber may have room for,
+// before and after it subscribes, and only then reads.
+func testManyMessagesAllArrive(t tb, b messaging.MessageBroker) {
+	t.Helper()
+
+	const half = 100
+
+	for range half {
+		publish(t, b, env("order", ""))
+	}
+
+	s := subscribe(t, b, "order")
+
+	for range half {
+		publish(t, b, env("order", ""))
+	}
+
+	for range 2 * half {
+		expectEnvelope(t, s, "order", "")
+	}
 }
 
 func testWildcardMatchesAnyKey(t tb, b messaging.MessageBroker) {

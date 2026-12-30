@@ -185,7 +185,8 @@ type StarterInfo struct {
 	Trigger   string // the name of the message or the signal the starter waits on
 }
 
-// Starters lists the registered event-start registrations.
+// Starters lists the registered event-start registrations. They are live while the engine
+// works, and not before Run or in a pause.
 // Snapshot-consistent under the engine lock; order is unspecified.
 func (t *Thresher) Starters() []StarterInfo {
 	t.m.Lock()
