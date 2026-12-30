@@ -49,6 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An instance fails if a token is left at a Parallel join** (#452), where it ended as
   `Completed` and left out the steps behind the join. The error names the join and the flow
   that has brought no token.
+- **An instance fails if a token is left at a Complex join and no activation rule can use it
+  any more** (#451), just as it fails
+  when the rule can't be satisfied at all. A token that came by a
+  flow after the firing was consumed.
 - **A late token at an Inclusive join fires it once more** (#451), as BPMN §13.4.3 says. It
   was consumed.
 - **`gateways.WithRequired` refuses a blank id and a flow that is named twice.** A flow that was
@@ -159,13 +163,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under Apache-2.0. Without the statement, the pull request is not merged.
 
 - **Go 1.27 is now required.** *Consumers on Go 1.25 or 1.26 must upgrade.*
-  Every module declares `go 1.27` (the SQLite adapter was on `go 1.26.0`, the
-  rest on `go 1.25`) and pins `toolchain go1.27.4`. The move was prompted by
-  GO-2026-6859, an HTTP/1 server crash in `net/http` that go1.26.10 carries
-  and govulncheck reports as reachable, which turned every PR's vulnerability
-  scan red. Go 1.27 also brings a stdlib `uuid` package, so the root module no
-  longer requires `github.com/google/uuid` (its only use was a test). It stays
-  in `adapters/sqlite` as an indirect dependency of `modernc.org/libc`.
+  Every module declares `go 1.27` and pins `toolchain go1.27.5`; all were on `go 1.25` and
+  `go1.25.13`. Go 1.25 is out of support, and the earlier patches carry advisories that the
+  engine can reach: in `net/http` (GO-2026-6859, GO-2026-7052), `crypto/x509` (GO-2026-6809) and
+  `encoding/json` (GO-2026-7038). A test fails when a `go.mod` is left behind, and the
+  check workflow reads the version from `go.mod`. Go 1.27 also brings a stdlib `uuid`
+  package, so the root module no longer requires `github.com/google/uuid` (its only use was
+  a test). It stays in `adapters/sqlite` as an indirect dependency of `modernc.org/libc`.
+- **`adapters/sqlite` moves `modernc.org/sqlite` from 1.57.0 to 1.64.0.**
 
 - **Two fact details move to their vocabulary keys** (ADR-022 v.5).
   *Observers that read the old keys must switch.* The incident `retried`
@@ -185,18 +190,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scalar kind tags, which its encoder and decoder must spell alike; the
   expression language's `and`/`or`/`not`; the BPMN converter's § pins — and
   a `//nolint:gosec` that the new gosec no longer needs is removed.
-- **The pinned toolchain is `go1.26.10`, and `adapters/sqlite` now requires
-  Go 1.26.** Go 1.25 left support when 1.27 shipped, so `go1.25.13` was the
-  last patch that line will get and stdlib advisories against it could no
-  longer be cleared. The move went to `go1.26.9` first, then to `go1.26.10`
-  for GO-2026-6809, a `crypto/x509` advisory against 1.26.9. Every `go.mod`
-  moves together, as the parity rule requires, and a test now fails when one
-  is left behind; the check workflow reads the version from `go.mod`
-  (`go-version-file`), so a Go bump no longer touches it. The root module and
-  the other adapters still declare `go 1.25`; only `adapters/sqlite` raises
-  its floor to `go 1.26.0`, because `modernc.org/sqlite` 1.60 and its
-  `modernc.org/libc` 1.77 declare it — the adapter moves from 1.59.0 to
-  1.60.1 in the same change.
 
 ### Removed
 
@@ -214,6 +207,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   steps of the later iterations were left out without an error, and parallel iterations
   could hang. An Inclusive join also waited for branches of the neighbour iterations. A
   token left at a Parallel join by a pass that had ended counted in the next pass. (#448)
+- **An instance that fails or is terminated has no token at a Parallel join any more.** Its last
+  record and `GetTokens` still showed the token that had waited there. (#452)
 - **An Event Sub-Process whose start event leads straight to a joining gateway** counts
   that branch at the gateway. (#448)
 - **An Inclusive and a Complex join wait for a token that can come by a boundary event or
@@ -463,14 +458,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`data.MustProperty` applies its options.** It dropped them without an error.
 
 
-- **The Go toolchain is pinned to `go1.27.5`.** Two standard-library
-  vulnerabilities reachable from the engine were published against
-  `go1.27.4` — GO-2026-7052 in `net/http/internal/http2` and GO-2026-7038 in
-  `encoding/json`, both fixed in `go1.27.5` — and `govulncheck` has failed
-  the weekly `vuln` run on master since 2026-12-14 and would fail the
-  `vuln-core` step of every PR. Every `go.mod` moves together, as
-  `TestToolchainPinIsUniform` requires; the `go 1.27` language line is
-  unchanged.
 - **`TestMessageWaiterKeyedDelivery` no longer fails intermittently.** The
   waiter reports a fire to the hub only after `ProcessEvent` returns, but the
   test returned as soon as the processor saw the event, so on a slow runner

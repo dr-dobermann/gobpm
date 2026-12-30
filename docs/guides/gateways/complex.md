@@ -17,7 +17,7 @@ developer reference — the type, its constructor, the activation options, the
 
 | | |
 |---|---|
-| BPMN category | Gateway → **Complex Gateway** (§10.5.5) |
+| BPMN category | Gateway → **Complex Gateway** (§13.4.5) |
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/gateways` |
 | Type | `gateways.ComplexGateway` |
 | Embeds | `gateways.Gateway` (direction, default flow, `flow.BaseNode`) |
@@ -79,7 +79,7 @@ func NewTriple(count int, opts ...TripleOption) (Triple, error)
 | Triple option | Effect |
 |---|---|
 | `WithGuard(cond data.FormalExpression)` | add a data guard; the triple fires only when `cond` is true. It reads the data visible in the scope of the join, such as `loopCounter` of its iteration. A nil condition is rejected. |
-| `WithRequired(incomingFlowIDs ...string)` | pin the incoming flows that must be among the arrived (gate-identity activation / discriminator). Empty ids rejected. |
+| `WithRequired(incomingFlowIDs ...string)` | pin the incoming flows that must be among the arrived (gate-identity activation / discriminator). A blank id and a flow that is named twice are rejected. |
 
 `NewTriple` rejects `count < 1` and `count < len(required)` — a triple that
 demands more specific gates than its arrival budget can **never** fire, so it is
@@ -173,7 +173,7 @@ Behavior worth knowing:
   soon as *any* triple is satisfied. Guards and reachability are read only by
   the loop (`Recheck`), never off the arriving track's goroutine — the
   single-writer discipline that keeps the arrival state race-free.
-- **One state for every scope.** The gateway keeps its arrival state apart for every
+- **A state for each scope.** The gateway keeps its arrival state apart for every
   execution scope, so for every iteration of a Sub-Process.
 - **Fires once in a round, then begins anew.** A firing takes one token of each flow
   that has one. The tokens that can now come only by the other flows are *trailing*:
@@ -181,9 +181,10 @@ Behavior worth knowing:
   comes by a cycle is no such token, so the join works in every round
   ([ADR-005, §2.10.1](../../design/ADR-005-gateways-and-joins.md)). If two rounds are
   behind the fork at the same time, the join can't tell their tokens apart.
-- **A lost token aborts.** Unlike the OR-join, if a branch goes elsewhere the
-  complex join **aborts** rather than firing — that can only make a
-  partial-arrival count unsatisfiable, never newly satisfy it.
+- **A lost token never fires it.** Unlike the OR-join, the complex join doesn't fire
+  because a branch has gone elsewhere. While some triple can still be satisfied, it
+  waits. When none can, it **aborts**, and the instance fails. This also holds for a
+  token that a firing has left there and that no triple can use any more.
 
 ## See also
 

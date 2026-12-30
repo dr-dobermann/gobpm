@@ -178,7 +178,8 @@ Behavior worth knowing:
   other one waits. When nothing else runs in the scope, the instance ends as `Terminated`,
   and the error names the join, the scope and the flow that has brought no token
   ([ADR-005, §2.4.1](../../design/ADR-005-gateways-and-joins.md)). If a branch may stay
-  away, use an [Inclusive join](inclusive.md).
+  away, use an [Inclusive join](inclusive.md). An Inclusive or a Complex join behind this one
+  that waits for the token keeps the scope open, and then the instance waits for good.
 - **Concurrency-safe.** Because the gateway owns its arrival state, separate for each execution scope,
   and serializes concurrent arrivals with its own lock, two branches finishing at
   the same moment are handled correctly — exactly one token leaves the join.

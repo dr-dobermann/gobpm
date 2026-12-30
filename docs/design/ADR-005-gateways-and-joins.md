@@ -3,7 +3,7 @@
 | Field   | Value                                                     |
 | ------- | --------------------------------------------------------- |
 | Status  | Draft |
-| Version | v.7 **§2.13: an activity that iterates chooses its flows once, after all iterations**; the text was silent, and a Multi-Instance took every flow. §2.12.1, §2.12.4: an instance of a Parallel start has a token on every arm; the text said that no arm ever has one. |
+| Version | v.7 |
 | Date    | 2026-12-29 |
 | Owner   | Ruslan Gabitov                                            |
 | Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
@@ -18,7 +18,8 @@
 > re-evaluated-on-token-death** realization of the standard's synchronizing merge
 > (§2.10); the Complex join reuses that machinery with an activation-rule completion
 > (§2.11). Every join keeps its arrival state apart for each execution scope (§2.4.1).
-> The outgoing flows of an activity follow §2.13.
+> A join that has fired begins a new round (§2.10.1), and a scope isn't complete as long as a
+> token waits at one of its joins (§2.4.1). The outgoing flows of an activity follow §2.13.
 
 ## 1. Context
 
@@ -55,7 +56,7 @@ engine implements the standard's taxonomy, it does not invent one.
 ### 2.2 Parallel split — activate all outgoing
 
 A diverging Parallel gateway produces one token on **every** outgoing sequence
-flow, unconditionally (§13.4.1): no condition evaluation, no default flow, and it
+flow, unconditionally (BPMN §13.4.1): no condition evaluation, no default flow, and it
 cannot fail. In the two-layer model this is the ordinary fork — the arriving
 track continues on one activated flow and each remaining activated flow becomes a
 new track. (Its counterpart, the **Exclusive split** — exactly *one* outgoing
@@ -74,7 +75,7 @@ not, decided **by gateway type**:
   token(s).
 
 For the **Parallel join** the expected set is **one token on each incoming flow**
-(§13.4.1): it fires only when every incoming flow has delivered a token, and
+(BPMN §13.4.1): it fires only when every incoming flow has delivered a token, and
 consumes exactly one token per flow (excess tokens on a flow are not consumed).
 
 ### 2.4 Synchronization is owned by the synchronizing node
@@ -92,13 +93,18 @@ A synchronizing gateway owns its synchronization **completely**:
   - Complex: the activation rule of the gateway holds (§2.11);
 - the **serialization** that makes concurrent arrivals safe: a **per-node mutex**.
 
-The node decides, and the track does what the node tells it. The loop doesn't decide. It keeps
+The node decides whether it fires, and the track does what the node tells it. The loop keeps
 the **lifecycle bookkeeping**, which is the track registry and the awaiting/ended accounting,
 and it tells an Inclusive or a Complex join when to look again: after an arrival that left the
 question open, and when a token leaves another node, because the rule can come true without an
-arrival (§2.10). The answer of a Parallel join is final at the arrival, and so is that of an
-Inclusive one whose flows have all delivered. A Complex join only notes the arrival, because its
-rule may read process data; it always answers when the loop asks it (§2.11).
+arrival (§2.10). It decides only what no single join can see: which tokens are trailing
+(§2.10.1), and whether a scope has come to a standstill (§2.4.1).
+
+At a Parallel and at an Inclusive join the track reports its arrival to the node itself. The
+answer of a Parallel join is final then, and so is that of an Inclusive one whose flows have all
+delivered. At a Complex join the track only waits, and the loop notes the arrival: it alone
+knows whether the token is trailing, and the rule may read process data. The node answers when
+the loop asks it (§2.11).
 
 Two tracks can reach the join **concurrently** (separate goroutines), so every step of the
 node on its arrival state is **atomic under its own mutex**: to record the arriving flow, to
@@ -136,7 +142,8 @@ terminal (`Consumed`) entry at the join node; the survivor keeps its creation
 lineage intact.
 
 **Race-safety.** Of the tokens of one firing only the survivor executes the join node.
-Survivors of different scopes may execute it at once, so `Exec` changes nothing on the
+Survivors of different scopes, or of two rounds
+of one scope, may execute it at once, so `Exec` changes nothing on the
 node. The arrival state is changed only under the node's mutex, and every process
 instance has nodes of its own ([ADR-009](ADR-009-per-instance-node-graph.md)), so
 neither tracks nor instances race for it.
@@ -169,28 +176,36 @@ handler, of which several may go on at once.
 - **An interrupting Event Sub-Process** doesn't end the scope that it interrupts, but the
   tokens that wait at the joins of that scope are withdrawn, and their marks with them.
 - **A firing takes one token of each incoming flow that has one**, the one that came first
-  (BPMN §13.4.1, §13.4.3, §13.4.5). If more have come by one flow, the others stay. After it
-  the join decides anew (§2.10.1), so a cycle of sequence flows can pass it as often as it
-  goes round.
-- **A token that is left at a Parallel join fails the instance.** The question is asked when the
-  scope would end because nothing holds it any more: no running step, no waiting event, no child
-  scope and no incident. No token can complete the join then. The scope doesn't end as
-  completed, because the steps behind the join have been left out: the instance fails with an
-  error that names the join and the flows that have brought no token. No incident is opened,
-  because there is no step to retry. BPMN §13.4.1 lets a Parallel gateway throw no exception, so
-  this is an engine choice: by the standard the instance would wait forever. A scope that is
-  ended early, by a Terminate, an Error or a Cancel End Event, by a completion condition or by
-  an interrupting boundary event of its Sub-Process, drops such a token without an error.
+  (BPMN §13.4.1, §13.4.3, §13.4.5). If more have come by one flow, the others stay for
+  the next round (§2.10.1). So a cycle of sequence flows can pass a join as often as it goes
+  round.
+- **A scope isn't complete as long as a token waits at one of its joins.** By the standard a
+  Process and a Sub-Process complete only when no token remains in them (BPMN §13.2 and
+  §13.3.4). If a branch has gone another way, a join may never fire. The scope then neither
+  completes nor fails. It stands still until something ends it, for example the host cancels the
+  instance, a boundary event interrupts the Sub-Process, an Event Sub-Process interrupts the
+  scope, or another iteration of a parallel Multi-Instance meets its completion condition. The
+  token is dropped then without an error. The engine doesn't look for a way out: the model is
+  wrong, and only its author knows what it should do.
+- **A standstill is reported**; this is an engine choice. It is reached when nothing is left in a
+  scope but tokens that wait at joins: no running step, no token that waits for an event, no child
+  scope, no offered activity of an Ad-Hoc Sub-Process, and no open or dead-lettered incident. A
+  boundary event or an Event Sub-Process that is only armed doesn't count: it may still end the
+  standstill, but nothing in the scope moves. The engine reports a standstill once
+  ([ADR-013, §2.6](ADR-013-instance-observability.md)) and names the scope, the joins, and the
+  flows of each that have brought no token. The instance goes on, and its tokens show where it
+  stands. A new standstill of the scope, after something has moved in it, is reported again, and so
+  is one that is found after a restart.
 - **A survivor stays the survivor.** If it fails in an Inclusive or a Complex join, because a
   condition of an outgoing flow can't be evaluated or no flow is selected, a retry of its incident
   ([ADR-036, §2.3](ADR-036-incidents-and-fault-tolerance.md)) executes the node and
   doesn't arrive at the join again.
 
 > Example. A Sub-Process of three iterations forks into A and B, joins them and runs the
-> step C. C runs three times, with a Parallel join, an Inclusive one and a Complex one that waits for
-> both flows, and with every kind of iteration.
+> step C. C runs three times. This holds for a Parallel join, for an Inclusive one, for a Complex
+> one that waits for both flows, and for every kind of iteration.
 
-A restart keeps this state:
+A restart keeps this state, apart from the order of arrival:
 [ADR-033, §2.10](ADR-033-persistence-and-state.md).
 
 ### 2.5 Node-execution contract — a single Execute
@@ -222,7 +237,8 @@ A track runs autonomously in its own goroutine, advancing node by node. At each
 node it asks the node what to do; only a **synchronizing join** changes the
 track's course. The Instance's single event-loop goroutine owns **lifecycle
 bookkeeping** — the track registry and the awaiting/ended accounting; it is told
-about lifecycle changes through events but does **not** decide synchronization.
+about lifecycle changes through events. Whether a join fires is the decision of the node; the
+loop's own part is named in §2.4.
 Events flow track → loop — notifications; the loop never blocks waiting for a
 reply. The one twist is a **parked** track: it suspends *itself* right after
 notifying and waits for the loop's later resume signal (§2.10 / §2.11).
@@ -231,9 +247,9 @@ notifying and waits for the loop's later resume signal (§2.10 / §2.11).
 | -------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | **spawn**            | a fork activated extra outgoing flows                                                       | creates + registers one track per extra flow                                        |
 | **awaiting**         | a **Parallel** join arrival did not complete it, and the track's **goroutine returned**       | records the track as *awaiting* — neither active nor ended; the track object is kept |
-| **parked**           | an Inclusive arrival (§2.10) did not complete the join, or a token came to a Complex join (§2.11), and the track **suspended its goroutine** on a resume channel | records the track as *awaiting-sync*; its goroutine stays alive (still counted) until the loop **wakes** it — resume as survivor, or consume as merged. A trailing token of a Complex join is consumed at once (§2.10.1) |
+| **parked**           | an Inclusive arrival (§2.10) did not complete the join, or a token came to a Complex join (§2.11), where the loop then notes the arrival, and the track **suspended its goroutine** on a resume channel | records the track as *awaiting-sync*; its goroutine stays alive (still counted) until the loop **wakes** it — resume as survivor, or consume as merged. A trailing token of a Complex join is consumed at once (§2.10.1) |
 | **merged**           | an arrival has completed the join and declares the absorbed tracks (by id); if the loop has asked the join, it marks them without an event | the loop resolves the ids and flips each to `Merged`, removing them from *awaiting* |
-| **ended**            | the track terminated (end event, canceled, failed)                                          | deregisters it; when no track is active, completes the instance; a *parked* track is active, an *awaiting* one is not (§2.4.1). An open incident keeps the instance too ([ADR-036, §2.6](ADR-036-incidents-and-fault-tolerance.md)) |
+| **ended**            | the track terminated (end event, canceled, failed)                                          | deregisters it; when no token is left in the instance, completes it. A *parked* and an *awaiting* track still have their token, so both hold the instance (§2.4.1). An open incident keeps the instance too ([ADR-036, §2.6](ADR-036-incidents-and-fault-tolerance.md)) |
 
 **What drives each event — uniform structural rules, not the node.** A track does
 **not** ask the node "what event should I fire". It derives events from structure,
@@ -254,28 +270,34 @@ and only **one** question is node-specific:
 **How a track decides what to do at a node.** At node N the track asks the single
 node-specific question: is N a synchronizing join with more than one incoming flow? If
 not, it executes N locally (a normal node, a split, or a non-synchronizing merge). A retry of a
-survivor (§2.4.1) does so too. Otherwise the track reports its arrival with its incoming flow,
-atomic under N's mutex (§2.4), and does what N answers:
+survivor (§2.4.1) does so too. At a Complex join it parks at once. At a Parallel or an
+Inclusive one it reports its arrival with its incoming flow, atomic under N's mutex (§2.4),
+and does what N answers:
 
 | Join | N answers | The track |
 |---|---|---|
 | Parallel, Inclusive | *execute*: this arrival has completed the join | goes on as the survivor |
 | Parallel | *wait* | enters `AwaitingMerge`, and its goroutine **returns** |
-| Inclusive, Complex | *wait* | enters `AwaitSync`, and its goroutine is **suspended** on a resume channel until the loop resumes or absorbs it |
+| Inclusive | *wait* | enters `AwaitSync`, and its goroutine is **suspended** on a resume channel until the loop resumes or absorbs it |
+| Complex | isn't asked | the same; the loop consumes the token if it is trailing, otherwise it notes the arrival and asks N |
 
 ```mermaid
 flowchart TD
     A[Track positioned at node N] --> B{"N is a synchronizing join AND<br/>has more than one incoming flow?"}
-    B -- no --> C["Execute N locally<br/>(normal node, split, or non-synchronizing merge)"]
-    B -- yes --> E["Report the arrival to N<br/>(atomic under N's mutex)"]
+    B -- "no, or a survivor that has passed the join" --> C["Execute N locally<br/>(normal node, split, or non-synchronizing merge)"]
+    B -- "yes, Parallel or Inclusive" --> E["Report the arrival to N<br/>(atomic under N's mutex)"]
+    B -- "yes, Complex" --> PC["Enter AwaitSync, emit evParked,<br/>goroutine suspended"]
+    PC --> TR{"Is the token trailing for N?"}
+    TR -- yes --> X([Track ends as Merged])
+    TR -- "no, the loop notes the arrival" --> R
     E --> F{What does N answer?}
     F -- "wait, Parallel" --> G["Enter AwaitingMerge, emit evAwaiting,<br/>goroutine returns (token still Alive)"]
     F -- "execute" --> H["Emit evMerged (loop flips<br/>awaiting tracks to Merged); then execute N (survivor)"]
-    F -- "wait, Inclusive or Complex" --> P["Enter AwaitSync, emit evParked,<br/>goroutine suspended"]
+    F -- "wait, Inclusive" --> P["Enter AwaitSync, emit evParked,<br/>goroutine suspended"]
     P --> R{"The loop asks N:<br/>does it fire?"}
     R -- "no, ask again later" --> R
     R -- "yes, this is the survivor" --> C
-    R -- "this one is absorbed, or trailing" --> X([Track ends as Merged])
+    R -- "yes, this one is absorbed" --> X
     C --> D[Continue / spawn on N's outgoing flows]
     H --> D
 ```
@@ -315,7 +337,7 @@ join fires (§2.10 / §2.11):
 stateDiagram-v2
     [*] --> Running
     Running --> AwaitingMerge: Parallel join arrival, not completing (goroutine returns)
-    Running --> AwaitSync: reachability join arrival, not completing (goroutine suspends)
+    Running --> AwaitSync: Inclusive arrival, not completing, or any arrival at a Complex join (goroutine suspends)
     Running --> Ended: End event or completing arrival finishes
     Running --> Canceled: context cancel
     Running --> Failed: execution error
@@ -333,7 +355,7 @@ stateDiagram-v2
 J's mutex makes every step atomic, so each firing has exactly one survivor. The other tokens
 that it takes, in `AwaitingMerge` (Parallel) or in `AwaitSync` (reachability joins), are flipped
 to `Merged`. No track is created at a join; the continuation rides the
-completing arrival (§2.4).
+survivor (§2.4).
 
 **Forking on the outgoing flows** ([ADR-001, §4.4](ADR-001-execution-model.md)). After a node's
 `Exec` returns the activated outgoing flows, the track **continues on one itself**
@@ -356,7 +378,7 @@ produced (N−1 merged + survivor → survivor + M−1 spawned).
 ### 2.8 Exclusive split — data-based exclusive choice (first matching condition)
 
 A diverging **Exclusive** gateway routes the arriving token to **exactly
-one** outgoing flow — the data-based exclusive choice (§13.4.2, Table 13.2):
+one** outgoing flow — the data-based exclusive choice (BPMN §13.4.2, Table 13.2):
 
 - The outgoing flows carry **condition expressions**, evaluated **in declared
   order**. The **first** condition that evaluates `true` selects that flow, and
@@ -364,13 +386,13 @@ one** outgoing flow — the data-based exclusive choice (§13.4.2, Table 13.2):
 - If **no** condition is `true`, the token takes the **default** flow (the
   gateway's `default` attribute, §13.4.2).
 - If no condition is `true` **and** there is no default flow, the gateway **fails**
-  with an exception (§13.4.2) — an unroutable token is a modelling error, never a silent
+  with an exception (BPMN §13.4.2) — an unroutable token is a modelling error, never a silent
   drop. What follows a failed node is decided in
   [ADR-036, §2.1](ADR-036-incidents-and-fault-tolerance.md).
-- A flow without a condition that isn't the default is never selected: nothing says when to
-  take it.
+- Of several outgoing flows, one without a condition that isn't the default is never selected:
+  nothing says when to take it. A single outgoing flow, as behind a merge, is always taken.
 - **Order is significant**: model authors express branch priority through the
-  ordering of the gateway's outgoing flows (§13.4.2 engine note).
+  ordering of the gateway's outgoing flows (BPMN §13.4.2 engine note).
 
 This is the per-type split rule §2.1 anticipates and the counterpart of the
 Parallel split (§2.2): where Parallel returns **all** outgoing flows, Exclusive
@@ -383,20 +405,20 @@ implicit Exclusive). So a *mixed* Exclusive gateway (N incoming, M outgoing) is
 simply pass-through-per-arrival followed by the choose-one split, with no
 synchronization.
 
-The conditions are the standard's `FormalExpression` on the sequence flow,
-evaluated against the instance's data. A condition that can't be evaluated fails the gateway,
-as a missing default does.
+The conditions are the standard's `FormalExpression` on the sequence flow, evaluated against the
+data that is visible in the scope of the gateway. A condition that can't be evaluated fails the
+gateway, as a missing default does.
 
 ### 2.9 Inclusive split — fork every matching condition
 
 A diverging **Inclusive** gateway routes the token to **every** outgoing
-flow whose condition is `true` — one or more branches (§13.4.3, Table 13.3):
+flow whose condition is `true` — one or more branches (BPMN §13.4.3, Table 13.3):
 
 - All outgoing conditions are evaluated (no ordering guarantee); a token is
   produced on **each** flow whose condition is `true`.
 - If **no** condition is `true`, the token takes the **default** flow.
 - If no condition is `true` and there is no default, the gateway **fails**
-  (§13.4.3), as in §2.8.
+  (BPMN §13.4.3), as in §2.8.
 - A flow without a condition that isn't the default is never selected, as in §2.8.
 
 It is the §2.1 per-type split that sits between Parallel (all flows,
@@ -413,7 +435,7 @@ synchronizing join (§2.3/§2.4) with a **non-local completion rule**: its decis
 the tokens of its whole execution scope and not just at its own incoming flows. The Complex
 join does so too (§2.11).
 
-**Normative rule (§13.4.3, Table 13.3).** The join activates if and only if at least one
+**Normative rule (BPMN §13.4.3, Table 13.3).** The join activates if and only if at least one
 incoming flow has a token **and**, for every directed path (not visiting the join)
 from a token-bearing flow to an *empty* incoming flow of the join, there is *also*
 a path from that token to an already-*marked* incoming flow, which doesn't visit the join
@@ -499,44 +521,46 @@ Inclusive Gateway join*), with one deliberate improvement over it:
   mutex**; arrivals are atomic. The only widening is that its completion rule reads
   the **positions of the live tokens of its scope** (supplied by the loop) — the node still
   owns the *decision*, it just consults a wider marking than Parallel's local count. The
-  loop notes an arrival when the token has parked. So an arrival, a firing and the choice
-  of the trailing tokens (§2.10.1) follow one another, and none happens within another.
+  track reports its arrival itself. At a Complex join the loop does it when the token has
+  parked, so there an arrival, a firing and the choice of the trailing tokens (§2.10.1) follow
+  one another, and none happens within another.
 
-**Park-and-resume.** This is the one capability a plain (Parallel) join does not need. A
-Parallel arrival either completes the join and continues, or its token waits there without a
-goroutine; nothing has to be woken. An OR-join can complete with **no further arrival** (the
-death case), so a token that arrives but cannot yet complete the join must **park** — it
-suspends in place, still counted as a live token holding its position, neither ended nor
-absorbed — until the engine's re-check settles its fate. The engine re-checks an awaiting join
-on **two triggers**: every later **arrival** at it, and every token of its scope that **leaves a
-node** (above). When the check completes the join, the engine wakes the tokens that the firing
-takes (§2.4.1): one **resumes** as the survivor, the others are **consumed** (merged). A token
-that the firing doesn't take stays parked. A token already **in transit onto** the join (on an
-incoming flow but not yet registered) is an imminent arrival and **defers** the check until it
-registers, so a sibling about to mark a flow is never raced into a premature fire. A survivor
-that still stands on the join, also with an incident, defers the next check in the same way:
-nobody knows yet where it goes.
+**Park-and-resume.** This is the one capability a plain (Parallel) join does not need. A Parallel
+arrival either completes the join and continues, or its token waits there without a goroutine;
+nothing has to be woken. An OR-join can complete with **no further arrival** (the death case), so
+a token that arrives but cannot yet complete the join must **park** — it suspends in place, still
+counted as a live token holding its position, neither ended nor absorbed — until the engine's
+re-check settles its fate. The engine re-checks an awaiting join on **two triggers**: every
+**arrival** that doesn't complete it, and every token of its scope that **leaves a node**
+(above). When the check completes the join, the engine wakes the tokens that the firing takes
+(§2.4.1): one **resumes** as the survivor, the others are **consumed** (merged). A token that the
+firing doesn't take stays parked. A token already **in transit onto** the join (on an incoming
+flow but not yet registered) is an imminent arrival and **defers** the check until it registers,
+so a sibling about to mark a flow is never raced into a premature fire. A survivor that still
+stands on the join, also with an incident, defers the next check in the same way: nobody knows
+yet where it goes.
 
 ```mermaid
 sequenceDiagram
     participant T as arriving token
     participant J as OR-join
     participant E as engine loop
-    T->>E: park (suspend, still a live token)
-    E->>J: arrive — mark this incoming flow
+    T->>J: arrive — mark this incoming flow
     alt it has brought the last missing flow
-        E-->>T: resume as survivor (last-in), the others that the firing takes are consumed
+        J-->>T: go on as survivor (last-in)
+        T->>E: declare the merge, the others that the firing takes are consumed
     else must wait
-        Note over E: re-check on every later arrival AND whenever a token leaves a node
-        E->>J: a death left no live token able to reach an un-marked flow
+        T->>E: park (suspend, still a live token)
+        Note over E: check now AND whenever a token arrives here or leaves a node
+        E->>J: no live token can reach an un-marked flow
         E-->>T: the first-in resumes as survivor, the others that the firing takes are consumed
     end
 ```
 
 **Firing & the survivor.** An **arrival** that brings the last missing flow is the
 **survivor** — the completing arrival (**last-in**) continues straight on, consumes
-the marked tokens, then executes and forks the outgoing subset (§2.9), exactly like
-Parallel. That is so when it has brought the last missing flow. In every other firing the
+one token of each other flow, then executes and forks the outgoing subset (§2.9), exactly like
+Parallel. In every other firing the
 loop has found that nothing more can come, and it **promotes the earliest-arrived token**
 (**first-in**) of those that the firing takes; the rest of them are consumed. Which token
 goes on doesn't change where it goes: one token leaves the join either way. The history shows
@@ -552,8 +576,8 @@ at once. A token that comes after the firing counts in the next round.
 when no token can bring a missing flow any more. What comes later comes by a flow that has
 already brought a token, or it has gone round a cycle from the join itself. By the standard this
 is a new activation (BPMN §13.4.3), so the token takes part in the next round. Tokens that a
-firing has left waiting are the first ones of that round, and the join is asked about them as
-soon as the survivor has left it.
+firing has left waiting are the first ones of that round, and an Inclusive join is asked about them
+as soon as the survivor has left it.
 
 **A Complex join fires before all have come**, so tokens of the round that has ended may still
 be on their way. With a Discriminator these are the slower branches. Such a token is
@@ -577,19 +601,20 @@ be on their way. With a Discriminator these are the slower branches. Such a toke
 
 ```mermaid
 flowchart LR
-    s((start)) --> S{{fork}}
+    s((start)) --> M{merge}
+    M --> S{{fork}}
     S --> A[A]
     S --> B[B, slow]
     A --> J{"Discriminator, 1 of 2"}
     B --> J
     J --> C[C]
     C --> X{again?}
-    X -->|yes| S
+    X -->|yes| M
     X -->|no| e((end))
 ```
 
 > Example. A comes, the join fires, and B is trailing: it can reach only the flow that has
-> brought nothing. C runs and leads back to the fork, so A and B run a second time. The B of
+> brought nothing. C runs and leads back to the merge before the fork, so A and B run a second time. The B of
 > the first round comes now and is consumed. The A of the second round fires the join again.
 > With three rounds C runs three times.
 
@@ -614,14 +639,14 @@ B2 together.
 
 The Complex gateway is the general synchronizing gateway: it fires on its **own, gateway-level
 condition**, not only on flow conditions. It is **required by Process Execution Conformance like
-every other gateway**: §13.4.5 gives it a complete operational semantics, and BPMN 2.0.2 §2.3.1
+every other gateway**: BPMN §13.4.5 gives it a complete operational semantics, and BPMN 2.0.2 §2.3.1
 obliges a conformant tool to "fully support and interpret the operational semantics" — there is
 no subset to sit above. It also expresses patterns the other four cannot: the **Structured
 Discriminator** (WCP-9) and the **Structured Partial Join** (WCP-30). The blocking variants
 (WCP-28, WCP-31) hold a new round back until the old one has ended, and gobpm doesn't (§2.10.1).
 This is why it is *valuable*, not why it is *optional*.
 
-**Normative model (§13.4.5).** Each incoming gate carries an `activationCount` (tokens
+**Normative model (BPMN §13.4.5).** Each incoming gate carries an `activationCount` (tokens
 on that flow); the gateway has an `activationExpression` — a Boolean over those counts
 (e.g. `x1 + … + xm ≥ 3`), optionally over process data — and runs a **two-phase**
 machine: *waitingForStart* (when the expression turns true, consume the arrived
@@ -661,7 +686,7 @@ flowchart LR
   the two").
 
   > **Engine note — activation as a disjunction of guarded count-thresholds, not a
-  > count-expression.** gobpm does **not** realize §13.4.5's `activationExpression` by
+  > count-expression.** gobpm does **not** realize BPMN §13.4.5's `activationExpression` by
   > injecting per-gate `activationCount`s into the expression's namespace — that would
   > force reserved variable names that collide with process variables. Instead the
   > activation is **structured**: each triple's data `condition` stays a pure
@@ -670,16 +695,16 @@ flowchart LR
   > namespace is untouched (no reserved names, no prefixes), and the rule still covers
   > count thresholds, data-aware activation, and per-gate
   > requirements. It omits two shapes: a *non-monotonic* count (e.g. "exactly
-  > 2"), which §13.4.5 itself steers modelers away from to avoid oscillation, and a count
+  > 2"), which BPMN §13.4.5 itself steers modelers away from to avoid oscillation, and a count
   > of several tokens on one flow, because a triple counts flows. The
   > standard's `activationExpression` is documented above and remains the reference.
 
-- **Reuses §2.10 wholesale.** The converging Complex gateway is a synchronizing join
-  (§2.4): it **parks** every arrival until it fires and the engine **re-checks it on every
-  arrival and whenever a token of its scope leaves a node** — the same park/resume + reachability machinery as
-  the OR-join. Only the **completion rule** differs. Let `arrived` = the incoming
-  flows that have delivered a token and `reachable` = the un-marked incoming flows
-  still reachable by a live token (the §2.10 backward test):
+- **It waits as the OR-join does.** The converging Complex gateway is a synchronizing join
+  (§2.4): it **parks** every arrival until it fires, and the engine asks it again at every arrival
+  and whenever a token of its scope leaves a node (§2.10), because a guard may read data that the
+  step has changed. It differs in the **completion rule**, in that the loop notes the arrival
+  (§2.4), in the survivor and in its trailing tokens (§2.10.1). Let `arrived` = the incoming
+  flows that have delivered a token:
 
 ```mermaid
 flowchart TD
@@ -687,37 +712,23 @@ flowchart TD
     any -->|no| rest([nothing to decide])
     any -->|yes| fq{"some triple satisfied?<br/>cond AND arrived ≥ count AND required ⊆ arrived"}
     fq -->|yes| fire([FIRE — the latest token that it takes survives, fork the outgoing subset])
-    fq -->|no| dead{"every triple dead?<br/>count unreachable, or a required gate unreachable,<br/>or nothing more can come"}
-    dead -->|yes| abort([ABORT — activation unsatisfiable, throw and fail the instance])
-    dead -->|no| wait([wait — keep the arrivals parked])
+    fq -->|no| wait([wait — keep the arrivals parked])
 ```
 
   - **Fire** when some triple is satisfied (`condition` true, `|arrived| ≥ count`,
     `requiredFlows ⊆ arrived`): of the tokens that the firing takes the latest one is the
     **survivor** (last-in), and the others are consumed. It then executes and forks the outgoing
-    subset (flow conditions, default and exception of §2.9). The join fires once, also if
-    several triples are satisfied.
-  - **Abort** when **every** triple is **dead** — provably never satisfiable:
-    `|arrived| + |reachable| < count` (its count can never be reached) **or** a
-    `requiredFlows` gate is neither arrived nor reachable (a mandatory gate can never
-    come). The gateway then **throws** and fails the instance instead of blocking
-    forever — the OR-join death-trigger anti-hang (§2.10) applied to the activation
-    rule. Every count is a `≥` threshold (monotonic) and gate-reachability is
-    structural, so what the test calls dead can't fire any more. A triple may stay
-    alive a while longer than it could: a token before an exclusive choice counts for both of
-    its branches until it has taken one.
-  - **Exhaustion** — when no missing flow can bring a token any more (`reachable` empty), a
-    triple whose `condition` doesn't hold is dead too, so the join aborts in the same way. One
-    more token on a flow that has one doesn't put this off. A guard is asked again whenever the join is asked. Data alone
-    doesn't ask it: a value that is written counts at the next arrival or departure, and after
-    the last one it comes too late.
+    subset (flow conditions, default and exception of §2.9). Several triples that
+    are satisfied make one firing.
+  - **Wait** otherwise. If no triple can be satisfied any more, because too many branches have
+    gone elsewhere, the join waits for good. BPMN §13.4.5 leaves the tokens blocked in this case,
+    and §2.4.1 says what becomes of the scope.
   - **A guard is evaluated only when the flows of its triple are there**, in the order of the
     triples, until one fires. So an error in the guard of a triple that can't fire yet does
-    no harm.
-  - **A join that can't fire fails the instance**, whether by abort, by exhaustion or
-    because a `condition` can't be evaluated. It opens no incident: the join has not
+    no harm. Data alone doesn't ask the join: a value that is written counts at the next arrival
+    or departure, and after the last one it comes too late.
+  - **A guard that can't be evaluated fails the instance.** It opens no incident: the join has not
     fired, so there is no token whose step could be retried.
-  - **Wait** otherwise: the arrival parks.
 
 - **After a firing** §2.10.1 applies: the join consumes its trailing tokens and begins a new
   round at once.
@@ -806,16 +817,16 @@ Per the spec the **Parallel** configuration exists **only at process start**: ev
 `eventGatewayType=Parallel` mention is tied to instantiation
 (`bpmn-spec/semantics/gateways.md` — "*If used at Process start* with
 `eventGatewayType=Parallel`…"; `state-machines/process-lifecycle.md`), and the mid-flow
-§13.4.4 text describes only the Exclusive race (§2.12.2). **There is no mid-flow Parallel
+BPMN §13.4.4 text describes only the Exclusive race (§2.12.2). **There is no mid-flow Parallel
 event gateway** — a mid-flow event gateway is always the Exclusive deferred choice. The
 Parallel instantiator is detailed in §2.12.4.
 
 Its completion semantics is a **completion gate, not a barrier** (verified against the
 BPMN PDF — §10.6.6, §13.2). The first event creates the instance and its path proceeds;
 the other events stay armed and **each subsequent path proceeds as its own event
-arrives**; only the instance's **completion** waits for all of them (§10.6.6: when the
+arrives**; only the instance's **completion** waits for all of them (BPMN §10.6.6: when the
 first event instantiates, "the other Events … are not disabled … still waiting and are
-expected to be triggered before the Process can normally complete"; §13.2: a "Process
+expected to be triggered before the Process can normally complete"; BPMN §13.2: a "Process
 instance completes only if all Events that succeed a Parallel Event-Based Gateway have
 occurred"). No arm is held back waiting for its siblings.
 
@@ -925,25 +936,30 @@ of the activity, with the results that the iterations have published there
   §2.7.
 - A synchronizing node keeps its arrival state per execution scope, under a **per-node mutex**.
   The loop keeps the *awaiting*/*merged* bookkeeping, tells a join when a scope is over, and
-  asks an Inclusive or a Complex join again when a token leaves a node of its scope. The
+  asks an Inclusive or a Complex join again when a token leaves a node of its scope. It also
+  notes the arrivals at a Complex join, consumes its trailing tokens (§2.10.1) and reports a
+  scope that has come to a standstill (§2.4.1). The
   record of an instance holds this state
   ([ADR-033, §2.10](ADR-033-persistence-and-state.md)).
 - A join that has fired begins anew, so it works in every round of a cycle (§2.10.1).
 - A join can fire without an arrival (§2.10). If an awaited branch is interrupted, an Inclusive
   join goes on, where one that decides only on arrivals hangs.
-- A new kind of join brings its own rule; the coordination of the tracks stays as it is.
+- BPMN has a closed set of gateways, and gobpm implements all of them. So what a join and the loop
+  say to each other is internal to the engine and no extension point.
 - The node interface has one Execute (§2.5).
 - A Parallel join that a branch bypasses, because an exclusive choice before it leads elsewhere,
-  never fires. This is a modeling error. The instance **fails** once nothing else runs in the
-  scope (§2.4.1), so the author learns of it at once.
+  never fires. This is a modeling error. The scope of the join stands
+  still until something ends it, and the engine reports it (§2.4.1). The same holds for a Complex join whose rule can't be satisfied.
 
 ## 4. Limits
 
 - **The refinement clause of the Inclusive join.** By the standard a token that can *also* reach
-  a flow that has delivered doesn't hold the join up (BPMN §13.4.3, Table 13.3). gobpm lets it hold the
-  join up (§2.10): the join never fires too early, but it may wait longer.
-  Where two Inclusive joins can each send a token to the other, each waits for the token that is
-  parked at the other one.
+  a flow that has delivered doesn't hold the join up (BPMN §13.4.3, Table 13.3). gobpm lets it
+  hold the join up (§2.10): the join never fires too early, but it may wait longer.
+- **Joins that wait for each other.** Where two Inclusive or Complex joins can each send a token
+  to the other, each may wait for the token that is parked at the other one. In the same way an
+  Inclusive join waits for a token that never leaves a Parallel join before it. The scope comes
+  to a standstill (§2.4.1).
 - **Rounds that overlap behind a fork.** A join can't tell their tokens apart (§2.10.1). To keep
   them apart, put the part into a Sub-Process and iterate that: each iteration has its own
   scope and its own join state (§2.4.1).
@@ -966,38 +982,42 @@ of the activity, with the results that the iterations have published there
   Rejected: a token before the fork would be lost with all the branches that it starts.
 - **A number of the round in every token** that is raised at each firing. Rejected: a cycle
   may have several joins, and each has rounds of its own.
-- **Letting an instance wait at a Parallel join that can't fire.** Rejected: nobody learns
-  why it doesn't end. **Completing it with a warning** was rejected too: a model that leaves
-  steps out must not look like a success (§2.4.1).
-- **The first arrival as the survivor of every firing.** Rejected for a firing by an arrival: it forces the first
-  track to wait and any merging track to touch the shared node; a completing-
-  arrival survivor whose non-survivors never execute the node is simpler and
-  race-avoiding (§2.4). A firing by the loop has no arrival to ride, and there the first one
-  goes on (§2.10).
+- **Failing an instance when a join can't fire any more.** Rejected: the standard knows no such
+  failure. The scope just isn't complete, and an event may still end it. The engine executes the
+  model and shows where it stands; to resolve a deadlock isn't its task. **Completing the
+  instance** was rejected too: a token remains in it, and a model that leaves steps out must not
+  look like a success (§2.4.1).
+- **The first arrival as the survivor of every firing.** Rejected for a firing by an arrival: it
+  forces the first track to wait and any merging track to touch the shared node; a completing-
+  arrival survivor whose non-survivors never execute the node is simpler and race-avoiding
+  (§2.4). A firing by the loop has no arrival to ride, and there an Inclusive join lets the first
+  one go on (§2.10) and a Complex join the latest one (§2.11).
 - **Spawning a fresh continuation track at the join.** Rejected: violates
   ADR-001's "no new track is created at a join" and the 1:1 track handoff.
-- **A central gateway-type switch.** Rejected: per-type node behaviour is open for
-  extension; a central switch is a closed set that every new gateway must edit.
+- **A central gateway-type switch.** Rejected: it would take the rule of a gateway away from the node
+  that holds its flows, its conditions and its arrival state.
 - **A loop-serialized decision with a verdict channel**: the track emits an `arrive` event and
   *blocks* on a reply channel while the loop records the arrival and decides. Rejected: the
   node owns its per-instance state ([ADR-009](ADR-009-per-instance-node-graph.md)), so
-  the track can ask it directly. Only what a token elsewhere can change is asked by the
-  loop (§2.10, §2.11).
+  the track can ask it directly. What a token elsewhere can change is asked by the
+  loop (§2.10, §2.11), and at a Complex join the loop notes the arrival too, because it alone
+  knows whether the token is trailing (§2.10.1).
 - **A blocking Parallel join** that keeps the goroutine of a waiting track
   **suspended** until its siblings arrive. Rejected: only an arrival completes this join,
   so the goroutine **returns** and the track is retained as an object in
   `AwaitingMerge` (§2.7). An Inclusive and a Complex join do suspend it, because they may
   fire without an arrival (§2.10).
 - **Mechanism-on-the-loop / rule-on-the-node split.** Rejected: with node-owned
-  state and a per-node mutex the node owns the whole decision. The loop only tells it when to
-  look again and where the tokens stand.
+  state and a per-node mutex the node owns the decision to fire. The loop tells it when to
+  look again and where the tokens stand. Only the trailing tokens are kept by the loop: they
+  outlive a round and hand the mark on when they fork (§2.10.1).
 - **Hooks before and after the execution of a node.** Rejected (§2.5): redundant under track
   coordination; subscription and registration belong to their owning layers.
 
 ## 6. References
 
 - [ADR-001 Execution Model](ADR-001-execution-model.md) — the two-layer
-  runtime (fork §4.4; join relocated §4.5; runtime-state ownership §4.7).
+  runtime: ADR-001, §4.4 (the fork) and ADR-001, §4.7 (who owns the runtime state).
 - [ADR-009 Per-instance node graph](ADR-009-per-instance-node-graph.md) — the
   per-instance node graph the join's arrival state lives on, so that instances
   don't race for a node.
@@ -1030,4 +1050,4 @@ None.
 | v.4 | 2026-06-20 | Ruslan Gabitov | Accepted. Adds **§2.12 Event-Based gateway** — the **deferred choice** (WCP-16, §13.4.4): a pass-through that subscribes to all its arms (intermediate Message/Timer/Signal/Conditional catch events or Receive Tasks) and routes by **which event fires first**. Core model — **the gate is the sole subscriber and router**: the token rests at the gate (never on an arm — a catch/receive node with an outgoing flow cannot hold a token, per the process-lifecycle termination rule), and on a fire the gate routes the event into the winning arm's own catch/receive behaviour and advances the token onto that arm's path. **Exclusive** (default): first fire wins, the other subscriptions dropped — a **loop-owned** race. **Parallel** is **start-only** (an instantiation construct — no mid-flow Parallel in BPMN, §10.6.6): a **completion gate** (verified §10.6.6/§13.2) — each arm proceeds as its event fires, only the instance's completion waits for all. **Instantiation** (`instantiate=true`, message-arms only): Exclusive-start = each event a new instance; Parallel-start = first event creates one instance, subsequent events correlate to it. **Retires the `TokenWithdrawn` state** — the spec's arm `Ready→Withdrawn` is subscription bookkeeping on the gate, not a token, so there is no withdrawn-token producer (correcting the earlier §4 anticipation). **Validation** (registration, via the §2.11 per-node hook): ≥2 arms; each arm a permitted catch/receive node with exactly one incoming flow (the gate); no `conditionExpression` on arm flows; no boundary events on a Receive-Task arm; message-only arms at start; correlation on Parallel-start. The only forbidden arm mix is a **Message catch event + a Receive Task** (BPMN §10.6.6 — both consume messages, ambiguous); Timer/Signal catch arms mix freely with a Receive Task. Standard-grounded against `bpmn-spec/semantics/gateways.md` §10.6.6/§13.4.4 + `state-machines/process-lifecycle.md` (§13.2), verified against the BPMN 2.0 PDF. Resolves the §4 Event-Based deferral; the Parallel instantiator (needs ADR-016 correlation) and Conditional arms (need a conditional waiter) stay deferred. Conception-ahead; the gate lands with the accompanying SRD. Refines ADR-001. |
 | v.5 | 2026-08-02 | Ruslan Gabitov | Accepted. **Correction only — no contract change.** §2.11 described the Complex gateway as "an explicit extension above the Common Executable Subclass (conformance §2.1.3)". Both halves were wrong. There is no §2.1.3: §2.1 is *General*, §2.2 is Process **Modeling** Conformance, and Process **Execution** Conformance is **§2.3** — the mis-citation traceable to §2.1's own cross-reference paragraph, which is off by one against the spec's headings. And the **Common Executable Subclass is a Process *Modeling* sub-class** (§2.2.1), intended for tools that *emit* executable models and mandating XML Schema, WSDL and XPath — never this engine's target, since gobpm uses Go types, Go operations and goexpr/Lua by design. Consequence for this ADR: the Complex gateway is **not an extension**. §13.4.5 gives it a complete operational semantics and §2.3.1 obliges a conformant tool to "fully support and interpret" that semantics, so it was required all along; the WCP-9/28/30/31 patterns are why it is *valuable*, not why it was *optional*. The gateway's behaviour, validation and runtime protocol are untouched — every §2.11 prescription stands as written, which is why incoming pins to v.4 remain valid. Corrects the same erratum family as §10.3.4.1's Table 8.49 misreference; the scope authority itself was fixed in `docs/bpmn-spec/conformance.md` and [SAD-001](SAD-001-vision-and-architecture.md), §14. |
 | v.6 | 2026-12-29 | Ruslan Gabitov | Accepted. **§2.13, new: the outgoing flows of an activity**, with an error when none is selected. **§2.4: the history names the survivor of a join.** **§2.6, §2.10: a token that reaches an Inclusive join after it has fired is consumed.** |
-| v.7 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.4.1, new: each execution scope has its own arrival state of a join.** Until now all iterations of a Sub-Process shared one state, so an Inclusive or a Complex join worked in the first of them only, and parallel iterations mixed their branches. **§2.10: reachability counts only the tokens of the same scope, and a token with an open or a dead-lettered incident counts.** §2.8, §2.9: a gateway without a flow to take fails as a node, and ADR-036, §2.1 decides what follows; the text said that the instance fails. §2.11: a Complex join that can't fire still fails the instance. §2.10: the walk also goes from a boundary event to its activity and from a Link catch to its throws, and the join is asked again whenever a token leaves a node. §2.4.1: a firing takes one token of each flow. §2.11: a guard reads the data of the scope of the join. **§1, §2.3 to §2.7, §3, §5: the text tells of all types of joins.** It was written for the Parallel one, spoke of the Inclusive one as a later work, and of one arrival state for an instance. §2.11: a Complex join has one way to fail. **§4 names the limits of the joins; plans and the state of the implementation are gone from the document**, with the former point 2.12.7: the Parallel instantiator and the Conditional arms are a part of the engine. **§2.10.1, new: a join that has fired begins a new round**, so a cycle of sequence flows can pass an Inclusive and a Complex join as often as it goes round. Until now such a join worked in the first round only. A Complex join consumes the late tokens of an ended round. An Inclusive join takes a late token as a new activation, as the standard says; v.6 let it consume the token. **§2.4.1: a token that is left at a Parallel join fails the instance**, and a further token of one flow stays for the next round; §3 said that the instance waits, and the engine completed it. Seven alternatives in §5. |
+| v.7 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.4.1, new: each execution scope has its own arrival state of a join.** Until now all iterations of a Sub-Process shared one state, so an Inclusive or a Complex join worked in the first of them only, and parallel iterations mixed their branches. **§2.10: reachability counts only the tokens of the same scope, and a token with an open or a dead-lettered incident counts.** §2.8, §2.9: a gateway without a flow to take fails as a node, and ADR-036, §2.1 decides what follows; the text said that the instance fails. **§2.11: a Complex join whose rule can't be satisfied any more waits**; until now it failed the instance. §2.10: the walk also goes from a boundary event to its activity and from a Link catch to its throws, and the join is asked again whenever a token leaves a node. §2.4.1: a firing takes one token of each flow. §2.11: a guard reads the data of the scope of the join. **§1, §2.3 to §2.7, §3, §5: the text tells of all types of joins.** It was written for the Parallel one, spoke of the Inclusive one as a later work, and of one arrival state for an instance. **§4 names the limits of the joins; plans and the state of the implementation are gone from the document**, with the former point 2.12.7: the Parallel instantiator and the Conditional arms are a part of the engine. **§2.10.1, new: a join that has fired begins a new round**, so a cycle of sequence flows can pass an Inclusive and a Complex join as often as it goes round. Until now such a join worked in the first round only. A Complex join consumes the late tokens of an ended round. An Inclusive join takes a late token as a new activation, as the standard says; v.6 let it consume the token. **§2.4.1: a scope isn't complete as long as a token waits at one of its joins, and a standstill is reported**; §3 said that the instance waits, and the engine completed it. A further token of one flow stays for the next round. New alternatives in §5. **§2.13: an activity that iterates chooses its flows once, after all iterations**; the text was silent, and a Multi-Instance took every flow. §2.12.1, §2.12.4: an instance of a Parallel start has a token on every arm; the text said that no arm ever has one. |

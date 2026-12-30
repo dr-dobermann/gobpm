@@ -157,10 +157,12 @@ INFO InstanceState Completed instance_id=4425642140267283287
 
 ## Synchronizing joins
 
-A converging parallel or inclusive gateway does more than `Exec`: it must
-**synchronize** several incoming flows before it fires. Such a node implements
-`exec.SynchronizingJoin` — `NodeExecutor` plus an `Arrive` method the loop calls
-per inbound token to ask "is the join complete yet?". It names the execution scope of the
+A converging parallel, inclusive or complex gateway does more than `Exec`: it must
+**synchronize** several incoming flows before it fires. A parallel and an inclusive one
+implement `exec.SynchronizingJoin` — `NodeExecutor` plus an `Arrive` method that each inbound
+token calls to ask "is the join complete yet?". A complex one implements
+`exec.ActivationJoin`: the loop notes each arrival (`Record`) and asks whether the activation
+rule holds (`Recheck`). All of them name the execution scope of the
 token, because each iteration of a Sub-Process joins its own branches. The token model is
 unchanged; only the gating differs. See [Process, instance, track,
 token](execution-model.md) for the fork/join walkthrough.

@@ -18,7 +18,7 @@ option, the join contract it implements, and its runtime behavior.
 
 | | |
 |---|---|
-| BPMN category | Gateway → **Inclusive (OR) gateway** (§13.3.3) |
+| BPMN category | Gateway → **Inclusive (OR) gateway** (§13.4.3) |
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/gateways` |
 | Type | `gateways.InclusiveGateway` |
 | Embeds | `gateways.Gateway` (which embeds `flow.BaseNode`) — direction, default flow, flow-slot checks |
@@ -199,9 +199,8 @@ Behavior worth knowing:
   track and continues a single token downstream to `finalize`. Then it begins anew: a token
   that comes later, by a cycle or by a flow that has brought one before, belongs to the next
   round and may fire the join once more.
-- **Pair the types.** The join derives which branches to await from the split's
-  decision; pairing an OR-join with a different split type breaks that
-  accounting. Keep the split/join both inclusive with matching direction.
+- **The join needs no matching split.** It doesn't ask what a split has chosen, only
+  which tokens can still reach it.
 
 ## See also
 

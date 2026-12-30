@@ -98,10 +98,10 @@ goroutine** (ADR-001). Tracks don't mutate node state directly — they report v
 events and the loop applies them to the target node. This keeps node mutation
 **lock-free and serialized**.
 
-**The one exception is a synchronizing join.** Several tracks reach it at once, and each
-records its arrival itself, under the mutex of the node
-([ADR-005, §2.4](ADR-005-gateways-and-joins.md)). The loop drops the state of a scope
-that is over under the same mutex.
+**The one exception is a Parallel and an Inclusive join.** Several tracks reach it at once, and
+each records its arrival itself, under the mutex of the node ([ADR-005,
+§2.4](ADR-005-gateways-and-joins.md)). At a Complex join the loop records it. The loop drops the
+state of a scope that is over under the same mutex.
 
 ### 2.5 Definition vs. runtime state — the boundary
 
@@ -170,4 +170,4 @@ node kind (and what the clone copies vs. allocates).
 | Version | Date | Author | Change |
 |---|---|---|---|
 | v.1 | 2026-06-10 | Ruslan Gabitov | Initial. Decides per-node runtime-state ownership (the ADR-001, §4.7 deferral): each Instance clones the immutable process template into its **own** node graph; a node is one per-instance stateful object holding config (shared by reference) + fresh runtime state, with behaviour and state on the same type (no separate state object, no wrapper); cloning is shallow-over-config + fresh-over-state with topology relinked via existing sequence-flow linking; the event-loop stays the single writer (lock-free). Eliminates the shared-node data race. Refines ADR-001, §4.7 (runtime-state ownership decided here; durable persistence stays the future Persistence & State ADR). Rejected: separate state object, embedding wrapper (type doubling), instance-held generic maps, no-per-node-state. |
-| v.2 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.2: state that describes the run of one execution scope is held apart for every scope and ends with it.** §2.4 names the exception that ADR-005, §2.4 makes for a synchronizing join; until now the two documents contradicted each other. |
+| v.2 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.2: state that describes the run of one execution scope is held apart for every scope and ends with it.** §2.4 names the exception that ADR-005, §2.4 makes for a Parallel and an Inclusive join; until now the two documents contradicted each other. |
