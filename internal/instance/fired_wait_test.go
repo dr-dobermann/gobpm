@@ -14,6 +14,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 )
@@ -66,14 +67,16 @@ func receivePasses(t *testing.T) *snapshot.Snapshot {
 // before it. The message isn't taken.
 func TestAMessageOfAnActivityThatWaitsNoMore(t *testing.T) {
 	for name, tc := range map[string]struct {
-		set  func(*loopState)
-		kind trackEventKind
+		set   func(*loopState)
+		kind  trackEventKind
+		waits bool // the wait is armed, so only the state of the loop is in the way
 	}{
+		"it waits":         {kind: evWaitArmed, waits: true},
 		"it goes on":       {kind: evMoved},
 		"it ends":          {kind: evEnded},
 		"nobody waits":     {kind: evWaitArmed},
-		"the loop stops":   {kind: evWaitArmed, set: func(ls *loopState) { ls.stopping = true }},
-		"another engine":   {kind: evWaitArmed, set: func(ls *loopState) { ls.detached = true }},
+		"the loop stops":   {kind: evWaitArmed, waits: true, set: func(ls *loopState) { ls.stopping = true }},
+		"another engine":   {kind: evWaitArmed, waits: true, set: func(ls *loopState) { ls.detached = true }},
 		"the loop is over": {},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -83,6 +86,12 @@ func TestAMessageOfAnActivityThatWaitsNoMore(t *testing.T) {
 			ls.settleFiredWait(t.Context(), trackEvent{
 				kind: evWaitArmed, track: bareTrack(t, inst, nil)})
 			require.NotNil(t, ls.firedWait, "another track, or not armed yet")
+
+			if tc.waits {
+				host.evtCh = make(chan flow.EventDefinition, 1)
+				ls.waiting[host.ID()] = struct{}{}
+				ls.addMsgSub("d", msgSub{track: host})
+			}
 
 			if tc.set != nil {
 				tc.set(ls)
@@ -95,7 +104,15 @@ func TestAMessageOfAnActivityThatWaitsNoMore(t *testing.T) {
 				require.Nil(t, ls.firedWait)
 			}
 
+			if name == "it waits" {
+				require.NoError(t, inst.AwaitTrigger())
+				require.Len(t, host.evtCh, 1)
+
+				return
+			}
+
 			require.ErrorIs(t, inst.AwaitTrigger(), eventproc.ErrNotTaken)
+			require.Empty(t, host.evtCh)
 		})
 	}
 }
