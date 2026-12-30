@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -143,8 +144,9 @@ func (eh *EventHub) Start(ctx context.Context) error {
 			errs.C(errorClass, errs.InvalidState))
 	}
 
-	eh.setState(hubStarted)
+	// the context first: whoever sees the hub started uses it
 	eh.ctx = ctx
+	eh.setState(hubStarted)
 
 	eh.rt.Reporter().Report(observability.Fact{
 		Kind:  observability.KindHubState,
@@ -299,13 +301,13 @@ func (eh *EventHub) registerWaiter(
 	// broker after it is released.
 	key := waiterKey(eDef, ep)
 
-	joined, w, err := eh.joinExistingWaiter(key, ep, eDef)
+	joined, was, w, err := eh.joinExistingWaiter(key, ep, eDef)
 	if err != nil {
 		return err
 	}
 
 	if joined {
-		if aerr := eh.applyProcessorKeys(w, ep); aerr != nil {
+		if aerr := eh.applyProcessorKeys(w, ep, was); aerr != nil {
 			return aerr
 		}
 
@@ -336,7 +338,7 @@ func (eh *EventHub) registerWaiter(
 
 	// Start BEFORE inserting: a failed start never leaves a dead, non-serving
 	// waiter in the map (no cleanup branch needed).
-	if err := w.Service(eh.ctx); err != nil {
+	if err = w.Service(eh.ctx); err != nil {
 		return errs.New(
 			errs.M("failed to start waiter service"),
 			errs.C(errorClass, errs.OperationFailed),
@@ -344,7 +346,20 @@ func (eh *EventHub) registerWaiter(
 			errs.E(err))
 	}
 
-	return eh.publishWaiter(key, ep, eDef, w)
+	served, err := eh.publishWaiter(key, ep, eDef, w)
+	if err != nil {
+		return err
+	}
+
+	// The keys may have changed since they were read, and nobody could find the waiter to
+	// say so: a wait has ended, or the conversation has learned a key.
+	if err := eh.applyProcessorKeys(served, ep, false); err != nil {
+		return err
+	}
+
+	eh.refreshKeys(served)
+
+	return nil
 }
 
 // endStart ends what joinExistingWaiter has begun by not finding a waiter: the new one is
@@ -376,9 +391,10 @@ func (eh *EventHub) endStart(eDefID string) {
 //
 // A failure undoes the registration: the caller reports a failed registration,
 // and a processor listed against a waiter nobody registered it with would
-// receive events the caller believes it is not subscribed to.
+// receive events the caller believes it is not subscribed to. was says that ep has been
+// registered before, for another wait of it: that registration stays.
 func (eh *EventHub) applyProcessorKeys(
-	w eventproc.EventWaiter, ep eventproc.EventProcessor,
+	w eventproc.EventWaiter, ep eventproc.EventProcessor, was bool,
 ) error {
 	kw, ok := w.(eventproc.KeyedWaiter)
 	if !ok {
@@ -390,7 +406,7 @@ func (eh *EventHub) applyProcessorKeys(
 		return nil
 	}
 
-	eh.undoFailedJoin(w, ep)
+	eh.undoFailedJoin(w, ep, was, err)
 
 	return errs.New(
 		errs.M("couldn't apply the correlation keys of a joining processor"),
@@ -408,8 +424,7 @@ func (eh *EventHub) applyProcessorKeys(
 // the whole subscription and is DEAD (ADR-006, §2.5). Left mapped it would be
 // joined by every later registration for the same definition and deliver to none
 // of them, which strands those registrations; the processors already parked on
-// it lose their registration, which is an accepted cost and the reason this logs
-// at Error.
+// it hear that their waits are lost.
 //
 // But a key refused as the FIRST of the join's set changes nothing: the
 // subscription is exactly as it was, the waiter keeps serving everyone parked
@@ -417,21 +432,50 @@ func (eh *EventHub) applyProcessorKeys(
 // a healthy waiter — and every other processor's subscription with it — to
 // punish a registration that failed harmlessly.
 //
-// So the waiter's own state decides, not the fact that an error came back.
+// So the waiter's own state decides, not the fact that an error came back. A living one is
+// left as by any other processor: ep may be the last one, if the others have gone meanwhile.
 func (eh *EventHub) undoFailedJoin(
-	w eventproc.EventWaiter, ep eventproc.EventProcessor,
+	w eventproc.EventWaiter, ep eventproc.EventProcessor, was bool, cause error,
 ) {
-	if rerr := w.RemoveEventProcessor(ep); rerr != nil {
+	var rerr error
+
+	switch failed := w.State() == eventproc.WSFailed; {
+	case !was && failed:
+		rerr = w.RemoveEventProcessor(ep)
+
+	case !was:
+		rerr = eh.UnregisterEvent(ep, w.EventDefinition().ID())
+	}
+
+	if rerr != nil {
 		eh.rt.Logger().Debug("couldn't unregister a processor whose keys failed",
 			observability.AttrWaiterID, w.ID(),
 			observability.AttrEventProcessorID, ep.ID(),
 			observability.AttrError, rerr.Error())
 	}
 
-	if w.State() != eventproc.WSFailed {
-		return // the join failed; the waiter did not
+	if w.State() == eventproc.WSFailed {
+		eh.buryFailed(w, cause)
+	}
+}
+
+// refreshKeys lets the waiter give up the correlation keys that nobody names any more. It
+// calls the broker, so the caller holds no lock of the hub.
+func (eh *EventHub) refreshKeys(w eventproc.EventWaiter) {
+	kw, ok := w.(eventproc.KeyedWaiter)
+	if !ok {
+		return
 	}
 
+	if err := kw.RefreshKeys(); err != nil {
+		eh.buryFailed(w, err)
+	}
+}
+
+// buryFailed takes a failed waiter out of the registry and tells its processors that their
+// waits are lost (ADR-006, §2.5). They hear it on another goroutine: the hub may have been
+// called by the loop of an instance, which has to take the news itself.
+func (eh *EventHub) buryFailed(w eventproc.EventWaiter, cause error) {
 	eDefID := w.EventDefinition().ID()
 
 	eh.m.Lock()
@@ -445,23 +489,51 @@ func (eh *EventHub) undoFailedJoin(
 
 	eh.m.Unlock()
 
-	eh.rt.Logger().Error("a refused correlation key failed a message waiter",
+	// whoever takes a processor out tells it, so nobody hears it twice: by then the second
+	// message could hit a new wait
+	orphaned := slices.DeleteFunc(w.EventProcessors(),
+		func(ep eventproc.EventProcessor) bool { return w.RemoveEventProcessor(ep) != nil })
+
+	eh.rt.Logger().Error("the broker has failed a message waiter",
 		observability.AttrWaiterID, w.ID(),
 		observability.AttrEventDefinitionID, eDefID,
-		observability.AttrEventProcessorID, ep.ID(),
-		"orphaned_processors", len(w.EventProcessors()))
+		observability.AttrError, cause.Error(),
+		"orphaned_processors", len(orphaned))
+
+	for _, ep := range orphaned {
+		if l, ok := ep.(eventproc.WaitLoser); ok {
+			go l.WaitLost(w.EventDefinition(), cause)
+		}
+	}
+}
+
+// Listens reports whether the processor epID is registered for the message or signal eDefID.
+func (eh *EventHub) Listens(eDefID, epID string) bool {
+	eh.m.RLock()
+	defer eh.m.RUnlock()
+
+	w, ok := eh.waiters[eDefID]
+
+	return ok && hasProcessor(w, epID)
+}
+
+// hasProcessor reports whether w serves the processor epID.
+func hasProcessor(w eventproc.EventWaiter, epID string) bool {
+	return slices.ContainsFunc(w.EventProcessors(),
+		func(p eventproc.EventProcessor) bool { return p.ID() == epID })
 }
 
 // joinExistingWaiter adds ep to the waiter already serving eDef under key, if there is
-// one. Registry work only, so it runs under eh.m.
+// one. was says that the waiter has served ep before. Registry work only, so it runs under
+// eh.m.
 func (eh *EventHub) joinExistingWaiter(
 	key string, ep eventproc.EventProcessor, eDef flow.EventDefinition,
-) (joined bool, w eventproc.EventWaiter, err error) {
+) (joined, was bool, w eventproc.EventWaiter, err error) {
 	eh.m.Lock()
 	defer eh.m.Unlock()
 
 	if eh.getState() == hubStopped {
-		return false, nil, errs.New(
+		return false, false, nil, errs.New(
 			errs.M("event hub is shut down; registration rejected"),
 			errs.C(errorClass, errs.InvalidState),
 			errs.D(observability.AttrEventDefinitionID, eDef.ID()))
@@ -471,8 +543,10 @@ func (eh *EventHub) joinExistingWaiter(
 	if !ok {
 		eh.starting[eDef.ID()]++
 
-		return false, nil, nil
+		return false, false, nil, nil
 	}
+
+	was = hasProcessor(w, ep.ID())
 
 	err = w.AddEventProcessor(ep)
 	if errors.Is(err, eventproc.ErrWaiterOver) {
@@ -480,11 +554,11 @@ func (eh *EventHub) joinExistingWaiter(
 		eh.dropWaiterLocked(key, w)
 		eh.starting[eDef.ID()]++
 
-		return false, nil, nil
+		return false, false, nil, nil
 	}
 
 	if err != nil {
-		return false, nil, errs.New(
+		return false, false, nil, errs.New(
 			errs.M("couldn't add event processor to waiter"),
 			errs.C(errorClass, errs.OperationFailed),
 			errs.D(observability.AttrWaiterID, w.ID()),
@@ -493,25 +567,29 @@ func (eh *EventHub) joinExistingWaiter(
 			errs.D(observability.AttrEventProcessorID, ep.ID()))
 	}
 
-	return true, w, nil
+	return true, was, w, nil
 }
 
 // publishWaiter installs a started waiter, or — if another registration won the
 // race while this one was building outside the lock — joins that winner and
 // stops the loser. Stopping happens AFTER the lock is released: a message
 // waiter's Stop unsubscribes from the host broker, which is the same foreign
-// call the build path must not hold the lock across.
+// call the build path must not hold the lock across. It returns the waiter that serves ep.
 func (eh *EventHub) publishWaiter(
 	key string, ep eventproc.EventProcessor, eDef flow.EventDefinition, w eventproc.EventWaiter,
-) error {
+) (eventproc.EventWaiter, error) {
 	eh.m.Lock()
 
 	stopped := eh.getState() == hubStopped
 	winner, lost := eh.waiters[key]
 
-	var addErr error
+	var (
+		addErr error
+		was    bool
+	)
 
 	if lost && !stopped {
+		was = hasProcessor(winner, ep.ID())
 		addErr = winner.AddEventProcessor(ep)
 	}
 
@@ -534,13 +612,13 @@ func (eh *EventHub) publishWaiter(
 
 	switch {
 	case stopped:
-		return errs.New(
+		return nil, errs.New(
 			errs.M("event hub is shut down; registration rejected"),
 			errs.C(errorClass, errs.InvalidState),
 			errs.D(observability.AttrEventDefinitionID, eDef.ID()))
 
 	case addErr != nil:
-		return errs.New(
+		return nil, errs.New(
 			errs.M("couldn't add event processor to waiter"),
 			errs.C(errorClass, errs.OperationFailed),
 			errs.D(observability.AttrEventDefinitionID, eDef.ID()),
@@ -551,8 +629,8 @@ func (eh *EventHub) publishWaiter(
 	// The losing path joined the winner above, under the lock. Its foreign half
 	// belongs here, for the same reason as the fast path's.
 	if lost {
-		if err := eh.applyProcessorKeys(winner, ep); err != nil {
-			return err
+		if err := eh.applyProcessorKeys(winner, ep, was); err != nil {
+			return nil, err
 		}
 	}
 
@@ -569,7 +647,7 @@ func (eh *EventHub) publishWaiter(
 		observability.AttrWaiterID:          served.ID(),
 	})
 
-	return nil
+	return served, nil
 }
 
 // stopUnusedWaiter tears down a waiter this registration built but did not
@@ -720,6 +798,9 @@ func (eh *EventHub) UnregisterEvent(
 	eh.m.Unlock()
 
 	if !last {
+		// the others go on, without the keys that only ep has named
+		eh.refreshKeys(w)
+
 		return nil
 	}
 
@@ -1158,7 +1239,34 @@ func (eh *EventHub) AddEventKey(eDefID, key string) error {
 	}
 
 	// Outside the lock, released above: AddKey reaches the host's broker.
-	return kw.AddKey(key)
+	err := kw.AddKey(key)
+	if err != nil && w.State() == eventproc.WSFailed {
+		eh.buryFailed(w, err)
+	}
+
+	return err
+}
+
+// RefreshEventKeys is for a processor that stays registered for eDefID but doesn't name all
+// the keys any more that it has named: one iteration of its activity has ended its wait
+// (ADR-006, §2.9.5). No waiter, or one without keys, is a no-op, as in AddEventKey.
+func (eh *EventHub) RefreshEventKeys(eDefID string) error {
+	eDefID = strings.TrimSpace(eDefID)
+	if eDefID == "" {
+		return errs.New(
+			errs.M("RefreshEventKeys: event definition id is empty"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	eh.m.RLock()
+	w, ok := eh.waiters[eDefID]
+	eh.m.RUnlock()
+
+	if ok {
+		eh.refreshKeys(w)
+	}
+
+	return nil
 }
 
 // ----------------------------------------------------------------------------

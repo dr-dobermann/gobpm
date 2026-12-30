@@ -1120,13 +1120,16 @@ func TestAddKeyReportsABrokerRefusal(t *testing.T) {
 
 	epMock := mockeventproc.NewMockEventProcessor(t)
 	epMock.EXPECT().ID().Return("a").Maybe()
-	ep := keyedProc{MockEventProcessor: epMock, keys: []string{"k-a"}}
+	keys := []string{"k-a", "learned"}
+	ep := keyedProc{MockEventProcessor: epMock, keys: keys[:1]}
 
-	w, err := waiters.NewMessageWaiter(hub, ep, eDef, "", rt)
+	w, err := waiters.NewMessageWaiter(hub, &ep, eDef, "", rt)
 	require.NoError(t, err)
 	require.NoError(t, w.Service(ctx))
 
 	t.Cleanup(func() { require.NoError(t, w.Stop()) })
+
+	ep.keys = keys
 
 	adder, ok := w.(interface{ AddKey(string) error })
 	require.True(t, ok)

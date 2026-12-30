@@ -15,16 +15,21 @@ once because they explain the whole table:
 
 - **How many answers the value has.** `loopCounter` has one answer *per
   iteration* — three parallel iterations reading it at the same moment must
-  get 0, 1 and 2. `numberOfInstances` has one answer *per activity*.
-  `ITERATIONS` and `ITERATION_OWNERS` have one answer *per process instance*.
+  get 0, 1 and 2. `numberOfInstances` counts *per activity*, and each iteration
+  gets the counts of the moment when it starts. `ITERATIONS` and `ITERATION_OWNERS` have one answer *per process instance*.
 
   Those are three different things, so the guide keeps them apart:
   **instance** always means the *process* instance, an **iteration** is one
   pass of an iterating activity, and the **host** is the node that runs them
   (SAD-001, §10.1).
-- **Who needs to read it.** A `completionCondition` is evaluated outside any
-  iteration, by the host, and a node inside an iterated Sub-Process reads from
-  several scopes down.
+- **Who needs to read it.** A node inside an iterated Sub-Process reads from
+  several scopes down. A `completionCondition` is evaluated by the host, which
+  shows it the present counts and the values of the iteration that has just
+  completed.
+
+Nothing of this is written into the scope around the activity. So two iterating
+activities that run side by side never see each other's values, and a node behind
+the activity finds none of them by a plain name.
 
 ## The variables
 
@@ -62,11 +67,20 @@ scope path, the activity id and the ordinal. All three already survive a
 checkpoint, so the identity is the same after a restart with nothing stored
 for it — which is what makes it safe to use as a key.
 
+The item definition of each of these values, and of the input item, has the
+value's **name as its id**. A message takes its content by that id, so inside an
+iteration over `WithInputCollection("orders", "order")` a Send Task whose message
+has the item definition `order` sends the order of its iteration.
+
 ### Per activity — read by plain name
 
-Published at the activity's own scope, so everything inside the activity sees
-them, including a `completionCondition` and the body of an iterated
-Sub-Process.
+The counts of a **Multi-Instance**. A Standard Loop has none, because BPMN gives
+it `loopCounter` only (Table 10.27).
+
+They have two readers. The `completionCondition`, the conditions of a complex
+behavior and the conditions of the outgoing flows see them **as they are at that
+moment**. An iteration sees them **as they were when it started**: they don't
+change under its work because a sibling has finished.
 
 | Name | Value |
 |---|---|
@@ -99,7 +113,8 @@ count, so a later node cannot read them — see `ITERATIONS` below for the
 question that outlives the activity.
 
 For a **sequential** Multi-Instance, `numberOfActiveInstances` is 1 while a
-pass runs and 0 between passes, per Table 10.30's cap. That means the three
+pass runs and 0 between passes, when the condition is evaluated, per Table 10.30's
+cap. That means the three
 counts do not sum to the total mid-run: the iterations that have not started
 yet belong to no category the standard offers. At the end they do sum, because
 everything is then either completed or terminated.
@@ -121,7 +136,9 @@ d, err := r.GetData("RUNTIME/ITERATIONS")
 **These are the ones that outlive the activity.** `ITERATIONS` answers "how
 many did we process?" from any later node, and both are keyed by activity id,
 so they stay unambiguous when two activities iterate at the same time — a
-parallel gateway with a Multi-Instance on each arm.
+parallel gateway with a Multi-Instance on each arm. The entry of an activity is
+there from its start. A Standard Loop has one too, with the total 0, because
+nobody knows ahead how often it runs.
 
 `ITERATION_OWNERS` answers *who did which one*, keyed inside by the ordinal
 `ITERATION_NUMBER` publishes:

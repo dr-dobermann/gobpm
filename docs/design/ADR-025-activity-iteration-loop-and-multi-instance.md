@@ -543,11 +543,18 @@ can't collide with it by naming a variable the same way. There are two classes.
 (§2.2). No value of an iteration is ever written into the scope around the activity. That
 scope is shared with everything that runs beside the activity, and what is written there
 stays behind when the activity is over. The input item of §2.6 is bound in the same way.
+Each of these values has an item definition whose id is its name. An operation, a Send Task
+or a throw event finds the content of its message by the id of the item definition, so inside
+an iteration a message with the id `item` carries the input item `item`.
 
 **The counts have two readers.** The expressions of the activity itself — `loopCondition`,
 `completionCondition`, the conditions of `behavior`, and the conditions of the outgoing
 flows — see the counts of a Multi-Instance as they are at that moment. The iteration that has just completed
-is no longer active then, so in a sequential activity the active count is 0. An iteration sees them as they were when
+is no longer active then, so in a sequential activity the active count is 0. The
+`completionCondition` and the conditions of `behavior` also see the ordinal, the input item and
+the output item of that iteration, because the standard lists them for these conditions
+(BPMN §13.3.7). An output that the iteration hasn't given is there without a value; the
+conditions never get the one that the scope around holds under the same name. An iteration sees them as they were when
 it started: its own work doesn't change under it because a sibling has finished. The standard
 provides the counts to the outer instance only (Table 10.30), so showing them to an
 iteration is an engine choice.
@@ -772,8 +779,10 @@ result and knows its ordinal, and it never writes into the collection.
 an ordinary call (ADR-023, §2.7):
 
 - The declared inputs are read when the iteration starts, from its own frame first, so a
-  call can pass the item of its iteration or `loopCounter`. The called instance sees no other
-  value of the iteration.
+  call can pass the item of its iteration. The called instance sees no other value of the
+  iteration. `loopCounter` can't be an input, because no model may declare a name that the
+  engine publishes. A pass of a Standard Loop gets the outputs of the pass before from the
+  enclosing scope.
 - The declared outputs come back into the frame of the iteration. The output item (§2.6)
   and a declared result (§2.6.1) are taken from there; then the outputs are committed
   to the enclosing scope like those of a Task.

@@ -294,7 +294,7 @@ func TestEvalLoopCondNonBool(t *testing.T) {
 	tr, err := newTrack(node, inst, nil)
 	require.NoError(t, err)
 
-	_, err = tr.evalLoopCond(context.Background(), node, sl)
+	_, err = tr.evalLoopCond(context.Background(), node, sl, 0)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "non-boolean")
 }
@@ -478,6 +478,6 @@ func TestEvalLoopCondFrameError(t *testing.T) {
 	require.NoError(t, err)
 	tr.scopePath = scope.DataPath("/does/not/exist")
 
-	_, err = tr.evalLoopCond(context.Background(), node, sl)
+	_, err = tr.evalLoopCond(context.Background(), node, sl, 0)
 	require.Error(t, err)
 }

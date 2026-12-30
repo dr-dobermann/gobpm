@@ -23,6 +23,8 @@ import (
 // sequential runner's completionCondition fires.
 type iterMirror struct {
 	staging *values.Array[any]
+	// last is the parallel iteration that completed last, nil if none has.
+	last *int
 	// node is the activity whose position this is.
 	node flow.Node
 	// kind names the iteration shape for the record (ADR-025, §2.9.1). It comes
@@ -79,6 +81,7 @@ func (ls *loopState) ensureIterMirror(
 		m.completed = r.Completed
 		m.conditionMet = r.ConditionMet
 		m.instances = r.Instances
+		m.last = r.Last
 	}
 
 	ls.iter[host.ID()] = m

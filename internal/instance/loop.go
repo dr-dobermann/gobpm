@@ -882,10 +882,11 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 		// its wait is over) and then faults through the ordinary Error chain below:
 		// `Compensating → Failed` (ADR-026, §2.7).
 		ls.compensationTrackEnded(ctx, ev.track, true)
+		ls.cleanupCall(ev.track)
 		ls.applyFailed(ctx, ev)
 
 	case evWaiting, evWaitArmed, evTaskWaiting, evJobWaiting, evCallWaiting,
-		evDeliver, evDataCommit, evDehydrated:
+		evDeliver, evDataCommit, evDehydrated, evWaitLost:
 		// the wait/deliver plane — parks, deliveries, and the signals that
 		// re-evaluate or resume them; sub-dispatched to keep apply under the
 		// complexity limit (the applyParked precedent).
@@ -961,6 +962,8 @@ func (ls *loopState) applyMoved(ctx context.Context, ev trackEvent) {
 	if departed := ls.position[ev.track.ID()]; departed != nil {
 		ls.recordLeafCompletion(ev, departed)
 	}
+	// what it had called before is over, and the results are in its data
+	ls.cleanupCall(ev.track)
 	ls.disarmBoundaries(ev.track.ID())
 	ls.position[ev.track.ID()] = ev.node
 	ls.joinsDue(ev.track.ID())
@@ -999,6 +1002,9 @@ func (ls *loopState) applyScopeAbort(ctx context.Context, ev trackEvent) {
 // Called only by apply, on the loop goroutine.
 func (ls *loopState) applyWaitPlane(ctx context.Context, ev trackEvent) {
 	switch ev.kind {
+	case evWaitLost:
+		ls.applyWaitLost(ev)
+
 	case evDehydrated:
 		// a track's long-wait goroutine was released: account it out, retain its
 		// wait record.

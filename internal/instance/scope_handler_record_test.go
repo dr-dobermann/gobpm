@@ -426,6 +426,9 @@ func TestAFiredBoundaryBesideAHandler(t *testing.T) {
 		return recordedAt(d, "handle") == 1 && recordedAt(d, "step") == 0
 	})
 
+	// the first call is the one that is held, and it has to be this instance's
+	eventually(t, "the handler runs", func() bool { return handled.calls.Load() == 1 })
+
 	w, ok := cp.watch().(*boundaryWatch)
 	require.True(t, ok)
 

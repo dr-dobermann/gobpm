@@ -183,20 +183,20 @@ func TestPresizedStagingKeepsRecordedSlots(t *testing.T) {
 func TestInstanceOutputsStageByOrdinal(t *testing.T) {
 	ctx := context.Background()
 
-	outs := newIterationOutputs(3)
-	outs.values[2], outs.filled[2] = "R:c", true
-	outs.values[0], outs.filled[0] = "R:a", true
-
 	st := &miState{staging: values.NewArray[any](make([]any, 3)...)}
 
-	require.NoError(t, outs.stage(ctx, st, 2))
-	require.NoError(t, outs.stage(ctx, st, 0))
-	require.NoError(t, outs.stage(ctx, st, 1))
+	require.NoError(t, st.stage(2, "R:c"))
+	require.NoError(t, st.stage(0, "R:a"))
+	require.NoError(t, st.stage(1, nil))
 
 	require.Equal(t, []any{"R:a", nil, "R:c"}, st.staging.GetAll(ctx),
 		"c finished first but still lands third; b produced nothing")
 
-	require.NoError(t, outs.stage(ctx, &miState{}, 0),
+	require.NoError(t, st.stage(2, nil))
+	require.Equal(t, []any{"R:a", nil, nil}, st.staging.GetAll(ctx),
+		"c has run again after a restart and gives nothing this time")
+
+	require.NoError(t, (&miState{}).stage(0, "x"),
 		"an activity assembling no output stages nothing")
-	require.NoError(t, outs.stage(ctx, nil, 0))
+	require.NoError(t, (*miState)(nil).stage(0, "x"))
 }

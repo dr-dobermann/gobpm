@@ -543,8 +543,12 @@ func TestSequentialMIRestoreHonorsRecordedStop(t *testing.T) {
 	require.NoError(t, err)
 
 	col, _ := d.Value().(data.Collection)
-	require.Equal(t, []any{"R:a"}, col.GetAll(context.Background()),
-		"the published output is the completed passes' staging")
+	require.Equal(t, []any{"R:a", nil, nil}, col.GetAll(context.Background()),
+		"the published output is the completed passes' staging, with a gap for each "+
+			"iteration that never ran")
+	require.Equal(t, iterationFact{
+		Kind: iterKindMISequential, Total: 3, Completed: 1, Terminated: 2,
+	}, restored.iterations.byActivity["cr-mistop-body"])
 }
 
 // TestSequentialMIRestoreReevaluatesCondition: when the capture
@@ -575,7 +579,7 @@ func TestSequentialMIRestoreReevaluatesCondition(t *testing.T) {
 	require.NoError(t, err)
 
 	col, _ := d.Value().(data.Collection)
-	require.Equal(t, []any{"R:a"}, col.GetAll(context.Background()))
+	require.Equal(t, []any{"R:a", nil, nil}, col.GetAll(context.Background()))
 }
 
 // trimToCompletedPasses drops the in-flight pass from a captured MI

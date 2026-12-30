@@ -74,7 +74,7 @@ func TestWhatANodeDoesWithItsDelivery(t *testing.T) {
 		"human task": {
 			node: ut, own: interactor.NewTaskCompletion([]data.Data{result}),
 			void:    (*interactor.TaskCompletion)(nil),
-			foreign: exec.NewCallOutcome(nil),
+			foreign: exec.NewCallOutcome(nil, nil),
 			cells: map[string]cell{
 				"own": {binds: true}, "none": {},
 				"foreign": {class: errs.TypeCastingError, text: "task-completion"},
@@ -85,7 +85,7 @@ func TestWhatANodeDoesWithItsDelivery(t *testing.T) {
 		"worker": {
 			node: st, own: tasks.NewWorkerComplete("j", []data.Data{result}),
 			void:    (*tasks.WorkerOutcome)(nil),
-			foreign: exec.NewCallOutcome(nil),
+			foreign: exec.NewCallOutcome(nil, nil),
 			cells: map[string]cell{
 				"own":     {binds: true},
 				"none":    {class: errs.InvalidState, text: "without the outcome"},
@@ -95,7 +95,7 @@ func TestWhatANodeDoesWithItsDelivery(t *testing.T) {
 			},
 		},
 		"call": {
-			node: ca, own: exec.NewCallOutcome(boom),
+			node: ca, own: exec.NewCallOutcome(nil, boom),
 			void:    (*exec.CallOutcome)(nil),
 			foreign: interactor.NewTaskCompletion(nil),
 			cells: map[string]cell{

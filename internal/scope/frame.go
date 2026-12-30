@@ -327,6 +327,25 @@ func (f *Frame) GetData(name string) (data.Data, error) {
 	return data.ResolvePath(context.Background(), name, f.resolveHead)
 }
 
+// GetOwn resolves name as GetData does, but only among the data of the frame itself: the
+// scopes around it aren't asked, because a value there may be the work of another
+// execution (ADR-025, §2.6.1).
+func (f *Frame) GetOwn(name string) (data.Data, error) {
+	return data.ResolvePath(context.Background(), strings.TrimSpace(name),
+		func(head string) (data.Data, error) {
+			if d, ok := f.lookup(func(d data.Data) bool {
+				return d.Name() == head
+			}); ok {
+				return d, nil
+			}
+
+			return nil, errs.New(
+				errs.M("GetOwn: the frame of node %q has no data %q of its own",
+					f.nodeID, head),
+				errs.C(errorClass, errs.ObjectNotFound))
+		})
+}
+
 // resolveHead resolves a plain data name against the default scope: frame-first
 // (inputs, properties, puts), then the container scopes from the frame's
 // attachment point up to the plane's root.

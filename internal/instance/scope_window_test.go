@@ -172,8 +172,8 @@ func waitingPass(
 	return doc, s, &runs, &gate
 }
 
-// FIX-057 T-11: the record keeps that a pass was ended from inside, so an output that it
-// didn't reach is a gap. Without that it is an error, as for a body that has drained.
+// FIX-057 T-11, FIX-096 T-5: an output that a pass didn't reach is a gap, whether the pass
+// was ended from inside or has drained.
 func TestARecordedEndFromInsideLeavesAGap(t *testing.T) {
 	for name, ending := range map[string]observability.Phase{
 		"ended from inside": observability.PhaseTerminated,
@@ -200,12 +200,6 @@ func TestARecordedEndFromInsideLeavesAGap(t *testing.T) {
 			require.NoError(t, err)
 			runToDone(t, inst)
 			require.EqualValues(t, 1, runs[0].Load(), "the pass isn't run again")
-
-			if ending == "" {
-				require.Equal(t, Terminated, inst.State())
-
-				return
-			}
 
 			require.Equal(t, Completed, inst.State())
 			requireSlots(t, inst, "list", nil, "v1", "v2")

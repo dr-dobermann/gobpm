@@ -213,8 +213,28 @@ type KeyedWaiter interface {
 	// goes on serving the others. If a later one is, the waiter has discarded its
 	// subscription and is WSFailed: the port cannot un-apply a key, so a
 	// partly-applied key-set can only be thrown away, never repaired (ADR-006,
-	// §2.5). The caller tells the two apart by State.
+	// §2.5). The caller tells the two apart by State. An error of RefreshKeys, done on the
+	// way, is of the second kind; AddKey may return one too.
 	ApplyProcessorKeys(ep EventProcessor) error
+
+	// RefreshKeys compares the keys at the broker with those that the processors name
+	// now. If one of them is named by nobody any more, the waiter subscribes anew with
+	// the others, and a message that comes in between waits in the broker (ADR-006,
+	// §2.4). If another change of the keys is under way, that one does it too, and
+	// RefreshKeys doesn't wait: the call may come from inside that change, through a broker
+	// that delivers at once. An error means that the broker has refused: the waiter is WSFailed, and its
+	// processors have lost their waits.
+	RefreshKeys() error
+}
+
+// WaitLoser is an EventProcessor that wants to know that its wait is lost: the broker has
+// refused what the subscription needed after the processor had been registered (ADR-006,
+// §2.5). It is called on a goroutine of its own, so it may block.
+type WaitLoser interface {
+	EventProcessor
+
+	// WaitLost reports the definition that was waited for and the reason.
+	WaitLost(eDef flow.EventDefinition, cause error)
 }
 
 // EventWaiterState represents the state of an event waiter.

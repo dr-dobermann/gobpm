@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 
+	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
@@ -24,19 +25,29 @@ type callActivity interface {
 }
 
 // callRequest is the watcher goroutine's report that a launched child instance
-// ended, handed to the loop so the output binding and the resume run on the
-// single-writer goroutine (the jobRequest twin). It carries only the child id;
-// the loop resolves the parked track and the child handle from ls.calls.
+// ended, handed to the loop so the outputs are read and the caller is resumed on the
+// single-writer goroutine (the jobRequest twin). The execution of the caller binds them. It carries only the child id;
+// the loop finds the calling iteration and the child handle in ls.calls.
 type callRequest struct {
 	childID string
 }
 
-// callEntry is one loop-owned in-flight call: the parked caller track, its
-// Call Activity node, and the running child handle.
+// callEntry is one loop-owned call: the caller track, its Call Activity node, and the
+// child handle. It stays until the caller has taken the result of the child for good, so
+// that a record in between still names the child (ADR-025, §2.13).
 type callEntry struct {
 	track *track
 	node  flow.Node
 	child exec.ChildProcess
+	// step is the visit of the node that has made the call.
+	step *stepInfo
+	// ord is the iteration that has made the call, 0 for an activity without iterations.
+	ord int
+	// parked says that the caller waits for the call. The iterations of a restored activity
+	// begin to wait only when it runs again.
+	parked bool
+	// ended says that the child is over, answered that the caller has its outcome.
+	ended, answered bool
 }
 
 // onCallWaiting launches the child instance for a parked Call Activity and
@@ -51,45 +62,21 @@ func (ls *loopState) onCallWaiting(ctx context.Context, ev trackEvent) {
 		return
 	}
 
-	ca, ok := ev.node.(callActivity)
-	if !ok {
-		// checkNodeType only emits evCallWaiting for a callActivity node, so this
-		// is unreachable; guard defensively and fault rather than park forever.
-		ev.track.evtCh <- exec.NewCallOutcome(errs.New(
-			errs.M("node %q is not a call activity", ev.node.ID()),
-			errs.C(errorClass, errs.InvalidObject)))
+	// a restored iteration comes to its call again, and the child runs already
+	if entry := ls.callOf(ev.track, ev.ord); entry != nil && !entry.parked {
+		entry.parked = true
+		ls.waiting[ev.track.ID()] = struct{}{}
+
+		if entry.ended {
+			ls.answerCall(entry)
+		}
 
 		return
 	}
 
-	if ls.inst.invoker == nil {
-		ev.track.evtCh <- exec.NewCallOutcome(errs.New(
-			errs.M("call activity %q: no ProcessInvoker configured — the "+
-				"engine cannot launch a child process", ev.node.ID()),
-			errs.C(errorClass, errs.InvalidState),
-			errs.D(observability.AttrCallActivityNodeID, ev.node.ID())))
-
-		return
-	}
-
-	inputs, err := ls.resolveCallInputs(ev.track, ev.node, ca.CallInputs())
+	child, err := ls.launchCall(ctx, ev)
 	if err != nil {
-		ev.track.evtCh <- exec.NewCallOutcome(err)
-
-		return
-	}
-
-	child, err := ls.inst.invoker.InvokeProcess(ctx, exec.ProcessCall{
-		Key:              ca.CalledKey(),
-		Namespace:        ca.CalledNamespace(),
-		Version:          ca.CalledVersion(),
-		Inputs:           inputs,
-		Outputs:          ca.CallOutputs(),
-		ParentInstanceID: ls.inst.ID(),
-		CallNodeID:       ev.node.ID(),
-	})
-	if err != nil {
-		ev.track.evtCh <- exec.NewCallOutcome(err)
+		ls.resumeCaller(ev.track, ev.ord, exec.NewCallOutcome(nil, err))
 
 		return
 	}
@@ -99,14 +86,84 @@ func (ls *loopState) onCallWaiting(ctx context.Context, ev trackEvent) {
 	// returns, so a child that completes instantly cannot race the registration.
 	ls.waiting[ev.track.ID()] = struct{}{}
 	ls.calls[child.ID()] = &callEntry{
-		track: ev.track,
-		node:  ev.node,
-		child: child,
+		track:  ev.track,
+		node:   ev.node,
+		child:  child,
+		step:   ev.track.currentStep(),
+		ord:    ev.ord,
+		parked: true,
 	}
 
 	ls.reportCall(observability.PhaseStarted, ev.node, child)
 
 	go ls.inst.watchCall(ctx, child)
+}
+
+// callOf returns the call that iteration ord of the track has made, nil if there is none.
+func (ls *loopState) callOf(tr *track, ord int) *callEntry {
+	for _, entry := range ls.calls {
+		if entry.track == tr && entry.ord == ord {
+			return entry
+		}
+	}
+
+	return nil
+}
+
+// launchCall starts the child instance that ev asks for.
+func (ls *loopState) launchCall(
+	ctx context.Context, ev trackEvent,
+) (exec.ChildProcess, error) {
+	ca, ok := ev.node.(callActivity)
+	if !ok {
+		// checkNodeType only emits evCallWaiting for a callActivity node, so this
+		// is unreachable; guard defensively and fault rather than park forever.
+		return nil, errs.New(
+			errs.M("node %q is not a call activity", ev.node.ID()),
+			errs.C(errorClass, errs.InvalidObject))
+	}
+
+	if ls.inst.invoker == nil {
+		return nil, errs.New(
+			errs.M("call activity %q: no ProcessInvoker configured — the "+
+				"engine cannot launch a child process", ev.node.ID()),
+			errs.C(errorClass, errs.InvalidState),
+			errs.D(observability.AttrCallActivityNodeID, ev.node.ID()))
+	}
+
+	inputs, err := ls.resolveCallInputs(ev, ca.CallInputs())
+	if err != nil {
+		return nil, err
+	}
+
+	return ls.inst.invoker.InvokeProcess(ctx, exec.ProcessCall{
+		Key:              ca.CalledKey(),
+		Namespace:        ca.CalledNamespace(),
+		Version:          ca.CalledVersion(),
+		Inputs:           inputs,
+		Outputs:          ca.CallOutputs(),
+		ParentInstanceID: ls.inst.ID(),
+		CallNodeID:       ev.node.ID(),
+	})
+}
+
+// resumeCaller hands the outcome of a call to the execution that waits for it: to its
+// iteration, or to the track of an activity without iterations.
+func (ls *loopState) resumeCaller(tr *track, ord int, co *exec.CallOutcome) {
+	sub := tr.ownerIfResolved()
+	if sub == nil {
+		ls.flipNotParked(tr)
+		tr.evtCh <- co
+
+		return
+	}
+
+	// nobody has done this work, so the iteration gets no owner
+	sub.completeIteration(ord, co, "")
+
+	if !sub.anyWaiting() {
+		ls.flipNotParked(tr)
+	}
 }
 
 // watchCall blocks until the child instance ends, then reports it to the loop so
@@ -129,12 +186,9 @@ func (inst *Instance) watchCall(ctx context.Context, child exec.ChildProcess) {
 	}
 }
 
-// handleCallCompletion resolves the child to its parked caller track, binds the
-// child's declared outputs into the caller's scope (loop-side, single-writer),
-// and resumes the track with the synthetic call-completion — or, on a child
-// fault, delivers the fault so the track faults and the ADR-023, §2.6 chain
-// catches it at the Call Activity node (ADR-023, §2.7). Runs on the loop
-// goroutine.
+// handleCallCompletion resolves the ended child to its caller and gives it the outcome,
+// unless the caller, restored a moment ago, doesn't wait for it yet (ADR-023, §2.7). Runs
+// on the loop goroutine.
 func (ls *loopState) handleCallCompletion(req callRequest) {
 	entry, ok := ls.calls[req.childID]
 	if !ok {
@@ -143,31 +197,62 @@ func (ls *loopState) handleCallCompletion(req callRequest) {
 		return
 	}
 
-	delete(ls.calls, req.childID)
-	ls.flipNotParked(entry.track)
+	entry.ended = true
 
-	// A child fault (a typed BpmnError, or an untyped termination) resumes the
-	// caller track WITH the error: Exec returns it, the track faults, and
-	// applyFailed → matchErrorBoundary catches a typed error at this node
-	// (ADR-023, §2.7). No outputs are read on a fault.
-	if err := entry.child.Failed(); err != nil {
-		ls.reportCall(observability.PhaseFailed, entry.node, entry.child)
-		entry.track.evtCh <- exec.NewCallOutcome(err)
+	if entry.parked {
+		ls.answerCall(entry)
+	}
+}
 
-		return
+// answerCall resumes the caller with what its child has ended with. A fault of the child,
+// typed or not, goes to the caller, and so does an error of reading its outputs: Exec
+// returns it, and the error chain of ADR-023, §2.6 catches it at the Call Activity.
+func (ls *loopState) answerCall(entry *callEntry) {
+	var outputs []data.Data
+
+	err := entry.child.Failed()
+	if err == nil {
+		outputs, err = callOutputs(entry)
 	}
 
-	if err := ls.bindCallOutputs(entry); err != nil {
-		// a missing declared output breaks the call contract — fault the caller
-		// track through the same path.
-		ls.reportCall(observability.PhaseFailed, entry.node, entry.child)
-		entry.track.evtCh <- exec.NewCallOutcome(err)
+	entry.answered = true
 
-		return
+	ls.reportCall(endPhase(err), entry.node, entry.child)
+	ls.resumeCaller(entry.track, entry.ord, exec.NewCallOutcome(outputs, err))
+}
+
+// callOrdinalsSchema is the first schema whose calls name their iteration.
+const callOrdinalsSchema = 9
+
+// markRestoredCallers marks each track that waits for a recorded call, so that it parks
+// again without a second call. The iterations of an activity find their calls themselves
+// (onCallWaiting).
+func (inst *Instance) markRestoredCallers(doc *checkpoint.Document) error {
+	for i := range doc.Calls {
+		tr, ok := inst.tracks[doc.Calls[i].TrackID]
+		if !ok {
+			continue
+		}
+
+		node := tr.currentStep().node
+		if !drivesOwnIteration(node) {
+			tr.callRestored = true
+
+			continue
+		}
+
+		if doc.Schema < callOrdinalsSchema {
+			return errs.New(
+				errs.M("the record has a call at the iterated activity %q and "+
+					"doesn't tell which iteration has made it (schema %d)",
+					node.Name(), doc.Schema),
+				errs.C(errorClass, errs.InvalidState),
+				errs.D(observability.AttrNodeID, node.ID()),
+				errs.D(observability.AttrTrackID, tr.ID()))
+		}
 	}
 
-	ls.reportCall(observability.PhaseCompleted, entry.node, entry.child)
-	entry.track.evtCh <- exec.NewCallOutcome(nil)
+	return nil
 }
 
 // adoptRestoredCalls re-links the checkpoint-recorded in-flight Call Activities
@@ -178,7 +263,11 @@ func (ls *loopState) handleCallCompletion(req callRequest) {
 // recovery, or finished while the engine was down. Missing pieces are loud: no
 // seam, no track, no child record. Runs on the loop goroutine, before the
 // initial spawns.
+//
+// All records are checked first: a refused one leaves no fact and no watch of the others.
 func (ls *loopState) adoptRestoredCalls(ctx context.Context) error {
+	adopted := make([]*callEntry, 0, len(ls.inst.restoredCalls))
+
 	for i := range ls.inst.restoredCalls {
 		rec := &ls.inst.restoredCalls[i]
 
@@ -200,45 +289,87 @@ func (ls *loopState) adoptRestoredCalls(ctx context.Context) error {
 				errs.C(errorClass, errs.InvalidState))
 		}
 
+		if err := ls.checkRestoredCall(rec, tr, node); err != nil {
+			return err
+		}
+
 		child, err := ls.reattachCall(rec.ChildID)
 		if err != nil {
 			return err
 		}
 
-		ls.waiting[tr.ID()] = struct{}{}
-		ls.calls[rec.ChildID] = &callEntry{
-			track: tr,
-			node:  node,
-			child: child,
+		// the caller is parked already, unless its iterations have to be built first
+		parked := !drivesOwnIteration(node)
+		if parked {
+			ls.waiting[tr.ID()] = struct{}{}
 		}
 
-		ls.reportCall(observability.PhaseStarted, node, child)
+		entry := &callEntry{
+			track:  tr,
+			node:   node,
+			child:  child,
+			step:   tr.currentStep(),
+			ord:    rec.Ordinal,
+			parked: parked,
+		}
 
-		go ls.inst.watchCall(ctx, child)
+		ls.calls[rec.ChildID] = entry
+		adopted = append(adopted, entry)
+	}
+
+	for _, entry := range adopted {
+		ls.reportCall(observability.PhaseStarted, entry.node, entry.child)
+
+		go ls.inst.watchCall(ctx, entry.child)
 	}
 
 	return nil
+}
+
+// checkRestoredCall refuses a recorded call that no engine writes: of another activity, with
+// a negative ordinal or one where nothing iterates, the second one of the same iteration, or one whose child
+// another call has.
+func (ls *loopState) checkRestoredCall(
+	rec *checkpoint.CallRecord, tr *track, node flow.Node,
+) error {
+	_, calls := node.(callActivity)
+	_, shared := ls.calls[rec.ChildID]
+	possible := rec.Ordinal == 0 || rec.Ordinal > 0 && drivesOwnIteration(node)
+
+	if calls && possible && !shared && ls.callOf(tr, rec.Ordinal) == nil {
+		return nil
+	}
+
+	return errs.New(
+		errs.M("restored call to child %q: node %q makes no such call, or "+
+			"iteration %d or the child has another one", rec.ChildID, rec.NodeID, rec.Ordinal),
+		errs.C(errorClass, errs.InvalidState))
 }
 
 // resolveCallInputs reads the Call Activity's declared input parameters by name
 // at the caller track's scope and clones each across the call boundary (ADR-023,
 // §2.7 — no live sharing). Returns the cloned data to seed the child's root
 // scope. A transient frame is opened and discarded here (loop goroutine) so the
-// read stays single-writer with the rest of scope access.
+// read stays single-writer with the rest of scope access. The values of the calling
+// iteration are in the frame, so an input can be its item (ADR-025, §2.13).
 func (ls *loopState) resolveCallInputs(
-	tr *track,
-	node flow.Node,
-	names []string,
+	ev trackEvent, names []string,
 ) ([]data.Data, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
 
-	frame, err := ls.inst.sc.openFrameAt(tr.ID(), node.ID(), tr.scopePath)
+	frame, err := ls.inst.sc.openFrameAt(
+		ev.track.ID(), ev.node.ID(), ev.track.scopePath)
 	if err != nil {
 		return nil, err
 	}
 	defer frame.Discard()
+
+	err = bindIterationLocals(frame, ev.iterLocal)
+	if err != nil {
+		return nil, err
+	}
 
 	inputs := make([]data.Data, 0, len(names))
 	for _, name := range names {
@@ -246,7 +377,7 @@ func (ls *loopState) resolveCallInputs(
 		if err != nil {
 			return nil, errs.New(
 				errs.M("call activity %q: input %q is unavailable at the "+
-					"caller's scope", node.ID(), name),
+					"caller's scope", ev.node.ID(), name),
 				errs.C(errorClass, errs.ObjectNotFound),
 				errs.E(err))
 		}
@@ -262,57 +393,113 @@ func (ls *loopState) resolveCallInputs(
 	return inputs, nil
 }
 
-// bindCallOutputs reads the child's declared outputs by name and commits them
-// into the caller track's scope (ADR-023, §2.7). Runs on the loop goroutine
-// so the commit stays single-writer with the rest of scope access.
-func (ls *loopState) bindCallOutputs(entry *callEntry) error {
+// callOutputs reads the declared outputs of an ended child by name and clones them, so that
+// the caller shares no value with it (ADR-023, §2.7).
+func callOutputs(entry *callEntry) ([]data.Data, error) {
 	ca, _ := entry.node.(callActivity)
 
 	names := ca.CallOutputs()
 	if len(names) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	outs, err := entry.child.Outputs(names)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	// clone each output across the boundary before committing into the caller's
-	// scope (ADR-023, §2.7 — the child's data plane closes with it, but its
-	// values must not remain shared with the caller).
-	committed := make([]data.Data, 0, len(outs))
+	// the engine's own children keep to it; an invoker of the host may not
+	if len(outs) != len(names) {
+		return nil, errs.New(
+			errs.M("call activity %q: the called instance gave %d outputs "+
+				"for %d names", entry.node.ID(), len(outs), len(names)),
+			errs.C(errorClass, errs.InvalidObject),
+			errs.D(observability.AttrChildInstanceID, entry.child.ID()))
+	}
+
+	cloned := make([]data.Data, 0, len(outs))
+
 	for i, d := range outs {
 		// a nil slot is a declared optional output the contracted child never
-		// produced (ADR-040, §2.3): nothing flows, the caller's name stays
-		// unbound
+		// produced (ADR-040, §2.3): nothing flows, and the call writes
+		// nothing under the caller's name
 		if d == nil {
 			continue
 		}
 
-		cloned, cerr := cloneNamed(names[i], d)
-		if cerr != nil {
-			return cerr
+		c, err := cloneNamed(names[i], d)
+		if err != nil {
+			return nil, err
 		}
 
-		committed = append(committed, cloned)
+		cloned = append(cloned, c)
 	}
 
-	_, err = ls.inst.sc.plane.Commit(entry.track.scopePath, committed...)
-
-	return err
+	return cloned, nil
 }
 
-// cleanupCall ends and drops any in-flight call owned by a track that ended
-// without the call completing — canceled by an interrupting boundary, a scope
-// cancel, or instance terminate (ADR-023, §2.7). The child terminates with the
-// caller (the engine choice); its watcher's late report then finds no entry and
-// is dropped.
+// cleanupCall drops the calls of a track that waits for them no longer, and terminates each
+// child that still runs: the caller was canceled by an interrupting boundary,
+// a scope cancel or the end of the instance, or its completionCondition holds (ADR-023,
+// §2.7). A late report of the watcher finds no entry and is dropped.
 func (ls *loopState) cleanupCall(tr *track) {
 	for id, entry := range ls.calls {
-		if entry.track == tr {
+		if entry.track != tr {
+			continue
+		}
+
+		delete(ls.calls, id)
+
+		switch {
+		case entry.answered:
+
+		case entry.ended || over(entry.child):
+			// nobody has asked for its result yet, or its watcher hasn't told of it yet
+			ls.reportCall(endPhase(entry.child.Failed()), entry.node, entry.child)
+
+		default:
 			entry.child.Terminate()
 			ls.reportCall(observability.PhaseTerminated, entry.node, entry.child)
+		}
+	}
+}
+
+// over reports whether child has ended.
+func over(child exec.ChildProcess) bool {
+	select {
+	case <-child.Done():
+		return true
+
+	default:
+		return false
+	}
+}
+
+// quitCalls makes the calls of a track wait for no result: its iterations are canceled, and
+// what a child gives after that belongs to nobody. cleanupCall ends the children when the
+// track leaves.
+func (ls *loopState) quitCalls(tr *track) {
+	for _, entry := range ls.calls {
+		if entry.track == tr {
+			entry.parked = false
+		}
+	}
+}
+
+// endPhase tells how a call has ended by its error.
+func endPhase(err error) observability.Phase {
+	if err != nil {
+		return observability.PhaseFailed
+	}
+
+	return observability.PhaseCompleted
+}
+
+// settleCalls drops the calls of the iterations that are counted: from now on the record
+// has their results.
+func (ls *loopState) settleCalls(host *track, counted func(ord int) bool) {
+	for id, entry := range ls.calls {
+		if entry.track == host && entry.answered && counted(entry.ord) {
 			delete(ls.calls, id)
 		}
 	}

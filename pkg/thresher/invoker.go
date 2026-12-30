@@ -349,7 +349,7 @@ func (t *Thresher) reattachChild(childID string) (exec.ChildProcess, error) {
 	}
 
 	if rec.Status.IsTerminal() {
-		return newSettledChild(childID, rec)
+		return t.settledChildOf(childID, rec)
 	}
 
 	// in flight: recovery claims it with its caller's whole call tree; the
@@ -424,12 +424,30 @@ type settledChild struct {
 	id      string
 	key     string
 	version int
+	// contracted says that the called process declares its outputs, so one that is
+	// missing is an optional one that it hasn't produced (ADR-040, §2.3).
+	contracted bool
+}
+
+// settledChildOf builds the handle of a child that this engine doesn't run any more.
+func (t *Thresher) settledChildOf(
+	id string, rec repository.InstanceRecord,
+) (exec.ChildProcess, error) {
+	c, err := newSettledChild(id, rec)
+	if err != nil {
+		return nil, err
+	}
+
+	s := t.snapshotForVersionLocked(c.key, c.version)
+	c.contracted = s != nil && s.IOSpec != nil
+
+	return c, nil
 }
 
 // newSettledChild builds the handle from the terminal record.
 func newSettledChild(
 	id string, rec repository.InstanceRecord,
-) (exec.ChildProcess, error) {
+) (*settledChild, error) {
 	doc, err := checkpoint.Unmarshal(rec.Payload)
 	if err != nil {
 		return nil, errs.New(
@@ -496,7 +514,7 @@ func (c *settledChild) Outputs(names []string) ([]data.Data, error) {
 
 	for _, name := range names {
 		d, ok := c.outputs[name]
-		if !ok {
+		if !ok && !c.contracted {
 			return nil, errs.New(
 				errs.M("terminal child %q has no declared output %q",
 					c.id, name),

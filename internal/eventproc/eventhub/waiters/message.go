@@ -53,6 +53,13 @@ type messageWaiter struct {
 	// queue-level binding makes a second one.
 	sent       map[string]struct{}
 	processors []eventproc.EventProcessor
+	// ctx is the context of the service, for a subscription that replaces the first one.
+	ctx context.Context
+	// changed is closed when the subscription has been replaced or given up, so that the
+	// service goroutine looks for the present one.
+	changed chan struct{}
+	// cause is why the waiter is WSFailed.
+	cause error
 	// pendingKeys holds correlation keys learned BEFORE the broker
 	// subscription exists. They used to be dropped, which lost a
 	// Multi-Instance iteration's key whenever it was derived while a
@@ -61,7 +68,19 @@ type messageWaiter struct {
 	// forever (#320).
 	pendingKeys []string
 	state       eventproc.EventWaiterState
-	m           sync.Mutex
+	// changing is set while the subscription is being replaced.
+	changing bool
+	// stale is set when a processor may have stopped naming a key, until the keys at the
+	// broker have been compared.
+	stale bool
+	// refused is set when the broker didn't end a subscription with a dead key, until the
+	// next change tries it again.
+	refused bool
+	m       sync.Mutex
+	// turn lets one change of the keys reach the broker at a time. Whoever has it reads
+	// the keys of the processors as they are then, so a late change can't bring a dead key
+	// back. It guards no data: nobody who asks for the state of the waiter needs it.
+	turn sync.Mutex
 }
 
 // AddKey extends the waiter's broker subscription with key (lazy association,
@@ -75,7 +94,30 @@ type messageWaiter struct {
 // registration is inside Subscribe would lose it silently, and its envelope
 // would then match no subscription and wait in the broker's inbox forever
 // (#320).
+//
+// A key that no processor names any more isn't added.
 func (mw *messageWaiter) AddKey(key string) error {
+	err := mw.addKey(key)
+
+	// after the turn: a change that ran beside this one may have been refused
+	mw.tryAgain()
+
+	if serr := mw.settle(); serr != nil {
+		return serr
+	}
+
+	return err
+}
+
+// addKey is AddKey for one that has to wait for its turn.
+func (mw *messageWaiter) addKey(key string) error {
+	mw.turn.Lock()
+	defer mw.turn.Unlock()
+
+	if mw.unnamed(key) {
+		return nil
+	}
+
 	sub, fresh, err := mw.acceptKeys(key)
 	if err != nil || sub == nil || len(fresh) == 0 {
 		// refused, buffered for Service to pick up, or already at the broker
@@ -126,12 +168,19 @@ func (mw *messageWaiter) acceptKeys(
 	defer mw.m.Unlock()
 
 	if _, done := terminalStates[mw.state]; done {
-		return nil, nil, errs.New(
+		about := []errs.Option{
 			errs.M("couldn't add a correlation key to a finished waiter"),
 			errs.C(MessageWaiterError, errs.InvalidState),
 			errs.D("current_state", mw.state.String()),
 			errs.D(observability.AttrWaiterID, mw.id),
-			errs.D(observability.AttrMessageName, mw.name))
+			errs.D(observability.AttrMessageName, mw.name),
+		}
+
+		if mw.cause != nil {
+			about = append(about, errs.E(mw.cause))
+		}
+
+		return nil, nil, errs.New(about...)
 	}
 
 	if mw.sub == nil {
@@ -275,9 +324,29 @@ func (mw *messageWaiter) ApplyProcessorKeys(ep eventproc.EventProcessor) error {
 			errs.C(MessageWaiterError, errs.EmptyNotAllowed))
 	}
 
-	// Outside the lock: CorrelationKeys is a call into a processor the host may
-	// have supplied, and the engine does not hold its own lock across another
-	// component's call.
+	err := mw.applyKeysOf(ep)
+
+	mw.tryAgain()
+
+	if serr := mw.settle(); serr != nil {
+		return serr
+	}
+
+	return err
+}
+
+// applyKeysOf is ApplyProcessorKeys for one that has to wait for its turn.
+func (mw *messageWaiter) applyKeysOf(ep eventproc.EventProcessor) error {
+	mw.turn.Lock()
+	defer mw.turn.Unlock()
+
+	// Its wait may have ended while another change had the turn.
+	if mw.State() == eventproc.WSRunned && !mw.serves(ep) {
+		return nil
+	}
+
+	// Outside the lock of the state: CorrelationKeys is a call into a processor the
+	// host may have supplied.
 	keys := processorKeys(ep)
 	if len(keys) == 0 {
 		return nil
@@ -306,8 +375,7 @@ func (mw *messageWaiter) ApplyProcessorKeys(ep eventproc.EventProcessor) error {
 			mw.unrecordKeys(fresh[i:])
 
 			// Discard ONLY once something has actually landed. A key-set the
-			// broker took part of cannot be repaired — the port has no
-			// RemoveKey — so it can only be thrown away whole. But a failure on
+			// broker took part of is thrown away whole. But a failure on
 			// the FIRST key leaves the subscription exactly as it was, and
 			// tearing down a healthy subscription would strand every processor
 			// already parked on it for nothing.
@@ -386,9 +454,8 @@ func (mw *messageWaiter) freshLocked(keys []string) []string {
 // discardSubscription drops the whole broker subscription after a key could not
 // be applied, marks the waiter failed and wraps err.
 //
-// Discarding is the only repair available: messaging.Subscription can grow a
-// key-set but not shrink one, so a partly-applied set cannot be undone in place
-// (ADR-006, §2.5). It is also a safe one — the messages the discarded keys
+// messaging.Subscription can grow a key-set but not shrink one, so a partly-applied
+// set cannot be undone in place (ADR-006, §2.5). Discarding is a safe repair — the messages the discarded keys
 // would have matched go back to waiting in the broker's inbox for a
 // subscription that wants them (ADR-006, §2.4), whereas an orphan key left on a
 // live subscription eats them permanently, which is the #320 failure mode made
@@ -411,6 +478,8 @@ func (mw *messageWaiter) discardSubscription(
 	mw.m.Lock()
 	mw.sub = nil
 	mw.state = eventproc.WSFailed
+	mw.cause = cause
+	mw.announceLocked()
 	mw.m.Unlock()
 
 	uerr := sub.Unsubscribe()
@@ -541,11 +610,16 @@ func (mw *messageWaiter) Service(ctx context.Context) error {
 			errs.E(err))
 	}
 
+	// from here on another change of the keys waits until the late ones are applied
+	mw.turn.Lock()
+	defer mw.turn.Unlock()
+
 	// Publishing the subscription and collecting whatever AddKey buffered
 	// WHILE Subscribe was running is one step: after this, AddKey applies
 	// directly and nothing more accumulates.
 	mw.m.Lock()
 	mw.sub = sub
+	mw.changed = make(chan struct{})
 	late := append([]string(nil), mw.pendingKeys[consumed:]...)
 	mw.pendingKeys = nil
 	mw.m.Unlock()
@@ -566,13 +640,14 @@ func (mw *messageWaiter) Service(ctx context.Context) error {
 	mw.m.Lock()
 	mw.state = eventproc.WSRunned
 	mw.stopCh = make(chan struct{})
+	mw.ctx = ctx
 	mw.done = make(chan struct{})
 	mw.m.Unlock()
 
 	mw.rt.Logger().Debug("message waiter serviced",
 		observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name)
 
-	go mw.runMessageService(ctx, sub)
+	go mw.runMessageService(ctx)
 
 	return nil
 }
@@ -583,10 +658,7 @@ func (mw *messageWaiter) Service(ctx context.Context) error {
 // stopped, the broker closes the subscription channel, no processor takes a message, or
 // a delivery fails. An in-instance receiver's waiter is torn down by the hub when its
 // track consumes the event and unregisters.
-func (mw *messageWaiter) runMessageService(
-	ctx context.Context,
-	sub messaging.Subscription,
-) {
+func (mw *messageWaiter) runMessageService(ctx context.Context) {
 	// Every exit path tears the broker subscription down: a stopped waiter that
 	// stayed subscribed would keep claiming published messages into its abandoned
 	// (buffered) channel, swallowing them away from a live waiter on the same
@@ -595,57 +667,39 @@ func (mw *messageWaiter) runMessageService(
 	var notTaken []messaging.Envelope
 
 	defer func() {
-		if err := sub.Unsubscribe(); err != nil {
-			mw.rt.Logger().Warn("message waiter unsubscribe failed",
-				observability.AttrWaiterID, mw.id, observability.AttrError, err.Error())
-		}
-
-		mw.giveBack(sub, notTaken)
+		// the state is a terminal one, so a change of the keys that is under way ends
+		// its new subscription by itself
+		mw.endSubscription(mw.present(), notTaken)
 
 		close(mw.done) // signal goroutine exit for EventHub.Shutdown drain
 	}()
 
-	ch := sub.C()
-
 	for {
-		select {
-		case <-ctx.Done():
-			mw.setStateUnlessFailed(eventproc.WSStopped)
+		env, ok := mw.next(ctx)
+		if !ok {
+			return
+		}
+
+		err := mw.processMessageEvent(ctx, env)
+		if errors.Is(err, eventproc.ErrNotTaken) {
+			notTaken = append(notTaken, env)
+
+			mw.reportUntaken()
 
 			return
+		}
 
-		case <-mw.stopCh:
-			mw.rt.Logger().Debug("message waiter stopping", observability.AttrWaiterID, mw.id)
+		if err != nil {
+			mw.setState(eventproc.WSFailed)
+			// a fire-definition / processor failure is terminal for this
+			// waiter (it has reported the fire); log it
+			// at the goroutine top — nothing above can act on it — and stop
+			// (ADR-022, §2.3 and §2.4).
+			mw.rt.Logger().Error("message waiter terminally failed",
+				observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name,
+				observability.AttrError, err.Error())
 
 			return
-
-		case env, ok := <-ch:
-			if !ok {
-				mw.setStateUnlessFailed(eventproc.WSStopped)
-
-				return
-			}
-
-			err := mw.processMessageEvent(ctx, env)
-			if errors.Is(err, eventproc.ErrNotTaken) {
-				notTaken = append(notTaken, env)
-
-				mw.reportUntaken()
-
-				return
-			}
-
-			if err != nil {
-				// a fire-definition / processor failure is terminal for this
-				// waiter (it already set WSFailed and reported the fire); log it
-				// at the goroutine top — nothing above can act on it — and stop
-				// (ADR-022, §2.3 and §2.4).
-				mw.rt.Logger().Error("message waiter terminally failed",
-					observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name,
-					observability.AttrError, err.Error())
-
-				return
-			}
 		}
 	}
 }
@@ -804,7 +858,11 @@ const giveBackTimeout = 5 * time.Second
 func (mw *messageWaiter) giveBack(
 	sub messaging.Subscription, notTaken []messaging.Envelope,
 ) {
-	back := slices.Concat(notTaken, leftIn(sub.C()))
+	back := notTaken
+	if sub != nil {
+		back = slices.Concat(back, leftIn(sub.C()))
+	}
+
 	if len(back) == 0 {
 		return
 	}
@@ -892,6 +950,8 @@ func (mw *messageWaiter) Stop() error {
 
 	mw.m.Unlock()
 
+	// A change of the keys that is under way sees the state and ends what it has begun.
+	//
 	// Unsubscribe synchronously so the broker has dropped this subscription by the
 	// time Stop returns: the caller of EventHub.UnregisterEvent may immediately register
 	// a replacement waiter on the same message name (a superseding process version),

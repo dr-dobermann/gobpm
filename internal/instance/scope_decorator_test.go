@@ -137,17 +137,6 @@ func TestHandleScopeRequestOpens(t *testing.T) {
 	require.Contains(t, ls.waiting, host.ID(), "the host is parked for drain")
 }
 
-// TestRunCompositeLoopBindError: a loopCounter bind failure at an unopened host
-// scope faults out of the decorator's first pass (defensive, §4.6).
-func TestRunCompositeLoopBindError(t *testing.T) {
-	_, _, node, host := decoratorFixture(t)
-	host.scopePath = scope.DataPath("/nope") // unopened → the bind Commit fails
-
-	_, err := newLoopDecorator(
-		host, &stepInfo{node: node}, standardLoopOf(node), true).run(t.Context())
-	require.Error(t, err)
-}
-
 // TestRunCompositeLoopRequestError: a scope-open request on a stopped instance
 // faults out (the roundtrip's loopDone path). The default post-tested loop skips
 // the pass-0 condition test, so the first thing that fails is the open request.

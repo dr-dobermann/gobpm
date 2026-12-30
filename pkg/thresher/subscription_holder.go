@@ -36,10 +36,13 @@ type subHolder struct {
 	// convKeys are the held instance's conversation key values, captured at
 	// arm time. The message waiter reads them through CorrelationKeys to build
 	// its broker subscription, so the holder listens to exactly the
-	// conversation the instance's own registration would have (ADR-016).
+	// conversation the instance's own registration would have (ADR-016). It grows with
+	// the conversation (ExtendHolds), guarded by the engine's subMu.
 	convKeys []string
 	// kind says whether the wait is the track's own or a boundary's.
 	kind exec.WaitKind
+	// lost says that the hub has given up the subscription. Guarded by the engine's subMu.
+	lost bool
 	// again counts how often a rebuilt instance has found this hold and kept it.
 	// Guarded by the engine's subMu.
 	again int
@@ -49,7 +52,55 @@ type subHolder struct {
 // (ADR-007, §2.4): the holder stands in for the instance, so it contributes the
 // same conversation keys — a foreign conversation is filtered at the broker and
 // never reaches a released instance.
-func (h *subHolder) CorrelationKeys() []string { return h.convKeys }
+func (h *subHolder) CorrelationKeys() []string {
+	h.th.subMu.Lock()
+	defer h.th.subMu.Unlock()
+
+	return slices.Clone(h.convKeys)
+}
+
+// ExtendHolds adds a correlation key that the instance has learned to the holds of its
+// messages. The instance reaches it structurally, before the key goes to the broker.
+func (t *Thresher) ExtendHolds(instanceID, key string) {
+	t.subMu.Lock()
+	defer t.subMu.Unlock()
+
+	for k, h := range t.subs {
+		if k.instanceID == instanceID && h.eDef.Type() == flow.TriggerMessage &&
+			!slices.Contains(h.convKeys, key) {
+			h.convKeys = append(h.convKeys, key)
+		}
+	}
+}
+
+// WaitLost implements eventproc.WaitLoser: the hold is given up, because it listens to
+// nothing, and the instance hears of it. One that has left memory comes back and subscribes
+// anew. If the broker refuses that too, the wake has failed (ADR-006, §2.5).
+func (h *subHolder) WaitLost(_ flow.EventDefinition, cause error) {
+	t := h.th
+
+	t.subMu.Lock()
+
+	h.lost = true
+
+	key := h.key()
+	if t.subs[key] != h {
+		t.subMu.Unlock()
+
+		return // the wait has ended, or another hold is replacing this one
+	}
+
+	delete(t.subs, key)
+	t.subMu.Unlock()
+
+	err := t.wakeInstance(h.instanceID, &instance.PendingTrigger{
+		TrackID: key.trackID, EDef: h.eDef, Lost: cause,
+		Boundary: h.kind == exec.WaitBoundary,
+	})
+	if err != nil && refusedFor(err) == 0 {
+		t.reportWakeFailure(h.instanceID, err)
+	}
+}
 
 // ProcessEvent is the hub's delivery point: hand the trigger to the wake path.
 // An error here would be reported by the hub against the holder, so failures
@@ -131,11 +182,12 @@ func (t *Thresher) HoldSubscription(
 	// subscription registered forever, able to wake an instance for a wait
 	// nobody is waiting on.
 	key := subKey{instanceID, trackID, eDef.ID()}
+	deaf := t.deafHold(key)
 
 	t.subMu.Lock()
 
 	prev := t.subs[key]
-	if prev != nil && prev.sameAs(h) {
+	if prev != nil && prev != deaf && prev.sameAs(h) {
 		// A rebuilt instance holds its waits again, and this one has never
 		// been given up.
 		prev.again++
@@ -149,6 +201,10 @@ func (t *Thresher) HoldSubscription(
 	t.subMu.Unlock()
 
 	if err := t.RegisterEvent(h, eDef); err != nil {
+		if prev == deaf {
+			prev = nil // it listens to nothing, so it doesn't come back
+		}
+
 		t.dropHold(key, h, prev)
 
 		return err
@@ -169,6 +225,33 @@ func (t *Thresher) HoldSubscription(
 	return nil
 }
 
+// deafHold returns the hold under key if the hub doesn't know it any more: its subscription is
+// lost, and it hasn't heard of it yet. An instance that waits again needs a new one then.
+func (t *Thresher) deafHold(key subKey) *subHolder {
+	t.subMu.Lock()
+	h := t.subs[key]
+	t.subMu.Unlock()
+
+	hub, ok := t.eventHub.(interface {
+		Listens(eDefID, epID string) bool
+	})
+	if h == nil || !ok || hub.Listens(key.eDefID, h.ID()) {
+		return nil
+	}
+
+	return h
+}
+
+// holds reports whether the engine holds a subscription under key.
+func (t *Thresher) holds(key subKey) bool {
+	t.subMu.Lock()
+	defer t.subMu.Unlock()
+
+	_, ok := t.subs[key]
+
+	return ok
+}
+
 // holdStillRecorded reports whether key still names h — false once a
 // ReleaseWaits has withdrawn the track's holds.
 func (t *Thresher) holdStillRecorded(key subKey, h *subHolder) bool {
@@ -182,7 +265,8 @@ func (t *Thresher) holdStillRecorded(key subKey, h *subHolder) bool {
 
 // dropHold undoes the record of h iff key still names it, so a rollback never
 // clobbers a record some other arm has since put there. The holder that h was to
-// replace goes on listening, so its record comes back.
+// replace goes on listening, so its record comes back, unless it has lost its subscription
+// meanwhile.
 func (t *Thresher) dropHold(key subKey, h, prev *subHolder) {
 	t.subMu.Lock()
 	defer t.subMu.Unlock()
@@ -191,7 +275,7 @@ func (t *Thresher) dropHold(key subKey, h, prev *subHolder) {
 		return
 	}
 
-	if prev != nil {
+	if prev != nil && !prev.lost {
 		t.subs[key] = prev
 
 		return
@@ -203,9 +287,12 @@ func (t *Thresher) dropHold(key subKey, h, prev *subHolder) {
 // sameAs reports whether two holders of one key listen to the same thing.
 func (h *subHolder) sameAs(o *subHolder) bool {
 	return h.kind == o.kind && sameIteration(h.iteration, o.iteration) &&
-		slices.Equal(
-			slices.Sorted(slices.Values(h.convKeys)),
-			slices.Sorted(slices.Values(o.convKeys)))
+		slices.Equal(keySet(h.convKeys), keySet(o.convKeys))
+}
+
+// keySet returns keys in order, each one once.
+func keySet(keys []string) []string {
+	return slices.Compact(slices.Sorted(slices.Values(keys)))
 }
 
 // MoveWaits implements exec.WaitHolders.

@@ -44,6 +44,9 @@ type Subscription interface {
 // broker, and each of them may be subscribed for the same instance. Delivery is
 // most-specific: a keyed subscription (one whose key-set contains the message's
 // correlation key) is preferred over a wildcard subscription (ADR-016, §2.3).
+//
+// The engine changes one subscription at a time. So Subscribe, AddKey and Unsubscribe must
+// not register a wait of the engine for the same message before they return (ADR-006, §2.5).
 type MessageBroker interface {
 	// Publish submits an incoming message for delivery or buffering. A message that
 	// no subscription matches is buffered, and that is no error.

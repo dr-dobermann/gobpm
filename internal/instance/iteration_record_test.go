@@ -221,9 +221,9 @@ func TestThePositionBelongsToItsActivity(t *testing.T) {
 	tr := bareTrack(t, inst, node)
 	tr.iterRecord = &was
 
-	rec, live, err := trackRecord(ctx, ls, tr, nil)
+	rec, step, err := trackRecord(ctx, ls, tr, nil)
 	require.NoError(t, err)
-	require.True(t, live)
+	require.Same(t, tr.currentStep(), step)
 	require.Equal(t, &was, rec.Iteration)
 
 	m := ls.ensureIterMirror(tr, iterKindMISequential)

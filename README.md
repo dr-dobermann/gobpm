@@ -433,6 +433,8 @@ into an output collection — **sequentially**
 Multi-Instance `behavior` can additionally throw a **boundary-catchable** event as
 iterations complete — e.g. a *quorum-reached* signal caught by a non-interrupting
 boundary ([`examples/multi-instance-behavior/`](examples/multi-instance-behavior/)).
+An iterated Call Activity starts one process instance per iteration, each with the
+iteration's own input.
 Over human work a parallel Multi-Instance offers **one task per iteration**, each
 with its own performer, identity and result
 ([`examples/multi-instance-human/`](examples/multi-instance-human/)).
