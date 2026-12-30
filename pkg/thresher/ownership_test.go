@@ -566,7 +566,10 @@ func TestAStoreThatFailsOnceTakesNothingAway(t *testing.T) {
 		require.Zero(t, fw.count(observability.KindInstanceState,
 			observability.PhaseDetached))
 
-		if deferred := breaks > 0 && how != savedAndRefused; deferred {
+		// two saves may become one, if the loop still waits for the event of a track, so
+		// not every run gets as far as the save that breaks
+		broke := breaks > 0 && repo.saves.Load() >= breaks
+		if broke && how != savedAndRefused {
 			require.Eventually(t, func() bool {
 				return fw.count(observability.KindInstanceState,
 					observability.PhaseCheckpointDeferred) == 1

@@ -253,6 +253,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A joining gateway goes on after a restart.** The branches that had arrived, and which
   ones a Complex gateway had yet to consume, were lost: the instance hung, or the steps behind the
   gateway were left out or ran twice. (#450)
+- **A crash repeats only the steps that were running or had just ended** (#450). An instance
+  was saved when a token began to wait or ended, but not when it went from one node to the next,
+  so tasks in a row all ran again after a restart, and so did all passes of a Standard Loop over
+  a task. Now a save follows the end of every node and of every pass. Your store gets up to one
+  more save for each; steps that are over quickly may share one.
+- **A task that iterates respects the conditions of its outgoing flows.** A Multi-Instance over a
+  task, and a loop without a single pass, took all of them, the default flow too. Now the
+  activity chooses once, when its iterations are over. (#450)
+- **The declared results of a Standard Loop and of a parallel Multi-Instance are those of their
+  iterations.** For a task whose output has another name than its item, a result was the value
+  of an earlier iteration, or empty. (#450)
 - **A trigger reaches the Event Sub-Process of every scope that waits for it.** All
   instances of a process, and all parallel iterations of a Sub-Process, were one subscriber,
   so a signal started the handler of one of them only, and the end of one took the others'

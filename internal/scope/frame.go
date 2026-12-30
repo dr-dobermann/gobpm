@@ -49,7 +49,15 @@ type Frame struct {
 	nodeID    string
 	movements []DataMovement
 	state     frameState
+	// produced says that the node is over and its outputs can be read (ShowOutputs).
+	produced bool
 }
+
+// ShowOutputs makes the filled outputs the first source of the frame. It is called when the
+// node is over and its outputs are filled, before the commit: what reads the frame from then
+// on, the result of an iteration and the key of that result, asks for what the node has
+// produced (ADR-025, §2.6.1).
+func (f *Frame) ShowOutputs() { f.produced = true }
 
 // SetReceived stages the delivery's captured payload item on the frame
 // (ADR-006, §2.9.1); nil clears.
@@ -419,8 +427,17 @@ func (f *Frame) Discard() {
 // properties, puts. OUTPUTS are deliberately excluded — an output instance
 // is a write target, and resolving it would let a not-yet-filled output
 // shadow the data meant to fill it (the producer stage looks the fill value
-// up by the output's own ItemDefinition id).
+// up by the output's own ItemDefinition id). After ShowOutputs that stage is over, and the
+// filled ones come first.
 func (f *Frame) lookup(finder dataFinder) (data.Data, bool) {
+	if f.produced {
+		for _, out := range f.outputs {
+			if out.State().Name() == data.ReadyDataState.Name() && finder(out) {
+				return out, true
+			}
+		}
+	}
+
 	for _, in := range f.inputs {
 		if finder(in) {
 			return in, true

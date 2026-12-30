@@ -20,6 +20,8 @@ type execEnv struct {
 	// track is the executing track (nil for transient evaluation frames): the
 	// scoped Terminate routes by ITS scope path (ADR-023, §2.5).
 	track *track
+	// iteration says that the node runs for one iteration of its activity.
+	iteration bool
 }
 
 // newExecEnv builds the environment of one node execution. t may be nil
@@ -32,6 +34,10 @@ func newExecEnv(inst *Instance, f *scope.Frame, t *track) *execEnv {
 		track:    t,
 	}
 }
+
+// ForIteration reports whether the node runs for one iteration of its activity, which
+// then chooses no outgoing flow (ADR-005, §2.13).
+func (e *execEnv) ForIteration() bool { return e.iteration }
 
 // ReceivedItem returns THIS delivery's captured payload for the executing
 // node (ADR-006, §2.9.1) — the capability a message-consuming executor
