@@ -36,6 +36,8 @@ func WithCheckpointing(owner, group string, ttl time.Duration) Option {
 // observable lifecycle transition — the persist points (ADR-033, §2.2;
 // the loop checkpoints AFTER applying one of these).
 var checkpointTransitions = map[trackEventKind]bool{
+	// a token has left a node: the node is completed and its data is committed
+	evMoved:       true,
 	evEnded:       true,
 	evWaiting:     true,
 	evTaskWaiting: true,
@@ -132,6 +134,19 @@ func (ls *loopState) eventOwed() bool {
 	return false
 }
 
+// dataAhead reports whether a track has begun to write the data of a step and the record
+// can't yet show that the step is over (track.beginCommit). A restore would run the step on
+// its own result. The step reports to the loop when it is over, and the save follows that.
+func (ls *loopState) dataAhead() bool {
+	for _, t := range ls.inst.tracks {
+		if t.ahead.Load() > 0 && !t.interrupted && liveTrackStates[t.currentState()] {
+			return true
+		}
+	}
+
+	return false
+}
+
 // writeCheckpoint builds the document of an instance in the state st and saves it. An
 // instance without checkpointing has nothing to save.
 func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
@@ -140,7 +155,23 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 		return saveDone
 	}
 
+	last := persistedStatusOf(inst, st).IsTerminal()
+
+	// no step writes its data while the record is read
+	inst.cut.Lock()
+
+	if !last && ls.dataAhead() {
+		inst.cut.Unlock()
+
+		ls.saveDue = true
+
+		return saveUndecided
+	}
+
 	doc, deferReason := ls.captureDocument(ctx)
+
+	inst.cut.Unlock()
+
 	if deferReason != "" {
 		inst.reportCheckpointDeferred(deferReason)
 
@@ -149,7 +180,7 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 
 	// asked after the capture: a track may have moved or ended while it was read. After the
 	// last step no event follows, and the record of an end shows no move.
-	if !persistedStatusOf(inst, st).IsTerminal() && ls.eventOwed() {
+	if !last && ls.eventOwed() {
 		ls.saveDue = true
 
 		return saveUndecided

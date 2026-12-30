@@ -172,7 +172,9 @@ Behavior worth knowing:
 - **Activation rule.** The rule is a disjunction of `Triple`s; the join fires as
   soon as *any* triple is satisfied. Guards and reachability are read only by
   the loop (`Recheck`), never off the arriving track's goroutine — the
-  single-writer discipline that keeps per-instance state race-free.
+  single-writer discipline that keeps the arrival state race-free.
+- **One state for every scope.** The gateway keeps its arrival state apart for every
+  execution scope, so for every iteration of a Sub-Process.
 - **Fires once in a round, then begins anew.** A firing takes one token of each flow
   that has one. The tokens that can now come only by the other flows are *trailing*:
   the join consumes them, however late they come, and what they fork too. A token that

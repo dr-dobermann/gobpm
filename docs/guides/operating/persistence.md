@@ -145,7 +145,10 @@ One **schema-versioned document per instance**, written by the
 instance's own event loop (the single writer — every cut is consistent
 by construction) after each observable transition: activation, a node's
 completion, the wait parks (event / human task / worker job), scope
-opens, and the terminal state. The document carries:
+opens, and the terminal state. So a crash repeats at most the steps
+that were running or had just ended, and your store sees up to one
+save for each node that a token leaves; quick steps may share one.
+The document carries:
 
 - the **pinned process version** — recovery re-clones exactly the
   version the instance started from;

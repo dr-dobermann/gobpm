@@ -106,6 +106,40 @@ func TestExecuteNodeFailureStages(t *testing.T) {
 	}
 }
 
+// markNode notes whether its track was marked when it wrote its outputs.
+type markNode struct {
+	*failNode
+	tr     *track
+	marked bool
+}
+
+func (mn *markNode) UploadData(context.Context, exec.Frame) error {
+	mn.marked = mn.tr.ahead.Load() > 0
+
+	return nil
+}
+
+// FIX-089 T-4: an output association writes into a Data Object before the frame commits, so the
+// track is marked before it.
+func TestAStepIsMarkedBeforeItWritesItsOutputs(t *testing.T) {
+	_ = data.CreateDefaultStates()
+
+	inst, err := New(buildForkSnapshot(t), scope.EmptyDataPath,
+		enginert.Default(), mockeventproc.NewMockEventProducer(t), nil)
+	require.NoError(t, err)
+
+	bn, err := flow.NewBaseNode("marks")
+	require.NoError(t, err)
+
+	node := &markNode{failNode: &failNode{BaseNode: bn}}
+	node.tr, err = newTrack(node, inst, nil)
+	require.NoError(t, err)
+
+	_, err = node.tr.executeNode(context.Background(), &stepInfo{node: node})
+	require.NoError(t, err)
+	require.True(t, node.marked)
+}
+
 // TestExecuteNodeRejectsNonExecutor covers executeNode's type-assertion guard:
 // a step whose node does not implement exec.NodeExecutor cannot run, and the
 // error names the node so the process author can find it. The track is built
