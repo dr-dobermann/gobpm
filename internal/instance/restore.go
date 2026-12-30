@@ -451,6 +451,7 @@ func (inst *Instance) restoreTracks(
 	// §2.4). A Schema-1 document carries none and every boundary simply re-arms
 	// fresh, which is what that document was written expecting.
 	inst.seedBoundaryPlans(doc.Boundaries)
+	inst.seedHandlerPlans(doc.Handlers)
 
 	pending, err := inst.takeFiredArm(pending)
 	if err != nil {

@@ -96,6 +96,7 @@ type heldCalls struct {
 	calls atomic.Int32
 	mu    sync.Mutex
 	iters map[int]int // calls by loopCounter, noIteration for a call outside
+	deaf  bool        // a held call goes on although it is canceled
 }
 
 func holdCalls(nn ...int32) *heldCalls {
@@ -157,6 +158,10 @@ func (h *heldCalls) op(t *testing.T, name string) service.Operation {
 			h.count(ctx, r)
 
 			if ch, held := h.hold[h.calls.Add(1)]; held {
+				if h.deaf {
+					ctx = context.WithoutCancel(ctx)
+				}
+
 				select {
 				case <-ch:
 				case <-ctx.Done():

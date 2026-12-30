@@ -226,6 +226,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An Event Sub-Process of a Sub-Process is armed again after a restart** (#452). Its trigger found
   nobody. An interrupting one that was running in the Process when the engine stopped was armed a second time, and
   another trigger canceled it.
+- **The timer and the condition of an Event Sub-Process survive a restart** (#452). The timer began
+  anew, one that had fired fired again, and a date that had passed meanwhile ended the instance with
+  an error. A condition that stayed true fired a second time, also at a boundary event.
 - **An interrupting Event Sub-Process works in every run of its Sub-Process** (#452): in the next pass
   of a loop its trigger was ignored.
 - **A joining gateway goes on after a restart.** The branches that had arrived, and which

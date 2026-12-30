@@ -1,12 +1,15 @@
 package instance
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/dr-dobermann/gobpm/internal/eventproc/eventhub/waiters"
+	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
@@ -20,22 +23,36 @@ import (
 // A Conditional-start handler is loopOwned — no hub waiter; its condWatch is
 // armed on the loop and fires through the conditional sweep instead.
 type scopeHandlerWatch struct {
-	inst      *Instance
-	handler   flow.Node            // the event-sub SubProcess node
-	start     flow.EventNode       // its single triggered start
-	def       flow.EventDefinition // the start's trigger definition
-	path      scope.DataPath       // the enclosing scope this handler guards
-	loopOwned bool                 // Conditional — armed via a condWatch, not the hub
+	inst    *Instance
+	handler flow.Node            // the event-sub SubProcess node
+	start   flow.EventNode       // its single triggered start
+	def     flow.EventDefinition // the start's trigger definition
+	// cond is the subscription of a Conditional start. Nil for every other one.
+	cond *condWatch
+	// deadline is the next firing of a timer, zero for every other trigger.
+	deadline time.Time
+	path     scope.DataPath // the enclosing scope this handler guards
+	// cycles are the firings that a timer has left, 0 or 1 for the last one.
+	cycles int
+	// interval is the period of a repeating timer.
+	interval  time.Duration
+	loopOwned bool // Conditional — armed via a condWatch, not the hub
 	// registered says that the hub delivers the trigger to this watch.
 	registered bool
 	// interrupting is the triggered start's isInterrupting: an interrupting fire
 	// runs cancel-and-run; a non-interrupting fire forks a concurrent handler
 	// instance and leaves the watch armed.
 	interrupting bool
+	// met is the value of the condition in the record.
+	met bool
 	// spent says that a timer has fired its last time.
 	spent bool
-	// cycles are the firings that a timer has left, 0 or 1 for the last one.
-	cycles int
+}
+
+// TimerDeadlineHint implements waiters.DeadlineHinter: the hub counts from the deadline
+// that the watch has read or restored.
+func (w *scopeHandlerWatch) TimerDeadlineHint(string) (time.Time, int, bool) {
+	return w.deadline, w.cycles, !w.deadline.IsZero()
 }
 
 // ID returns the identity of the watch for the hub. The hub keeps one subscriber per
@@ -63,19 +80,33 @@ func (w *scopeHandlerWatch) ProcessEvent(
 	return nil
 }
 
-// armScopeHandlers arms every Event Sub-Process declared directly in nodes at
-// the scope path (ADR-023, §2.10): the boundary-watch pattern lifted from an
-// activity's window to a scope's window. Called when a scope opens (the
-// enclosing composite's inner nodes) and at instance start (the process's
-// top-level nodes at the root path). A scope with no event sub-processes arms
-// nothing. Runs on the loop goroutine.
+// armScopeHandlers arms the Event Sub-Processes of a scope that opens (ADR-023, §2.10).
+// One that can't be armed fails the instance: the scope can't honor what it declares.
 func (ls *loopState) armScopeHandlers(
 	ctx context.Context,
 	nodes []flow.Node,
 	path scope.DataPath,
 ) {
+	if err := ls.guardScope(ctx, nodes, path); err != nil {
+		ls.inst.fail(err)
+		// the stop withdraws what was armed before the failure
+		ls.stopAll()
+	}
+}
+
+// guardScope arms every Event Sub-Process declared directly in nodes at
+// the scope path (ADR-023, §2.10): the boundary-watch pattern lifted from an
+// activity's window to a scope's window. Called when a scope opens (the
+// enclosing composite's inner nodes), and for the open scopes and the root (the
+// process's top-level nodes) at the start of the loop. A scope with no event
+// sub-processes arms nothing. Runs on the loop goroutine.
+func (ls *loopState) guardScope(
+	ctx context.Context,
+	nodes []flow.Node,
+	path scope.DataPath,
+) error {
 	if ls.stopping {
-		return
+		return nil
 	}
 
 	ws := make([]*scopeHandlerWatch, 0, len(nodes))
@@ -97,48 +128,13 @@ func (ls *loopState) armScopeHandlers(
 			interrupting: isInterrupting(start),
 		}
 
-		// A Conditional, Error, Escalation, or Compensation start is not a hub
-		// waiter: the Conditional is loop-owned (armed as a condWatch below); an
-		// Error is caught by the scope-chain walk (ADR-023, §2.6) at the throw site
-		// (matchErrorScopeChain), an Escalation likewise
-		// (matchEscalationScopeChain), and a Compensation start is its enclosing
-		// Sub-Process's own compensation handler — recorded into the parent's
-		// completion ledger at scope completion (recordScopeCompletion, ADR-026,
-		// §2.3) — never hub-armed.
-		switch def.Type() {
-		case flow.TriggerConditional:
-			w.loopOwned = true
+		if err := ls.armHandler(w); err != nil {
+			ls.scopeHandlers[path] = append(ls.scopeHandlers[path], ws...)
 
-		case flow.TriggerError, flow.TriggerEscalation,
-			flow.TriggerCompensation:
-			// no waiter — resolved at the throw site / at scope completion.
-			ws = append(ws, w)
-			ls.reportHandler(w, observability.PhaseArmed)
-
-			continue
-
-		default:
-			if err := ls.inst.RegisterEvent(w, def); err != nil {
-				ls.inst.fail(errs.New(
-					errs.M("arm event sub-process handler %q failed", n.ID()),
-					errs.C(errorClass, errs.OperationFailed),
-					errs.E(err)))
-
-				// the stop withdraws what was armed before the failure
-				ls.scopeHandlers[path] = append(ls.scopeHandlers[path], ws...)
-				ls.stopAll()
-
-				return
-			}
-
-			w.registered = true
-
-			// the registration has read the same expressions
-			if def.Type() == flow.TriggerTimer {
-				if _, cycles, err := waiters.TimerPlan(def, w, ls.inst); err == nil {
-					w.cycles = cycles
-				}
-			}
+			return errs.New(
+				errs.M("arm event sub-process handler %q failed", n.ID()),
+				errs.C(errorClass, errs.OperationFailed),
+				errs.E(err))
 		}
 
 		ws = append(ws, w)
@@ -146,7 +142,7 @@ func (ls *loopState) armScopeHandlers(
 	}
 
 	if len(ws) == 0 {
-		return
+		return nil
 	}
 
 	ls.scopeHandlers[path] = append(ls.scopeHandlers[path], ws...)
@@ -159,30 +155,139 @@ func (ls *loopState) armScopeHandlers(
 			ls.armCondScopeHandler(ctx, w)
 		}
 	}
+
+	return nil
 }
 
-// armRestoredHandlers arms the Event Sub-Processes of the restored scopes, and of the root.
-// The record names none of them: which scopes are interrupted follows from the interrupting
-// handlers that run, and such a scope has no armed handler any more (ADR-023, §2.10). Loop
-// goroutine only, after the tracks and the incidents are back.
-func (ls *loopState) armRestoredHandlers(ctx context.Context) {
-	for id, node := range ls.position {
-		if t := ls.inst.tracks[id]; t != nil && interruptsScope(node) {
+// armHandler gives the handler the source of its trigger, with what the record holds of
+// it (ADR-033, §2.1, item 10).
+func (ls *loopState) armHandler(w *scopeHandlerWatch) error {
+	rec := ls.inst.handlerPlans[handlerKey{w.path, w.handler.ID()}]
+
+	// A Conditional, Error, Escalation, or Compensation start is not a hub
+	// waiter: the Conditional is loop-owned (armed as a condWatch by guardScope); an
+	// Error is caught by the scope-chain walk (ADR-023, §2.6) at the throw site
+	// (matchErrorScopeChain), an Escalation likewise
+	// (matchEscalationScopeChain), and a Compensation start is its enclosing
+	// Sub-Process's own compensation handler — recorded into the parent's
+	// completion ledger at scope completion (recordScopeCompletion, ADR-026,
+	// §2.3) — never hub-armed.
+	switch w.def.Type() {
+	case flow.TriggerConditional:
+		w.loopOwned, w.met = true, rec.Met
+
+		return nil
+
+	case flow.TriggerError, flow.TriggerEscalation, flow.TriggerCompensation:
+		return nil
+
+	case flow.TriggerTimer:
+		if err := ls.planHandler(w, rec); err != nil {
+			return err
+		}
+
+		if w.spent {
+			return nil
+		}
+	}
+
+	if err := ls.inst.RegisterEvent(w, w.def); err != nil {
+		return err
+	}
+
+	w.registered = true
+
+	return nil
+}
+
+// planHandler fixes the deadlines of a timer: the recorded ones, or those of its
+// expressions, which are read only here. The hub takes them from the watch
+// (TimerDeadlineHint), and a recorded deadline that has passed fires at once.
+func (ls *loopState) planHandler(
+	w *scopeHandlerWatch, rec checkpoint.HandlerRecord,
+) (err error) {
+	if rec.Timer != nil {
+		w.deadline, w.cycles, w.spent = rec.Timer.Deadline, rec.Timer.CyclesLeft, rec.Fired
+	} else if w.deadline, w.cycles, err = waiters.TimerPlan(w.def, w, ls.inst); err != nil {
+		return err
+	}
+
+	if w.cycles > 1 {
+		w.interval, err = waiters.TimerInterval(w.def, w, ls.inst)
+	}
+
+	return err
+}
+
+// markInterrupted finds the restored scopes in which an interrupting handler runs. The
+// record doesn't name them: such a handler has a token in the scope, or an incident. It
+// comes before the tokens are spawned, because a boundary event that has come fires then
+// (ADR-023, §2.10). Loop goroutine only.
+func (ls *loopState) markInterrupted(initial []*track) {
+	for _, t := range initial {
+		if interruptsScope(t.currentStep().node) {
 			ls.scopeInterrupted[t.scopePath] = true
 		}
 	}
 
-	// a copy, because an arm that fires at once may change the table
-	for path, entry := range maps.Clone(ls.scopes) {
-		sh, ok := entry.node.(scopeHost)
-		if ok && !ls.scopeInterrupted[path] && entry.endPending == "" && !ls.inCanceled(path) {
-			ls.armScopeHandlers(ctx, sh.Nodes(), path)
+	for _, inc := range ls.inst.incidents {
+		// a dead letter may outlive its scope, and a later run has the same path
+		if _, open := ls.scopes[inc.scopePath]; inc.scopeGone ||
+			!open && inc.scopePath != ls.inst.sc.root ||
+			!inc.state.open() && inc.state != incidentDeadLettered {
+			continue
+		}
+
+		if node, ok := ls.incidentNode(inc); ok && interruptsScope(node) {
+			ls.scopeInterrupted[inc.scopePath] = true
+		}
+	}
+}
+
+// rootIsOver says whether the record was taken when nothing was left to do in the root: an
+// interrupting handler has ended there, and what it has interrupted isn't in the record.
+// A restored token at a join runs again until it waits there, so it counts here.
+func (ls *loopState) rootIsOver() bool {
+	return ls.active == 0 && ls.inst.openIncidents() == 0 && ls.inst.deadLetters() == 0
+}
+
+// armRestoredHandlers arms the Event Sub-Processes of the root and of the restored scopes,
+// the outer ones first. An interrupted scope has no armed handler any more, and neither has
+// one that is ending or whose work is over (ADR-023, §2.10). Loop goroutine only, after
+// the tracks and the incidents are back.
+func (ls *loopState) armRestoredHandlers(ctx context.Context) error {
+	// the plans describe the runs of the scopes that the record knows
+	defer clear(ls.inst.handlerPlans)
+
+	if root := ls.inst.sc.root; !ls.scopeInterrupted[root] && !ls.rootIsOver() {
+		if err := ls.guardScope(ctx, rootNodes(ls.inst), root); err != nil {
+			return err
 		}
 	}
 
-	if root := ls.inst.sc.root; !ls.scopeInterrupted[root] {
-		ls.armScopeHandlers(ctx, rootNodes(ls.inst), root)
+	paths := slices.SortedFunc(maps.Keys(ls.scopes), func(a, b scope.DataPath) int {
+		return cmp.Or(cmp.Compare(len(a), len(b)), cmp.Compare(a, b))
+	})
+
+	for _, path := range paths {
+		// a condition that is true fires while it is armed, and the scopes under it go
+		entry, open := ls.scopes[path]
+		if !open || ls.scopeInterrupted[path] || entry.endPending != "" ||
+			entry.drainPending || ls.inCanceled(path) {
+			continue
+		}
+
+		sh, ok := entry.node.(scopeHost)
+		if !ok {
+			continue
+		}
+
+		if err := ls.guardScope(ctx, sh.Nodes(), path); err != nil {
+			return err
+		}
 	}
+
+	return nil
 }
 
 // interruptsScope says whether a token at node runs an Event Sub-Process that has
@@ -226,7 +331,7 @@ func (ls *loopState) handlersArmed() bool {
 // idempotent case). Runs on the loop goroutine.
 func (ls *loopState) disarmScopeHandlers(path scope.DataPath) {
 	for _, w := range ls.scopeHandlers[path] {
-		if !w.loopOwned {
+		if w.registered {
 			if err := ls.inst.UnregisterEvent(w, w.def.ID()); err != nil {
 				ls.inst.Logger().Debug("scope handler disarm failed",
 					observability.AttrScopePath, string(path), observability.AttrWaiterID, w.ID(),
@@ -283,6 +388,7 @@ func (ls *loopState) fireScopeHandler(ctx context.Context, ev trackEvent) {
 		if w.def.Type() == flow.TriggerTimer {
 			w.cycles--
 			w.spent = w.cycles <= 0
+			w.deadline = ls.inst.now().Add(w.interval)
 		}
 
 		ls.reportHandler(w, observability.PhaseFired)

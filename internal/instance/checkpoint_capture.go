@@ -1,8 +1,10 @@
 package instance
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -327,6 +329,7 @@ func (ls *loopState) captureDocument(
 	doc.Calls = ls.callRecords()
 	doc.AdHoc = ls.adHocRecords()
 	doc.Boundaries = ls.boundaryRecords()
+	doc.Handlers = ls.handlerRecords()
 	doc.Incidents = inst.incidentRecords()
 
 	return withoutHandlers(doc), ""
@@ -398,6 +401,7 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 				BoundaryID: w.boundary.ID(),
 				DefIndex:   w.defIndex,
 				Fired:      w.fired,
+				Met:        w.cond.holds(),
 			}
 
 			if !w.deadline.IsZero() {
@@ -410,6 +414,42 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 			out = append(out, rec)
 		}
 	}
+
+	return out
+}
+
+// handlerRecords captures the armed Event Sub-Processes whose trigger has a state of its
+// own: a timer or a condition (ADR-033, §2.1, item 10).
+func (ls *loopState) handlerRecords() []checkpoint.HandlerRecord {
+	var out []checkpoint.HandlerRecord
+
+	for path, ws := range ls.scopeHandlers {
+		for _, w := range ws {
+			rec := checkpoint.HandlerRecord{
+				ScopePath: string(path),
+				NodeID:    w.handler.ID(),
+				Fired:     w.spent,
+				Met:       w.cond.holds(),
+			}
+
+			switch {
+			case !w.deadline.IsZero():
+				rec.Timer = &checkpoint.TimerDescriptor{
+					Deadline: w.deadline, CyclesLeft: w.cycles,
+				}
+
+			case !w.loopOwned:
+				continue
+			}
+
+			out = append(out, rec)
+		}
+	}
+
+	// the ordered-records discipline
+	slices.SortFunc(out, func(a, b checkpoint.HandlerRecord) int {
+		return cmp.Or(cmp.Compare(a.ScopePath, b.ScopePath), cmp.Compare(a.NodeID, b.NodeID))
+	})
 
 	return out
 }

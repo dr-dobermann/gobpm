@@ -130,6 +130,10 @@ type Document struct {
 	// in a Schema-1 document, which is why the field is optional rather than a
 	// migration.
 	Boundaries []BoundaryRecord `json:"boundaries,omitempty"`
+	// Handlers are the armed Event Sub-Processes with a timer or a condition (ADR-033,
+	// §2.1, item 10). Any other one is derived. Without the table a timer and a condition
+	// begin anew.
+	Handlers []HandlerRecord `json:"handlers,omitempty"`
 	// Incidents is the incident table (Schema 3) — open AND closed: a
 	// dead-lettered incident's record is the durable dead letter (ADR-036,
 	// §2.5), so closing never removes it.
@@ -515,6 +519,21 @@ type BoundaryRecord struct {
 	// Fired says that the timer has fired its last time. Its deadline has passed,
 	// and without this a restore would take it for one that was missed.
 	Fired bool `json:"fired,omitempty"`
+	// Met is the last value of a condition. It fires again only after it has been false.
+	Met bool `json:"met,omitempty"`
+}
+
+// HandlerRecord is one armed Event Sub-Process: the scope that it guards, and what the
+// model can't tell of its trigger. An Event Sub-Process has one start with one definition,
+// so its node names the trigger.
+type HandlerRecord struct {
+	Timer     *TimerDescriptor `json:"timer,omitempty"`
+	ScopePath string           `json:"scope_path"`
+	NodeID    string           `json:"node_id"`
+	// Fired says that the timer has fired its last time.
+	Fired bool `json:"fired,omitempty"`
+	// Met is the last value of a condition.
+	Met bool `json:"met,omitempty"`
 }
 
 // TimerDescriptor pins a parked timer wait.

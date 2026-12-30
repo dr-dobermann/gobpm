@@ -24,6 +24,8 @@ import (
 // which arbitrates the completion-vs-fire race and applies the fire on its
 // single-writer goroutine (ADR-018, §2.1).
 type boundaryWatch struct {
+	// cond is the subscription of a Conditional boundary. Nil for every other one.
+	cond     *condWatch
 	host     *track
 	boundary flow.BoundaryEvent
 	def      flow.EventDefinition
@@ -37,6 +39,8 @@ type boundaryWatch struct {
 	// A trigger that was on its way when the retry began still names one of them.
 	formerHosts []string
 	cycles      int
+	// interval is the period of a repeating timer.
+	interval time.Duration
 	// defIndex is this definition's position within its boundary event — the
 	// half of the watch's durable identity that a model rebuild reproduces
 	// (see boundaryKey).
@@ -68,8 +72,8 @@ type boundaryWatch struct {
 	// fired marks a timer that has fired its last time. It guards nothing more and
 	// needs no holder.
 	fired bool
-	// interval is the period of a repeating timer.
-	interval time.Duration
+	// met is the value of the condition in the record.
+	met bool
 }
 
 // heldArm names the boundary that an engine-level holder fires: the track the hold
@@ -220,8 +224,12 @@ func (w *boundaryWatch) ProcessEvent(
 // the waiter then works without a hint.
 func (ls *loopState) planBoundary(w *boundaryWatch) {
 	if rec, ok := ls.inst.takeBoundaryPlan(w.key()); ok {
-		w.deadline, w.cycles = rec.Timer.Deadline, rec.Timer.CyclesLeft
-		w.hinted, w.fired = true, rec.Fired
+		w.met = rec.Met
+
+		if rec.Timer != nil {
+			w.deadline, w.cycles = rec.Timer.Deadline, rec.Timer.CyclesLeft
+			w.hinted, w.fired = true, rec.Fired
+		}
 	}
 
 	if w.def.Type() != flow.TriggerTimer || w.fired {

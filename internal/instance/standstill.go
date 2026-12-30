@@ -86,9 +86,14 @@ func (ls *loopState) checkDeadlock() {
 		return
 	}
 
+	// also the tokens at joins of a scope that waits for another one: it isn't among the
+	// standstills
 	var waiting []*track
-	for _, tt := range ls.stalled {
-		waiting = append(waiting, tt...)
+
+	for id := range ls.position {
+		if t := ls.inst.tracks[id]; t != nil && ls.waitsAtJoin(t) {
+			waiting = append(waiting, t)
+		}
 	}
 
 	joins := stuckJoins(waiting)
@@ -136,7 +141,8 @@ func (ls *loopState) inDeadlock() bool {
 		held[t.scopeID] = struct{}{}
 	}
 
-	// a scope without a token is about to open or to close, or it offers an activity
+	// a scope without a token is about to open or to close, or it offers an activity: an
+	// offer is made only when nothing runs in the Ad-Hoc Sub-Process
 	for _, entry := range ls.scopes {
 		if _, has := held[entry.runID]; !has {
 			return false

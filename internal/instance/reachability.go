@@ -5,7 +5,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
-// fixedFlowChecker is a exec.FlowChecker bound to a precomputed occupied-node set, so a join
+// fixedFlowChecker is an exec.FlowChecker bound to a precomputed occupied-node set, so a join
 // recheck evaluates reachability against the SAME token-position snapshot it used for its
 // in-transit guard. This avoids the recheck double-read race: sampling positions twice would let
 // a token slipping from a branch (reachable) to the join (arrived-pending) be invisible to both

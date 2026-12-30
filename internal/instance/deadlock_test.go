@@ -160,6 +160,22 @@ func deadlocks(t *testing.T) map[string]func(t *testing.T) (*process.Process, st
 				[2]flow.Element{x, sub}, [2]flow.Element{y, sub},
 				[2]flow.Element{sub, endEvent(t, "pe")}), `has no token of the flow "f-b"; join "join"`
 		},
+		"with a join that waits for the Sub-Process": func(
+			t *testing.T,
+		) (*process.Process, string) {
+			sub, split := leaving(t, holdCalls(), holdCalls(), always(true), "body"), fork(t)
+			x := holdCalls().task(t, "x")
+
+			outer, err := gateways.NewParallelGateway(
+				gateways.WithDirection(gateways.Converging), foundation.WithID("outer"))
+			require.NoError(t, err)
+
+			return joinProcess(t,
+				[2]flow.Element{startEvent(t, "ps"), split},
+				[2]flow.Element{split, x}, [2]flow.Element{split, sub},
+				[2]flow.Element{x, outer}, [2]flow.Element{sub, outer},
+				[2]flow.Element{outer, endEvent(t, "pe")}), `join "outer" in scope "/joins"`
+		},
 		"with all tokens and a false guard": func(t *testing.T) (*process.Process, string) {
 			tr, err := gateways.NewTriple(2, gateways.WithGuard(always(false)))
 			require.NoError(t, err)

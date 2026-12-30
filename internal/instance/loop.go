@@ -92,11 +92,10 @@ type loopState struct {
 	scopeHandlers map[scope.DataPath][]*scopeHandlerWatch
 	// scopeInterrupted is the loop-owned shared interrupting budget (ADR-023,
 	// §2.10): a scope path → whether an interrupting handler has already fired in
-	// it. The FIRST interrupting fire — an event sub-process (fireScopeHandler)
-	// OR a boundary event on the scope host (fireBoundary via cancelHostScope) —
-	// flips the scope, and every later interrupting fire in the same scope is
-	// suppressed. Keyed by the composite's INNER scope path, the one both
-	// constructs reference, so the two cooperate rather than double-fire.
+	// it. Every later interrupting fire there is suppressed, that of a boundary event
+	// on the host of the scope too. A boundary event that fires first closes the scope,
+	// so it needs no mark. Keyed by the composite's INNER scope path; removeScope clears
+	// the mark, because the next run of the scope has the same path.
 	scopeInterrupted map[scope.DataPath]bool
 	// scopes is the loop-owned nested-scope registry (ADR-023, §2.4): open child
 	// path → its entry (parked host, composite node, drain counter, re-entry
@@ -243,6 +242,8 @@ func (inst *Instance) adoptRestored(
 func (inst *Instance) spawnInitial(
 	ctx context.Context, ls *loopState, initial []*track,
 ) bool {
+	ls.markInterrupted(initial)
+
 	for _, t := range initial {
 		ls.spawn(ctx, t)
 	}
@@ -287,7 +288,16 @@ func (inst *Instance) start(
 
 	// arm the Event Sub-Process handlers of the instance's root scope, which guard the
 	// whole instance's window, and those of the restored scopes (ADR-023, §2.10).
-	ls.armRestoredHandlers(ctx)
+	if err := ls.armRestoredHandlers(ctx); err != nil {
+		if inst.handlerPlans != nil {
+			ls.abandon(err)
+
+			return true
+		}
+
+		inst.fail(err)
+		ls.stopAll()
+	}
 
 	ls.applyPendingOps(ctx)
 
