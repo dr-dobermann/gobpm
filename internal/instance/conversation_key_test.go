@@ -12,6 +12,7 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/enginert"
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
+	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
@@ -457,3 +458,74 @@ func TestExtendReceiversBranches(t *testing.T) {
 // track stays parked. The gate function itself is covered by
 // TestValidateAndAssociateMismatch; the loop-level drop is covered by
 // TestLoopKeepsParkedOnCorrelationMismatch (inbound_delivery_test.go).
+
+// learningHolders is a holder during whose work the conversation learns a key.
+type learningHolders struct {
+	*fakeHolders
+
+	learn    func()
+	extended []string
+}
+
+func (h *learningHolders) HoldSubscription(
+	instanceID, trackID string, eDef flow.EventDefinition, keys []string,
+	kind exec.WaitKind, iteration *exec.WaitIteration,
+) error {
+	if h.learn != nil {
+		h.learn()
+	}
+
+	return h.fakeHolders.HoldSubscription(instanceID, trackID, eDef, keys, kind, iteration)
+}
+
+func (h *learningHolders) ExtendHolds(_, key string) { h.extended = append(h.extended, key) }
+
+// A key that the conversation learns while the engine takes a hold reaches that hold: the
+// one who has learned it couldn't find the hold yet.
+func TestAHoldGetsTheKeyLearnedMeanwhile(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	def := msgEDef(t, "reply", "ORD-1")
+
+	for name, hold := range map[string]func(inst *Instance, tr *track) bool{
+		"a track": func(_ *Instance, tr *track) bool {
+			held, err := tr.holdSubscription(def)
+			require.NoError(t, err)
+
+			return held
+		},
+		"a boundary event": func(inst *Instance, tr *track) bool {
+			return newLoopState(inst).holdBoundary(&boundaryWatch{host: tr, def: def})
+		},
+	} {
+		for _, learns := range []bool{false, true} {
+			t.Run(fmt.Sprint(name, " learns=", learns), func(t *testing.T) {
+				added := &fakeEventProducer{added: map[string]string{}}
+				inst := newBareLoopInstance()
+				inst.parentEventProducer = added
+				inst.corr = correlator{inst: inst, keys: map[string]string{"first": "K-1"}}
+
+				h := &learningHolders{fakeHolders: newFakeHolders()}
+				inst.waitHolders = h
+
+				if learns {
+					h.learn = func() { inst.corr.keys["second"] = "K-2" }
+				}
+
+				tr := &track{BaseElement: *foundation.MustBaseElement(), instance: inst}
+				require.True(t, hold(inst, tr))
+				require.Equal(t, [][]string{{"K-1"}}, h.keys)
+
+				if !learns {
+					require.Empty(t, h.extended)
+					require.Empty(t, added.added)
+
+					return
+				}
+
+				require.Equal(t, []string{"K-2"}, h.extended)
+				require.Equal(t, map[string]string{def.ID(): "K-2"}, added.added)
+			})
+		}
+	}
+}

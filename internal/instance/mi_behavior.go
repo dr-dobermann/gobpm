@@ -4,13 +4,14 @@ import (
 	"context"
 
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
+	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
 // throwMIBehavior throws the Multi-Instance's boundary-catchable behavior event for
 // one instance completion (ADR-025, §2.8): None on every completion, One on the
 // first, Complex per matching condition; All (the default) throws nothing. Called
-// off the loop by the Multi-Instance decorator (sequentialStep / parallelStep)
+// off the loop by the Multi-Instance decorator (settle)
 // after the drain and BEFORE the activity completes, so the event's boundary fire
 // is enqueued while the host boundary is still armed (ADR-025, §2.12). The throw
 // rides Instance.PropagateEvent, which — on the runner goroutine, not the loop —
@@ -18,6 +19,7 @@ import (
 // self-deadlock. Runs on the runner goroutine.
 func (t *track) throwMIBehavior(
 	ctx context.Context, mi multiInstance, node flow.Node, completed int,
+	seen []data.Data,
 ) error {
 	switch mi.Behavior() {
 	case activities.BehaviorNone:
@@ -29,7 +31,7 @@ func (t *track) throwMIBehavior(
 		}
 
 	case activities.BehaviorComplex:
-		return t.throwComplexBehavior(ctx, mi, node)
+		return t.throwComplexBehavior(ctx, mi, node, seen)
 	}
 
 	return nil
@@ -39,11 +41,11 @@ func (t *track) throwMIBehavior(
 // host scope and throws the definition's event when it holds — a single completion
 // may throw several (ADR-025, §2.8). Runs on the runner goroutine.
 func (t *track) throwComplexBehavior(
-	ctx context.Context, mi multiInstance, node flow.Node,
+	ctx context.Context, mi multiInstance, node flow.Node, seen []data.Data,
 ) error {
 	for _, cbd := range mi.ComplexBehavior() {
 		met, err := t.evalBoolAtHost(
-			ctx, "behavior condition", node.ID(), cbd.Condition())
+			ctx, "behavior condition", node.ID(), cbd.Condition(), seen)
 		if err != nil {
 			return err
 		}

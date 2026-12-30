@@ -919,7 +919,7 @@ func (ls *loopState) completeScope(
 		return
 	}
 
-	if !ls.takeIteration(ctx, entry, path, early) {
+	if !ls.takeIteration(ctx, entry, path) {
 		return
 	}
 
@@ -1161,7 +1161,7 @@ func (ls *loopState) endScopeEarly(
 		return
 	}
 
-	if !ls.takeIteration(ctx, entry, path, true) {
+	if !ls.takeIteration(ctx, entry, path) {
 		return
 	}
 

@@ -33,22 +33,9 @@ import (
 // derivation and the per-delivery binding are exercised where the
 // coverage gate counts them.
 
-// routedMIProcess builds a parallel MI whose body waits at a shared
-// message catch; withIterCorr toggles the FR-3 declaration.
-func routedMIProcess(
-	t *testing.T, key string, got chan<- string, withIterCorr bool,
-) (*snapshot.Snapshot, string) {
+// iterKeySubscription declares the key "iterKey": the payload of the message.
+func iterKeySubscription(t *testing.T) *bpmncommon.CorrelationSubscription {
 	t.Helper()
-
-	require.NoError(t, data.CreateDefaultStates())
-
-	p, err := process.New(key, foundation.WithID(key),
-		data.WithProperties(
-			data.MustProperty("items",
-				data.MustItemDefinition(values.NewArray("a", "b"),
-					foundation.WithID("items")),
-				data.ReadyDataState)))
-	require.NoError(t, err)
 
 	mp := goexpr.Must(nil, data.MustItemDefinition(values.NewVariable("")),
 		func(ctx context.Context, ds data.Source) (data.Value, error) {
@@ -73,8 +60,42 @@ func routedMIProcess(
 		[]bpmncommon.CorrelationProperty{*prop})
 	require.NoError(t, err)
 
+	return &bpmncommon.CorrelationSubscription{Key: iterKey}
+}
+
+// itemExpr gives the item of an iteration.
+func itemExpr() data.FormalExpression {
+	return goexpr.Must(nil,
+		data.MustItemDefinition(values.NewVariable("")),
+		func(ctx context.Context, ds data.Source) (data.Value, error) {
+			d, err := ds.Find(ctx, "item")
+			if err != nil {
+				return nil, err
+			}
+
+			return values.NewVariable(fmt.Sprint(d.Value().Get(ctx))), nil
+		})
+}
+
+// routedMIProcess builds a parallel MI whose body waits at a shared
+// message catch; withIterCorr toggles the FR-3 declaration.
+func routedMIProcess(
+	t *testing.T, key string, got chan<- string, withIterCorr bool,
+) (*snapshot.Snapshot, string) {
+	t.Helper()
+
+	require.NoError(t, data.CreateDefaultStates())
+
+	p, err := process.New(key, foundation.WithID(key),
+		data.WithProperties(
+			data.MustProperty("items",
+				data.MustItemDefinition(values.NewArray("a", "b"),
+					foundation.WithID("items")),
+				data.ReadyDataState)))
+	require.NoError(t, err)
+
 	p.CorrelationSubscriptions = []*bpmncommon.CorrelationSubscription{
-		{Key: iterKey},
+		iterKeySubscription(t),
 	}
 
 	start, err := events.NewStartEvent("start",
@@ -93,27 +114,15 @@ func routedMIProcess(
 		foundation.WithID(key+"-b-start"))
 	require.NoError(t, err)
 
-	iterExpr := goexpr.Must(nil,
-		data.MustItemDefinition(values.NewVariable("")),
-		func(ctx context.Context, ds data.Source) (data.Value, error) {
-			d, err := ds.Find(ctx, "item")
-			if err != nil {
-				return nil, err
-			}
-
-			return values.NewVariable(fmt.Sprint(d.Value().Get(ctx))), nil
-		})
-
 	med := events.MustMessageEventDefinition(
 		bpmncommon.MustMessage("confirm", data.MustItemDefinition(
 			values.NewVariable(""), foundation.WithID("confirm_in"))),
 		nil)
 
-	_ = med
 	catchOpts := []options.Option{foundation.WithID(key + "-catch")}
 	if withIterCorr {
 		catchOpts = append(catchOpts,
-			events.WithIterationCorrelation("iterKey", iterExpr))
+			events.WithIterationCorrelation("iterKey", itemExpr()))
 	}
 
 	catch, err := events.NewIntermediateCatchEvent("confirm-wait", med,
@@ -599,7 +608,7 @@ func TestIterationKeyRefuses(t *testing.T) {
 				fixedExpr{FormalExpression: base, v: v}))
 		require.NoError(t, err)
 
-		_, k, err := tr.iterationKey(catch, []string{def.ID()})
+		_, k, err := tr.iterationKey(nil, catch, []string{def.ID()})
 
 		return k, err
 	}

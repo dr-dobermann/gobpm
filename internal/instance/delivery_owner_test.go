@@ -116,8 +116,8 @@ func TestADeliveryStaysWithTheIterationThatGotIt(t *testing.T) {
 
 				return n
 			},
-			a:    exec.NewCallOutcome(boom),
-			b:    exec.NewCallOutcome(nil),
+			a:    exec.NewCallOutcome(nil, boom),
+			b:    exec.NewCallOutcome(nil, nil),
 			errA: boom,
 		},
 	} {
@@ -277,7 +277,7 @@ func TestADeliveryBelongsToOnePass(t *testing.T) {
 	n := &probeNode{deliverable: ca}
 	tr := parkedOn(t, inst, n)
 	ctx, step := context.Background(), tr.steps[0]
-	first, third := exec.NewCallOutcome(nil), exec.NewCallOutcome(nil)
+	first, third := exec.NewCallOutcome(nil, nil), exec.NewCallOutcome(nil, nil)
 
 	tr.evtCh <- first
 	_, err = tr.executeNodeAs(ctx, step, activityIteration{})

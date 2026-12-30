@@ -26,6 +26,9 @@ The hub doesn't serve conditions, errors, escalations and compensations. The loo
   waits for their goroutines.
 - The waiter of a timer or a message runs in a goroutine of its own, that of a signal needs none. A waiter goes when its last processor unregisters, or when it has served its
   last event and says so by `WaiterFired`. Only the hub removes a waiter (ADR-006, §2.5).
+- The waiter of a message subscribes at the broker with the correlation keys that its processors name. When a key
+  has no processor any more, the waiter subscribes anew without it. If the broker refuses that, the hub tells
+  the processors that their waits are lost (`eventproc.WaitLoser`; ADR-006, §2.5).
 - `RegisterPersistentEvent` is for a start event with a message or a signal: its waiter serves until it is
   unregistered.
 - A signal that nobody waits for is dropped, and the fact `Dropped` says so. The hub keeps no events

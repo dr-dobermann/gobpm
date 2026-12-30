@@ -113,7 +113,7 @@ func receivers(t *testing.T) map[string]delivered {
 		"activities.UserTask":    of(interactor.NewTaskCompletion(result))(ut, utErr),
 		"activities.ServiceTask": of(tasks.NewWorkerComplete("j", result))(st, stErr),
 		"activities.CallActivity": of(
-			exec.NewCallOutcome(fmt.Errorf("the call fails")))(ca, caErr),
+			exec.NewCallOutcome(nil, fmt.Errorf("the call fails")))(ca, caErr),
 		"activities.ReceiveTask":        fromCatch(rt, rtErr),
 		"activities.SubProcess":         fromScope(sp, spErr),
 		"events.StartEvent":             fromCatch(start, nil),
@@ -154,7 +154,7 @@ func TestTheDumpSeesEveryChange(t *testing.T) {
 		"an equal":  func() { n.p = new(*n.p) },
 		"slice":     func() { n.s[0] = 1 },
 		"map":       func() { *n.m["k"] = 1 },
-		"interface": func() { n.any = exec.NewCallOutcome(nil) },
+		"interface": func() { n.any = exec.NewCallOutcome(nil, nil) },
 	} {
 		before := dump(n)
 		change()

@@ -679,20 +679,61 @@ func (t *track) checkNodeTypeFor(
 		return err
 	}
 
+	en, err := t.declareWait(e, node, atConstruction)
+	if err != nil || en == nil {
+		return err
+	}
+
+	err = t.armWaiters(e, en, en.Definitions())
+	if err != nil {
+		return err
+	}
+
+	// The wait is now holdable: tell the loop, so its dehydration check runs
+	// once more with the holder in place. Same gating as the evWaiting emit
+	// of declareWait: at construction the loop is not draining yet, and a fork-born
+	// track's checkNodeType runs on the loop goroutine.
+	if !atConstruction && t.instance.State() == Active {
+		t.instance.emit(trackEvent{kind: evWaitArmed, track: t, node: en})
+	}
+
+	return nil
+}
+
+// eventWaitOf returns node if the execution e waits there for an event, and nil if not.
+func eventWaitOf(e *nodeExec, node flow.Node) flow.EventNode {
 	en, ok := node.(flow.EventNode)
 	if !ok {
 		return nil
 	}
 
 	// Only a node that can PROCESS a fired event waits for one.
-	if _, ok := node.(eventproc.EventProcessor); !ok {
+	if _, ok := node.(eventproc.EventProcessor); !ok || len(en.Definitions()) == 0 {
 		return nil
 	}
 
-	defs := en.Definitions()
-	if len(defs) == 0 {
+	// an iterated activity is parked by its iterations and not by the arrival at it
+	// (see checkActivityWaitKind). The arrival has no data of an iteration to take a
+	// key from either.
+	if e == nil && drivesOwnIteration(node) {
 		return nil
 	}
+
+	return en
+}
+
+// declareWait tells the loop that an execution waits for the events of node, before
+// anything can deliver one. It returns the node, or nil if the execution doesn't wait
+// there for an event.
+func (t *track) declareWait(
+	e *nodeExec, node flow.Node, atConstruction bool,
+) (flow.EventNode, error) {
+	en := eventWaitOf(e, node)
+	if en == nil {
+		return nil, nil
+	}
+
+	defs := en.Definitions()
 
 	// Record the Message catch-definition ids so the loop can index them → this track
 	// (ADR-017, §2): carried in the evWaiting emit below for a mid-run wait, and read by
@@ -701,20 +742,38 @@ func (t *track) checkNodeTypeFor(
 	msgIDs := messageDefIDs(defs)
 
 	// a catch declaring iteration correlation (ADR-006, §2.9.3) evaluates its
-	// subscription-side value HERE, over this execution's own scope — where the
-	// iteration's split item is bound — so the loop's routing and the hub's
+	// subscription-side value HERE, over the data of this execution, where the
+	// iteration's split item is bound, so the loop's routing and the hub's
 	// subscription filter read one value.
-	keyName, keyValue, err := t.iterationKey(node, msgIDs)
+	keyName, keyValue, err := t.iterationKey(e, node, msgIDs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	t.m.Lock()
-	t.msgDefIDs = msgIDs
-	t.condDefs = conditionalDefs(defs)
-	t.msgIterKeyName = keyName
-	t.msgIterKey = keyValue
-	t.m.Unlock()
+	owner := t.activityOwner()
+	ord := t.ordinalOf(e)
+
+	// Only now may the broker hear of the key: a message that comes for the iteration
+	// before the loop knows the wait finds nobody and is lost (ADR-006, §2.4). The
+	// registration of the instance, that of the decorator and the hold bring it there.
+	if keyName != "" && owner != nil {
+		owner.keyed(ord, keyValue)
+	}
+
+	// The iterations of a fan-out share the track, and the loop may be reading what the
+	// one before has declared. They tell the loop by the event alone.
+	var condDefs []*events.ConditionalEventDefinition
+
+	if e == nil || !e.concurrent {
+		condDefs = conditionalDefs(defs)
+
+		t.m.Lock()
+		t.msgDefIDs = msgIDs
+		t.condDefs = condDefs
+		t.msgIterKeyName = keyName
+		t.msgIterKey = keyValue
+		t.m.Unlock()
+	}
 
 	// Stash the timer plan BEFORE the wait is declared: the evWaiting emit below
 	// lets the loop checkpoint immediately, and the captured record must already
@@ -748,31 +807,36 @@ func (t *track) checkNodeTypeFor(
 			kind:      evWaiting,
 			track:     t,
 			node:      en,
-			msgDefIDs: t.msgDefIDs,
-			condDefs:  t.condDefs,
+			msgDefIDs: msgIDs,
+			condDefs:  condDefs,
+			ord:       ord,
+			iterProc:  iterProcessorOf(owner),
+			msgKey:    messageKey{name: keyName, value: keyValue},
 		})
 	}
 
-	if err := t.armKeyed(en, defs, keyValue); err != nil {
-		return err
+	if keyValue != "" && owner == nil {
+		t.instance.corr.addIterKey(t.ID(), keyValue)
 	}
 
-	// The wait is now holdable: tell the loop, so its dehydration check runs
-	// once more with the holder in place. Same gating as the evWaiting emit
-	// above — at construction the loop is not draining yet, and a fork-born
-	// track's checkNodeType runs on the loop goroutine.
-	if !atConstruction && t.instance.State() == Active {
-		t.instance.emit(trackEvent{kind: evWaitArmed, track: t, node: en})
-	}
-
-	return nil
+	return en, nil
 }
 
-// iterationKey evaluates a catch's declared iteration correlation over this
-// execution's scope (ADR-006, §2.9.3). A node without the capability — or
-// without message definitions — yields ("", "").
+// iterProcessorOf is owner as the loop sees it: nil for a node without a decorator.
+func iterProcessorOf(owner activitySubscriber) iterProcessor {
+	if owner == nil {
+		return nil
+	}
+
+	return owner
+}
+
+// iterationKey evaluates a catch's declared iteration correlation over the data
+// of the execution e: its scope, and what a leaf iteration has of its own (ADR-006,
+// §2.9.3). A node without the capability — or without message definitions — yields
+// ("", "").
 func (t *track) iterationKey(
-	node flow.Node, msgIDs []string,
+	e *nodeExec, node flow.Node, msgIDs []string,
 ) (string, string, error) {
 	ic, ok := node.(interface {
 		IterationCorrelation() (string, data.FormalExpression)
@@ -792,6 +856,11 @@ func (t *track) iterationKey(
 		return "", "", err
 	}
 	defer frame.Discard()
+
+	err = bindIterationLocals(frame, iterationDataOf(e))
+	if err != nil {
+		return "", "", err
+	}
 
 	v, err := t.instance.ExpressionEngine().Evaluate(
 		context.Background(), expr, newExecEnv(t.instance, frame, t))
@@ -815,20 +884,6 @@ func (t *track) iterationKey(
 	return keyName, key, nil
 }
 
-// armKeyed arms the waits of an iteration that is told from others by key, which is
-// empty if it isn't. Only now may the broker hear of the key: a message that comes for
-// the iteration before the loop knows the wait finds nobody and is lost (ADR-006, §2.4).
-func (t *track) armKeyed(
-	en flow.EventNode, defs []flow.EventDefinition, key string,
-) error {
-	// The registration of the instance and the hold bring the key to the broker.
-	if key != "" {
-		t.instance.corr.addIterKey(t.ID(), key)
-	}
-
-	return t.armWaiters(en, defs)
-}
-
 // armWaiters subscribes the node's definitions. Per-trigger registration is the
 // one place the hybrid boundary is chosen (ADR-017, §2): a Message catch
 // registers the Instance (it owns correlation), every other trigger registers
@@ -836,7 +891,9 @@ func (t *track) armKeyed(
 // instance's own commits, so the subscription is loop-owned, carried on the
 // evWaiting emit (ADR-006, §2.7). A wait the ENGINE can hold is handed over
 // instead, so it survives dehydration (ADR-007, §2.4).
-func (t *track) armWaiters(en flow.EventNode, defs []flow.EventDefinition) error {
+func (t *track) armWaiters(
+	e *nodeExec, en flow.EventNode, defs []flow.EventDefinition,
+) error {
 	// A node may arm SEVERAL waits at once — an Event-Based Gateway races its
 	// arms, so Definitions() is their union. The track counts as held only if
 	// EVERY one of them found a holder: releasing the instance while a single arm
@@ -855,7 +912,7 @@ func (t *track) armWaiters(en flow.EventNode, defs []flow.EventDefinition) error
 		// waiter is all this pass owes. Arming again would take a second hold under
 		// the same (instance, track) key, and the first delivery's ReleaseWaits
 		// would then withdraw the lot.
-		if owner != nil && !owner.awaiting(d, t.execOrdinal()) {
+		if owner != nil && !owner.awaiting(d, t.ordinalOf(e)) {
 			continue
 		}
 
@@ -904,7 +961,7 @@ func (t *track) armWaiters(en flow.EventNode, defs []flow.EventDefinition) error
 
 // registrationErr tells that a wait of en couldn't be registered.
 func registrationErr(
-	en flow.EventNode, d flow.EventDefinition, cause error,
+	en flow.Node, d flow.EventDefinition, cause error,
 ) error {
 	return errs.New(
 		errs.M("couldn't register event definitions"),
@@ -915,11 +972,11 @@ func registrationErr(
 		errs.E(cause))
 }
 
-// execOrdinal is the ordinal of the instance parking right now — the join key
+// execOrdinal is the ordinal of the iteration parking right now — the join key
 // the subscription set records a waiter under.
 //
 // Asked of the executor, which is the only thing that knows: a decorator's
-// live instance reports its own ordinal, and a plain activity is instance
+// live iteration reports its own ordinal, and a plain activity is iteration
 // zero of one.
 func (t *track) execOrdinal() int {
 	h := t.exec.Load()
@@ -928,6 +985,16 @@ func (t *track) execOrdinal() int {
 	}
 
 	return h.e.state().ordinal
+}
+
+// ordinalOf is the ordinal of the iteration that e runs. Several run at once in a
+// fan-out, and only e knows which it is; without e the executor is asked.
+func (t *track) ordinalOf(e *nodeExec) int {
+	if e != nil {
+		return e.ord
+	}
+
+	return t.execOrdinal()
 }
 
 // activityOwner reports the executor that subscribes for this track's current
@@ -1093,6 +1160,15 @@ func (t *track) recordIterationOwner(node flow.Node, ord int, owner string) {
 	}
 
 	t.instance.iterationOwners.record(node.ID(), ord, owner)
+}
+
+// bindIterationLocals makes what an iteration has of its own readable in f.
+func bindIterationLocals(f *scope.Frame, local []data.Data) error {
+	if len(local) == 0 {
+		return nil
+	}
+
+	return f.BindLocal(local...)
 }
 
 // iterationDataOf is the data an ITERATION carries of its own — the element it
@@ -1312,7 +1388,9 @@ func (t *track) holdSubscription(d flow.EventDefinition) (bool, error) {
 	// The holder subscribes to the conversation of the instance and to its own
 	// iteration. The key of another iteration comes with the hold of that one: until
 	// then nobody would take its message.
-	keys, iteration := inst.corr.conversation(), t.waitIteration(d)
+	known, iteration := inst.corr.conversation(), t.waitIteration(d)
+
+	keys := slices.Clone(known)
 	if iteration != nil && iteration.Value != "" {
 		keys = append(keys, iteration.Value)
 	}
@@ -1325,6 +1403,8 @@ func (t *track) holdSubscription(d flow.EventDefinition) (bool, error) {
 
 		return false, nil
 	}
+
+	inst.corr.catchUp(d, known)
 
 	return true, nil
 }
@@ -1486,7 +1566,12 @@ func (t *track) checkActivityWaitKind(
 	}
 
 	if _, ok := node.(interface{ CalledKey() string }); ok {
-		return true, t.parkCallActivity(node, atConstruction)
+		// each iteration makes a call of its own, as above
+		if e == nil && drivesOwnIteration(node) {
+			return true, nil
+		}
+
+		return true, t.parkCallActivity(e, node, atConstruction)
 	}
 
 	if ew, ok := node.(tasks.ExternalWorker); ok {
@@ -1496,7 +1581,7 @@ func (t *track) checkActivityWaitKind(
 				return true, nil
 			}
 
-			return true, t.parkServiceTask(node, atConstruction)
+			return true, t.parkServiceTask(e, node, atConstruction)
 		}
 	}
 
@@ -1559,15 +1644,31 @@ func (t *track) parkCompensationThrow(
 // waits on evtCh for the child instance's completion. Mid-run the loop is told
 // via evCallWaiting; at construction (a fork born ON a Call Activity, which runs
 // on the loop goroutine, where an emit would deadlock) the spawn path launches
-// the call via recordBornWaiter instead.
-func (t *track) parkCallActivity(node flow.Node, atConstruction bool) error {
+// the call via recordBornWaiter instead. An iteration e waits for a call of its own
+// (ADR-025, §2.13).
+func (t *track) parkCallActivity(
+	e *nodeExec, node flow.Node, atConstruction bool,
+) error {
+	ord := 0
+
+	if owner := t.activityOwner(); owner != nil {
+		ord = t.ordinalOf(e)
+		owner.parking(ord)
+	}
+
+	if e != nil {
+		e.parked.Store(true)
+	}
+
 	t.updateState(TrackWaitForEvent)
 
 	if !atConstruction && t.instance.State() == Active {
 		t.instance.emit(trackEvent{
-			kind:  evCallWaiting,
-			track: t,
-			node:  node,
+			kind:      evCallWaiting,
+			track:     t,
+			node:      node,
+			ord:       ord,
+			iterLocal: iterationDataOf(e),
 		})
 	}
 
@@ -1649,13 +1750,7 @@ func (t *track) humanTaskIdentity(e *nodeExec) (string, int) {
 		return t.taskID, 0
 	}
 
-	// a CONCURRENT instance knows its own ordinal; the track's current
-	// executor is the decorator, whose ordinal is the activity's, not this
-	// instance's.
-	ord := t.execOrdinal()
-	if e != nil {
-		ord = e.ord
-	}
+	ord := t.ordinalOf(e)
 
 	// a restored instance adopts the id its checkpoint recorded before it is
 	// asked for one, so the recorded value wins over a fresh mint.
@@ -1688,7 +1783,9 @@ func (t *track) humanTaskIdentity(e *nodeExec) (string, int) {
 // takes it back: it is the worker's idempotency key (ADR-021, §2.5). It is cleared
 // when the track leaves the node or the pass. One slot is enough, because a worker
 // task can't be a parallel Multi-Instance (snapshot.New refuses it).
-func (t *track) parkServiceTask(node flow.Node, atConstruction bool) error {
+func (t *track) parkServiceTask(
+	e *nodeExec, node flow.Node, atConstruction bool,
+) error {
 	t.m.Lock()
 	if t.taskID == "" {
 		t.taskID = string(tasks.MakeJobID(t.instance.ID()))
@@ -1701,10 +1798,11 @@ func (t *track) parkServiceTask(node flow.Node, atConstruction bool) error {
 
 	if !atConstruction && t.instance.State() == Active {
 		t.instance.emit(trackEvent{
-			kind:   evJobWaiting,
-			track:  t,
-			node:   node,
-			taskID: jobID,
+			kind:      evJobWaiting,
+			track:     t,
+			node:      node,
+			taskID:    jobID,
+			iterLocal: iterationDataOf(e),
 		})
 	}
 
@@ -1846,7 +1944,7 @@ func (t *track) parkForDelivery(
 	}
 
 	// THIS EXECUTION IS RUNNING AGAIN. The flag is what a sequential
-	// decorator reads to refuse advancing past a waiting instance
+	// decorator reads to refuse advancing past a waiting iteration
 	// (refuseIfParked), so leaving it set after the delivery arrived would
 	// stop the iteration one pass in.
 	if e != nil {
@@ -2728,8 +2826,9 @@ func (t *track) advance(succs []successor) error {
 	return nil
 }
 
-// unregisterEvent unregisters all EventNode events on instance.
-func (t *track) unregisterEvent(n flow.Node) error {
+// unregisterEvent ends the wait at the event node n. e is the execution
+// whose wait has ended, or nil if the track has only one.
+func (t *track) unregisterEvent(e *nodeExec, n flow.Node) error {
 	en, ok := n.(flow.EventNode)
 	if !ok {
 		return errs.New(
@@ -2754,7 +2853,9 @@ func (t *track) unregisterEvent(n flow.Node) error {
 		proc := eventproc.EventProcessor(t)
 
 		if owner := t.activityOwner(); owner != nil {
-			if !owner.stopped(eDef, t.execOrdinal()) {
+			if !owner.stopped(eDef, t.ordinalOf(e)) {
+				t.instance.refreshKeys(eDef.ID())
+
 				continue
 			}
 
@@ -2769,6 +2870,12 @@ func (t *track) unregisterEvent(n flow.Node) error {
 				errs.D(observability.AttrEventDefinitionID, eDef.ID()),
 				errs.D(observability.AttrEventDefinitionType, string(eDef.Type())),
 				errs.E(err))
+		}
+
+		// the instance has subscribed for a message, and stays subscribed for the
+		// iterations that still wait
+		if proc == t && eDef.Type() == flow.TriggerMessage && t.msgIterKeyName != "" {
+			t.instance.refreshKeys(eDef.ID())
 		}
 	}
 
@@ -2853,6 +2960,10 @@ func (t *track) deliver(
 			errs.C(errorClass, errs.TypeCastingError))
 	}
 
+	if lost, ok := eDef.(*lostWait); ok {
+		return registrationErr(n, lost, lost.cause)
+	}
+
 	// The node only accepts or refuses the definition; a refused one replaces nothing.
 	if err := ep.ProcessEvent(ctx, eDef); err != nil {
 		return err
@@ -2870,23 +2981,25 @@ func (t *track) deliver(
 		t.delivery = eDef
 	}
 
-	// A wait held by an engine-level holder rather than a hub waiter (ADR-007,
-	// §2.4) withdraws its holds here: the wait fired, so neither its deadline
-	// nor its subscriptions may outlive it — a stale hold would wake a later
-	// dehydration cycle spuriously. For an Event-Based Gateway this is also the
-	// withdraw-the-losing-siblings step: the whole set goes at once.
-	t.releaseHolds()
-
 	// A UserTask (human task) parked without a hub waiter (parkHumanTask) — there
 	// is nothing to unregister. Only an event catch (flow.EventNode) is torn down
 	// from the hub after delivery.
 	if _, isEvent := n.(flow.EventNode); isEvent {
-		if err := t.unregisterEvent(n); err != nil {
+		if err := t.unregisterEvent(e, n); err != nil {
 			return errs.New(
 				errs.M("node %q[%s] unregister events failed", n.Name(), n.ID()),
 				errs.E(err))
 		}
 	}
+
+	// A wait held by an engine-level holder rather than a hub waiter (ADR-007,
+	// §2.4) withdraws its holds here: the wait fired, so neither its deadline
+	// nor its subscriptions may outlive it — a stale hold would wake a later
+	// dehydration cycle spuriously. For an Event-Based Gateway this is also the
+	// withdraw-the-losing-siblings step: the whole set goes at once.
+	// It comes after the unregistration, which ends the wait of an iteration: while one
+	// waits, the holds stay.
+	t.releaseHolds()
 
 	// An Event-Based gateway subscribes on behalf of its arms (ADR-005, §2.12.1): the
 	// fired event belongs to one of those arm nodes, not the gate. Advance the track

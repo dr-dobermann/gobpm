@@ -58,12 +58,21 @@ var _ eventproc.KeyedProcessor = (*hubKeyedProcessor)(nil)
 func startedHub(t *testing.T, broker messaging.MessageBroker) *eventhub.EventHub {
 	t.Helper()
 
+	return hubUnder(t, t.Context(), broker)
+}
+
+// hubUnder is startedHub with the context of the engine.
+func hubUnder(
+	t *testing.T, ctx context.Context, broker messaging.MessageBroker,
+) *eventhub.EventHub {
+	t.Helper()
+
 	require.NoError(t, data.CreateDefaultStates())
 
 	hub, err := eventhub.New(
 		hubBrokerRT{EngineRuntime: enginert.Default(), broker: broker})
 	require.NoError(t, err)
-	require.NoError(t, hub.Start(t.Context()))
+	require.NoError(t, hub.Start(ctx))
 
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

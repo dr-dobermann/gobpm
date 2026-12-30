@@ -106,6 +106,11 @@ func (t *track) awaits() awaitKind {
 // scope, or an execution of the node — the same one difference iterDecorator
 // carries, leaking in the same three places and named where each occurs.
 type loopDecorator struct {
+	// eventSubs makes the decorator the hub's subscriber for this activity's
+	// waits — see iterDecorator (ADR-006, §2.9.5). A Standard Loop holds one
+	// pass at a time, so its waiting set never exceeds one.
+	*eventSubs
+
 	t    *track
 	step *stepInfo
 	sl   standardLoop
@@ -126,14 +131,6 @@ type loopDecorator struct {
 	// aggregation at all, only a Multi-Instance.
 	results *resultAssembly
 
-	// eventSubs makes the decorator the hub's subscriber for this activity's
-	// waits — see iterDecorator (ADR-006, §2.9.5). A Standard Loop holds one
-	// pass at a time, so its waiting set never exceeds one.
-	//
-	// Embedded LAST: it ends in non-pointer fields, so the pointers declared
-	// after it would not be contiguous (govet fieldalignment).
-	eventSubs
-
 	composite bool
 }
 
@@ -151,37 +148,27 @@ func newLoopDecorator(
 	}
 }
 
-// bindPassData binds this pass's position: BPMN's loopCounter, and the
-// engine's own per-pass names from the one builder every publication path
-// shares (iterationvars.go), at the scope the counter is bound to.
-func (d *loopDecorator) bindPassData(pass int) error {
-	t := d.t
+// values are the values of pass ord.
+func (d *loopDecorator) values(ctx context.Context, ord int) ([]miBinding, error) {
+	return iterationValues(ctx, nil, ord,
+		d.t.scopePath.String(), iterKindStdLoop, d.step.node)
+}
 
-	if err := t.instance.sc.bindLoopCounterAt(t.scopePath, pass); err != nil {
-		return err
-	}
-
-	for _, b := range iterationBindings(
-		t.scopePath.String(), iterKindStdLoop, d.step.node, pass) {
-		if err := t.instance.sc.bindDataItemAt(
-			t.scopePath, b.name, b.value); err != nil {
-			return err
-		}
-	}
-
-	return nil
+// count records how many passes are over in RUNTIME/ITERATIONS. The total of a loop isn't
+// known ahead, so it is 0 (ADR-025, §2.9.2).
+func (d *loopDecorator) count(completed int) {
+	d.t.instance.iterations.record(d.step.node.ID(),
+		iterationFact{Kind: iterKindStdLoop, Completed: completed})
 }
 
 // run drives the passes and follows the activity's outgoing flow once, on
 // exit — the activity is one token's step however many times its body ran.
 //
-// Each pass publishes its 0-based ordinal (track field + host-scope datum) so
-// the condition and the body resolve it by name via walk-up, and so it
-// survives the child close for the next pass's test. The bind is a plane
-// write, mutex-safe, made here rather than by the loop so it is set before
-// the continuation test reads it and before the scope opens.
+// The condition sees the ordinal of the pass that it decides about (ADR-025, §2.3).
 func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	t, step := d.t, d.step
+
+	defer d.endWaits(t, d)
 
 	// a Standard Loop resumes from the completed count alone (miSeed below) —
 	// its passes are strictly ordered, so there is no set of out-of-order
@@ -205,9 +192,7 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		// facts and the capture
 		t.setLoopCounter(pass)
 
-		if err := d.bindPassData(pass); err != nil {
-			return nil, err
-		}
+		d.count(pass)
 
 		if err := d.savePosition(ctx, pass > first); err != nil {
 			return nil, err
@@ -219,7 +204,7 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		// the next pass.
 		begun := resumes && pass == first
 		if !begun && (d.sl.TestBefore() || pass > 0) {
-			cont, err := t.evalLoopCond(ctx, step.node, d.sl)
+			cont, err := t.evalLoopCond(ctx, step.node, d.sl, pass)
 			if err != nil {
 				return nil, err
 			}
@@ -232,6 +217,8 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		if err := d.runPass(ctx, pass); err != nil {
 			return nil, err
 		}
+
+		d.count(pass + 1)
 
 		if m, ok := d.sl.LoopMaximum(); ok && pass+1 >= m {
 			break
@@ -310,13 +297,19 @@ func (d *loopDecorator) runPass(ctx context.Context, pass int) error {
 	// moment, and a finished pass is not what it is awaiting.
 	defer d.live.Store(nil)
 
+	binds, err := d.values(ctx, pass)
+	if err != nil {
+		return err
+	}
+
 	if d.composite {
 		e := newScopeExec(d.t, d.step, pass)
 		e.iterKind = d.iterKind()
+		e.binds = binds
 		e.capture = newIterationCapture("", d.results, pass)
 		d.live.Store(&execHandle{e: e, node: e.step.node})
 
-		_, err := e.run(ctx)
+		_, err = e.run(ctx)
 
 		return err
 	}
@@ -330,9 +323,13 @@ func (d *loopDecorator) runPass(ctx context.Context, pass int) error {
 	e := newNodeExec(d.t, d.step, pass)
 	e.iteration = true
 
+	if e.local, err = localData(binds); err != nil {
+		return err
+	}
+
 	if d.results != nil {
 		e.capture = func(f *scope.Frame) error {
-			return d.results.take(ctx, d.t.instance, f, pass)
+			return d.results.take(ctx, d.t.instance, f, f.GetOwn, pass)
 		}
 	}
 
@@ -345,11 +342,12 @@ func (d *loopDecorator) runPass(ctx context.Context, pass int) error {
 	// is skipped as that arrival, and the pass runs its waiting node without
 	// waiting. It is also what gives each pass its own parked-work identity:
 	// three passes over a User Task are three offers, one at a time.
-	if err := d.t.checkNodeTypeFor(e, d.step.node, false); err != nil {
+	err = d.t.checkNodeTypeFor(e, d.step.node, false)
+	if err != nil {
 		return err
 	}
 
-	_, err := e.run(ctx)
+	_, err = e.run(ctx)
 
 	return err
 }
@@ -367,7 +365,7 @@ func (d *loopDecorator) exitFlows(
 		return d.t.executeNode(ctx, d.step)
 	}
 
-	return d.t.chooseFlows(ctx, d.step.node)
+	return d.t.chooseFlows(ctx, d.step.node, nil)
 }
 
 // awaits reports what the pass currently running awaits — a child scope's
@@ -395,17 +393,27 @@ func (d *loopDecorator) state() iterationState {
 }
 
 // evalLoopCond evaluates the loop's boolean loopCondition against a transient
-// frame at the track's scope (the same shape conditional-event evaluation uses),
-// where the current loopCounter has already been published. A non-boolean result
-// is a modeling error surfaced to the caller.
+// frame at the track's scope (the same shape conditional-event evaluation uses) that has
+// the loopCounter of the pass in question. A non-boolean result is a modeling error
+// surfaced to the caller.
 func (t *track) evalLoopCond(
-	ctx context.Context, node flow.Node, sl standardLoop,
+	ctx context.Context, node flow.Node, sl standardLoop, pass int,
 ) (bool, error) {
 	frame, err := t.instance.sc.openFrameAt("std-loop", node.ID(), t.scopePath)
 	if err != nil {
 		return false, err
 	}
 	defer frame.Discard()
+
+	local, err := localData([]miBinding{{name: data.LoopCounterName, value: pass}})
+	if err != nil {
+		return false, err
+	}
+
+	err = frame.BindLocal(local...)
+	if err != nil {
+		return false, err
+	}
 
 	res, err := t.instance.ExpressionEngine().Evaluate(
 		ctx, sl.LoopCondition(), newExecEnv(t.instance, frame, nil))

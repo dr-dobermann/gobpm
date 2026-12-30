@@ -34,3 +34,17 @@ func TestAWaiterThatIsOverTakesNoMessage(t *testing.T) {
 		eventproc.ErrNotTaken)
 	require.Equal(t, eventproc.WSStopped, running.State())
 }
+
+// FIX-063 T-13: the channel of the old subscription is closed, and the change is over
+// before the waiter looks: it goes on with the new one.
+func TestAChangeThatIsOverIsNoEnd(t *testing.T) {
+	seen := make(chan struct{})
+	mw := &messageWaiter{changed: seen}
+
+	mw.m.Lock()
+	mw.announceLocked()
+	mw.m.Unlock()
+
+	require.True(t, mw.awaitChange(t.Context(), seen, nil))
+	require.False(t, mw.awaitChange(t.Context(), mw.changed, nil), "nobody changes it")
+}

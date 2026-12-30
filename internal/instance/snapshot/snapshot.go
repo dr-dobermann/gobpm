@@ -363,8 +363,8 @@ func cloneAfterCheck(n flow.Node) (flow.Node, error) {
 //
 // A Message is point-to-point — one envelope reaches one receiver (ADR-006,
 // §2.9.2) — so N iterations waiting at once need something that says which
-// envelope belongs to which. A declared key is what says it (the decorator doesn't
-// route by it yet, #430); without one, any choice is arbitrary. "The first still
+// envelope belongs to which. A declared key is what says it; without one, any
+// choice is arbitrary. "The first still
 // waiting in ordinal order" is a defensible rule for a SEQUENTIAL activity, where exactly one
 // iteration waits at a time and each pass consumes one envelope, and it is a
 // coin toss where N wait together.

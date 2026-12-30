@@ -49,6 +49,10 @@ type loopState struct {
 	// seeded alongside waiting (by evWaiting / spawn) and a track is cleared from it the moment
 	// it flips out of waiting or ends, so an index entry never outlives its track.
 	msgIdx map[string][]msgSub
+	// served is the last message that an iteration got, by the id of its definition
+	// (dispatchMessage). It stays when nobody waits any more: the second subscriber of
+	// the message may begin to wait before its copy comes.
+	served map[string]flow.EventDefinition
 	// position is the loop-owned token-position view (ADR-017, §2): live trackID → its current
 	// node. Seeded at spawn, advanced by evMoved, and cleared when a track ends, is merged away,
 	// or fails without opening an incident: the node of an open incident keeps its position
@@ -179,6 +183,7 @@ func newLoopState(inst *Instance) *loopState {
 		inst:             inst,
 		waiting:          map[string]struct{}{},
 		msgIdx:           map[string][]msgSub{},
+		served:           map[string]flow.EventDefinition{},
 		position:         map[string]flow.Node{},
 		parked:           map[string]flow.Node{},
 		watchers:         map[string][]*boundaryWatch{},
@@ -877,10 +882,11 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 		// its wait is over) and then faults through the ordinary Error chain below:
 		// `Compensating → Failed` (ADR-026, §2.7).
 		ls.compensationTrackEnded(ctx, ev.track, true)
+		ls.cleanupCall(ev.track)
 		ls.applyFailed(ctx, ev)
 
 	case evWaiting, evWaitArmed, evTaskWaiting, evJobWaiting, evCallWaiting,
-		evDeliver, evDataCommit, evDehydrated:
+		evDeliver, evDataCommit, evDehydrated, evWaitLost:
 		// the wait/deliver plane — parks, deliveries, and the signals that
 		// re-evaluate or resume them; sub-dispatched to keep apply under the
 		// complexity limit (the applyParked precedent).
@@ -956,6 +962,8 @@ func (ls *loopState) applyMoved(ctx context.Context, ev trackEvent) {
 	if departed := ls.position[ev.track.ID()]; departed != nil {
 		ls.recordLeafCompletion(ev, departed)
 	}
+	// what it had called before is over, and the results are in its data
+	ls.cleanupCall(ev.track)
 	ls.disarmBoundaries(ev.track.ID())
 	ls.position[ev.track.ID()] = ev.node
 	ls.joinsDue(ev.track.ID())
@@ -994,6 +1002,9 @@ func (ls *loopState) applyScopeAbort(ctx context.Context, ev trackEvent) {
 // Called only by apply, on the loop goroutine.
 func (ls *loopState) applyWaitPlane(ctx context.Context, ev trackEvent) {
 	switch ev.kind {
+	case evWaitLost:
+		ls.applyWaitLost(ev)
+
 	case evDehydrated:
 		// a track's long-wait goroutine was released: account it out, retain its
 		// wait record.
@@ -1043,7 +1054,9 @@ func (ls *loopState) onWaiting(ctx context.Context, ev trackEvent) {
 	ls.waiting[ev.track.ID()] = struct{}{}
 
 	for _, id := range ev.msgDefIDs {
-		ls.addMsgSub(id, ev.track)
+		ls.addMsgSub(id, msgSub{
+			track: ev.track, ord: ev.ord, iterProc: ev.iterProc, key: ev.msgKey,
+		})
 	}
 
 	// arm the track's conditional subscriptions AFTER it is recorded parked, so
@@ -1053,39 +1066,38 @@ func (ls *loopState) onWaiting(ctx context.Context, ev trackEvent) {
 }
 
 // msgSub is one waiting subscription for a message definition (ADR-006,
-// §2.9.3): the parked track and its iteration-correlation pair — the declared
-// key's name and this execution's value ("" = keyless).
+// §2.9.3): the parked track and the iteration correlation of the waiting execution.
 type msgSub struct {
-	track   *track
-	keyName string
-	value   string
-	// ords are the ordinals of the iterations the track belongs to.
+	track *track
+	// iterProc is the decorator that takes the message for the iteration ord. It is
+	// nil if the track itself waits.
+	iterProc iterProcessor
+	key      messageKey
+	// ords are the ordinals of the iterations the wait belongs to, the outer ones
+	// first. A wait without a key has none.
 	ords []int
+	ord  int
 }
 
-// addMsgSub records a parked track's message subscription. Ambiguity refuses
+// addMsgSub records the message subscription of a waiting execution. Ambiguity refuses
 // loud: a SECOND subscription for one definition when either entry is keyless
 // leaves delivery with no rule to pick by — a modeling error the instance
 // faults on rather than an arbitrary pick (ADR-006, §2.9.3). Runs on the loop
 // goroutine.
-func (ls *loopState) addMsgSub(id string, t *track) {
+func (ls *loopState) addMsgSub(id string, sub msgSub) {
 	subs := ls.msgIdx[id]
 
-	for _, sub := range subs {
-		if sub.track == t {
+	for _, s := range subs {
+		if s.track == sub.track && s.ord == sub.ord {
 			return // re-parked — already indexed
 		}
 	}
 
-	t.m.RLock()
-	keyName, value := t.msgIterKeyName, t.msgIterKey
-	t.m.RUnlock()
-
-	// keyless means NO DECLARATION (keyName empty) — never an
+	// keyless means NO DECLARATION (an empty name) — never an
 	// evaluated value that happens to be "": an iteration whose split
 	// item is the empty string is correlated like any other, and
 	// reading it as keyless would fault a well-formed model.
-	if len(subs) > 0 && (keyName == "" || subs[0].keyName == "") {
+	if len(subs) > 0 && (sub.key.name == "" || subs[0].key.name == "") {
 		ls.inst.fail(errs.New(
 			errs.M("message definition %q has %d concurrent waiters but "+
 				"no iteration correlation on every one of them — "+
@@ -1098,9 +1110,12 @@ func (ls *loopState) addMsgSub(id string, t *track) {
 		return
 	}
 
-	sub := msgSub{track: t, keyName: keyName, value: value}
-	if keyName != "" {
-		sub.ords = ls.inst.iterationOrdinals(t.scopePath)
+	if sub.key.name != "" {
+		sub.ords = ls.inst.iterationOrdinals(sub.track.scopePath)
+
+		if sub.iterProc != nil {
+			sub.ords = append(sub.ords, sub.ord)
+		}
 	}
 
 	ls.msgIdx[id] = append(subs, sub)
@@ -1116,21 +1131,21 @@ func (ls *loopState) addMsgSub(id string, t *track) {
 // goroutine.
 func (ls *loopState) resolveMsgSub(
 	ctx context.Context, subs []msgSub, eDef flow.EventDefinition,
-) *track {
+) (msgSub, bool) {
 	if len(subs) == 0 {
-		return nil
+		return msgSub{}, false
 	}
 
-	if len(subs) == 1 && subs[0].keyName == "" {
-		return subs[0].track
+	if len(subs) == 1 && subs[0].key.name == "" {
+		return subs[0], true
 	}
 
-	derived, ok := ls.inst.corr.deriveNamed(ctx, eDef, subs[0].keyName)
+	derived, ok := ls.inst.corr.deriveNamed(ctx, eDef, subs[0].key.name)
 
 	var first *msgSub
 
 	for i, sub := range subs {
-		if ok && derived == sub.value &&
+		if ok && derived == sub.key.value &&
 			(first == nil || slices.Compare(sub.ords, first.ords) < 0) {
 			first = &subs[i]
 		}
@@ -1141,103 +1156,90 @@ func (ls *loopState) resolveMsgSub(
 			observability.AttrInstanceID, ls.inst.ID(),
 			observability.AttrEventDefinitionID, eDef.ID())
 
-		return nil
+		return msgSub{}, false
 	}
 
-	return first.track
+	return *first, true
 }
 
 // dispatchToParked sends a fired event to its parked-and-undelivered track. The target is
-// ev.track for a Signal/Timer evDeliver or one from an iteration decorator, or — for a
-// track-less Message evDeliver — resolved from the fired definition's id via msgIdx (a miss
-// is a benign drop). A track-less message whose correlation does not match this conversation
-// is gated here, on the loop goroutine — the sole owner of instance conversation state — and
-// the track stays parked for the next message (ADR-017, §2); Signal/Timer carry their track
-// and are not correlated. A Message from an iteration decorator carries one too, and is not
-// gated (#430). On a match the flip (flipNotParked on first delivery) makes deferred choice
-// atomic: a later event for the same track finds it absent and is dropped (a losing
-// Event-Based-gateway arm or a duplicate fire). The loop is the sole sender to evtCh, and the
-// single buffered slot keeps this send from blocking it. Called only by loop(), so it touches
-// the loop-owned maps without a lock.
+// ev.track for a Signal/Timer evDeliver, or, for a track-less Message evDeliver, the wait
+// that dispatchMessage finds. On a match the flip (flipNotParked on first delivery) makes
+// deferred choice atomic: a later event for the same track finds it absent and is dropped (a
+// losing Event-Based-gateway arm or a duplicate fire). The loop is the sole sender to evtCh,
+// and the single buffered slot keeps this send from blocking it. Called only by loop(), so
+// it touches the loop-owned maps without a lock.
 func (ls *loopState) dispatchToParked(ctx context.Context, ev trackEvent) {
-	tr := ev.track
-	// Message: a track-less evDeliver resolves the parked track from the fired
-	// def's id — by the iteration-correlation match when several wait.
-	if tr == nil {
-		tr = ls.resolveMsgSub(ctx, ls.msgIdx[ev.eDef.ID()], ev.eDef)
-		if tr == nil {
-			return // no (matching) parked track for this message → drop
-		}
-	}
-
-	if _, parked := ls.waiting[tr.ID()]; !parked {
-		return // losing arm / already delivered → drop
-	}
-
-	// Gate correlation only for a track-less delivery: a mismatch drops the event and
-	// keeps the track parked for the next message.
-	if ev.track == nil && ls.inst.corr.validateAndAssociate(ctx, ev.eDef) {
-		return // correlation mismatch — drop, keep the track parked
-	}
-
-	// A DELIVERY THROUGH AN ITERATION DECORATOR GOES TO ITS ITERATIONS, not to
-	// the track they share (ADR-006, §2.9.5). The decorator says which are
-	// waiting; the rule for how many receive it is the trigger's own. A held
-	// wait's delivery names no decorator and goes to the track, which a parallel
-	// fan-out over a leaf does not read (#430).
-	if ev.iterProc != nil {
-		ls.dispatchToIterations(tr, ev)
+	if ev.track == nil {
+		ls.dispatchMessage(ctx, ev.eDef)
 
 		return
 	}
 
-	ls.flipNotParked(tr)
-	tr.evtCh <- ev.eDef
-}
-
-// dispatchToIterations routes one occurrence to the iterations of an iterated
-// activity waiting for it (ADR-006, §2.9.2 and §2.9.5).
-//
-// The multiplicity is the KIND's, stated as contract rather than left to
-// mechanism: a Signal reaches every waiting iteration (publication fan-out),
-// a Timer and a Conditional likewise since each iteration's trigger is its
-// own, and a Message reaches exactly ONE — it is point-to-point, so serving
-// N would let N iterations consume one envelope and all complete.
-//
-// Ordinal order is normative where the iterations are otherwise
-// indistinguishable: nothing else can decide which receives an envelope, and
-// two runs of one model must not disagree about it.
-func (ls *loopState) dispatchToIterations(tr *track, ev trackEvent) {
-	ords := ev.iterProc.waitingOn(ev.eDef.ID())
-	if len(ords) == 0 {
-		return // nobody waits on it any more — drop, as a losing arm does
+	if _, parked := ls.waiting[ev.track.ID()]; !parked {
+		return // losing arm / already delivered → drop
 	}
 
-	// EXACTLY ONE ITERATION, the first still waiting in ordinal order.
-	//
-	// A Message is point-to-point (ADR-006, §2.9.2), and a Message is the
-	// only trigger an iterated leaf can carry: `ReceiveTask` is the sole
-	// iterable activity that is a `flow.EventNode`, and its one definition
-	// is a message. A UserTask and an external-worker ServiceTask park
-	// through capabilities and never reach this path, and an event catch
-	// cannot iterate at all — loop characteristics belong to activities.
-	//
-	// So the broadcast half of the rule — a Signal or Timer serving EVERY
-	// waiting iteration — has no expressible case. It stays decided in ADR-006,
-	// §2.9.2 rather than written here as code nothing can exercise.
-	//
-	// Ordinal order is what makes "the first" reproducible: with nothing to tell
-	// the iterations apart, two runs of one model must not disagree about which
-	// received an envelope. A declared iteration correlation does not tell them
-	// APART here: the key is per track, not per iteration (#430).
-	ev.iterProc.deliverTo(ords[0], ev.eDef)
+	ls.flipNotParked(ev.track)
+	ev.track.evtCh <- ev.eDef
+}
 
-	// the TRACK leaves the parked set only once no iteration of its activity
-	// waits: it is one entry standing for N waiters, so flipping it on the
-	// first delivery would drop every later occurrence at the gate above
-	// (the same reason the activity's hold outlives all but the last).
-	if !ev.iterProc.anyWaiting() {
-		ls.flipNotParked(tr)
+// dispatchMessage hands a message to the one execution that it is for (ADR-006, §2.9.2),
+// found by the id of the definition, and by the iteration correlation if several wait. If
+// none waits, the message is dropped. So is one whose correlation does not match this
+// conversation, which is gated here, on the loop goroutine, the sole owner of instance
+// conversation state: the execution stays parked for the next message (ADR-017, §2).
+func (ls *loopState) dispatchMessage(
+	ctx context.Context, eDef flow.EventDefinition,
+) {
+	id := eDef.ID()
+
+	// two decorators of one node, in two iterations of an outer activity, are two
+	// subscribers, and the hub gives each the same message
+	if ls.served[id] == eDef {
+		return
+	}
+
+	sub, ok := ls.resolveMsgSub(ctx, ls.msgIdx[id], eDef)
+	if !ok {
+		return
+	}
+
+	if _, parked := ls.waiting[sub.track.ID()]; !parked {
+		return // losing arm / already delivered → drop
+	}
+
+	if ls.inst.corr.validateAndAssociate(ctx, eDef) {
+		return
+	}
+
+	if sub.iterProc == nil {
+		ls.flipNotParked(sub.track)
+		sub.track.evtCh <- eDef
+
+		return
+	}
+
+	ls.served[id] = eDef
+	ls.deliverToIteration(sub, id, eDef)
+}
+
+// deliverToIteration hands a message to the decorator of the iteration that waits for it
+// (ADR-006, §2.9.5) and ends this wait. The track stays parked while another iteration of
+// its activity waits: it is one entry that stands for all of them.
+func (ls *loopState) deliverToIteration(
+	sub msgSub, id string, eDef flow.EventDefinition,
+) {
+	ls.msgIdx[id] = slices.DeleteFunc(ls.msgIdx[id], func(s msgSub) bool {
+		return s.track == sub.track && s.ord == sub.ord
+	})
+
+	sub.iterProc.deliverTo(sub.ord, eDef)
+
+	if !slices.ContainsFunc(ls.msgIdx[id], func(s msgSub) bool {
+		return s.track == sub.track
+	}) {
+		ls.flipNotParked(sub.track)
 	}
 }
 
@@ -1501,6 +1503,11 @@ func (ls *loopState) applyParked(ev trackEvent) {
 // §2.4). Called only from apply.
 func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 	ls.dropUnattached(ctx, ev.track)
+
+	// By ADR-036, §2.4 the other iterations go on beside the failed one. They can't yet,
+	// because a retry runs the whole activity again (#339), so their tasks are withdrawn:
+	// nobody would take the results.
+	ls.cleanupTask(ctx, ev.track)
 
 	caught := ls.matchErrorBoundary(ctx, ev.track) ||
 		ls.matchErrorScopeChain(ctx, ev.track)

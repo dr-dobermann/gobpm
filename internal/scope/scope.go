@@ -2,6 +2,7 @@
 package scope
 
 import (
+	"context"
 	"maps"
 	"sort"
 	"strings"
@@ -266,6 +267,24 @@ func (p *Scope) OwnData(path DataPath) ([]data.Data, error) {
 	}
 
 	return out, nil
+}
+
+// GetOwn returns the data named name that is committed DIRECTLY at path: a scope around it
+// isn't asked. name may lead into a value ("order.price").
+func (p *Scope) GetOwn(path DataPath, name string) (data.Data, error) {
+	return data.ResolvePath(context.Background(), strings.TrimSpace(name),
+		func(head string) (data.Data, error) {
+			p.m.Lock()
+			defer p.m.Unlock()
+
+			if d, ok := p.scopes[path][head]; ok {
+				return d, nil
+			}
+
+			return nil, errs.New(
+				errs.M("GetOwn: scope %q has no data %q of its own", path, head),
+				errs.C(errorClass, errs.ObjectNotFound))
+		})
 }
 
 // GetSource resolves addr at the named source, dispatching addr verbatim to

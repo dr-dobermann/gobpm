@@ -8,9 +8,8 @@ import (
 
 // iterationFact is what an activity's iteration reports about itself: the
 // shape, the frozen total, and how the iterations ended. It is the durable
-// half of ADR-025, §2.9's attributes — the counts themselves stay at the
-// activity's own scope, where a completionCondition and a composite body read
-// them by walk-up, and end with the activation.
+// half of ADR-025, §2.9's attributes — the counts themselves are bound to the
+// iterations and to the expressions of the activity, and end with the activation.
 type iterationFact struct {
 	Kind       string `json:"kind"`
 	Total      int    `json:"total"`
@@ -18,7 +17,7 @@ type iterationFact struct {
 	Terminated int    `json:"terminated"`
 }
 
-// iterations records what each iterated activity of this iteration did —
+// iterations records what each iterated activity of this instance did —
 // BPMN's counts outliving the activation they describe (ADR-025, §2.9.2).
 //
 // It is engine-published, so it is served through the reserved read-only

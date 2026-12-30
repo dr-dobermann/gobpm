@@ -165,15 +165,15 @@ Behavior worth knowing:
 
 - **`loopCounter`** — a 0-based counter the engine publishes before each pass.
   The condition and the activity read it by name; `loopCounter < 3` runs the
-  body three times.
+  body three times. Nothing behind or beside the activity sees it.
 - **Post-tested by default** — the body runs, *then* the condition is tested
   (`do…while`), so the loop runs at least once. `WithTestBefore()` flips this to
   pre-tested (`while`), where a condition already false yields zero passes.
 - **In-place iteration** — a leaf activity (a Task) loops without opening a new
   scope; each pass is a fresh execution frame, which is the iteration's
-  isolation. A composite (Sub-Process / Call Activity) re-opens its child scope
-  per pass, so each iteration's facts carry the `loopCounter` and are
-  individually observable.
+  isolation. A Sub-Process re-opens its child scope per pass, so each iteration's
+  facts carry the `loopCounter` and are individually observable. A Call Activity
+  starts [a process instance per pass](../subprocesses/call-activity.md#repeated-calls).
 - **Any activity, with one exception** — the same marker works on a Service
   Task, Sub-Process, or Call Activity. An **Event Sub-Process cannot** carry
   loop characteristics — it is instantiated by its event trigger, not reached by

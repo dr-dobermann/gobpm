@@ -91,7 +91,9 @@ atomically per instance, containing only what cannot be re-derived:
    opened is in none of the items of this list, apart from the child
    instances that it has called (§2.10).
 7. **In-flight call linkage**: a parked Call Activity's descriptor —
-   the awaited **child instance id** and the call node. The child is
+   the awaited **child instance id**, the call node and, for an iterated one,
+   the ordinal of the iteration. The descriptor of an iteration stays until the
+   iteration is recorded as completed (ADR-025, §2.13). The child is
    its own checkpoint record carrying the reverse link (parent
    instance id + call node id); §2.10 makes the pair restorable.
 8. **What a synchronizing join knows** (ADR-005, §2.4.1), for every open
@@ -608,7 +610,7 @@ a refusal because nothing signals it. Hence the rule set:
   record carries the call descriptor (§2.1 item 7), the child's record
   carries the reverse linkage, and recovery restores **both ends**:
   the parent re-establishes its completion watch on the recovered
-  child, and the child's terminal outcome reaches the restored parent
+  child, for the iteration that the descriptor names, and the child's terminal outcome reaches the restored parent
   exactly as it would a resident one. The cancel cascade (a caller's
   termination terminates the child) survives the restart with the
   re-link.

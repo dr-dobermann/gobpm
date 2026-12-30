@@ -41,7 +41,7 @@ func TestExecEnvReceivedItem(t *testing.T) {
 // TestExecEnvDelivery: the environment answers the delivery of its own frame and
 // nothing else: a frame without one, and no frame, carry none (FIX-050).
 func TestExecEnvDelivery(t *testing.T) {
-	co := exec.NewCallOutcome(nil)
+	co := exec.NewCallOutcome(nil, nil)
 
 	f := &scope.Frame{}
 	require.Nil(t, newExecEnv(nil, f, nil).Delivery())

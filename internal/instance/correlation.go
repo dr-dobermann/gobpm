@@ -328,10 +328,13 @@ func (c *correlator) held(name string) (string, bool) {
 // capability structurally (no interface change). A receiver that isn't parked
 // yet has no waiter — a benign no-op; it picks the value up from the grown
 // key-set when it registers.
+//
+// A wait that the engine holds names the keys that it was armed with, so it learns the new
+// one first: the hub doesn't take a key that nobody names.
 func (c *correlator) extendReceivers(value string) {
-	adder, ok := c.inst.parentEventProducer.(interface {
-		AddEventKey(eDefID, key string) error
-	})
+	c.extendHolds(value)
+
+	adder, ok := c.inst.parentEventProducer.(keyAdder)
 	if !ok {
 		return
 	}
@@ -341,15 +344,55 @@ func (c *correlator) extendReceivers(value string) {
 	}
 }
 
+// catchUp adds the keys that the conversation has learned while a hold for d was made with
+// the keys known: extendReceivers couldn't find it yet.
+func (c *correlator) catchUp(d flow.EventDefinition, known []string) {
+	for _, v := range c.conversation() {
+		if slices.Contains(known, v) {
+			continue
+		}
+
+		c.extendHolds(v)
+
+		if adder, ok := c.inst.parentEventProducer.(keyAdder); ok {
+			c.addKey(adder, d, v)
+		}
+	}
+}
+
+// extendHolds adds a key to the holds of the instance's messages.
+func (c *correlator) extendHolds(value string) {
+	if h, ok := c.inst.waitHolders.(interface {
+		ExtendHolds(instanceID, key string)
+	}); ok {
+		h.ExtendHolds(c.inst.ID(), value)
+	}
+}
+
+// keyAdder is the hub's capability to extend the subscription of a message.
+type keyAdder interface {
+	AddEventKey(eDefID, key string) error
+}
+
+// addKey extends the subscription for d. It is best-effort (ADR-022, §2.3, item 2): it does
+// nothing for a receiver that isn't parked yet, and a real failure is degradation, logged
+// with its error, and the flow goes on.
+func (c *correlator) addKey(adder keyAdder, d flow.EventDefinition, value string) {
+	if err := adder.AddEventKey(d.ID(), value); err != nil {
+		c.inst.Logger().Debug("extend receiver subscription failed",
+			observability.AttrInstanceID, c.inst.ID(),
+			observability.AttrEventDefinitionID, d.ID(),
+			observability.AttrError, err.Error())
+	}
+}
+
 // extendNode extends one node's message subscriptions and DESCENDS into a
 // composite's inner nodes: a message catch inside a Sub-Process body — a
 // parallel-MI iteration's catch being the canonical case — is a receiver too,
 // which a flat top-level walk would silently miss.
 func (c *correlator) extendNode(
 	n flow.Node,
-	adder interface {
-		AddEventKey(eDefID, key string) error
-	},
+	adder keyAdder,
 	value string,
 ) {
 	if en, ok := n.(flow.EventNode); ok {
@@ -358,15 +401,7 @@ func (c *correlator) extendNode(
 				continue
 			}
 
-			if err := adder.AddEventKey(d.ID(), value); err != nil {
-				// Best-effort (ADR-022, §2.3(2)): AddEventKey no-ops on a
-				// not-yet-parked receiver; a real failure is degradation, logged
-				// with its error and the flow continues.
-				c.inst.Logger().Debug("extend receiver subscription failed",
-					observability.AttrInstanceID, c.inst.ID(),
-					observability.AttrEventDefinitionID, d.ID(),
-					observability.AttrError, err.Error())
-			}
+			c.addKey(adder, d, value)
 		}
 	}
 

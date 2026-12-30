@@ -342,9 +342,17 @@ func (ls *loopState) holdBoundary(w *boundaryWatch) bool {
 			exec.WaitBoundary) == nil
 
 	case holdableSubscriptions.Has(w.def.Type()):
-		return inst.waitHolders.HoldSubscription(
+		known := inst.corr.conversation()
+
+		if err := inst.waitHolders.HoldSubscription(
 			inst.ID(), w.host.ID(), w.def, inst.CorrelationKeys(),
-			exec.WaitBoundary, nil) == nil
+			exec.WaitBoundary, nil); err != nil {
+			return false
+		}
+
+		inst.corr.catchUp(w.def, known)
+
+		return true
 	}
 
 	return false

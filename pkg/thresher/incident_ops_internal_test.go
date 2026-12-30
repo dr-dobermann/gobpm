@@ -156,7 +156,7 @@ func TestADeadlineIsNotTakenWithoutALoop(t *testing.T) {
 	h := parkedOnIncident(t, th, "p-no-loop")
 	require.Equal(t, StateActive, h.State())
 
-	taken, err := deliverResident(h.current(), &instance.PendingTrigger{
+	taken, err := th.deliverResident(h.current(), &instance.PendingTrigger{
 		TrackID: "t", EDef: wakeSignalDef(t, "s"), Boundary: true,
 	})
 	require.NoError(t, err)

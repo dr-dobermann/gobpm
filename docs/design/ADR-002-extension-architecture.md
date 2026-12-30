@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.4 |
-| Date | 2026-12-29 |
+| Status | Draft |
+| Version | v.5 |
+| Date | 2026-12-30 |
 | Owner | Ruslan Gabitov |
 | Supersedes | — |
 | Refines | [SAD-001, §11 Extension Model](SAD-001-vision-and-architecture.md) |
@@ -438,8 +438,10 @@ none of its own locks. This covers the operations of the extensions, the event
 processors, the observers and the resolver of called processes. Such code may take as
 long as its network does, and it may call the engine back: under a lock the first
 would stop everything else, and the second would never return. The filter of
-observations (ADR-013, §2.11) is the exception: it runs under the lock of the delivery,
-so it must neither wait nor call the engine.
+observations (ADR-013, §2.11) is an exception: it runs under the lock of the delivery,
+so it must neither wait nor call the engine. The other one is the order of the changes of one
+subscription at the message broker, which ADR-006, §2.5 decides: a wait for the same message
+can't be registered from within them.
 
 ## 5. Conception vs Current Code — Deliberate Departures
 
@@ -725,3 +727,4 @@ This separation lets one runtime serve both "no classification needed" (internal
 | v.2 | 2026-06-16 | Ruslan Gabitov | **§4.4.1 startup logging revised.** Relax v.1's "required, not optional" stance: the startup report is now two independently opt-out blocks — `WithoutBanner()` and `WithoutStartupConfig()` — still visible by default (opt-out, never opt-in). Reconciles §4.4.1's prose with what shipped (a banner + one INFO record per extension, replacing the originally-illustrated single structured `thresher.starting` line); the separator closes the report only when a block printed, so suppressing both is fully silent. §6 decision row and §7 acceptance row updated. Landed by its accompanying implementing SRD. |
 | v.3 | 2026-12-26 | Ruslan Gabitov | **§4.4: a nil option is an error** in every constructor that takes options; one without an error result skips it. Until now each constructor decided for itself, and most of them panicked. |
 | v.4 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§4.8, new: when the engine calls an extension.** The order of start and stop, a failed start, and the rule that no code of the host runs under a lock of the engine. Until now only the recommendations of §8.3 spoke of start and stop. |
+| v.5 | 2026-12-30 | Ruslan Gabitov | **Draft.** **§4.8: the changes of one subscription at the message broker are the second exception** from the rule that no code of the host runs under a lock. |

@@ -38,11 +38,10 @@ type scopeExec struct {
 	// N of them wait at once.
 	drain chan struct{}
 
-	// segment, binds and capture are set only when this instance is one of N
-	// fanned out in parallel: its own scope path, the per-instance data
-	// published there, and the cell its output is read into. A sequential pass
-	// and a plain composite leave all three zero and open the node's own
-	// `sp-<id>` with nothing extra.
+	// segment and capture are set only when this instance is one of N fanned out in
+	// parallel, or its activity declares a result: its own scope path, and the cell its
+	// output is read into. binds are the values of the iteration, which the loop binds in
+	// the child scope; a plain composite has none.
 	capture *iterationCapture
 	segment string
 	// iterKind names the iteration shape this instance belongs to, for the
@@ -288,61 +287,49 @@ func (ls *loopState) iterationScopesOf(host *track) []scope.DataPath {
 }
 
 // handleCancelIterations tears down every still-open instance scope of the
-// requesting host and reports the count, which the decorator's barrier
-// carries as its terminated tally (ADR-025, §2.9). Runs on the loop
+// requesting host, or ends the waits of a leaf's iterations, which have no
+// scope. The calls of a leaf end when its token leaves (cleanupCall): the record of the
+// moment before names them, so a restart in between ends them too. Runs on the loop
 // goroutine.
 func (ls *loopState) handleCancelIterations(
 	ctx context.Context, req scopeRequest,
 ) {
-	paths := ls.iterationScopesOf(req.host)
-
-	for _, p := range paths {
+	for _, p := range ls.iterationScopesOf(req.host) {
 		ls.vacateScope(ctx, p)
 	}
 
-	req.reply <- scopeReply{terminated: len(paths)}
+	if m, ok := ls.iter[req.host.ID()]; ok && req.conditionMet {
+		m.conditionMet = true
+	}
+
+	if req.leaf {
+		ls.cleanupTask(ctx, req.host)
+		ls.quitCalls(req.host)
+		ls.flipNotParked(req.host)
+	}
+
+	req.reply <- scopeReply{}
 }
 
-// captureIterationOutput reads the opening instance's declared output item
-// from its draining child scope into the cell that instance is waiting on.
+// captureIterationOutput reads the opening instance's output item from its draining child
+// scope into the cell that instance is waiting on. An item that the body has not produced
+// leaves the slot empty, as it does for a leaf (ADR-025, §2.6.1).
 //
 // It runs on the loop goroutine from completeScope, before the scope closes
 // — the last point the data is readable.
-//
-// A declared outputDataItem the body did not produce FAULTS, exactly as it
-// does for a sequential composite (captureSequentialOutput): the declaration
-// is a contract with the body, and a silently nil slot would publish a
-// collection that lies about what the instances returned. That is the one
-// place a composite instance differs from a leaf's frame capture, which
-// tolerates the same absence — the leaf reads a frame that may legitimately
-// hold nothing, this reads a scope the body was required to write.
 func (ls *loopState) captureIterationOutput(
-	ctx context.Context, entry *scopeEntry, path scope.DataPath, early bool,
-) error {
+	ctx context.Context, entry *scopeEntry, path scope.DataPath,
+) {
 	c := entry.capture
 	if c == nil {
-		return nil
+		return
 	}
 
 	c.err = ls.takeResult(ctx, c, entry.node, path)
 
-	if c.item == "" {
-		return nil
+	if c.item != "" {
+		c.value = resultOf(ctx, ls.ownAt(path), c.item)
 	}
-
-	d, err := ls.inst.sc.plane.GetData(path, c.item)
-	if err != nil {
-		if early {
-			return nil
-		}
-
-		return err
-	}
-
-	c.value = iterationResult(ctx, d.Value())
-	c.filled = true
-
-	return nil
 }
 
 // drained reports whether the scope of this execution has drained already.
@@ -360,24 +347,20 @@ func (e *scopeExec) drained() bool {
 // point where the data is readable, and a step that the decorator can't do off the loop.
 // It reports whether the instance goes on.
 //
-// early says that the scope is ended from inside, by a Terminate End Event or by the
-// completion condition of an Ad-Hoc Sub-Process. The iteration is completed for its
-// activity all the same, and an output that it didn't reach is a gap and no error
-// (ADR-025, §2.6.1).
+// A scope that is ended from inside, by a Terminate End Event or by the completion
+// condition of an Ad-Hoc Sub-Process, completes its iteration all the same (ADR-025,
+// §2.6.1).
 func (ls *loopState) takeIteration(
-	ctx context.Context, entry *scopeEntry, path scope.DataPath, early bool,
+	ctx context.Context, entry *scopeEntry, path scope.DataPath,
 ) bool {
-	err := ls.captureSequentialOutput(ctx, entry, path, early)
-	if err == nil {
-		err = ls.captureIterationOutput(ctx, entry, path, early)
-	}
-
-	if err != nil {
+	if err := ls.captureSequentialOutput(ctx, entry, path); err != nil {
 		ls.inst.fail(err)
 		ls.stopAll()
 
 		return false
 	}
+
+	ls.captureIterationOutput(ctx, entry, path)
 
 	// One serial pass completed — advance the loop-owned iteration mirror before
 	// the runner resumes. A pass whose result couldn't be taken hasn't completed.
@@ -404,7 +387,7 @@ func (ls *loopState) takeResult(
 	}
 	defer f.Discard()
 
-	return c.results.take(ctx, ls.inst, f, c.ord)
+	return c.results.take(ctx, ls.inst, f, ls.ownAt(path), c.ord)
 }
 
 // state reports this instance in the iteration vocabulary.

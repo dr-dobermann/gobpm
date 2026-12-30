@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
-| Version | v.7 |
-| Date | 2026-12-29 |
+| Status | Draft |
+| Version | v.8 |
+| Date | 2026-12-30 |
 | Owner | Ruslan Gabitov |
 | Refines | [ADR-001 Execution Model](ADR-001-execution-model.md) |
 
@@ -280,14 +280,33 @@ they are owned by the instance loop, never registered as hub waiters — §2.7
 Ownership. Every externally-triggered wait (message, timer, signal) stays
 hub-owned as above.
 
-**A refused correlation key.** A message waiter may serve several processors, and each
-may add its own correlation keys to the one subscription at the broker. If the broker
-refuses the first new key of a processor that joins, only this processor is turned away.
-If it has already taken one of them and refuses the next, the subscription holds a part
-of the keys and cannot be repaired: the hub discards the whole subscription. The
-processor that joined gets the error. The others lose their wait, and the engine logs
-how many they are. A key that an instance learns while it already waits is different: if
-it is refused, the engine logs it, and the subscription stays without that key.
+**The correlation keys of a subscription.** A message waiter may serve several
+processors, and each names the correlation keys that it waits by. The one subscription
+at the broker has the keys that the processors name now. A key that a processor brings or
+learns is added. When a wait ends and nobody names its key any more, the key leaves the
+broker. Otherwise the waiter would take the next message with that key, which nobody here
+waits for, away from an instance that does. The port of the broker can't take a key back,
+so the waiter ends the subscription, returns to the broker what it hasn't delivered, and
+subscribes anew. A message that comes in between waits at the broker (§2.4). A processor
+that names no key takes every message, so while there is one, no key leaves. If the broker
+doesn't end the old subscription, the waiter keeps it with that key, logs it, and tries again
+when the keys change next.
+
+The changes of one subscription go to the broker one after another. So the broker must not
+register a wait for the same message from within `Subscribe`, `AddKey` or `Unsubscribe`: that
+wait would stand behind the call that it comes from. A wait may end there.
+
+**A refused correlation key.** If the broker refuses the first new key of a processor that
+joins, only this processor is turned away. If it has already taken one of them and refuses
+the next, the subscription holds a part of the keys and cannot be repaired: the hub discards
+the whole subscription, and the processor that joined gets the error. If the broker refuses
+the new subscription after a key has left, there is none either. In both cases the others
+lose their wait, and each is treated as if the broker had refused it at the start: an
+activity that waits fails (ADR-036, §2.1), and so does an instance whose boundary event or
+Event Sub-Process waits. An instance that isn't in memory comes back and subscribes anew.
+The engine logs how many waits are lost. A key that an instance learns while it already
+waits is different: if it is refused, the engine logs it, and the subscription stays
+without that key.
 
 ### 2.6 Error events: throw, propagation, and catch
 
@@ -871,3 +890,4 @@ landed it — these are delegations, not open questions.
 | v.1 | 2026-06-18 | Ruslan Gabitov | Accepted. Event-delivery & event-triggered-cancellation conception relocated from ADR-001 and authored in full: §2.1 external-signal delivery (single serialized inbound edge, per-instance subscription identity, publication/direct/propagation/implicit reach per §10.5.1), §2.2 cancellation-trigger nodes (Terminate End Event §13.5.6 over ADR-001's cascade; interrupting/non-interrupting boundary §10.5.6/§13.5.3; Error/Escalation propagation + handler multiplicity as engine notes), §2.3 wait-node subscription **lifecycle** (subscribe/unsubscribe per subscriber kind — in-flow on arrival/consume, non-compensation boundary on activity entry/exit, compensation boundary armed on `Completed` until enclosing scope finishes; §13.5.2/§13.5.3/§13.5.5; release mechanics delegated to ADR-007, compensation *handling* + the optional off-by-default `compensate-on-terminate` extension delegated to a future Compensation ADR; terminate runs **no** compensation by default per §13.5.6), §2.4 in-memory delivery contract (subscribe-before-publish, no-waiter no-op, broker-buffered messages, non-durable; remediates audit 2.4), §2.5 sole-hub waiter lifecycle (`WaitGroup`-synchronized shutdown, no self-removal, no leak on `Stop` error, single-lock registry; remediates audit 2.5). Standard-grounded against `docs/bpmn-spec/` (§10.5.1/§10.5.6/§10.5.7, §13.5.2/§13.5.3/§13.5.6). Refines ADR-001; siblings ADR-002, ADR-007, ADR-009, ADR-013, ADR-014. Conception; implementation rides the events-workstream SRD(s). |
 | v.6 | 2026-12-28 | Ruslan Gabitov | **Accepted.** §2.4: a message that a subscription has taken and given to nobody goes back to the broker. §2.9.3: of the iterations with an equal value, the one with the lowest ordinals gets the message. Adds §2.9.5 — for an activity carrying loop characteristics the registered SUBSCRIBER is the decorator (ADR-025, §2.13): one processor identity per iterated activity. Matching is untouched — the hub still resolves an envelope to exactly one subscription by correlation (§2.9.3) and serves a signal to every subscription (§2.9.2) — and so is the receiving execution, which still captures the payload into its own frame (§2.9.1); only the registered identity moves, and with it the responsibility to dispatch to the instance owning the matched subscription. The identity is what makes the set re-armable: a sequential iteration re-arms every pass, and after a restart every waiting instance must be re-armed before any delivery is accepted — not against loss, since the broker buffers an unmatched envelope until a matching subscription appears, but against a partially armed set matching an envelope into the WRONG instance — with each execution registering as itself, no party owns either, which is why the engine refuses an iterated WAITING activity today. The decorator holds ONE subscription per definition and fans an arriving delivery out to the instances waiting on it, rather than one subscription per instance: an ordinal discriminator in the hub's entry — the alternative first reached for — would put iteration vocabulary into registration, matching and unregistration, which is iteration knowledge in a driver (ADR-025, §2.13a). Under one subscription §2.9.4's pair identity needs no amendment. Dispatch is by the trigger's NATURE — Signal, Timer and Conditional reach every waiting instance (§2.9.2 already broadcasts a signal); a Message is point-to-point and reaches exactly one, the instance whose iteration correlation matches (§2.9.3) or, when instances are indistinguishable, the first still waiting IN ORDINAL ORDER, the only order available and therefore the specified one. Consequently a PARALLEL Multi-Instance over a Message catch requires an iteration correlation key: "first in ordinal order" is defensible where exactly one instance waits at a time and arbitrary where N do. Lifetime: registered while ANY instance awaits the definition. This is also what removes the arrival-armed defect that made an iterated waiting activity unsupported — a subscription scoped to the ACTIVITY outlives every pass, so there is no per-pass arming to forget, and a restart re-arms one subscription rather than N. §2.9's opening and §2.9.3 now refer to ADR-025, whose §2.2 replaced per-instance parallel scopes with a frame per iteration and a scope only where the activity is a scope host. Three stale claims refreshed at the bump, since a version re-asserts the whole document: scope-chain Error/Escalation propagation was written twice as future work ("lands with the sub-process/boundary workstream") when ADR-023, §2.6 has long decided it — both now refer to it, alongside references for the two other delegations (ADR-007, ADR-033); and §1.1's "the runtime today moves a track to TrackWaitForEvent but the delivery edge is missing" describes the pre-ADR baseline this document removed, so it is re-tensed to say so rather than reading as current. |
 | v.7 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.5: what happens when the broker refuses a correlation key.** |
+| v.8 | 2026-12-30 | Ruslan Gabitov | **Draft.** **§2.5: a correlation key leaves the broker when nobody waits by it any more, and a wait whose subscription the broker refuses later fails like one that it refuses at once.** |

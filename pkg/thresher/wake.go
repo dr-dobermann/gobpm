@@ -133,7 +133,7 @@ func (t *Thresher) wakeInstanceAttempt(
 			return refuse(finishedAlready, instanceID, "")
 		}
 
-		delivered, err := deliverResident(inst, pending)
+		delivered, err := t.deliverResident(inst, pending)
 		if delivered || err != nil {
 			return err
 		}
@@ -169,11 +169,24 @@ func (t *Thresher) wakeInstanceAttempt(
 
 // deliverResident hands the trigger to the loop of an instance in memory, and
 // reports whether the loop took it.
-func deliverResident(
+func (t *Thresher) deliverResident(
 	inst *instance.Instance, pending *instance.PendingTrigger,
 ) (bool, error) {
+	// Another wake has rebuilt the instance. It takes its holds while it is built, so
+	// either it has a new one, or it has found the old one before that was lost. That holds
+	// also if the instance has left memory again.
+	if pending.Lost != nil &&
+		t.holds(subKey{inst.ID(), pending.TrackID, pending.EDef.ID()}) {
+		return true, nil
+	}
+
 	if inst.State() == instance.Dehydrated {
 		return false, nil
+	}
+
+	if pending.Lost != nil {
+		return inst.LoseWait(
+			pending.TrackID, pending.Boundary, pending.EDef, pending.Lost)
 	}
 
 	if pending.Boundary {

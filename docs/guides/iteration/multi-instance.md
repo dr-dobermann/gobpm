@@ -63,7 +63,7 @@ Most Multi-Instance markers need only these:
 | Option | When you reach for it |
 |---|---|
 | `WithInputCollection(ref, item)` | count = size of the `ref` collection; bind each element to `item`. |
-| `WithOutputCollection(ref, item)` | assemble each iteration's `item` output — positionally — into `ref`. |
+| `WithOutputCollection(ref, item)` | assemble each iteration's `item` output — positionally — into `ref`; without iterations `ref` is an empty collection. |
 | `WithSequential()` | run iterations one at a time; omit for parallel (the §13.3.7 default). |
 | `WithCompletionCondition(expr)` | stop early once a boolean holds after an iteration completes. |
 
@@ -146,12 +146,14 @@ after the last one drains — the *visibility barrier*:
 drains. `WithCompletionCondition` here simply *stops launching* the remaining
 iterations.
 
-**Parallel** (the default — omit `WithSequential`) — all N iterations start at
-activation, each in its **own child scope**, and the activity completes when the
-last drains. Print order varies run to run, yet positional assembly keeps the
-output in input order. `WithCompletionCondition` here **cancels** the
-still-running iterations (their scopes torn down, counted in
-`numberOfTerminatedInstances`). See
+**Parallel** (the default — omit `WithSequential`) — all N iterations start at activation, and
+the activity completes when the last drains. Each iteration of a Sub-Process has its **own child
+scope**; the iterations of a task have none, and their host keeps them apart. Print order varies
+run to run, yet positional assembly keeps the output in input order. `WithCompletionCondition`
+here **cancels** the still-running iterations (scopes are torn down; counted in
+`numberOfTerminatedInstances`). An iteration of a task that waits is cancelled too: its User
+Task is withdrawn from the distributor, its message goes to somebody else, and its place in the
+output collection stays empty. See
 [`examples/multi-instance-parallel/`](../../../examples/multi-instance-parallel/):
 
 ```go
@@ -187,7 +189,8 @@ mi, _ := activities.NewMultiInstance(
     activities.WithComplexBehavior(cbd))
 ```
 
-The condition reads a runtime attribute (below) at the host scope; the thrown
+The condition reads a runtime attribute (below), as well as the ordinal, the input
+item and the output item of the iteration that has just completed; the thrown
 signal is caught by a boundary event on the activity — interrupting (cancels the
 activity) or non-interrupting (a notification; the activity continues).
 
@@ -209,7 +212,8 @@ and consults these accessors:
 Behavior worth knowing:
 
 - **Cardinality is fixed at activation** from exactly one source — an integer
-  `WithCardinality(expr)` or the size of `WithInputCollection(ref, item)`.
+  `WithCardinality(expr)` or the size of `WithInputCollection(ref, item)`. A negative
+  number is an incident of the activity.
 - **The output collection is assembled positionally** (output slot = input
   ordinal), so the result is deterministic even when parallel iterations complete
   out of order. It is published **once** at completion — never visible mid-run.
@@ -223,9 +227,9 @@ Behavior worth knowing:
   [Iteration runtime variables](runtime-variables.md) — and note the names are
   reserved: a model declaring one is refused at build time.
 
-> The marker works on any activity, but a composite (Sub-Process / Call
-> Activity) **opens a child scope per iteration**, so the iterations are
-> individually observable. To watch progress, read a runtime attribute or throw
+> The marker works on any activity, but a Sub-Process **opens a child scope per
+> iteration**, so the iterations are individually observable. A Call Activity
+> starts **a process instance of its own per iteration**. To watch progress, read a runtime attribute or throw
 > a behavior event — reading the output collection mid-run sees nothing until
 > the barrier lifts. An Event Sub-Process cannot carry Multi-Instance: it is
 > instantiated by its trigger, not reached by a token and iterated.
@@ -235,8 +239,8 @@ Behavior worth knowing:
 MI decorates ANY activity, and since SRD-086 a leaf means what it
 declares: a **sequential leaf** re-runs the task in place — each pass
 in a fresh frame with its split item and `loopCounter` — and a
-**parallel leaf** fans out per-iteration scopes, each running one track
-at the task. Before SRD-086 a leaf MI silently executed ONCE.
+**parallel leaf** runs all its iterations at once, each in a frame of its own;
+they have no scopes and no tracks. Before SRD-086 a leaf MI silently executed ONCE.
 
 **A leaf that WAITS can be iterated** (SRD-090.B). The decorator owns the
 node's event registration across iterations, so it is the single event
@@ -251,10 +255,7 @@ Two shapes are still refused at `snapshot.New`, and for different reasons:
   A message is point-to-point, so with N iterations waiting at once nothing
   says which envelope belongs to which. Declare
   `activities.WithIterationCorrelation` (see *Events in a parallel body*)
-  and it builds; leave it out and any choice would be a coin toss. For now the
-  key expression of an iterated task can't read the data of its iteration, and the
-  task ends in an incident; put a message catch into a parallel Sub-Process
-  instead.
+  and it builds; leave it out and any choice would be a coin toss.
 - **A parallel fan-out over an external-worker Service Task.** Its iterations
   would share one job identity — a job is keyed to the track it belongs to,
   with no ordinal — so a single worker report would complete work nobody
@@ -270,8 +271,7 @@ reason, and no longer is: every iteration now owns its parked identity.
 recv, _ := activities.NewReceiveTask("collect", msg,
     activities.WithoutParams(), activities.WithLoop(seqMI))
 
-// builds: a parallel fan-out that says how its envelopes are addressed; see the
-// limit above
+// works: every iteration waits at once, each for the message with its own key
 recv, _ := activities.NewReceiveTask("collect", msg,
     activities.WithoutParams(), activities.WithLoop(parallelMI),
     activities.WithIterationCorrelation("iterKey", iterExpr))
@@ -287,7 +287,13 @@ ut, _ := activities.NewUserTask("approve",
 Three iterations over a collection of three offer **three tasks at once** —
 each announced to the distributor with its own identity, each claimed and
 completed by itself. The activity leaves only when every one of them has
-actually been done: completing two of three does not finish it.
+actually been done: completing two of three does not finish it, unless a
+`WithCompletionCondition` says so. Then the third task is withdrawn, and who still
+completes it gets an error.
+
+If the activity fails, because its condition can't be evaluated for example, its open tasks are
+withdrawn, and for now a retry offers all of them anew, the finished ones too
+([#339](https://github.com/dr-dobermann/gobpm/issues/339)).
 
 Those identities are what somebody's inbox is holding, so they survive the
 process instance being released and rebuilt — and so does **who may act on
@@ -335,11 +341,13 @@ A Standard Loop gets `WithLoopResultArray(name, item)` and
 `WithLoopResultMap(…)` — BPMN gives a loop no output aggregation at all, so
 those are an engine extension.
 
-An iteration that wrote no `item` leaves a gap: an empty slot of the array of a loop, or
-no entry in the map. For an output collection a missing item is an error. An iteration of
+An iteration that wrote no `item` leaves a gap: an empty slot of an output collection or of
+the array of a loop, or no entry in the map. The result is what the iteration itself has
+written: a datum of the same name around the activity never takes its place. A sequential
+activity that its condition ends early has empty slots for the passes that never ran. An iteration of
 a Sub-Process that a Terminate End Event or the completion condition of an Ad-Hoc
 Sub-Process ends is completed: what it has written until then counts, and what it
-didn't reach is a gap, in an output collection too.
+didn't reach is a gap.
 
 ### The map's key is the iteration's own
 
@@ -418,7 +426,9 @@ that sharing safe (ADR-006, §2.9):
   `events.WithIterationCorrelation(keyName, expr)` on the catch: the
   named process correlation key derives the envelope-side value, and
   `expr` — evaluated over the iteration's scope, where the split item
-  is bound — gives each iteration its own subscription value. An
+  is bound — gives each iteration its own subscription value. A Receive Task,
+  in the body or iterated itself, takes the same as
+  `activities.WithIterationCorrelation`. An
   arriving message serves exactly the matching iteration. If several
   wait for an equal value, it serves the one with the lowest ordinal,
   and the next message the next one. A parallel
@@ -433,7 +443,8 @@ recorded pass with the outputs collected so far — completed passes
 never re-run, and a fired `completionCondition` is honored; a
 **parallel** MI re-opens exactly its still-open iterations at their
 recorded ordinals, with completed slots' outputs (and canceled slots'
-holes) intact in the assembled output.
+holes) intact in the assembled output. If its `completionCondition` has held, none re-opens,
+and those still open are canceled.
 
 
 ## See also

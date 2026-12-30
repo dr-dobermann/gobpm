@@ -71,7 +71,7 @@ func (s *savesStore) saved() []*checkpoint.Document {
 
 // recorded runs an instance that saves its records.
 func recorded(
-	t *testing.T, p *process.Process,
+	t *testing.T, p *process.Process, opts ...Option,
 ) (*Instance, *snapshot.Snapshot, *savesStore, context.CancelFunc) {
 	t.Helper()
 
@@ -81,7 +81,7 @@ func recorded(
 	rt := cpRuntime(t)
 	store := &savesStore{Repository: rt.Repository()}
 	inst, err := New(s, scope.EmptyDataPath, savesRuntime{rt, store}, laxEP(t), nil,
-		WithCheckpointing("engine-A", "engine-A", time.Minute))
+		append(opts, WithCheckpointing("engine-A", "engine-A", time.Minute))...)
 	require.NoError(t, err)
 
 	store.inst = inst
@@ -386,22 +386,10 @@ func TestAJoinGoesOnAfterARestart(t *testing.T) {
 	}
 }
 
-// completedIterations is what the instance has written about its Multi-Instance, -1
-// if it can't be read.
-func completedIterations(t *testing.T, inst *Instance) int {
-	t.Helper()
-
-	dd, err := inst.sc.plane.OwnData(inst.sc.root)
-	if err != nil {
-		return -1
-	}
-
-	for _, d := range dd {
-		if d.Name() == "numberOfCompletedInstances" {
-			n, _ := d.Value().Get(t.Context()).(int)
-
-			return n
-		}
+// completedIterations is what RUNTIME/ITERATIONS says about the only iterated activity.
+func completedIterations(inst *Instance) int {
+	for _, f := range inst.iterations.records() {
+		return f.Completed
 	}
 
 	return 0
@@ -445,7 +433,7 @@ func TestAJoinOfAnIterationGoesOnAfterARestart(t *testing.T) {
 				if name == "parallel MI" {
 					// until then the record runs the whole iteration again
 					eventually(t, "the other iterations are counted", func() bool {
-						return completedIterations(t, inst) == int(done)
+						return completedIterations(inst) == int(done)
 					})
 				}
 

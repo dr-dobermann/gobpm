@@ -375,7 +375,10 @@ record shows as completed doesn't run again, and no construct defers the capture
   `completionCondition` is honored.
 - **Parallel MI**: exactly the still-open iterations re-open at their
   recorded ordinals; completed outputs (and the holes of canceled
-  slots) survive.
+  slots) survive. If its `completionCondition` has held, none re-opens,
+  and those still open are canceled.
+- A **repeated Call Activity**: each iteration finds the instance that it has
+  called, also one that ended while the engine was down. None is called twice.
 - A **joining gateway**: the tokens that wait there are recorded with
   the flow that each came by, and every token says for which Complex
   gateways it comes too late, so the join goes on as if there had been
