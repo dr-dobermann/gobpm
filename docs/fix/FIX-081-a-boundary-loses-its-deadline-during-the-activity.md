@@ -124,7 +124,26 @@ ADR-007 v.2.5 §2.4 says now how long the hold of a boundary lasts.
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `eb241007` | the documents, the code, T-1 and T-2, together with FIX-080 |
+| 2 | `061db87f` | T-3 |
+| 3 | the commit of this section | this summary |
+
+### §8.2 Empirical findings
+
+An external reviewer read the code twice, the second time only the repairs, and an internal agent that
+hadn't written the change read the documents. Another internal agent broke the code in 43 places. The
+repairs of the second reading haven't been reviewed again.
+
+- Two deliberate defects in the timers stayed without a failing test: the end of a wait could take the
+  deadline of a boundary along. T-3 covers both.
+
+### §8.3 Backlog
+
+None.
 
 ---
 

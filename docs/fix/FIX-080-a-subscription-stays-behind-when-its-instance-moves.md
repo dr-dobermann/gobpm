@@ -165,7 +165,35 @@ Known limits:
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `eb241007` | the documents and the code; T-1 to T-5, together with FIX-081 |
+| 2 | `2cf4b8c7` | the findings of the reviews; T-6 to T-13 |
+| 3 | `061db87f` | the findings of the second reading; T-14 to T-16 |
+| 4 | the commit of this section | this summary |
+
+### §8.2 Empirical findings
+
+An external reviewer read the code twice, the second time only the repairs, and an internal agent that
+hadn't written the change read the documents. Another internal agent broke the code in 43 places. The
+repairs of the second reading haven't been reviewed again.
+
+- **The hub built two waiters for one definition** if two registrations came at once. Nobody noticed as
+  long as both could listen. T-5.
+- **The handover between the goroutines of the broker was thought through for one order only.** The
+  first version could write into a closed channel, which ends the program, change the order, and leave
+  messages for nobody. The successor now waits until the old goroutine is over. T-8, T-9.
+- **The second reading found the neighbouring orders:** another subscriber was served before the
+  successor (T-14), the old holder could return what the successor had as well (T-15), and a small limit
+  of the inbox dropped messages because of the move alone (T-9).
+- The conformance suite asked every broker for an order that the contract doesn't promise. The check
+  stands in the tests of the built-in broker now.
+
+### §8.3 Backlog
+
+None.
 
 ---
 

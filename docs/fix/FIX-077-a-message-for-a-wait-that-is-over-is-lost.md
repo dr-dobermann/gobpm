@@ -143,7 +143,37 @@ iteration. Its key is still a key of the subscription, so returning it would bri
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `2119244b` | the documents and the code; T-1 to T-11 |
+| 2 | `2cf4b8c7` | the findings of the reviews; T-12, T-13 |
+| 3 | `5a203e30` | a test that proves that a stopping instance takes no message |
+| 4 | `061db87f` | the findings of the second reading; T-14 |
+| 5 | the commit of this section | this summary |
+
+### §8.2 Empirical findings
+
+An external reviewer read the code twice, the second time only the repairs, and an internal agent that
+hadn't written the change read the documents. Another internal agent broke the code in 43 places. The
+repairs of the second reading haven't been reviewed again.
+
+- **A message for a boundary event of an interrupted scope was still lost.** The watch was there, so the
+  loop answered "taken", and then nothing ran. T-12.
+- **A message was lost if its activity ended while the loop handed it over.** T-13.
+- **A waiter that failed after it had been stopped closed one channel twice**, which ends the program.
+- **A backlog longer than the channel of a subscription changes its order.** Returned messages stand
+  behind those that the broker still holds. With 30 messages for 30 sequential passes most came in
+  another order, with 12 none did, and none was lost. ADR-006 v.8 §2.4 says so now.
+- Twelve of the 43 deliberate defects stayed without a failing test. Four of them have one now, and
+  three concerned code that has been rewritten since. One of the others is worth naming: no test
+  notices if the engine ignores that a woken instance hasn't taken its message (`triggerTaken`); only
+  the answer of the instance is tested.
+
+### §8.3 Backlog
+
+None.
 
 ---
 

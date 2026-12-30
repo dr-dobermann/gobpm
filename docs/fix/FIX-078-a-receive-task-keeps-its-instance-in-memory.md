@@ -117,7 +117,25 @@ back for nothing, if the broker lets it through. The keys of the subscription ke
 
 ## §8 Implementation summary
 
-To be filled after the landing.
+### §8.1 Stages by commit
+
+| Stage | Commit | Scope |
+|---|---|---|
+| 1 | `1c2f8a89` | the documents, the code and the tests |
+| 2 | the commit of this section | this summary |
+
+### §8.2 Empirical findings
+
+An external reviewer read the code twice, the second time only the repairs, and an internal agent that
+hadn't written the change read the documents. Another internal agent broke the code in 43 places. The
+repairs of the second reading haven't been reviewed again.
+
+- The removal of the hold had to wait for FIX-077 and FIX-080: an instance that leaves memory gets its
+  message through the engine, which must be able to return it and to move its subscription.
+
+### §8.3 Backlog
+
+None.
 
 ---
 
