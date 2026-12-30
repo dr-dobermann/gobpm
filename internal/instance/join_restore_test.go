@@ -698,10 +698,17 @@ func TestALateTokenOfAServedFlowAfterARestart(t *testing.T) {
 
 // FIX-060 T-21: what a record says of the joins is in the records after the restart too.
 func TestASecondRestartKeepsTheJoins(t *testing.T) {
-	m := newLateBranch(true)
-	_, s, store, stop := recorded(t, m.process(t, joinOf(t, "complex 1"), "a"))
+	m := &lateBranch{
+		c: holdCalls(1, 2), after: holdCalls(), tick: newTicker(), toJoin: true,
+	}
+	other := holdCalls(1, 2) // its end in the restored instance writes a record
+	p := m.process(t, joinOf(t, "complex 1"), "a")
+	besides(t, p, other)
+
+	_, s, store, stop := recorded(t, p)
 	eventually(t, "the join has fired", func() bool {
-		return m.after.calls.Load() == 1 && m.c.calls.Load() == 1
+		return m.after.calls.Load() == 1 && m.c.calls.Load() == 1 &&
+			other.calls.Load() == 1
 	})
 
 	first := m.tick.record(t, store, stop)
@@ -711,6 +718,16 @@ func TestASecondRestartKeepsTheJoins(t *testing.T) {
 		laxEP(t), nil, nil, WithCheckpointing("engine-B", "engine-A", time.Minute))
 	require.NoError(t, err)
 	require.NoError(t, inst.Run(t.Context()))
+	eventually(t, "c runs again", func() bool {
+		return m.c.calls.Load() == 2 && other.calls.Load() == 2
+	})
+	other.release(2)
+	eventually(t, "a record is written while c runs", func() bool {
+		return slices.ContainsFunc(again.saved(), func(d *checkpoint.Document) bool {
+			return recordedAt(d, "c") == 1 && recordedAt(d, "other") == 0
+		})
+	})
+	m.c.release(2)
 	require.Equal(t, Completed, ended(t, inst))
 
 	seen := map[string]bool{}
@@ -737,13 +754,10 @@ func TestASecondRestartKeepsTheJoins(t *testing.T) {
 	require.Positive(t, n)
 }
 
-// A token that still waits after a restart keeps its flow in the next record too.
-func TestASecondRestartKeepsAWaitingToken(t *testing.T) {
-	m := &lateBranch{
-		c: holdCalls(1, 2), after: holdCalls(), tick: newTicker(), toJoin: true,
-	}
-	other := holdCalls(1, 2) // its end in the restored instance writes a record
-	p := m.process(t, newJoin(t, "parallel"), "a")
+// besides adds a branch of its own to the process of a lateBranch.
+func besides(t *testing.T, p *process.Process, other *heldCalls) {
+	t.Helper()
+
 	task, end := other.task(t, "other"), endEvent(t, "other-end")
 	require.NoError(t, p.Add(task))
 	require.NoError(t, p.Add(end))
@@ -754,6 +768,16 @@ func TestASecondRestartKeepsAWaitingToken(t *testing.T) {
 			link(t, g, task)
 		}
 	}
+}
+
+// A token that still waits after a restart keeps its flow in the next record too.
+func TestASecondRestartKeepsAWaitingToken(t *testing.T) {
+	m := &lateBranch{
+		c: holdCalls(1, 2), after: holdCalls(), tick: newTicker(), toJoin: true,
+	}
+	other := holdCalls(1, 2) // its end in the restored instance writes a record
+	p := m.process(t, newJoin(t, "parallel"), "a")
+	besides(t, p, other)
 
 	inst, s, store, stop := recorded(t, p)
 	eventually(t, "a waits at the join", func() bool {
