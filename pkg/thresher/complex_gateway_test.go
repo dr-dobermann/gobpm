@@ -2,6 +2,7 @@ package thresher_test
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/gateways"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/thresher"
 	"github.com/stretchr/testify/require"
 )
@@ -255,14 +257,14 @@ func TestComplexRequiredGate(t *testing.T) {
 	require.Contains(t, got, "a") // the required branch ran
 }
 
-// TestComplexAbortOnDeath: threshold 3 needs all three branches, but one diverts
-// through an XOR to a separate end and dies — its incoming flow becomes unreachable,
-// so the death-recheck aborts the join (the instance fails, no hang).
-func TestComplexAbortOnDeath(t *testing.T) {
+// TestAComplexJoinThatCannotFire: threshold 3 needs all three branches, but one goes
+// elsewhere. The instance waits, the host is told so once, and it ends the instance (FIX-092
+// T-2, T-4 and T-15).
+func TestAComplexJoinThatCannotFire(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 
 	rec := make(chan string, 16)
-	proc := amountProcess(t, "complex-abort", 500)
+	proc := amountProcess(t, "complex-still", 500)
 
 	start, err := events.NewStartEvent("start")
 	require.NoError(t, err)
@@ -301,17 +303,33 @@ func TestComplexAbortOnDeath(t *testing.T) {
 	link(t, join, finalize)
 	link(t, finalize, end1)
 
-	th, cancel := runEngine(t, proc)
+	var log lockedBuffer
+
+	th, cancel := runEngineWithLogger(t, proc, slog.New(slog.NewTextHandler(&log, nil)))
 	defer cancel()
+
+	facts := watchStalled(t, th)
 
 	h, err := th.StartLatest(proc.ID())
 	require.NoError(t, err)
 
+	fact := facts.next(t)
+	require.Equal(t, h.ID(), fact.Details[observability.AttrInstanceID])
+	require.Equal(t, thresher.StateActive, h.State())
+	require.Len(t, h.Tokens(), 2)
+
 	ctx, cc := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cc()
-	st, err := h.WaitCompletion(ctx)
-	require.Equal(t, thresher.StateTerminated, st, "the join cannot reach 3 → abort")
-	require.ErrorContains(t, err, "unsatisfiable")
 
+	st, err := h.Cancel(ctx)
+	require.NoError(t, err)
+	require.Equal(t, thresher.StateTerminated, st)
+	require.Empty(t, h.Tokens())
+	require.Empty(t, facts.ch, "one report")
 	require.Equal(t, 0, count(drain(rec), "finalize"), "the join never fires")
+
+	lines := log.linesWith("Stalled")
+	require.Len(t, lines, 1)
+	require.Contains(t, lines[0], "level=WARN")
+	require.Contains(t, lines[0], observability.AttrWaitingJoins)
 }

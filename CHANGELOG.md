@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`thresher.WithDeadlockPolicy`** (#452) says what becomes of an instance in which only tokens at
+  joins are left and that no event can move. `DeadlockWait`, the default, lets it wait.
+  `DeadlockTerminate` ends it with an error that names the joins and the flows without a token, which
+  suits development and tests.
+- **The facts `Stalled` and `Deadlocked` of a `Scope`** (#452), at Warn, with the attribute
+  `waiting_joins`.
 - **Tables for your own structs, written by `go generate`** (#407). `gobpm-adapters`
   describes a struct type field by field, so that a renamed field breaks the build and not
   a running process. `adapters.Describe` takes such a table by hand. `Wrap` stays as it is,
@@ -43,16 +49,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error for a wrong parameter, and `Record` returns nothing else: it doesn't say any more
   that the gateway has fired. `SynchronizingJoin` and
   `ActivationJoin` have two more methods, `Withdraw` and `EndScope`, from the new
-  `exec.JoinScopes`. `ReachabilityJoin` has no `IsTrailing` any more, and `Decision` names
-  the flows that have had a token. It concerns only those who implement a join themselves or
-  call these methods. (#448, #451)
-- **An instance fails if a token is left at a Parallel join** (#452), where it ended as
-  `Completed` and left out the steps behind the join. The error names the join and the flow
-  that has brought no token.
-- **An instance fails if a token is left at a Complex join and no activation rule can use it
-  any more** (#451), just as it fails
-  when the rule can't be satisfied at all. A token that came by a
-  flow after the firing was consumed.
+  `exec.JoinScopes`. `ReachabilityJoin` has no `IsTrailing` any more, `Decision` names
+  the flows that have had a token and has no `Aborted`, and `ActivationJoin.Recheck` takes no `FlowChecker`.
+  These contracts are internal to the engine and no extension point: BPMN has a closed set of gateways.
+  (#448, #451, #452)
+- **An instance waits as long as a token stands at a join** (#452). With a token at a Parallel join
+  it ended as `Completed` and left out the steps behind the join. If the activation rule of a Complex
+  join couldn't be satisfied any more, it failed. By BPMN §13.2 it isn't complete while a token remains,
+  so it stays `Active` until something ends it. The new facts `Stalled` and `Deadlocked` tell where it
+  stands.
 - **A late token at an Inclusive join fires it once more** (#451), as BPMN §13.4.3 says. It
   was consumed.
 - **`gateways.WithRequired` refuses a blank id and a flow that is named twice.** A flow that was
@@ -218,6 +223,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waited there for ever. A given-up incident holds the join like an open one. (#448)
 - **A canceled Transaction no longer asks its joins** while it is compensated. An
   Inclusive join there fired, and a Complex one failed the instance. (#448)
+- **An Event Sub-Process of a Sub-Process is armed again after a restart** (#452). Its trigger found
+  nobody. An interrupting one that was running in the Process when the engine stopped was armed a second time, and
+  another trigger canceled it.
+- **An interrupting Event Sub-Process works in every run of its Sub-Process** (#452): in the next pass
+  of a loop its trigger was ignored.
 - **A joining gateway goes on after a restart.** The branches that had arrived, and which
   ones a Complex gateway had yet to consume, were lost: the instance hung, or the steps behind the
   gateway were left out or ran twice. (#450)

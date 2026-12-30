@@ -2,9 +2,11 @@ package instance
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 
+	"github.com/dr-dobermann/gobpm/internal/eventproc/eventhub/waiters"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
@@ -30,6 +32,10 @@ type scopeHandlerWatch struct {
 	// runs cancel-and-run; a non-interrupting fire forks a concurrent handler
 	// instance and leaves the watch armed.
 	interrupting bool
+	// spent says that a timer has fired its last time.
+	spent bool
+	// cycles are the firings that a timer has left, 0 or 1 for the last one.
+	cycles int
 }
 
 // ID returns the identity of the watch for the hub. The hub keeps one subscriber per
@@ -86,16 +92,9 @@ func (ls *loopState) armScopeHandlers(
 			continue
 		}
 
-		// the triggered start's mode drives the fire; default interrupting if the
-		// node somehow doesn't expose it (unreachable for a validated StartEvent).
-		interrupting := true
-		if si, ok := start.(interface{ IsInterrupting() bool }); ok {
-			interrupting = si.IsInterrupting()
-		}
-
 		w := &scopeHandlerWatch{
 			inst: ls.inst, handler: n, start: start, def: def, path: path,
-			interrupting: interrupting,
+			interrupting: isInterrupting(start),
 		}
 
 		// A Conditional, Error, Escalation, or Compensation start is not a hub
@@ -133,6 +132,13 @@ func (ls *loopState) armScopeHandlers(
 			}
 
 			w.registered = true
+
+			// the registration has read the same expressions
+			if def.Type() == flow.TriggerTimer {
+				if _, cycles, err := waiters.TimerPlan(def, w, ls.inst); err == nil {
+					w.cycles = cycles
+				}
+			}
 		}
 
 		ws = append(ws, w)
@@ -155,13 +161,57 @@ func (ls *loopState) armScopeHandlers(
 	}
 }
 
+// armRestoredHandlers arms the Event Sub-Processes of the restored scopes, and of the root.
+// The record names none of them: which scopes are interrupted follows from the interrupting
+// handlers that run, and such a scope has no armed handler any more (ADR-023, §2.10). Loop
+// goroutine only, after the tracks and the incidents are back.
+func (ls *loopState) armRestoredHandlers(ctx context.Context) {
+	for id, node := range ls.position {
+		if t := ls.inst.tracks[id]; t != nil && interruptsScope(node) {
+			ls.scopeInterrupted[t.scopePath] = true
+		}
+	}
+
+	// a copy, because an arm that fires at once may change the table
+	for path, entry := range maps.Clone(ls.scopes) {
+		sh, ok := entry.node.(scopeHost)
+		if ok && !ls.scopeInterrupted[path] && entry.endPending == "" && !ls.inCanceled(path) {
+			ls.armScopeHandlers(ctx, sh.Nodes(), path)
+		}
+	}
+
+	if root := ls.inst.sc.root; !ls.scopeInterrupted[root] {
+		ls.armScopeHandlers(ctx, rootNodes(ls.inst), root)
+	}
+}
+
+// interruptsScope says whether a token at node runs an Event Sub-Process that has
+// interrupted its scope. A compensation handler interrupts nothing.
+func interruptsScope(node flow.Node) bool {
+	if !isEventSubHandler(node) {
+		return false
+	}
+
+	start, def, ok := triggeredStartOf(node)
+
+	return ok && def.Type() != flow.TriggerCompensation && isInterrupting(start)
+}
+
+// isInterrupting is the mode of a triggered start: interrupting, unless the node says
+// otherwise.
+func isInterrupting(start flow.EventNode) bool {
+	si, ok := start.(interface{ IsInterrupting() bool })
+
+	return !ok || si.IsInterrupting()
+}
+
 // handlersArmed reports whether an Event Sub-Process waits for a trigger that only
 // this loop can receive. No holder stands in for one, so the instance has to stay in
-// memory (ADR-007, §2.4).
+// memory (ADR-007, §2.4). A timer that has fired its last time waits for nothing.
 func (ls *loopState) handlersArmed() bool {
 	for _, ws := range ls.scopeHandlers {
 		for _, w := range ws {
-			if w.registered || w.loopOwned {
+			if (w.registered && !w.spent) || w.loopOwned {
 				return true
 			}
 		}
@@ -230,6 +280,11 @@ func (ls *loopState) fireScopeHandler(ctx context.Context, ev trackEvent) {
 	// armed to fire again — no budget, no sibling-cancel, no disarm, the
 	// scope-level twin of a non-interrupting boundary.
 	if !w.interrupting {
+		if w.def.Type() == flow.TriggerTimer {
+			w.cycles--
+			w.spent = w.cycles <= 0
+		}
+
 		ls.reportHandler(w, observability.PhaseFired)
 		ls.runNonInterruptingHandler(ctx, w, ev.eDef)
 

@@ -913,13 +913,11 @@ func (ls *loopState) completeScope(
 	// to cancel
 	early := entry.adHoc != nil && entry.adHoc.stopped
 
-	if !early && !ls.stopping {
-		if err := ls.leftAtJoins(path); err != nil {
-			ls.inst.fail(err)
-			ls.stopAll()
-
-			return
-		}
+	// a scope with a token at a Parallel join isn't complete (ADR-005, §2.4.1). What takes
+	// the token away runs in the scope or ends it from outside, and its end comes here again
+	// or closes the scope itself.
+	if !early && !ls.stopping && ls.tokenLeft(entry.runID) {
+		return
 	}
 
 	if !ls.takeIteration(ctx, entry, path, early) {
@@ -1185,11 +1183,7 @@ func (ls *loopState) reportScope(
 		observability.AttrScopePath: string(path),
 	}
 
-	// a looped composite carries its iteration ordinal so each Standard-Loop
-	// pass is individually observable; a non-looped scope passes -1 to omit it.
-	if loopCounter >= 0 {
-		details[observability.AttrLoopCounter] = strconv.Itoa(loopCounter)
-	}
+	addLoopCounter(details, loopCounter)
 
 	ls.inst.report(observability.Fact{
 		Kind:     observability.KindScope,
@@ -1230,4 +1224,12 @@ func scopeFactOrdinal(entry *scopeEntry) int {
 	}
 
 	return scopeLoopCounter(entry.node, entry.host)
+}
+
+// addLoopCounter adds the ordinal of an iteration, so that each pass is observable by
+// itself; a scope that doesn't iterate passes -1 to omit it.
+func addLoopCounter(details map[string]string, loopCounter int) {
+	if loopCounter >= 0 {
+		details[observability.AttrLoopCounter] = strconv.Itoa(loopCounter)
+	}
 }

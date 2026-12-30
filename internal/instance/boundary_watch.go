@@ -709,15 +709,10 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	})
 
 	if be.CancelActivity() {
-		// spend the scope's interrupting budget, so a later event-sub fire in the
-		// same scope is suppressed (ADR-023, §2.10).
-		if composite {
-			ls.scopeInterrupted[child] = true
-		}
-
 		// a composite host's open child scope dies with it (ADR-023, §2.5):
 		// cancel the subtree before the host, so the inner tracks stop and
-		// the scope closes as a unit.
+		// the scope closes as a unit. Its Event Sub-Processes are disarmed with it,
+		// so none of them fires after this event.
 		ls.cancelHostScope(ctx, ev.track)
 
 		ls.interrupt(ev.track)

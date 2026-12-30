@@ -91,6 +91,14 @@ override — the second level of a two-level config.
 See [External workers](../operating/external-workers.md) and
 [Service Task](../tasks/service-task.md).
 
+## Deadlocks
+
+| Option | Sets |
+|---|---|
+| `WithDeadlockPolicy(p DeadlockPolicy)` | what becomes of an instance in which only tokens at joins are left and that no event can move. `DeadlockWait`, the default, lets it wait; `DeadlockTerminate` ends it with an error, which suits development and tests. An unknown policy is rejected. |
+
+See [What if a join can't fire](../gateways/index.md#what-if-a-join-cant-fire).
+
 ## Startup output
 
 The engine prints a banner and a configuration dump at `Run`. These strip them —
