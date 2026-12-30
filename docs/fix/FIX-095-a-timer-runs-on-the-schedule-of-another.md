@@ -94,7 +94,8 @@ timer either: it goes with its subscriber.
 A timer waiter has one subscriber. `AddEventProcessor` refuses another one. After the last firing it answers with
 `ErrWaiterOver`, as the waiter of a message does, and the hub makes a new one.
 
-A stopped timer delivers nothing. A timer whose subscriber has failed ends, as before, and now tells the hub, which
+A stopped timer begins no delivery. One that has begun before the stop goes on, and the instance drops the event of
+a wait that is over. A timer whose subscriber has failed ends, as before, and now tells the hub, which
 forgets it.
 
 If the hub doesn't know the waiter any more, the timer has ended as it should, and nothing is logged.
