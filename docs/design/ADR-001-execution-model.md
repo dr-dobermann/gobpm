@@ -193,9 +193,7 @@ the node reports active.
 
 Join/merge semantics (synchronizing join, non-synchronizing merge, OR-join,
 Event-Based Gateway) are **not** part of this runtime core. They are defined in
-[ADR-005 Gateways & Joins](ADR-005-gateways-and-joins.md). The runtime has no
-join accounting today: a node reached by several tracks is executed once per
-arrival.
+[ADR-005 Gateways & Joins](ADR-005-gateways-and-joins.md).
 
 ### 4.6 Context cancellation cascade
 

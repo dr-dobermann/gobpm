@@ -132,7 +132,7 @@ func TestCallActivityRuntimeSurface(t *testing.T) {
 			"only a call-outcome resumes a Call Activity")
 
 		require.NoError(t,
-			ca.ProcessEvent(t.Context(), exec.NewCallOutcome(nil)))
+			ca.ProcessEvent(t.Context(), exec.NewCallOutcome(nil, nil)))
 	})
 
 	t.Run("Exec selects the single outgoing on a clean completion", func(t *testing.T) {
@@ -149,7 +149,7 @@ func TestCallActivityRuntimeSurface(t *testing.T) {
 		f, err := flow.Link(ca, next)
 		require.NoError(t, err)
 
-		eDef := exec.NewCallOutcome(nil)
+		eDef := exec.NewCallOutcome(nil, nil)
 		require.NoError(t, ca.ProcessEvent(t.Context(), eDef))
 
 		out, err := ca.Exec(t.Context(), withDelivery(nil, eDef))
@@ -163,7 +163,7 @@ func TestCallActivityRuntimeSurface(t *testing.T) {
 		require.NoError(t, err)
 
 		boom := errs.New(errs.M("child faulted"))
-		eDef := exec.NewCallOutcome(boom)
+		eDef := exec.NewCallOutcome(nil, boom)
 		require.NoError(t, ca.ProcessEvent(t.Context(), eDef))
 
 		_, err = ca.Exec(t.Context(), withDelivery(nil, eDef))

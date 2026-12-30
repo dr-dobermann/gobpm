@@ -96,11 +96,10 @@ type loopState struct {
 	scopeHandlers map[scope.DataPath][]*scopeHandlerWatch
 	// scopeInterrupted is the loop-owned shared interrupting budget (ADR-023,
 	// §2.10): a scope path → whether an interrupting handler has already fired in
-	// it. The FIRST interrupting fire — an event sub-process (fireScopeHandler)
-	// OR a boundary event on the scope host (fireBoundary via cancelHostScope) —
-	// flips the scope, and every later interrupting fire in the same scope is
-	// suppressed. Keyed by the composite's INNER scope path, the one both
-	// constructs reference, so the two cooperate rather than double-fire.
+	// it. Every later interrupting fire there is suppressed, that of a boundary event
+	// on the host of the scope too. A boundary event that fires first closes the scope,
+	// so it needs no mark. Keyed by the composite's INNER scope path; removeScope clears
+	// the mark, because the next run of the scope has the same path.
 	scopeInterrupted map[scope.DataPath]bool
 	// scopes is the loop-owned nested-scope registry (ADR-023, §2.4): open child
 	// path → its entry (parked host, composite node, drain counter, re-entry
@@ -109,6 +108,9 @@ type loopState struct {
 	scopes map[scope.DataPath]*scopeEntry
 	// dueScopes are the runs of scopes whose joins have to be asked again (askJoins).
 	dueScopes map[string]struct{}
+	// stalled are the runs of scopes that stood still after the last turn of the loop, with
+	// their waiting tokens (reportStandstills).
+	stalled map[string][]*track
 	// ledgers is the per-scope compensation completion ledger (ADR-026, §2.1):
 	// completion-ordered compensable entries with their data snapshots, keyed by
 	// the scope path they completed in (the root path included — it has no
@@ -162,6 +164,9 @@ type loopState struct {
 	abandoned bool
 	// releasing says that the instance leaves memory and its record gets no owner.
 	releasing bool
+	// deadlocked says that the instance was in a deadlock after the last turn of the loop
+	// (checkDeadlock).
+	deadlocked bool
 
 	// saveDue asks for a checkpoint after any event: a track was born on a waiting
 	// node, which sends no event of its own, or a checkpoint has waited for a fork.
@@ -242,6 +247,13 @@ func (inst *Instance) adoptRestored(
 func (inst *Instance) spawnInitial(
 	ctx context.Context, ls *loopState, initial []*track,
 ) bool {
+	// before the first token: a boundary event that has come fires with it (ADR-023, §2.10)
+	for _, path := range inst.interrupted {
+		ls.scopeInterrupted[scope.DataPath(path)] = true
+	}
+
+	ls.adoptHandlerSeq(initial)
+
 	for _, t := range initial {
 		ls.spawn(ctx, t)
 	}
@@ -284,9 +296,18 @@ func (inst *Instance) start(
 		return true
 	}
 
-	// arm the process's top-level Event Sub-Process handlers at the instance
-	// root scope — they guard the whole instance's window (ADR-023, §2.10).
-	ls.armScopeHandlers(ctx, rootNodes(inst), inst.sc.root)
+	// arm the Event Sub-Process handlers of the instance's root scope, which guard the
+	// whole instance's window, and those of the restored scopes (ADR-023, §2.10).
+	if err := ls.armRestoredHandlers(ctx); err != nil {
+		if inst.handlerPlans != nil {
+			ls.abandon(err)
+
+			return true
+		}
+
+		inst.fail(err)
+		ls.stopAll()
+	}
 
 	ls.applyPendingOps(ctx)
 
@@ -296,7 +317,7 @@ func (inst *Instance) start(
 // goesOn reports whether the loop has something to wait for.
 func (ls *loopState) goesOn() bool {
 	return ls.active > 0 || ls.awaitsRetry() || ls.awaitsArm() ||
-		ls.awaitsOperator()
+		ls.awaitsOperator() || ls.awaitsJoin()
 }
 
 // awaitsOperator reports whether an incident keeps the loop alive although nothing
@@ -413,6 +434,7 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 
 		// a request may have taken a token off its node too
 		ls.askJoins()
+		ls.reportStandstills()
 	}
 
 	ls.exitLoop(ctx)
@@ -471,13 +493,6 @@ func (ls *loopState) exitLoop(ctx context.Context) {
 func (ls *loopState) finish(ctx context.Context) {
 	inst := ls.inst
 
-	if !ls.stopping {
-		if err := ls.leftAtJoins(inst.sc.root); err != nil {
-			inst.fail(err)
-			ls.stopping = true
-		}
-	}
-
 	// the main flow is done — disarm any still-armed Event Sub-Process handlers
 	// (ADR-023, §2.10): a normal completion never runs drop, so root-scope
 	// handlers are torn down here; idempotent if a terminate already dropped
@@ -503,6 +518,11 @@ func (ls *loopState) finish(ctx context.Context) {
 	final := Completed
 	if ls.stopping {
 		final = Terminated
+
+		// no goroutine does it, and the last record shows no tokens (ADR-033, §2.2)
+		for _, t := range inst.tracks {
+			cancelAtJoin(t)
+		}
 	}
 
 	// WithoutCancel: a Terminate arrives BY canceling ctx, and the terminal
@@ -856,10 +876,11 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 		// its wait is over) and then faults through the ordinary Error chain below:
 		// `Compensating → Failed` (ADR-026, §2.7).
 		ls.compensationTrackEnded(ctx, ev.track, true)
+		ls.cleanupCall(ev.track)
 		ls.applyFailed(ctx, ev)
 
 	case evWaiting, evWaitArmed, evTaskWaiting, evJobWaiting, evCallWaiting,
-		evDeliver, evDataCommit, evDehydrated:
+		evDeliver, evDataCommit, evDehydrated, evWaitLost:
 		// the wait/deliver plane — parks, deliveries, and the signals that
 		// re-evaluate or resume them; sub-dispatched to keep apply under the
 		// complexity limit (the applyParked precedent).
@@ -935,6 +956,8 @@ func (ls *loopState) applyMoved(ctx context.Context, ev trackEvent) {
 	if departed := ls.position[ev.track.ID()]; departed != nil {
 		ls.recordLeafCompletion(ev, departed)
 	}
+	// what it had called before is over, and the results are in its data
+	ls.cleanupCall(ev.track)
 	ls.disarmBoundaries(ev.track.ID())
 	ls.position[ev.track.ID()] = ev.node
 	ls.joinsDue(ev.track.ID())
@@ -973,6 +996,9 @@ func (ls *loopState) applyScopeAbort(ctx context.Context, ev trackEvent) {
 // Called only by apply, on the loop goroutine.
 func (ls *loopState) applyWaitPlane(ctx context.Context, ev trackEvent) {
 	switch ev.kind {
+	case evWaitLost:
+		ls.applyWaitLost(ev)
+
 	case evDehydrated:
 		// a track's long-wait goroutine was released: account it out, retain its
 		// wait record.
@@ -1334,7 +1360,7 @@ func (ls *loopState) loopPreflight(ctx context.Context) bool {
 	// A cancel that came with the rebuild must reach the settling exit: an
 	// instance with nothing but incidents would otherwise park again and lose
 	// the request (ADR-013, §2.3).
-	if ls.active > 0 || ls.stopping {
+	if ls.active > 0 || ls.stopping || ls.awaitsJoin() {
 		return true
 	}
 
@@ -1612,12 +1638,10 @@ func (ls *loopState) recheckJoins(scopeIDs map[string]struct{}) {
 
 // recheckJoin re-evaluates a reachability join (OR-join) at which t waits against the
 // live token positions of the scope of t (ADR-005, §2.4.1) and fires it when no un-marked
-// incoming flow can still receive a token (ADR-005, §2.10), or — for a complex
-// (activation) join — aborts the instance when the rule is unsatisfiable (ADR-005,
-// §2.11). stopAll is the loop's terminate
-// action, invoked on an abort so termination does not race the resulting track-end
-// events (inst.fail alone only cancels ctx, leaving `stopping` unset). Called only
-// from the loop goroutine.
+// incoming flow can still receive a token (ADR-005, §2.10), or, a Complex join, when its
+// activation rule holds (ADR-005, §2.11). A guard that can't be evaluated fails the
+// instance: stopAll keeps the end from racing the resulting track-end events (inst.fail
+// alone only cancels ctx, leaving `stopping` unset). Called only from the loop goroutine.
 func (ls *loopState) recheckJoin(node flow.Node, t *track) {
 	// The loop-owned position/parked maps drive BOTH the in-transit guard and the reachability
 	// the decision below uses (joinPositions), so they can't disagree — and neither reads a
@@ -1631,28 +1655,17 @@ func (ls *loopState) recheckJoin(node flow.Node, t *track) {
 		return
 	}
 
-	fc := fixedFlowChecker{occupied: occupied, links: ls.inst.joinGraph().links}
-
 	switch j := node.(type) {
 	case exec.ActivationJoin:
-		// Complex gateway: the loop owns the fire/abort decision (with guard
-		// evaluation). A token that leaves can make the activation unsatisfiable, and it can
-		// have changed the data that a guard reads, so the join may fire too; firing resumes
-		// the parked survivor via fireOrJoin.
+		// a token that has left its node can have changed the data that a guard reads, so
+		// the join may fire without an arrival; firing resumes the parked survivor via
+		// fireOrJoin.
 		dec, err := j.Recheck(t.scopeID,
-			ls.inst.guardEval(ls.inst.ctx, t.scopePath), fc)
+			ls.inst.guardEval(ls.inst.ctx, t.scopePath))
 
 		switch {
 		case err != nil:
 			ls.inst.fail(err)
-			ls.stopAll()
-
-		case dec.Aborted:
-			ls.inst.fail(
-				errs.New(
-					errs.M("complex gateway activation rule is unsatisfiable"),
-					errs.C(errorClass, errs.InvalidState),
-					errs.D(observability.AttrNodeID, node.ID())))
 			ls.stopAll()
 
 		case dec.Fired:
@@ -1661,6 +1674,8 @@ func (ls *loopState) recheckJoin(node flow.Node, t *track) {
 		}
 
 	case exec.ReachabilityJoin:
+		fc := fixedFlowChecker{occupied: occupied, links: ls.inst.joinGraph().links}
+
 		if complete, survivor, merged := j.Recheck(t.scopeID, fc); complete {
 			ls.fireOrJoin(survivor, merged)
 		}

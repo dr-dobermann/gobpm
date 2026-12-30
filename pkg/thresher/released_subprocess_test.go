@@ -391,7 +391,7 @@ func scopeOfTask(repo repository.Repository, id, taskID string) (string, error) 
 }
 
 // FIX-049 T-8, T-9: the results of the iterations are at their ordinals after a
-// release and a restart between any two of them, and nothing is behind them.
+// release and a restart between any two of them; one that never ran has an empty slot.
 func TestTheResultsOfASubProcessSurviveARestart(t *testing.T) {
 	const n = 3
 
@@ -424,7 +424,7 @@ func TestTheResultsOfASubProcessSurviveARestart(t *testing.T) {
 				humanNode(t, "ask"), answersByOrdinal(t, &kept)),
 				readsAll(t, &got))
 
-			want := make([]any, len(c.answer))
+			want := make([]any, n)
 
 			for round, ord := range c.answer {
 				dist := &annCollector{}
@@ -477,7 +477,7 @@ func TestTheResultsOfASubProcessSurviveARestart(t *testing.T) {
 			require.Eventually(t, func() bool { return got.Load() != nil },
 				5*time.Second, time.Millisecond)
 
-			for i := range want {
+			for i := range c.answer {
 				answer, _ := kept.Load(i)
 				require.Equal(t, want[i], answer, "the answer to the iteration %d", i)
 			}

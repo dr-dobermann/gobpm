@@ -306,39 +306,11 @@ func TestIterationsOutlivesTheActivity(t *testing.T) {
 	require.Contains(t, after, "3", "and the total it fanned out to")
 }
 
-// TestIterationVarsPublishNothingForANonIteration (SRD-090.D FR-3): the
-// builders are shared by paths that are not always iterating, so "this
-// activity does not iterate" has to be expressible as publishing nothing.
-//
-// A caller with no iteration kind gets no values rather than a set of empty
-// ones: an activity that runs once must not grow an ITERATION_MODE of "" that
-// a model could read and branch on.
-func TestIterationVarsPublishNothingForANonIteration(t *testing.T) {
-	vars, err := iterationVars("/p", "", nil, 0)
-	require.NoError(t, err)
-	require.Nil(t, vars, "no kind, no publication")
-
-	require.Nil(t, iterationBindings("/p", "", nil, 0),
-		"and the host-scope form agrees — one rule, both paths")
-
-	// with a kind, both forms publish the same three names, so the two
-	// publication paths cannot drift in WHAT they expose.
-	vars, err = iterationVars("/p", iterKindStdLoop, nil, 1)
-	require.NoError(t, err)
-	require.Len(t, vars, 3)
-
-	binds := iterationBindings("/p", iterKindStdLoop, nil, 1)
-	require.Len(t, binds, 3)
-
-	names := map[string]bool{}
-	for _, v := range vars {
-		names[v.Name()] = true
-	}
-
-	for _, b := range binds {
-		require.True(t, names[b.name],
-			"%q is published by one path and not the other", b.name)
-	}
+// An activity that doesn't iterate gets no names of the engine, rather than empty ones: a
+// model could read an ITERATION_MODE of "" and branch on it.
+func TestIterationBindingsWithoutAnIteration(t *testing.T) {
+	require.Nil(t, iterationBindings("/p", "", nil, 0))
+	require.Len(t, iterationBindings("/p", iterKindStdLoop, nil, 1), 3)
 }
 
 // TestIterationsRegisterIgnoresAnUnnamedActivity (SRD-090.D FR-4): the register

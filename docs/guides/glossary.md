@@ -52,7 +52,7 @@ flowchart LR
 | **Snapshot / launch template** | The immutable, validated form a process is frozen into at registration. Every instance clones it; the header (id/name, properties, correlation keys) is shared by reference. It is *not* a durable persistence mechanism — see [design ADR-009](../design/index.md). |
 | **Handle** | What `StartLatest` / `StartProcess` return and `Thresher.Instance` finds: a `thresher.InstanceHandle`, a read-only window onto one running instance. `WaitCompletion(ctx)` blocks until it finishes; `State()`, `Data()`, `Tokens()`, `History()` observe; `Cancel(ctx)` stops it. |
 | **Token** | The moving "here is where control is" marker. It enters at a start event and flows node → node along the sequence flows. Surfaced read-only via `InstanceHandle.Tokens()`. |
-| **Track** | The goroutine that carries a token. A diverging parallel gateway spawns a track per branch (branches run concurrently); a converging gateway waits for every inbound track before one token leaves. |
+| **Track** | The goroutine that carries a token. A diverging parallel gateway spawns a track per branch (branches run concurrently); a converging parallel gateway waits for every inbound track before one token leaves. |
 | **Registration** | The result of `RegisterProcess` — a `thresher.ProcessRegistration` naming a specific process version under a key. `StartVersion(key, n)` starts a pinned version; `StartLatest(key)` the newest. |
 
 See [Process, instance, track, token](concepts/execution-model.md) and

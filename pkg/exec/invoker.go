@@ -14,22 +14,30 @@ const callOutcomeTrigger flow.EventTrigger = "gobpm:call-outcome"
 
 // CallOutcome is the synthetic completion the instance loop delivers to a parked
 // Call Activity track when its child instance ends (the job/scope completion
-// idiom). It carries the terminal fault (nil on a normal completion — the
-// declared outputs are already committed into the caller scope by the loop
-// before delivery); a non-nil err is returned by CallActivity.Exec so the caller
+// idiom). It carries the declared outputs, which CallActivity.Exec stores in the
+// frame of the call, or the terminal fault, which Exec returns so the caller
 // track faults and the error chain of ADR-023, §2.6 catches it at the node.
 // Implements flow.EventDefinition so it rides the parked track's event channel
 // exactly like a WorkerOutcome.
 type CallOutcome struct {
 	err error
 	foundation.BaseElement
+	outputs []data.Data
 }
 
-// NewCallOutcome mints a call-completion carrying err (nil = a normal
-// completion, the caller track then just selects its outgoing flows).
-func NewCallOutcome(err error) *CallOutcome {
-	return &CallOutcome{BaseElement: foundation.EmptyBaseElement(), err: err}
+// NewCallOutcome mints a call-completion carrying the outputs of the child, or
+// its fault err (nil = a normal completion). A faulted call gives no outputs.
+func NewCallOutcome(outputs []data.Data, err error) *CallOutcome {
+	if err != nil {
+		outputs = nil
+	}
+
+	return &CallOutcome{
+		BaseElement: foundation.EmptyBaseElement(), outputs: outputs, err: err}
 }
+
+// Outputs returns the declared outputs that the child has given.
+func (o *CallOutcome) Outputs() []data.Data { return o.outputs }
 
 // Err returns the child's terminal fault, or nil on a normal completion.
 func (o *CallOutcome) Err() error { return o.err }
@@ -37,8 +45,8 @@ func (o *CallOutcome) Err() error { return o.err }
 // Type returns the internal call-completion trigger.
 func (o *CallOutcome) Type() flow.EventTrigger { return callOutcomeTrigger }
 
-// GetItemsList returns no payload — the outputs are committed into the caller
-// scope loop-side before delivery, so the outcome itself carries only the fault.
+// GetItemsList returns no payload: a call maps its outputs by name (ADR-023,
+// §2.7), and Outputs gives them.
 func (o *CallOutcome) GetItemsList() []*data.ItemDefinition { return nil }
 
 // ProcessInvoker launches a registered process as a CHILD instance on behalf of

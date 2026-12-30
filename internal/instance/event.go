@@ -45,7 +45,10 @@ type trackEvent struct {
 	// handler is the armed Event Sub-Process of an evScopeHandlerFire. Its node wouldn't
 	// say which scope it guards.
 	handler *scopeHandlerWatch
-	// err is the reason of an evGiveUp.
+	// watch is the armed boundary event that the hub has fired. nil if the event comes from
+	// a holder or from the loop.
+	watch *boundaryWatch
+	// err is the reason of an evGiveUp or an evWaitLost.
 	err     error
 	changes []data.Change
 	// ord is the ITERATION a capability wait belongs to, when the parking
@@ -125,6 +128,7 @@ var trackEventKindNames = [...]string{
 	evDehydrated:        "dehydrated",
 	evIncident:          "incident",
 	evWaitArmed:         "waitArmed",
+	evWaitLost:          "waitLost",
 }
 
 // String returns the lower-case event-kind name for logging.
@@ -254,6 +258,11 @@ const (
 	// exit via the Cancel boundary (ADR-028, §2.3). Resolved loop-locally, never
 	// through the hub; mirrors evScopeTerminate.
 	evTransactionCancel
+	// evWaitLost: the broker has refused what a subscription needed after the wait had begun
+	// (ADR-006, §2.5). The event carries the definition and the reason, and whose wait it is:
+	// the watch or the arm of a boundary, the handler of an Event Sub-Process, the track of an
+	// iterated activity or of a held wait, or nothing for the waits of the instance itself.
+	evWaitLost
 	// evDehydrated: a track's run() returned in TrackDehydrated — its long-wait
 	// goroutine was released (ADR-033, §2.4). Decrements ls.active like the
 	// other terminal events, but the track is RETAINED as a live record (its

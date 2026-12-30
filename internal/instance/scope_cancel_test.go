@@ -118,8 +118,9 @@ func TestScopedTerminate(t *testing.T) {
 // test can fire a boundary watch by hand. Guarded: registrations arrive
 // from instance goroutines while tests poll.
 type capturingProducer struct {
-	m     sync.Mutex
 	procs map[string]eventproc.EventProcessor
+	facts obsRecorder // of the instance, if startJoins runs it
+	m     sync.Mutex
 }
 
 func (c *capturingProducer) RegisterEvent(

@@ -1,17 +1,11 @@
 package instance
 
 import (
-	"fmt"
-	"maps"
-	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/dr-dobermann/gobpm/internal/scope"
-	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
-	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
 // scopeRunID names one run of the scope at path. Passes in turn open their scopes under
@@ -38,6 +32,7 @@ func (ls *loopState) removeScope(path scope.DataPath) {
 	}
 
 	delete(ls.scopes, path)
+	delete(ls.scopeInterrupted, path)
 	ls.endJoins(entry.runID)
 
 	for _, inc := range ls.inst.incidents {
@@ -131,55 +126,6 @@ func cancelAtJoin(t *track) {
 	if t.inState(TrackAwaitingMerge) {
 		t.updateState(TrackCanceled)
 	}
-}
-
-// leftAtJoins is the error of the scope at path if it has nothing more to do while a token
-// waits at a Parallel join there: the steps behind the join have been left out (ADR-005,
-// §2.4.1). Nil if there is no such token. Loop goroutine only.
-func (ls *loopState) leftAtJoins(path scope.DataPath) error {
-	runID := ls.runIDOf(path)
-	joins := map[string]flow.Node{}
-	came := map[string]map[string]bool{} // join id -> the flows that have a token
-
-	for id, node := range ls.position {
-		t := ls.inst.tracks[id]
-		if t == nil || t.scopeID != runID || !t.inState(TrackAwaitingMerge) {
-			continue
-		}
-
-		if joins[node.ID()] == nil {
-			joins[node.ID()], came[node.ID()] = node, map[string]bool{}
-		}
-
-		if in := t.currentStep().inFlow; in != nil {
-			came[node.ID()][in.ID()] = true
-		}
-	}
-
-	if len(joins) == 0 {
-		return nil
-	}
-
-	left := make([]string, 0, len(joins))
-
-	for _, id := range slices.Sorted(maps.Keys(joins)) {
-		var missing []string
-
-		for _, in := range joins[id].Incoming() {
-			if !came[id][in.ID()] {
-				missing = append(missing, strconv.Quote(in.ID()))
-			}
-		}
-
-		left = append(left, fmt.Sprintf(
-			"parallel join %q in scope %q can't fire: no token waits at flow %s",
-			id, string(path), strings.Join(missing, ", ")))
-	}
-
-	return errs.New(
-		errs.M("%s", strings.Join(left, "; ")),
-		errs.C(errorClass, errs.InvalidState),
-		errs.D(observability.AttrScopePath, string(path)))
 }
 
 // cancelLeftovers ends the tokens that still wait at a Parallel join of a scope that

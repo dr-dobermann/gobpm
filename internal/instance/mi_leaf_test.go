@@ -947,8 +947,8 @@ func TestLeafMISequentialMissingOutput(t *testing.T) {
 		t.Fatal("did not finish")
 	}
 
-	require.NotEqual(t, Completed, inst.State(),
-		"a declared-but-missing output item faults the pass loud")
+	require.Equal(t, Completed, inst.State(),
+		"a pass without its output leaves an empty slot (FIX-096)")
 }
 
 // asSchemaFiveLeaf rewrites a captured parallel LEAF fan-out into the

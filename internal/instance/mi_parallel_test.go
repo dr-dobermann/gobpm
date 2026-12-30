@@ -206,7 +206,7 @@ func TestParallelMultiInstanceAssemblesOutput(t *testing.T) {
 }
 
 // TestParallelMultiInstanceOutputItemMissing: an output-collecting parallel MI
-// whose body produces no output item faults when the item is captured.
+// whose body produces no output item publishes an empty slot for each iteration (FIX-096).
 func TestParallelMultiInstanceOutputItemMissing(t *testing.T) {
 	var count atomic.Int32
 
@@ -217,8 +217,14 @@ func TestParallelMultiInstanceOutputItemMissing(t *testing.T) {
 	inst := miSubProcessInstance(t, &count, mi)
 	runToDone(t, inst)
 
-	require.NotEqual(t, Completed, inst.State(),
-		"a missing outputDataItem faults the instance")
+	require.Equal(t, Completed, inst.State())
+
+	d, err := inst.sc.plane.GetData(inst.sc.root, "coll")
+	require.NoError(t, err)
+
+	col, ok := d.Value().(data.Collection)
+	require.True(t, ok)
+	require.Equal(t, []any{nil, nil, nil}, col.GetAll(t.Context()))
 }
 
 // TestParallelMultiInstanceCompletionCancelsRemainder (FR-8): once the
@@ -458,17 +464,18 @@ func TestParallelMultiInstanceSequentialStillWorks(t *testing.T) {
 	require.Equal(t, int32(3), count.Load())
 }
 
-// TestParallelStepBindError: the per-completion §2.9 attribute bind at an
-// unopened host scope faults the barrier step (covering bindMICounters' error
-// path too).
-func TestParallelStepBindError(t *testing.T) {
+// An activity whose scope is gone can't evaluate the condition after an iteration.
+func TestSettleWithoutAScope(t *testing.T) {
 	_, node, host := miParFixture(t)
-	host.scopePath = scope.DataPath("/does/not/exist") // bindDataItemAt fails
+	host.scopePath = scope.DataPath("/does/not/exist")
+	host.miState = &miState{}
 
-	mi := multiInstanceOf(node)
+	mi := mustSeqMI(t, activities.WithCardinality(cardExpr(t, 3)),
+		activities.WithCompletionCondition(loopCounterAtLeast(t, 0)))
 	d := newIterDecorator(host, &stepInfo{node: node}, mi, true)
 
-	_, err := d.parallelStep(t.Context(), miIterator{mi: mi}, 3, 1, 0)
+	_, err := d.settle(t.Context(), miIterator{mi: mi}, 0,
+		iterationCounts{total: 3, active: 2, completed: 1})
 	require.Error(t, err)
 }
 

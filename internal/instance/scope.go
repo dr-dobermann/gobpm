@@ -186,19 +186,6 @@ func (sc *instanceScope) bindEventPayloadAt(
 	return err
 }
 
-// bindDataItemAt publishes a named datum at path as a Ready parameter that the
-// scope — and its descendants, by walk-up — resolve by name. It is the
-// mechanism a looped or Multi-Instance host uses to publish its per-pass data:
-// the loopCounter, a Multi-Instance per-instance item, and the numberOf*
-// runtime attributes (ADR-025, §2.9.2). Like the loop counter these are
-// engine-maintained values, not modeled data changes, so the changed-path set
-// is dropped and no DataChange facts are raised.
-func (sc *instanceScope) bindDataItemAt(
-	path scope.DataPath, name string, value any, itemOpts ...options.Option,
-) error {
-	return sc.bindValueAt(path, name, datumValue(value), itemOpts...)
-}
-
 // datumValue is the data.Value a datum is bound with: a clone of a value that is
 // one already — inside a Variable no path could enter it — and a Variable around
 // anything else.
@@ -211,7 +198,7 @@ func datumValue(value any) data.Value {
 }
 
 // bindValueAt commits a data.Value verbatim as a named Ready datum at path — the
-// counterpart of bindDataItemAt for a value that is already a data.Value (a
+// counterpart of localData for a value that is already a data.Value (a
 // Multi-Instance publishes its assembled output collection through it, so the
 // datum's value IS the collection rather than a Variable wrapping it).
 func (sc *instanceScope) bindValueAt(
@@ -225,15 +212,6 @@ func (sc *instanceScope) bindValueAt(
 	_, err = sc.plane.Commit(path, datum)
 
 	return err
-}
-
-// bindLoopCounterAt publishes the current 0-based Standard-Loop iteration
-// ordinal as a `loopCounter` datum at path (ADR-025, §2.3), so the loop
-// condition and the inner activity resolve it by name via scope walk-up.
-func (sc *instanceScope) bindLoopCounterAt(
-	path scope.DataPath, counter int,
-) error {
-	return sc.bindDataItemAt(path, data.LoopCounterName, counter)
 }
 
 // bindRootData commits the caller-resolved Call Activity inputs into the

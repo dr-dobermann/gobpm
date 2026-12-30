@@ -53,17 +53,32 @@ func inBody(
 	return body
 }
 
-// FIX-067 T-1: the input message of an operation takes the item of its iteration.
+// itemNamed is a definition that has the name of the item as its id.
+func itemNamed() *data.ItemDefinition {
+	return data.MustItemDefinition(values.NewVariable(""), foundation.WithID("item"))
+}
+
+// FIX-067 T-1, FIX-097 T-2: the input message of an operation takes the item of its
+// iteration by the id of the definition that the model gives, and otherwise by the name.
 func TestAnOperationTakesTheItemOfItsIteration(t *testing.T) {
 	for _, nested := range []bool{false, true} {
-		for _, sequential := range []bool{false, true} {
-			t.Run(fmt.Sprint("nested=", nested, " sequential=", sequential), func(t *testing.T) {
+		for shape := range 4 {
+			sequential, named := shape&1 != 0, shape&2 != 0
+
+			t.Run(fmt.Sprint("nested=", nested, " sequential=", sequential,
+				" by name=", named), func(t *testing.T) {
 				require.NoError(t, data.CreateDefaultStates())
 
+				wanted := itemNamed()
 				opts := []activities.MultiInstanceOption{
 					activities.WithInputCollection("items", "item"),
-					activities.WithInputItemDefinition(orderItem()),
 				}
+
+				if !named {
+					wanted = orderItem()
+					opts = append(opts, activities.WithInputItemDefinition(orderItem()))
+				}
+
 				if sequential {
 					opts = append(opts, activities.WithSequential())
 				}
@@ -78,7 +93,7 @@ func TestAnOperationTakesTheItemOfItsIteration(t *testing.T) {
 					got <- fmt.Sprint(in.Structure().Get(ctx))
 
 					return nil, nil
-				}, gooper.WithInMessage(bpmncommon.MustMessage("in", orderItem())))
+				}, gooper.WithInMessage(bpmncommon.MustMessage("in", wanted)))
 				require.NoError(t, err)
 
 				p := iterCorrAround(t, "oi", []string{"a", "b", "c"}, inBody(t, nested, mi,

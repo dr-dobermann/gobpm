@@ -33,10 +33,13 @@ type Frame struct {
 	// association fails fast.
 	exprEngine expression.Engine
 	plane      *Scope
-	inputs     map[string]*data.Parameter
-	outputs    map[string]*data.Parameter
-	props      map[string]data.Data
-	puts       map[string]data.Data
+	inputs     *group[*data.Parameter]
+	outputs    *group[*data.Parameter]
+	// props are the node's properties, and bound is what BindLocal has given. A property
+	// comes before a bound datum of the same name or the same item definition.
+	props *group[data.Data]
+	bound *group[data.Data]
+	puts  *group[data.Data]
 	// received is THIS delivery's payload item, staged by the receiving
 	// execution at delivery and bound by a catch node's UploadData (ADR-006,
 	// §2.9.1) — per-frame, so concurrent deliveries can never observe each
@@ -171,10 +174,11 @@ func NewFrame(
 
 	return &Frame{
 		plane:   p,
-		inputs:  map[string]*data.Parameter{},
-		outputs: map[string]*data.Parameter{},
-		props:   map[string]data.Data{},
-		puts:    map[string]data.Data{},
+		inputs:  newGroup[*data.Parameter](),
+		outputs: newGroup[*data.Parameter](),
+		props:   newGroup[data.Data](),
+		bound:   newGroup[data.Data](),
+		puts:    newGroup[data.Data](),
 		at:      at,
 		trackID: trackID,
 		nodeID:  nodeID,
@@ -230,7 +234,7 @@ func (f *Frame) LoadProperties(defs []*data.Property) error {
 				errs.E(err))
 		}
 
-		f.props[def.Name()] = inst
+		f.props.set(def.Name(), inst)
 	}
 
 	return nil
@@ -248,9 +252,9 @@ func (f *Frame) LoadProperties(defs []*data.Property) error {
 // door into it.
 //
 // A repeated name overwrites, as Put does within one execution. The node's
-// own LoadProperties runs afterwards and shares the property namespace, so
-// a node declaring a property named for the iteration's own data shadows
-// it — the same collision a scope-level bind has always had.
+// own properties come first in a lookup, so a node declaring a property
+// named for the iteration's own data shadows it — the same collision a
+// scope-level bind has always had.
 func (f *Frame) BindLocal(dd ...data.Data) error {
 	if err := f.checkOpen("BindLocal"); err != nil {
 		return err
@@ -262,7 +266,7 @@ func (f *Frame) BindLocal(dd ...data.Data) error {
 	}
 
 	for i, d := range dd {
-		f.props[names[i]] = d
+		f.bound.set(names[i], d)
 	}
 
 	return nil
@@ -270,12 +274,12 @@ func (f *Frame) BindLocal(dd ...data.Data) error {
 
 // Inputs returns the frame's input parameter instances.
 func (f *Frame) Inputs() []*data.Parameter {
-	return paramList(f.inputs)
+	return f.inputs.list()
 }
 
 // Outputs returns the frame's output parameter instances.
 func (f *Frame) Outputs() []*data.Parameter {
-	return paramList(f.outputs)
+	return f.outputs.list()
 }
 
 // Put stores node-produced values in the frame. Puts are committed to the
@@ -292,7 +296,7 @@ func (f *Frame) Put(dd ...data.Data) error {
 	}
 
 	for i, d := range dd {
-		f.puts[names[i]] = d
+		f.puts.set(names[i], d)
 	}
 
 	return nil
@@ -325,6 +329,25 @@ func (f *Frame) GetData(name string) (data.Data, error) {
 	// §2.9.2). A plain name has no steps and resolveHead returns it as
 	// today — the default-scope path is byte-identical to before.
 	return data.ResolvePath(context.Background(), name, f.resolveHead)
+}
+
+// GetOwn resolves name as GetData does, but only among the data of the frame itself: the
+// scopes around it aren't asked, because a value there may be the work of another
+// execution (ADR-025, §2.6.1).
+func (f *Frame) GetOwn(name string) (data.Data, error) {
+	return data.ResolvePath(context.Background(), strings.TrimSpace(name),
+		func(head string) (data.Data, error) {
+			if d, ok := f.lookup(func(d data.Data) bool {
+				return d.Name() == head
+			}); ok {
+				return d, nil
+			}
+
+			return nil, errs.New(
+				errs.M("GetOwn: the frame of node %q has no data %q of its own",
+					f.nodeID, head),
+				errs.C(errorClass, errs.ObjectNotFound))
+		})
 }
 
 // resolveHead resolves a plain data name against the default scope: frame-first
@@ -389,15 +412,13 @@ func (f *Frame) Commit() ([]data.Change, error) {
 		return nil, err
 	}
 
-	batch := make([]data.Data, 0, len(f.outputs)+len(f.puts))
+	batch := make([]data.Data, 0, len(f.outputs.names)+len(f.puts.names))
 
-	for _, o := range f.outputs {
+	for _, o := range f.outputs.list() {
 		batch = append(batch, o)
 	}
 
-	for _, p := range f.puts {
-		batch = append(batch, p)
-	}
+	batch = append(batch, f.puts.list()...)
 
 	changes, err := f.plane.Commit(f.at, batch...)
 	if err != nil {
@@ -424,33 +445,34 @@ func (f *Frame) Discard() {
 }
 
 // lookup searches the frame's own groups in resolution order: inputs,
-// properties, puts. OUTPUTS are deliberately excluded — an output instance
+// properties, what BindLocal has given, puts, and each group in the order of its
+// declaration (ADR-010, §2.1). OUTPUTS are deliberately excluded — an output instance
 // is a write target, and resolving it would let a not-yet-filled output
 // shadow the data meant to fill it (the producer stage looks the fill value
 // up by the output's own ItemDefinition id). After ShowOutputs that stage is over, and the
 // filled ones come first.
 func (f *Frame) lookup(finder dataFinder) (data.Data, bool) {
 	if f.produced {
-		for _, out := range f.outputs {
+		for _, out := range f.outputs.list() {
 			if out.State().Name() == data.ReadyDataState.Name() && finder(out) {
 				return out, true
 			}
 		}
 	}
 
-	for _, in := range f.inputs {
+	for _, in := range f.inputs.list() {
 		if finder(in) {
 			return in, true
 		}
 	}
 
-	for _, pr := range f.props {
+	for _, pr := range append(f.props.list(), f.bound.list()...) {
 		if finder(pr) {
 			return pr, true
 		}
 	}
 
-	for _, pt := range f.puts {
+	for _, pt := range f.puts.list() {
 		if finder(pt) {
 			return pt, true
 		}
@@ -476,7 +498,7 @@ func (f *Frame) checkOpen(op string) error {
 func (f *Frame) instantiateParams(
 	op string,
 	defs []*data.Parameter,
-	dst map[string]*data.Parameter,
+	dst *group[*data.Parameter],
 ) error {
 	if err := f.checkOpen(op); err != nil {
 		return err
@@ -489,7 +511,7 @@ func (f *Frame) instantiateParams(
 				errs.C(errorClass, errs.EmptyNotAllowed))
 		}
 
-		if _, ok := dst[def.Name()]; ok {
+		if dst.has(def.Name()) {
 			return errs.New(
 				errs.M("%s: duplicate parameter name %q", op, def.Name()),
 				errs.C(errorClass, errs.DuplicateObject))
@@ -504,7 +526,7 @@ func (f *Frame) instantiateParams(
 				errs.E(err))
 		}
 
-		dst[def.Name()] = inst
+		dst.set(def.Name(), inst)
 	}
 
 	return nil
@@ -523,15 +545,4 @@ func instantiate(
 	}
 
 	return data.NewParameter(name, iae)
-}
-
-// paramList snapshots a parameter map into a slice.
-func paramList(m map[string]*data.Parameter) []*data.Parameter {
-	pp := make([]*data.Parameter, 0, len(m))
-
-	for _, p := range m {
-		pp = append(pp, p)
-	}
-
-	return pp
 }

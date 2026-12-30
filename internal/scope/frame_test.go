@@ -2,10 +2,12 @@ package scope
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/stretchr/testify/require"
 )
 
@@ -461,4 +463,84 @@ func TestFrameCommitAndDiscard(t *testing.T) {
 		require.NoError(t, pl.CloseScope(child))
 		require.Error(t, errOf(f.Commit()))
 	})
+}
+
+// sharedDef gives data of the names, all with one item definition.
+func sharedDef(t *testing.T, names ...string) []data.Data {
+	t.Helper()
+
+	dd := make([]data.Data, 0, len(names))
+
+	for _, n := range names {
+		p, err := data.ReadyValueParameter(
+			n, values.NewVariable(n), foundation.WithID("shared"))
+		require.NoError(t, err)
+
+		dd = append(dd, p)
+	}
+
+	return dd
+}
+
+// FIX-097 T-1: of several data with one item definition the first declared one answers, in
+// every run, whatever order a map has.
+func TestFrameLookupKeepsTheOrderOfDeclaration(t *testing.T) {
+	names := []string{"n7", "n3", "n5", "n1", "n6", "n2", "n4"}
+
+	params := make([]*data.Parameter, 0, len(names))
+	props := make([]*data.Property, 0, len(names))
+
+	for _, d := range sharedDef(t, names...) {
+		p, ok := d.(*data.Parameter)
+		require.True(t, ok)
+
+		params = append(params, p)
+
+		pr, err := data.NewProperty(p.Name(), p.ItemDefinition(), data.ReadyDataState)
+		require.NoError(t, err)
+
+		props = append(props, pr)
+	}
+
+	for name, fill := range map[string]func(*Frame) error{
+		"inputs":     func(f *Frame) error { return f.InstantiateInputs(params) },
+		"properties": func(f *Frame) error { return f.LoadProperties(props) },
+		"bound":      func(f *Frame) error { return f.BindLocal(sharedDef(t, names...)...) },
+		"puts":       func(f *Frame) error { return f.Put(sharedDef(t, names...)...) },
+		"outputs": func(f *Frame) error {
+			f.ShowOutputs()
+
+			return f.InstantiateOutputs(params)
+		},
+		"a property before what was bound": func(f *Frame) error {
+			return errors.Join(
+				f.BindLocal(sharedDef(t, "bound")...), f.LoadProperties(props))
+		},
+		"a repeated name keeps its place": func(f *Frame) error {
+			return errors.Join(
+				f.Put(sharedDef(t, names...)...), f.Put(sharedDef(t, "n4", "n7")...))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, f := newTestFrame(t)
+			require.NoError(t, fill(f))
+
+			d, err := f.GetDataByID("shared")
+			require.NoError(t, err)
+			require.Equal(t, "n7", d.Name())
+		})
+	}
+
+	_, f := newTestFrame(t)
+	require.NoError(t, f.InstantiateInputs(params))
+	require.NoError(t, f.InstantiateOutputs(params))
+
+	for _, pp := range [][]*data.Parameter{f.Inputs(), f.Outputs()} {
+		got := make([]string, 0, len(pp))
+		for _, p := range pp {
+			got = append(got, p.Name())
+		}
+
+		require.Equal(t, names, got)
+	}
 }

@@ -922,7 +922,7 @@ func (t *track) armWaiters(
 
 // registrationErr tells that a wait of en couldn't be registered.
 func registrationErr(
-	en flow.EventNode, d flow.EventDefinition, cause error,
+	en flow.Node, d flow.EventDefinition, cause error,
 ) error {
 	return errs.New(
 		errs.M("couldn't register event definitions"),
@@ -933,11 +933,11 @@ func registrationErr(
 		errs.E(cause))
 }
 
-// execOrdinal is the ordinal of the instance parking right now — the join key
+// execOrdinal is the ordinal of the iteration parking right now — the join key
 // the subscription set records a waiter under.
 //
 // Asked of the executor, which is the only thing that knows: a decorator's
-// live instance reports its own ordinal, and a plain activity is instance
+// live iteration reports its own ordinal, and a plain activity is iteration
 // zero of one.
 func (t *track) execOrdinal() int {
 	h := t.exec.Load()
@@ -1349,7 +1349,9 @@ func (t *track) holdSubscription(d flow.EventDefinition) (bool, error) {
 	// The holder subscribes to the conversation of the instance and to its own
 	// iteration. The key of another iteration comes with the hold of that one: until
 	// then nobody would take its message.
-	keys, iteration := inst.corr.conversation(), t.waitIteration(d)
+	known, iteration := inst.corr.conversation(), t.waitIteration(d)
+
+	keys := slices.Clone(known)
 	if iteration != nil && iteration.Value != "" {
 		keys = append(keys, iteration.Value)
 	}
@@ -1362,6 +1364,8 @@ func (t *track) holdSubscription(d flow.EventDefinition) (bool, error) {
 
 		return false, nil
 	}
+
+	inst.corr.catchUp(d, known)
 
 	return true, nil
 }
@@ -1523,7 +1527,12 @@ func (t *track) checkActivityWaitKind(
 	}
 
 	if _, ok := node.(interface{ CalledKey() string }); ok {
-		return true, t.parkCallActivity(node, atConstruction)
+		// each iteration makes a call of its own, as above
+		if e == nil && drivesOwnIteration(node) {
+			return true, nil
+		}
+
+		return true, t.parkCallActivity(e, node, atConstruction)
 	}
 
 	if ew, ok := node.(tasks.ExternalWorker); ok {
@@ -1533,7 +1542,7 @@ func (t *track) checkActivityWaitKind(
 				return true, nil
 			}
 
-			return true, t.parkServiceTask(node, atConstruction)
+			return true, t.parkServiceTask(e, node, atConstruction)
 		}
 	}
 
@@ -1596,15 +1605,31 @@ func (t *track) parkCompensationThrow(
 // waits on evtCh for the child instance's completion. Mid-run the loop is told
 // via evCallWaiting; at construction (a fork born ON a Call Activity, which runs
 // on the loop goroutine, where an emit would deadlock) the spawn path launches
-// the call via recordBornWaiter instead.
-func (t *track) parkCallActivity(node flow.Node, atConstruction bool) error {
+// the call via recordBornWaiter instead. An iteration e waits for a call of its own
+// (ADR-025, §2.13).
+func (t *track) parkCallActivity(
+	e *nodeExec, node flow.Node, atConstruction bool,
+) error {
+	ord := 0
+
+	if owner := t.activityOwner(); owner != nil {
+		ord = t.ordinalOf(e)
+		owner.parking(ord)
+	}
+
+	if e != nil {
+		e.parked.Store(true)
+	}
+
 	t.updateState(TrackWaitForEvent)
 
 	if !atConstruction && t.instance.State() == Active {
 		t.instance.emit(trackEvent{
-			kind:  evCallWaiting,
-			track: t,
-			node:  node,
+			kind:      evCallWaiting,
+			track:     t,
+			node:      node,
+			ord:       ord,
+			iterLocal: iterationDataOf(e),
 		})
 	}
 
@@ -1719,7 +1744,9 @@ func (t *track) humanTaskIdentity(e *nodeExec) (string, int) {
 // takes it back: it is the worker's idempotency key (ADR-021, §2.5). It is cleared
 // when the track leaves the node or the pass. One slot is enough, because a worker
 // task can't be a parallel Multi-Instance (snapshot.New refuses it).
-func (t *track) parkServiceTask(node flow.Node, atConstruction bool) error {
+func (t *track) parkServiceTask(
+	e *nodeExec, node flow.Node, atConstruction bool,
+) error {
 	t.m.Lock()
 	if t.taskID == "" {
 		t.taskID = string(tasks.MakeJobID(t.instance.ID()))
@@ -1732,10 +1759,11 @@ func (t *track) parkServiceTask(node flow.Node, atConstruction bool) error {
 
 	if !atConstruction && t.instance.State() == Active {
 		t.instance.emit(trackEvent{
-			kind:   evJobWaiting,
-			track:  t,
-			node:   node,
-			taskID: jobID,
+			kind:      evJobWaiting,
+			track:     t,
+			node:      node,
+			taskID:    jobID,
+			iterLocal: iterationDataOf(e),
 		})
 	}
 
@@ -1889,7 +1917,7 @@ func (t *track) parkForDelivery(
 	}
 
 	// THIS EXECUTION IS RUNNING AGAIN. The flag is what a sequential
-	// decorator reads to refuse advancing past a waiting instance
+	// decorator reads to refuse advancing past a waiting iteration
 	// (refuseIfParked), so leaving it set after the delivery arrived would
 	// stop the iteration one pass in.
 	if e != nil {
@@ -2771,7 +2799,7 @@ func (t *track) advance(succs []successor) error {
 	return nil
 }
 
-// unregisterEvent unregisters all EventNode events on instance. e is the execution
+// unregisterEvent ends the wait at the event node n. e is the execution
 // whose wait has ended, or nil if the track has only one.
 func (t *track) unregisterEvent(e *nodeExec, n flow.Node) error {
 	en, ok := n.(flow.EventNode)
@@ -2799,6 +2827,8 @@ func (t *track) unregisterEvent(e *nodeExec, n flow.Node) error {
 
 		if owner := t.activityOwner(); owner != nil {
 			if !owner.stopped(eDef, t.ordinalOf(e)) {
+				t.instance.refreshKeys(eDef.ID())
+
 				continue
 			}
 
@@ -2813,6 +2843,12 @@ func (t *track) unregisterEvent(e *nodeExec, n flow.Node) error {
 				errs.D(observability.AttrEventDefinitionID, eDef.ID()),
 				errs.D(observability.AttrEventDefinitionType, string(eDef.Type())),
 				errs.E(err))
+		}
+
+		// the instance has subscribed for a message, and stays subscribed for the
+		// iterations that still wait
+		if proc == t && eDef.Type() == flow.TriggerMessage && t.msgIterKeyName != "" {
+			t.instance.refreshKeys(eDef.ID())
 		}
 	}
 
@@ -2895,6 +2931,10 @@ func (t *track) deliver(
 			errs.M("node %q(%s) doesn't support event processing",
 				n.Name(), n.ID()),
 			errs.C(errorClass, errs.TypeCastingError))
+	}
+
+	if lost, ok := eDef.(*lostWait); ok {
+		return registrationErr(n, lost, lost.cause)
 	}
 
 	// The node only accepts or refuses the definition; a refused one replaces nothing.

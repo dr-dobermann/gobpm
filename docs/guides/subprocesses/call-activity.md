@@ -154,6 +154,32 @@ Behavior worth knowing — what happens when the caller's token reaches the node
   fact the child emits carries `parent_instance_id` and
   `call_activity_node_id`, stitching the trace across the boundary.
 
+## Repeated calls
+
+With `WithLoop` each iteration calls once and waits for **its own** instance:
+
+```go
+mi, _ := activities.NewMultiInstance(
+    activities.WithInputCollection("orders", "order"),
+    activities.WithOutputCollection("receipts", "receipt"))
+
+call, _ := activities.NewCallActivity("bill", "billing",
+    activities.WithLoop(mi),
+    activities.WithParameters(data.Input, param("order")),
+    activities.WithParameters(data.Output, param("receipt")))
+```
+
+- An input is looked for in the iteration first, so `order` is the order of this
+  iteration. The called instance sees no other value of the iteration.
+  `loopCounter` can't be an input, because its name belongs to the engine.
+- An output belongs to the iteration that has called: `receipts` has the receipts in
+  the order of `orders`, whichever instance ends first.
+- If a `WithCompletionCondition` holds, a boundary event interrupts the activity or one
+  of the calls fails, the instances that still run are terminated, and their outputs
+  aren't taken.
+- For now a failed call fails the whole activity, and a retry calls all instances anew
+  ([#339](https://github.com/dr-dobermann/gobpm/issues/339)).
+
 ## Restarts
 
 With a configured repository the **child is a durable instance of its
@@ -163,7 +189,7 @@ call. Restart recovery restores **both ends and re-links them** — the
 caller re-parks without re-invoking (never a duplicate child), and the
 child's terminal outcome reaches the restored caller exactly as it
 would a resident one, even when the child finished while the engine
-was down. A missing record on either side fails the restore loudly.
+was down. In a repeated call each iteration finds its own child again. A missing record on either side fails the restore loudly.
 The engine's discovery keeps the two apart:
 `Instances(InstanceQuery{Kind: KindRoots})` lists callers as
 processes, and `Instances(InstanceQuery{ParentID: id})` lists one

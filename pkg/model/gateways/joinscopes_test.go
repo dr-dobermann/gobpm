@@ -100,9 +100,8 @@ func joinProbes(t *testing.T) map[string]joinProbe {
 
 			require.NoError(t, cg.Record(scopeID, flowID, trackID))
 
-			dec, err := cg.Recheck(scopeID, guardTrue, everyFlow{})
+			dec, err := cg.Recheck(scopeID, guardTrue)
 			require.NoError(t, err)
-			require.False(t, dec.Aborted)
 
 			return dec.Fired, dec.Merged
 		},
@@ -315,7 +314,7 @@ func TestUnknownScope(t *testing.T) {
 				require.Empty(t, merged)
 
 			case exec.ActivationJoin:
-				dec, err := j.Recheck("none", guardTrue, stubChecker{})
+				dec, err := j.Recheck("none", guardTrue)
 				require.NoError(t, err)
 				require.Equal(t, exec.Decision{}, dec)
 			}
@@ -384,7 +383,7 @@ func TestTheSurvivorOfAFiring(t *testing.T) {
 		record(t, cg, in[0], in[1])
 	}
 
-	dec, err := cg.Recheck("s", guardTrue, everyFlow{})
+	dec, err := cg.Recheck("s", guardTrue)
 	require.NoError(t, err)
 	require.Equal(t, exec.Decision{Fired: true, Survivor: "t2",
 		Merged: []string{"t1"}, Flows: []string{a, b}}, dec)

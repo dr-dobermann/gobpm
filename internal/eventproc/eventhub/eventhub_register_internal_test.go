@@ -2,6 +2,7 @@ package eventhub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/enginert"
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
+	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/goexpr"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
@@ -60,8 +62,11 @@ func TestRegisterEventConcurrent(t *testing.T) {
 	defer cancel()
 	require.NoError(t, hub.Start(ctx))
 
-	// a far-future timer shared by all registrations.
-	eDef := timerAt(time.Now().Add(time.Hour))
+	// a signal shared by all registrations; a timer isn't shared (TestEachTimerIsItsOwn)
+	sig, err := events.NewSignal("shared", nil)
+	require.NoError(t, err)
+	eDef, err := events.NewSignalEventDefinition(sig)
+	require.NoError(t, err)
 
 	const n = 12
 
@@ -213,7 +218,9 @@ func TestWaiterFired(t *testing.T) {
 	})
 
 	t.Run("unknown waiter rejected", func(t *testing.T) {
+		facts.ids = nil
 		err := hub.WaiterFired("nope", "w")
+		require.Equal(t, []string{"w"}, facts.ids, "it has fired all the same")
 		require.Error(t, err)
 
 		var ae *errs.ApplicationError
@@ -288,4 +295,43 @@ func TestWaiterFired(t *testing.T) {
 	require.NotEmpty(t, facts.free)
 	require.NotContains(t, facts.free, false,
 		"the host is told without the lock of the hub")
+}
+
+// losesOnce counts how often a processor hears that its wait is lost.
+type losesOnce struct {
+	eventproc.EventProcessor
+
+	heard chan error
+}
+
+func (l *losesOnce) WaitLost(_ flow.EventDefinition, cause error) { l.heard <- cause }
+
+// FIX-063 T-14: a failed waiter leaves the registry, and its processors hear of the loss
+// once, though several callers see the failure.
+func TestAFailedWaiterIsBuriedOnce(t *testing.T) {
+	hub, err := New(enginert.Default())
+	require.NoError(t, err)
+	require.NoError(t, data.CreateDefaultStates())
+	require.NoError(t, hub.Start(t.Context()))
+
+	ep := mockeventproc.NewMockEventProcessor(t)
+	ep.EXPECT().ID().Return("waits").Maybe()
+
+	loser := &losesOnce{EventProcessor: ep, heard: make(chan error, 2)}
+	eDef := events.MustMessageEventDefinition(
+		bpmncommon.MustMessage("lost", data.MustItemDefinition(values.NewVariable(""))), nil)
+	require.NoError(t, hub.RegisterEvent(loser, eDef))
+
+	w := hub.waiters[eDef.ID()]
+	cause := errors.New("refused")
+
+	for range 2 {
+		hub.buryFailed(w, cause)
+	}
+
+	require.Empty(t, hub.waiters)
+	require.ErrorIs(t, <-loser.heard, cause)
+	require.Never(t, func() bool { return len(loser.heard) > 0 },
+		20*time.Millisecond, 5*time.Millisecond)
+	require.NoError(t, w.Stop())
 }

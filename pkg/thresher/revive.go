@@ -27,6 +27,11 @@ func (t *Thresher) rebuildAndContinue(
 	pending *instance.PendingTrigger,
 	extra ...instance.Option,
 ) error {
+	// a rebuilt instance arms all its waits, the lost one too
+	if pending != nil && pending.Lost != nil {
+		pending = nil
+	}
+
 	return t.rebuild(revival{
 		id: instanceID, purpose: claimToWake, pending: pending, opts: extra})
 }

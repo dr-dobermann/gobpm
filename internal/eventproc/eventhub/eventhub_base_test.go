@@ -156,6 +156,7 @@ func TestUnregisterEvent_BaseErrors(t *testing.T) {
 		require.NoError(t, hub.Start(ctx))
 
 		mockProcessor := mockeventproc.NewMockEventProcessor(t)
+		mockProcessor.EXPECT().ID().Return("nobody")
 
 		err = hub.UnregisterEvent(mockProcessor, "some-event-id")
 		require.Error(t, err)

@@ -13,6 +13,12 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
+	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
+	"github.com/dr-dobermann/gobpm/pkg/model/events"
+	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/model/options"
+	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/repository"
 	"github.com/dr-dobermann/gobpm/pkg/repository/memrepo"
 )
@@ -159,4 +165,58 @@ func TestSettledChildRootDataUndecodable(t *testing.T) {
 
 	_, err := newSettledChild("kid", rec)
 	require.ErrorContains(t, err, "root data doesn't decode")
+}
+
+// FIX-096 T-9: an optional output that a contracted process hasn't produced doesn't flow,
+// also when the caller reads it from the record (ADR-040, §2.3).
+func TestASettledChildKeepsItsContract(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	th, err := New("contract", WithoutBanner(), WithoutStartupConfig())
+	require.NoError(t, err)
+
+	rec := func(process string) repository.InstanceRecord {
+		return terminalRecord(t, &checkpoint.Document{
+			InstanceID: "kid", ProcessID: process, Version: 1, Status: "Completed",
+			Scopes: []checkpoint.ScopeRecord{{Path: "/p"}},
+		})
+	}
+
+	for name, opts := range map[string][]options.Option{
+		"contracted": {data.WithOutputs(data.MustParameter("x",
+			data.MustItemAwareElement(data.MustItemDefinition(values.NewVariable(0),
+				foundation.WithID("x")), data.ReadyDataState), data.Optional()))},
+		"free": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, err := process.New(name, append(opts, foundation.WithID(name))...)
+			require.NoError(t, err)
+			start, err := events.NewStartEvent("s")
+			require.NoError(t, err)
+			end, err := events.NewEndEvent("e")
+			require.NoError(t, err)
+			require.NoError(t, p.Add(start))
+			require.NoError(t, p.Add(end))
+			_, err = flow.Link(start, end)
+			require.NoError(t, err)
+			_, err = th.RegisterProcess(p)
+			require.NoError(t, err)
+
+			c, err := th.settledChildOf("kid", rec(name))
+			require.NoError(t, err)
+
+			out, err := c.Outputs([]string{"x"})
+			if opts == nil {
+				require.ErrorContains(t, err, "no declared output")
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, []data.Data{nil}, out)
+		})
+	}
+
+	_, err = th.settledChildOf("kid", repository.InstanceRecord{Payload: []byte("no")})
+	require.Error(t, err)
 }

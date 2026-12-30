@@ -172,7 +172,7 @@ registration is required:
 **Descriptive attributes** — free-form by design, no registration required:
 `action`, `attempts`, `backoff`, `candidates`, `chosen_flows`, `loop_counter`,
 `ordinal`, `output_count`, `reason`, `row_count`, `rule_count`, `script_format`,
-`selected_by`, `stage`, `stop_reason`, `transaction_method`, plus one-off counts
+`selected_by`, `stage`, `stop_reason`, `transaction_method`, `waiting_joins`, plus one-off counts
 and durations (`deadline`, `duration`, a `processors`/`catchers` count).
 
 **A canonical key is absent when its value is not known, never approximated.**

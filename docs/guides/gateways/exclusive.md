@@ -16,7 +16,7 @@ constructor, options, how it decides, and its runtime behavior.
 
 | | |
 |---|---|
-| BPMN category | Gateway → **Exclusive Gateway** (§13.3.2) — data-based XOR decision |
+| BPMN category | Gateway → **Exclusive Gateway** (§13.4.2) — data-based XOR decision |
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/gateways` |
 | Type | `gateways.ExclusiveGateway` (embeds `gateways.Gateway`) |
 | Inherits | the `Gateway` attributes — direction, default flow, the shared flow-condition machinery |

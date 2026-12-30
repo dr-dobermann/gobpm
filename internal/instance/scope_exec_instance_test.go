@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -63,10 +64,11 @@ func TestCompositeInstanceCarriesItsOwnScope(t *testing.T) {
 		"instance 2 opens sp-<id>-2, not the node's shared sp-<id>")
 	require.Equal(t, 2, req.ordinal,
 		"and reports its OWN ordinal as its Opened fact (SRD-056.A FR-14)")
-	require.Equal(t, append([]miBinding{{name: "loopCounter", value: 2}},
-		iterationBindings(host.scopePath.String(), d.iterKind(), node, 2)...),
+	require.Equal(t, slices.Concat([]miBinding{{name: "loopCounter", value: 2}},
+		iterationBindings(host.scopePath.String(), d.iterKind(), node, 2),
+		iterationCounts{}.binds()),
 		req.binds, "a cardinality-driven iteration has no input item")
-	require.Len(t, req.binds, 4)
+	require.Len(t, req.binds, 8)
 	require.Nil(t, req.capture,
 		"an activity assembling no output allocates no capture cell")
 }
@@ -90,9 +92,10 @@ func TestCompositeInstanceSplitsItsInputItem(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t,
-		append(append([]miBinding{{name: "loopCounter", value: 1}},
-			iterationBindings(host.scopePath.String(), d.iterKind(), node, 1)...),
-			miBinding{name: "item", value: any("b")}),
+		slices.Concat([]miBinding{{name: "loopCounter", value: 1}},
+			iterationBindings(host.scopePath.String(), d.iterKind(), node, 1),
+			iterationCounts{}.binds(),
+			[]miBinding{{name: "item", value: any("b")}}),
 		e.(*scopeExec).binds)
 }
 
@@ -140,43 +143,30 @@ func TestCaptureInstanceOutputReadsTheDrainingScope(t *testing.T) {
 	c := &iterationCapture{item: "result"}
 	entry := &scopeEntry{host: host, node: node, capture: c}
 
-	require.NoError(t,
-		ls.captureIterationOutput(t.Context(), entry, host.scopePath, false))
-	require.True(t, c.filled)
+	ls.captureIterationOutput(t.Context(), entry, host.scopePath)
 	require.Equal(t, 42, c.value)
 }
 
-// TestCaptureInstanceOutputWithNothingToCapture: an instance with no cell,
-// or a cell naming no item, has nothing to read and says so quietly — that
-// is an activity assembling no output at all.
-//
-// A DECLARED item the body never produced is the opposite case and faults,
-// as it does for a sequential composite: publishing a nil slot would make
-// the assembled collection lie about what the instances returned.
+// FIX-096: an output that the body has not produced is an empty slot, and a value of the
+// scope around the activity isn't taken for it.
 func TestCaptureInstanceOutputWithNothingToCapture(t *testing.T) {
-	_, ls, node, host := decoratorFixture(t)
+	inst, ls, node, host := decoratorFixture(t)
+	require.NoError(t, inst.sc.bindDataItemAt(host.scopePath, "outer", 1))
 
-	for name, entry := range map[string]*scopeEntry{
-		"no cell at all": {host: host, node: node},
-		"cell names no item": {
-			host: host, node: node, capture: &iterationCapture{}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			require.NoError(t,
-				ls.captureIterationOutput(t.Context(), entry, host.scopePath, false))
+	child, err := host.scopePath.Append("body")
+	require.NoError(t, err)
+	require.NoError(t, inst.sc.plane.OpenScope(child))
 
-			if entry.capture != nil {
-				require.False(t, entry.capture.filled)
-			}
-		})
+	ls.captureIterationOutput(
+		t.Context(), &scopeEntry{host: host, node: node}, child)
+
+	for _, item := range []string{"", "absent", "outer"} {
+		c := &iterationCapture{item: item}
+		ls.captureIterationOutput(t.Context(),
+			&scopeEntry{host: host, node: node, capture: c}, child)
+		require.Nil(t, c.value, item)
+		require.NoError(t, c.failed())
 	}
-
-	require.Error(t, ls.captureIterationOutput(t.Context(),
-		&scopeEntry{
-			host: host, node: node,
-			capture: &iterationCapture{item: "absent"},
-		}, host.scopePath, false),
-		"a declared output item the body did not produce is a fault")
 }
 
 // TestInstanceScopesOfFindsOneHostsScopes pins the lookup that replaces the
@@ -292,7 +282,7 @@ func TestCollectOutputStagesAFilledCell(t *testing.T) {
 	run := parallelRun{
 		outs: newIterationOutputs(3),
 		caps: map[int]*iterationCapture{
-			0: {item: "result", value: "done", filled: true},
+			0: {item: "result", value: "done"},
 			1: {item: "result"}, // opened, produced no output
 			// 2 is a leaf instance: no cell at all
 		},
@@ -303,9 +293,6 @@ func TestCollectOutputStagesAFilledCell(t *testing.T) {
 	}
 
 	require.Equal(t, []any{"done", nil, nil}, run.outs.values)
-	require.Equal(t, []bool{true, false, false}, run.outs.filled,
-		"only a FILLED cell claims its slot — the other two stay open for "+
-			"a leaf's own frame capture, or stay nil like a canceled one")
 }
 
 // TestIterationResultKeepsComposites (FIX-043): a scalar is collected as its
@@ -417,6 +404,7 @@ func TestIterationWithoutWaitFailsItsRun(t *testing.T) {
 
 	_, err := d.applyParallel(t.Context(), miIterator{}, parallelRun{
 		n: 1, launched: 1, states: make([]string, 1),
+		outs:       newIterationOutputs(1),
 		execs:      map[int]activityExec{0: &nodeExec{}},
 		cancelRest: func() { stopped = true },
 	}, d.step)
@@ -424,20 +412,24 @@ func TestIterationWithoutWaitFailsItsRun(t *testing.T) {
 	require.True(t, stopped)
 }
 
-// TestTakeWithoutOutput (FIX-043): an iteration that gave no output leaves its slot
-// open, so the slot isn't taken for a result that is nil.
-func TestTakeWithoutOutput(t *testing.T) {
+// TestResultOfAsksOnlyTheIteration (FIX-096): what an iteration hasn't produced itself is no
+// result, also if the scope around it has a value under that name.
+func TestResultOfAsksOnlyTheIteration(t *testing.T) {
 	inst, _, _, _ := decoratorFixture(t)
+	require.NoError(t, inst.sc.bindDataItemAt(inst.sc.root, "outer", 1))
 
 	f, err := inst.sc.openFrameAt("take", "node", inst.sc.root)
 	require.NoError(t, err)
 
 	defer f.Discard()
 
-	outs := newIterationOutputs(1)
-	outs.take(t.Context(), 0, f, "absent")
-	require.Equal(t, []any{nil}, outs.values)
-	require.Equal(t, []bool{false}, outs.filled)
+	require.Nil(t, resultOf(t.Context(), f.GetOwn, "absent"))
+	require.Nil(t, resultOf(t.Context(), f.GetOwn, "outer"))
+
+	own, err := localData([]miBinding{{name: "outer", value: 2}})
+	require.NoError(t, err)
+	require.NoError(t, f.BindLocal(own...))
+	require.Equal(t, 2, resultOf(t.Context(), f.GetOwn, "outer"))
 }
 
 // TestSeededEligibility: the verdict comes from the checkpoint, and is absent

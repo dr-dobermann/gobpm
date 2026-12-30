@@ -157,11 +157,11 @@ INFO InstanceState Completed instance_id=4425642140267283287
 
 ## Synchronizing joins
 
-A converging parallel or inclusive gateway does more than `Exec`: it must
-**synchronize** several incoming flows before it fires. Such a node implements
-`exec.SynchronizingJoin` — `NodeExecutor` plus an `Arrive` method the loop calls
-per inbound token to ask "is the join complete yet?". It names the execution scope of the
-token, because each iteration of a Sub-Process joins its own branches. The token model is
+A converging parallel, inclusive or complex gateway does more than `Exec`: it must
+**synchronize** several incoming flows before it fires. It keeps the arrivals of its tokens, apart for every execution scope,
+because each iteration of a Sub-Process joins its own branches, and it fires by the rule of its
+type. BPMN has a closed set of gateways and the engine implements all of them, so there is no
+interface for a join of your own. The token model is
 unchanged; only the gating differs. See [Process, instance, track,
 token](execution-model.md) for the fork/join walkthrough.
 

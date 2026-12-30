@@ -241,6 +241,6 @@ func TestEvalBoolAtHostFrameError(t *testing.T) {
 	host.scopePath = scope.DataPath("/does/not/exist")
 
 	_, err := host.evalBoolAtHost(
-		t.Context(), "cond", "n", attrAtLeast(t, "numberOfInstances", 1))
+		t.Context(), "cond", "n", attrAtLeast(t, "numberOfInstances", 1), nil)
 	require.Error(t, err)
 }

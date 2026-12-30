@@ -182,7 +182,7 @@ func (i *Instance) loop(ctx context.Context, initial []*track) {
 
 ### 4.5 Механика join — вне области
 
-Семантика join/merge (синхронизирующий join, несинхронизирующий merge, OR-join, Event-Based Gateway) **не** часть этого ядра рантайма. Она определена в [ADR-005 Gateways & Joins](../ADR-005-gateways-and-joins.md). Сегодня в рантайме нет учёта join: узел, до которого дошли несколько track'ов, исполняется по разу на каждое прибытие.
+Семантика join/merge (синхронизирующий join, несинхронизирующий merge, OR-join, Event-Based Gateway) **не** часть этого ядра рантайма. Она определена в [ADR-005 Gateways & Joins](../ADR-005-gateways-and-joins.md).
 
 ### 4.6 Каскад отмены через context
 

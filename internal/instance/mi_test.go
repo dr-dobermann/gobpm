@@ -544,7 +544,8 @@ func TestMultiInstanceNonBoolCompletion(t *testing.T) {
 }
 
 // TestMultiInstanceOutputItemMissing: an output-collecting Multi-Instance whose
-// body never produces the outputDataItem faults when the item is captured.
+// body never produces the outputDataItem publishes an empty slot for each iteration
+// (FIX-096).
 func TestMultiInstanceOutputItemMissing(t *testing.T) {
 	var count atomic.Int32
 
@@ -555,8 +556,14 @@ func TestMultiInstanceOutputItemMissing(t *testing.T) {
 	inst := miSubProcessInstance(t, &count, mi)
 	runToDone(t, inst)
 
-	require.NotEqual(t, Completed, inst.State(),
-		"a missing outputDataItem faults the instance")
+	require.Equal(t, Completed, inst.State())
+
+	d, err := inst.sc.plane.GetData(inst.sc.root, "coll")
+	require.NoError(t, err)
+
+	coll, ok := d.Value().(data.Collection)
+	require.True(t, ok)
+	require.Equal(t, []any{nil, nil, nil}, coll.GetAll(t.Context()))
 }
 
 // TestMIEvalCompletionFrameError covers evalCompletion's defensive frame-open
@@ -574,7 +581,7 @@ func TestMIEvalCompletionFrameError(t *testing.T) {
 	tr.scopePath = scope.DataPath("/does/not/exist")
 
 	_, err = miIterator{mi: mi}.evalCompletion(
-		context.Background(), tr, node)
+		context.Background(), tr, node, nil)
 	require.Error(t, err)
 }
 
@@ -632,78 +639,6 @@ func TestDrivesOwnIteration(t *testing.T) {
 	require.False(t, drivesOwnIteration(evNode))
 }
 
-// TestMICounterSumInvariant (T-16, SRD-090.A): BPMN Table 10.30 states an
-// invariant over the Multi-Instance runtime attributes —
-// numberOfTerminatedInstances + numberOfCompletedInstances +
-// numberOfActiveInstances always sums to numberOfInstances.
-//
-// gobpm satisfies it BY CONSTRUCTION: the active count is derived as
-// n − completed − terminated rather than tracked alongside the other two, so
-// the three cannot drift apart. That is exactly why it is worth a test —
-// a construction-satisfied invariant has no failing case to notice, and the
-// change that would break it (tracking `active` separately, which reads as a
-// harmless refactor) would break it silently.
-//
-// White-box over the binding, deliberately: the live progression is already
-// covered end to end by TestMultiInstanceRuntimeCounters and the parallel
-// attribute tests, but neither reaches a state with a NON-ZERO terminated
-// count — the instances a fired completionCondition cancels never run, so
-// nothing inside the activity is left to read the counters afterwards.
-func TestMICounterSumInvariant(t *testing.T) {
-	require.NoError(t, data.CreateDefaultStates())
-
-	inst, _ := openInstance(t)
-
-	host := &track{
-		BaseElement: *foundation.MustBaseElement(),
-		instance:    inst,
-		scopePath:   inst.sc.root,
-	}
-
-	read := func(t *testing.T, name string) int {
-		t.Helper()
-
-		d, err := inst.sc.plane.GetData(host.scopePath, name)
-		require.NoError(t, err)
-
-		n, ok := d.Value().Get(t.Context()).(int)
-		require.True(t, ok, "%s is an integer attribute", name)
-
-		return n
-	}
-
-	// active is STATED by the caller now (M3g), so the cases carry the value
-	// a PARALLEL publisher derives — n − completed − terminated — which is
-	// the shape that satisfies both of Table 10.30's clauses at once.
-	for name, c := range map[string]struct{ n, completed, terminated int }{
-		"nothing has happened yet":      {5, 0, 0},
-		"some completed":                {5, 2, 0},
-		"a completionCondition fired":   {5, 2, 3},
-		"every instance completed":      {5, 5, 0},
-		"every instance was terminated": {5, 0, 5},
-		"one instance, done":            {1, 1, 0},
-	} {
-		t.Run(name, func(t *testing.T) {
-			require.NoError(t, host.bindMICounters(
-				c.n, c.n-c.completed-c.terminated, c.completed, c.terminated))
-
-			total := read(t, "numberOfInstances")
-			active := read(t, "numberOfActiveInstances")
-			completed := read(t, "numberOfCompletedInstances")
-			terminated := read(t, "numberOfTerminatedInstances")
-
-			require.Equal(t, c.n, total)
-			require.Equal(t, c.completed, completed)
-			require.Equal(t, c.terminated, terminated)
-
-			require.Equal(t, total, terminated+completed+active,
-				"Table 10.30: terminated + completed + active == total")
-			require.GreaterOrEqual(t, active, 0,
-				"a negative active count would satisfy the sum and mean nothing")
-		})
-	}
-}
-
 // TestSequentialMICountsTerminatedInstances (T-16, sequential half — the one
 // that fails before SRD-090.A M3g).
 //
@@ -720,10 +655,8 @@ func TestMICounterSumInvariant(t *testing.T) {
 // Once nothing is running, every instance is completed or terminated and the
 // sum is exact.
 //
-// End-to-end rather than over the binder: the first version of this test
-// exercised `bindMICounters` directly with explicit triples, which is the one
-// publisher that was already correct, so it passed while the sequential path
-// was wrong.
+// The counts are read from RUNTIME/ITERATIONS, because nothing of the activity stays in the
+// scope around it (FIX-096).
 func TestSequentialMICountsTerminatedInstances(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 
@@ -747,35 +680,18 @@ func TestSequentialMICountsTerminatedInstances(t *testing.T) {
 
 	require.Equal(t, Completed, inst.State())
 
-	read := func(name string) int {
-		t.Helper()
+	fact := inst.iterations.byActivity[findNode(t, inst.s, "body").ID()]
 
-		d, rerr := inst.sc.plane.GetData(inst.sc.root, name)
-		require.NoError(t, rerr, "%s is published at the host scope", name)
+	// TWO, which is what `>= 2` means: the condition sees the iteration that has just
+	// completed (BPMN §13.3.7).
+	require.Equal(t, 2, fact.Completed)
+	require.Equal(t, total-2, fact.Terminated,
+		"the instances the fired condition cancelled are TERMINATED")
+	require.Equal(t, total, fact.Total)
 
-		n, ok := d.Value().Get(t.Context()).(int)
-		require.True(t, ok, "%s is an integer attribute", name)
-
-		return n
-	}
-
-	active := read("numberOfActiveInstances")
-	completed := read("numberOfCompletedInstances")
-	terminated := read("numberOfTerminatedInstances")
-
-	// TWO, which is what `>= 2` means. Until M3h the condition was evaluated
-	// against the count published at the START of the pass — one completion
-	// behind — so it stopped after THREE. This assertion was written to
-	// document that lag and now pins its absence.
-	require.Equal(t, 2, completed,
-		"the condition sees the instance that just completed (§13.3.7)")
-	require.Equal(t, 0, active, "nothing runs once the activity has stopped")
-	require.Equal(t, total-completed, terminated,
-		"the instances the fired condition cancelled are TERMINATED, not "+
-			"absent — this is the assertion that fails before M3g")
-
-	require.Equal(t, total, terminated+completed+active,
-		"Table 10.30's sum, at the terminal state where it is satisfiable")
+	_, err = inst.sc.plane.GetData(
+		inst.sc.root, data.NumberOfCompletedInstancesName)
+	require.Error(t, err)
 }
 
 // TestIteratedActivityIsOneStepOfItsToken (SRD-090.A M3f): an activity that

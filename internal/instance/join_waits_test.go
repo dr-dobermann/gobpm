@@ -378,9 +378,9 @@ func TestAJoinWaitsForABoundaryEvent(t *testing.T) {
 	t.Run("complex 2, the activity ends", func(t *testing.T) {
 		m := start(t, "complex 2", false)
 		m.host.release(1)
-		eventually(t, "the instance has ended",
-			func() bool { return m.inst.State() == Terminated })
-		require.ErrorContains(t, m.inst.LastErr(), "unsatisfiable")
+		eventually(t, "the join can't fire any more",
+			func() bool { return len(m.cp.facts.stalled()) == 1 })
+		require.Equal(t, Active, m.inst.State())
 		require.Zero(t, m.after.calls.Load())
 	})
 }

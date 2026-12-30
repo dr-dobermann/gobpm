@@ -345,12 +345,19 @@ func TestAPassWithoutItsResultIsNotCompleted(t *testing.T) {
 	// no scope is open there, so nothing can be read
 	entry.capture = newIterationCapture("",
 		newResultAssembly(mappedResult(t), 1), 0)
-	require.True(t, ls.takeIteration(context.Background(), entry, "/gone", false))
+	require.True(t, ls.takeIteration(context.Background(), entry, "/gone"))
 	require.Error(t, entry.capture.failed())
 	require.Zero(t, m.completed)
 
-	entry.capture = newIterationCapture("absent", nil, 0)
-	require.False(t, ls.takeIteration(context.Background(), entry, "/gone", false))
+	// the slot that the result belongs to doesn't exist
+	entry.capture = nil
+	host.miState = &miState{
+		staging:    values.NewArray[any](),
+		outputItem: "result",
+	}
+	require.NoError(t, ls.inst.sc.bindDataItemAt(host.scopePath, "result", 1))
+	host.setLoopCounter(5)
+	require.False(t, ls.takeIteration(context.Background(), entry, host.scopePath))
 	require.True(t, ls.stopping)
 	require.Zero(t, m.completed)
 }

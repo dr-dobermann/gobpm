@@ -339,6 +339,7 @@ func TestAHeldBoundaryNamesItsIteration(t *testing.T) {
 
 	w.held = true
 	ls.watchers[w.host.ID()] = []*boundaryWatch{w}
+	ls.position[w.host.ID()] = w.boundary
 	ls.retakeBoundaryHolds(w.host.ID())
 	require.False(t, w.held)
 	require.ErrorContains(t, inst.LastErr(), "declined")

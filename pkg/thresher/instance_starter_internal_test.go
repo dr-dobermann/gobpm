@@ -848,6 +848,8 @@ func TestCorrelationKeyReleasedAfterInstanceEnds(t *testing.T) {
 		return len(settledInstanceIDs(t, th)) == 1
 	}, 3*time.Second, 10*time.Millisecond, "the first instance must finish")
 
+	first := settledInstanceIDs(t, th)[0]
+
 	// the SAME key again: a finished conversation is not a conversation.
 	require.NoError(t, broker.Publish(ctx,
 		messaging.Envelope{Name: "order placed", Payload: "ORD-42"}))
@@ -856,13 +858,16 @@ func TestCorrelationKeyReleasedAfterInstanceEnds(t *testing.T) {
 		3*time.Second, 10*time.Millisecond,
 		"a repeat business key must start a new instance once the first ended")
 
-	// and the reservation now names the SECOND instance, not the first.
-	th.m.Lock()
-	owner := th.seenKeys[nsKeyFor(proc.ID(), "ORD-42")]
-	th.m.Unlock()
+	// And the reservation names the SECOND instance, not the first. It does so a moment after
+	// the instance is known: until then the start is in flight.
+	require.Eventually(t, func() bool {
+		th.m.Lock()
+		defer th.m.Unlock()
 
-	require.NotEmpty(t, owner)
-	require.NotEqual(t, keyInFlight, owner)
+		owner := th.seenKeys[nsKeyFor(proc.ID(), "ORD-42")]
+
+		return owner != keyInFlight && owner != first
+	}, 3*time.Second, 10*time.Millisecond, "the reservation names the second instance")
 }
 
 // TestForgetCancelsInstanceContext is FIX-036 M8 (found by the independent

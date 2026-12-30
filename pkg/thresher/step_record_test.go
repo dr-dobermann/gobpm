@@ -3,6 +3,7 @@ package thresher_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -190,7 +191,8 @@ func passesDone(t *testing.T, repo repository.Repository, id string, n int) {
 	}, 5*time.Second, time.Millisecond, "the record shows %d passes", n)
 }
 
-// tornSpy counts the records whose data isn't that of the steps which the record shows as over.
+// tornSpy counts the records whose data isn't that of the steps which the record shows as
+// over. Each step writes data of its own, because parallel ones end in any order.
 type tornSpy struct {
 	repository.Repository
 	saves atomic.Int32
@@ -214,8 +216,8 @@ func (s *tornSpy) Save(ctx context.Context, rec repository.InstanceRecord) error
 		}
 
 		for _, d := range dd {
-			if d.Name() == "total" {
-				total, _ = d.Value().Get(ctx).(int)
+			if strings.HasPrefix(d.Name(), "result-") {
+				total++
 			}
 		}
 	}
@@ -282,9 +284,10 @@ func TestARecordHoldsTheDataOfItsSteps(t *testing.T) {
 				op, err := gooper.New(id,
 					func(context.Context, service.DataReader, *data.ItemDefinition,
 					) (*data.ItemDefinition, error) {
-						return data.MustItemDefinition(
-							values.NewVariable(int(total.Add(1))),
-							foundation.WithID("total")), nil
+						n := int(total.Add(1))
+
+						return data.MustItemDefinition(values.NewVariable(n),
+							foundation.WithID(fmt.Sprintf("result-%d", n))), nil
 					})
 				require.NoError(t, err)
 

@@ -60,7 +60,11 @@ import (
 // all of them. A Schema ≤ 7 document has none of this. Its waiting tokens get the free
 // flows if their number leaves no doubt; otherwise it refuses to restore (ADR-033,
 // §2.10).
-const CurrentSchema = 8
+//
+// 8 → 9 gave a call the ordinal of its iteration, and a fan-out the iteration that
+// completed last (ADR-025, §2.13). A Schema ≤ 8 document with a call at an iterated
+// activity can't tell which iteration has made it, and refuses to restore.
+const CurrentSchema = 9
 
 // Document is one instance's durable state (ADR-033, §2.1): identity + the
 // version pin, status, the scope table, conversation keys, the compensation
@@ -130,6 +134,13 @@ type Document struct {
 	// in a Schema-1 document, which is why the field is optional rather than a
 	// migration.
 	Boundaries []BoundaryRecord `json:"boundaries,omitempty"`
+	// Handlers are the armed Event Sub-Processes with a timer or a condition (ADR-033,
+	// §2.1, item 10). Any other one is derived. Without the table a timer and a condition
+	// begin anew.
+	Handlers []HandlerRecord `json:"handlers,omitempty"`
+	// Interrupted are the paths of the scopes that an interrupting Event Sub-Process has
+	// taken. No Event Sub-Process is armed there any more, also when the handler is over.
+	Interrupted []string `json:"interrupted,omitempty"`
 	// Incidents is the incident table (Schema 3) — open AND closed: a
 	// dead-lettered incident's record is the durable dead letter (ADR-036,
 	// §2.5), so closing never removes it.
@@ -332,6 +343,9 @@ type CallRecord struct {
 	ChildID string `json:"child_id"`
 	NodeID  string `json:"node_id"`
 	TrackID string `json:"track_id"`
+	// Ordinal is the iteration that has made the call, 0 for an activity without
+	// iterations (Schema 9).
+	Ordinal int `json:"ordinal,omitempty"`
 }
 
 // MIRecord is a sequential MI / Standard Loop position: passes fully
@@ -341,6 +355,9 @@ type CallRecord struct {
 // fired. Names (inputItem, outputRef, …) derive from the node and are
 // never stored.
 type MIRecord struct {
+	// Last is IterationRecord.Last; a restore fills it.
+	Last *int `json:"-"`
+
 	Staging      json.RawMessage `json:"staging,omitempty"`
 	N            int             `json:"n,omitempty"`
 	Completed    int             `json:"completed"`
@@ -350,13 +367,12 @@ type MIRecord struct {
 // IterationEntry is ONE iteration of an iterated activity (Schema 6, ADR-025,
 // §2.13): its 0-based ordinal, which identifies it in the record, and whether it is
 // running or completed. The token view and an incident don't report iterations
-// (#339). ChildID is meant for the called instance of an iteration; nothing writes
-// it (#336).
+// (#339). A CallRecord names the called instance of an iteration.
 //
 // Frames are deliberately absent: the split item is the collection
-// element at the ordinal and the counter IS the ordinal, both recomputed
-// (ADR-025, §2.4 fixes cardinality once, so the collection cannot
-// shift underneath).
+// element at the ordinal and the counter IS the ordinal, both recomputed.
+// ADR-025, §2.4 fixes only the count: a model that changes the collection while
+// the activity runs gives the restored iteration the changed item.
 type IterationEntry struct {
 	// Eligible is the verdict this iteration's announcement RESOLVED — who
 	// may act on its task (ADR-020, §2.7).
@@ -373,8 +389,7 @@ type IterationEntry struct {
 	// did, resolving at the host's scope, which is all it ever recorded.
 	Eligible *TaskEligibility `json:"eligible,omitempty"`
 
-	State   string `json:"state"` // running | completed
-	ChildID string `json:"child_id,omitempty"`
+	State string `json:"state"` // running | completed
 
 	// TaskID is this iteration's parked-work identity, when it is waiting on
 	// a capability rather than an event — a human task, an external worker
@@ -430,6 +445,10 @@ type TaskEligibility struct {
 // fan-out, the completed ones too, and is empty for passes that run in turn: for
 // them Completed is the position.
 type IterationRecord struct {
+	// Last is the iteration of a fan-out that completed last (Schema 9). The
+	// completionCondition reads its values.
+	Last *int `json:"last,omitempty"`
+
 	Kind         string           `json:"kind"` // std_loop | mi_sequential | mi_parallel
 	Staging      json.RawMessage  `json:"staging,omitempty"`
 	Instances    []IterationEntry `json:"instances,omitempty"`
@@ -515,6 +534,21 @@ type BoundaryRecord struct {
 	// Fired says that the timer has fired its last time. Its deadline has passed,
 	// and without this a restore would take it for one that was missed.
 	Fired bool `json:"fired,omitempty"`
+	// Met is the last value of a condition. It fires again only after it has been false.
+	Met bool `json:"met,omitempty"`
+}
+
+// HandlerRecord is one armed Event Sub-Process: the scope that it guards, and what the
+// model can't tell of its trigger. An Event Sub-Process has one start with one definition,
+// so its node names the trigger.
+type HandlerRecord struct {
+	Timer     *TimerDescriptor `json:"timer,omitempty"`
+	ScopePath string           `json:"scope_path"`
+	NodeID    string           `json:"node_id"`
+	// Fired says that the timer has fired its last time.
+	Fired bool `json:"fired,omitempty"`
+	// Met is the last value of a condition.
+	Met bool `json:"met,omitempty"`
 }
 
 // TimerDescriptor pins a parked timer wait.

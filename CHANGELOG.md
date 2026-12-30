@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   id, in the engine or for a worker, takes the element of its iteration. The BPMN import reads it
   from the `itemSubjectRef` of the `inputDataItem`, which it reported as dropped; an
   `itemSubjectRef` that names no item definition is refused now.
+- **`thresher.WithDeadlockPolicy`** (#452) says what becomes of an instance in which only tokens at
+  joins are left and that no event can move. `DeadlockWait`, the default, lets it wait.
+  `DeadlockTerminate` ends it with an error that names the joins and the flows without a token, which
+  suits development and tests.
+- **The facts `Stalled` and `Deadlocked` of a `Scope`** (#452), at Warn, with the attribute
+  `waiting_joins`.
 - **Tables for your own structs, written by `go generate`** (#407). `gobpm-adapters`
   describes a struct type field by field, so that a renamed field breaks the build and not
   a running process. `adapters.Describe` takes such a table by hand. `Wrap` stays as it is,
@@ -49,17 +55,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `WithIterationCorrelation`, is refused at registration. *If one message has to stop all
   iterations, put the boundary on the Multi-Instance activity itself, which needs no key
   unless it is in the body of another parallel one.*
+- **Breaking: the values of an iteration stay in the iteration** (ADR-025). A node behind an
+  iterated activity no longer reads `loopCounter`, `ITERATION_*`, the counts or the item by
+  their plain names. `RUNTIME/ITERATIONS` still tells the total, the completed and the terminated.
+  Only what an iteration itself writes under the name of the output item is its result: a value
+  that it writes only around the activity isn't any more.
+- **Breaking: an iteration without a result gives an empty slot.** A sequential Multi-Instance
+  failed, or took the value of the pass before. Its output collection now has a slot for each
+  iteration, also after an early end.
+- **Breaking: a negative cardinality is an incident of the activity.** It ran no iteration.
+- **Breaking: `exec.NewCallOutcome` takes the outputs of the call too.** `CallActivity.Exec`
+  stores them, as the outputs of any other activity. A `ProcessInvoker` of your own that gives
+  another number of outputs than it was asked for fails the call.
+- **The record of an instance has schema 9.** An engine reads the older ones. It refuses a record of
+  schema 8 with a running call of an iterated Call Activity, because it can't tell whose call it is.
 - **Breaking: the contracts of a joining gateway in `pkg/exec` name the execution scope.**
   `Arrive`, `Record` and `Recheck` take the id of the scope first; `Arrive` also returns an
   error for a wrong parameter, and `Record` returns nothing else: it doesn't say any more
   that the gateway has fired. `SynchronizingJoin` and
   `ActivationJoin` have two more methods, `Withdraw` and `EndScope`, from the new
-  `exec.JoinScopes`. `ReachabilityJoin` has no `IsTrailing` any more, and `Decision` names
-  the flows that have had a token. It concerns only those who implement a join themselves or
-  call these methods. (#448, #451)
-- **An instance fails if a token is left at a Parallel join** (#452), where it ended as
-  `Completed` and left out the steps behind the join. The error names the join and the flow
-  that has brought no token.
+  `exec.JoinScopes`. `ReachabilityJoin` has no `IsTrailing` any more, `Decision` names
+  the flows that have had a token and has no `Aborted`, and `ActivationJoin.Recheck` takes no `FlowChecker`.
+  These contracts are internal to the engine and no extension point: BPMN has a closed set of gateways.
+  (#448, #451, #452)
+- **An instance waits as long as a token stands at a join** (#452). With a token at a Parallel join
+  it ended as `Completed` and left out the steps behind the join. If the activation rule of a Complex
+  join couldn't be satisfied any more, it failed. By BPMN §13.2 it isn't complete while a token remains,
+  so it stays `Active` until something ends it. The new facts `Stalled` and `Deadlocked` tell where it
+  stands.
 - **A late token at an Inclusive join fires it once more** (#451), as BPMN §13.4.3 says. It
   was consumed.
 - **`gateways.WithRequired` refuses a blank id and a flow that is named twice.** A flow that was
@@ -170,13 +193,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under Apache-2.0. Without the statement, the pull request is not merged.
 
 - **Go 1.27 is now required.** *Consumers on Go 1.25 or 1.26 must upgrade.*
-  Every module declares `go 1.27` (the SQLite adapter was on `go 1.26.0`, the
-  rest on `go 1.25`) and pins `toolchain go1.27.4`. The move was prompted by
-  GO-2026-6859, an HTTP/1 server crash in `net/http` that go1.26.10 carries
-  and govulncheck reports as reachable, which turned every PR's vulnerability
-  scan red. Go 1.27 also brings a stdlib `uuid` package, so the root module no
-  longer requires `github.com/google/uuid` (its only use was a test). It stays
-  in `adapters/sqlite` as an indirect dependency of `modernc.org/libc`.
+  Every module declares `go 1.27` and pins `toolchain go1.27.5`; all were on `go 1.25` and
+  `go1.25.13`. Go 1.25 is out of support, and the earlier patches carry advisories that the
+  engine can reach: in `net/http` (GO-2026-6859, GO-2026-7052), `crypto/x509` (GO-2026-6809) and
+  `encoding/json` (GO-2026-7038). A test fails when a `go.mod` is left behind, and the
+  check workflow reads the version from `go.mod`. Go 1.27 also brings a stdlib `uuid`
+  package, so the root module no longer requires `github.com/google/uuid` (its only use was
+  a test). It stays in `adapters/sqlite` as an indirect dependency of `modernc.org/libc`.
+- **`adapters/sqlite` moves `modernc.org/sqlite` from 1.57.0 to 1.64.0.**
 
 - **Two fact details move to their vocabulary keys** (ADR-022 v.5).
   *Observers that read the old keys must switch.* The incident `retried`
@@ -196,18 +220,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scalar kind tags, which its encoder and decoder must spell alike; the
   expression language's `and`/`or`/`not`; the BPMN converter's § pins — and
   a `//nolint:gosec` that the new gosec no longer needs is removed.
-- **The pinned toolchain is `go1.26.10`, and `adapters/sqlite` now requires
-  Go 1.26.** Go 1.25 left support when 1.27 shipped, so `go1.25.13` was the
-  last patch that line will get and stdlib advisories against it could no
-  longer be cleared. The move went to `go1.26.9` first, then to `go1.26.10`
-  for GO-2026-6809, a `crypto/x509` advisory against 1.26.9. Every `go.mod`
-  moves together, as the parity rule requires, and a test now fails when one
-  is left behind; the check workflow reads the version from `go.mod`
-  (`go-version-file`), so a Go bump no longer touches it. The root module and
-  the other adapters still declare `go 1.25`; only `adapters/sqlite` raises
-  its floor to `go 1.26.0`, because `modernc.org/sqlite` 1.60 and its
-  `modernc.org/libc` 1.77 declare it — the adapter moves from 1.59.0 to
-  1.60.1 in the same change.
 
 ### Removed
 
@@ -229,7 +241,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or a reminder. The instance failed, because the new token waited for the message before the old
   one had left.
 - **A signal that fires a boundary event gives its item to the steps behind it too.** It is
-  written into the scope of the guarded activity.
+  written into the scope in which the guarded activity stands.
+- **Of two data of a node with one item definition the first declared one is found.** It was a
+  random one. The input item of an iteration comes after the inputs and the properties of its
+  activity.
 - **A datum keeps the id of its item definition in the record of an instance.** After an
   instance had left memory and come back, an operation didn't find its input message, and
   `GetDataByID` found nothing. A property of the process lost its id as well.
@@ -241,6 +256,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   steps of the later iterations were left out without an error, and parallel iterations
   could hang. An Inclusive join also waited for branches of the neighbour iterations. A
   token left at a Parallel join by a pass that had ended counted in the next pass. (#448)
+- **An instance that fails or is terminated has no token at a Parallel join any more.** Its last
+  record and `GetTokens` still showed the token that had waited there. (#452)
 - **An Event Sub-Process whose start event leads straight to a joining gateway** counts
   that branch at the gateway. (#448)
 - **An Inclusive and a Complex join wait for a token that can come by a boundary event or
@@ -250,6 +267,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waited there for ever. A given-up incident holds the join like an open one. (#448)
 - **A canceled Transaction no longer asks its joins** while it is compensated. An
   Inclusive join there fired, and a Complex one failed the instance. (#448)
+- **An Event Sub-Process of a Sub-Process is armed again after a restart** (#452). Its trigger found
+  nobody. An interrupting one that was running in the Process when the engine stopped was armed a second time, and
+  another trigger canceled it.
+- **The timer and the condition of an Event Sub-Process survive a restart** (#452). The timer began
+  anew, one that had fired fired again, and a date that had passed meanwhile ended the instance with
+  an error. A condition that stayed true fired a second time, also at a boundary event.
+- **An interrupting Event Sub-Process works in every run of its Sub-Process** (#452): in the next pass
+  of a loop its trigger was ignored.
+- **Two tokens at one Sub-Process don't disturb each other** (#452). One of them waits for the place. Its
+  boundary event canceled the scope of the other one, or was ignored after an Event Sub-Process had
+  interrupted that scope. And if the first token left by a boundary event, by an error, an escalation,
+  a cancel or a completion condition, the waiting one hung for ever. A crash at the moment when the
+  place passes from one to the other ran the Sub-Process once more after the restart.
+- **Event Sub-Processes and what they have interrupted** (#452): after a restart a second run of a
+  non-interrupting one waited for the restored run, and an interrupting one ran again beside a
+  dead letter. A canceled step of a nested Sub-Process that ended late could close the next run of it.
+- **Each wait has its own timer** (#452). Two tokens at one activity with a timer, or parallel
+  iterations with a timer inside, shared the schedule of the first one: the later timer fired too
+  early, and a repeating one lost cycles. A timer that had worked sometimes left the error
+  `waiter isn't found` in the log.
 - **A joining gateway goes on after a restart.** The branches that had arrived, and which
   ones a Complex gateway had yet to consume, were lost: the instance hung, or the steps behind the
   gateway were left out or ran twice. (#450)
@@ -309,6 +346,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `numberOfActiveInstances` could hold too early.
 - **A Multi-Instance over an empty collection publishes an empty output collection.** It
   published none, and a step that read it failed.
+- **Each iteration of a Call Activity makes one call and waits for it** (#336). A Call Activity that
+  repeats three times started four instances, and a parallel one went on without their results. The
+  outputs of a call go to its iteration, an early end or a failure terminates the calls that still
+  run, and after a restart each iteration finds its own instance.
+- **Iterated activities on parallel branches don't see each other's values.** Each read the ordinal,
+  the item and the counts of the other. The first iterations of a parallel Multi-Instance now find
+  `numberOfInstances` too, and a Standard Loop has its entry in `RUNTIME/ITERATIONS`.
+- **A wait that is over leaves its message to others.** As long as another wait of the same event was
+  left, its correlation key stayed at the broker, and the next message with that key was lost there
+  instead of reaching an instance that waited for it.
+- **If the broker refuses a subscription again, the waiting activities get an incident.** They waited
+  for ever, and only the log told it.
+- **An optional output that a called instance hasn't produced is no error after a restart.** The call
+  failed if that instance had ended while the engine was down.
 - **An instance of a process with a required input comes back** from its record: when the
   event that it waits for wakes it, and when another engine takes it over. It was refused
   with "required input … is unbound at launch" and stayed active in the store for ever. Such
@@ -505,14 +556,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`data.MustProperty` applies its options.** It dropped them without an error.
 
 
-- **The Go toolchain is pinned to `go1.27.5`.** Two standard-library
-  vulnerabilities reachable from the engine were published against
-  `go1.27.4` — GO-2026-7052 in `net/http/internal/http2` and GO-2026-7038 in
-  `encoding/json`, both fixed in `go1.27.5` — and `govulncheck` has failed
-  the weekly `vuln` run on master since 2026-12-14 and would fail the
-  `vuln-core` step of every PR. Every `go.mod` moves together, as
-  `TestToolchainPinIsUniform` requires; the `go 1.27` language line is
-  unchanged.
 - **`TestMessageWaiterKeyedDelivery` no longer fails intermittently.** The
   waiter reports a fire to the hub only after `ProcessEvent` returns, but the
   test returned as soon as the processor saw the event, so on a slow runner

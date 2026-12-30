@@ -955,6 +955,26 @@ func (t *Thresher) AddEventKey(eDefID, key string) error {
 	return ka.AddEventKey(eDefID, key)
 }
 
+// RefreshEventKeys takes the correlation keys that nobody waits for any more off the broker
+// subscription of a live message waiter (ADR-006, §2.5) — the engine-level passthrough of
+// the EventHub's optional capability, as AddEventKey is.
+func (t *Thresher) RefreshEventKeys(eDefID string) error {
+	if strings.TrimSpace(eDefID) == "" {
+		return errs.New(
+			errs.M("RefreshEventKeys: an empty event definition id isn't allowed"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	kr, ok := t.eventHub.(interface {
+		RefreshEventKeys(eDefID string) error
+	})
+	if !ok {
+		return nil
+	}
+
+	return kr.RefreshEventKeys(eDefID)
+}
+
 // PropagateEvent sends a fired throw event's eventDefinition
 // up to chain of EventProducers
 func (t *Thresher) PropagateEvent(

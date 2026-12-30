@@ -138,6 +138,11 @@ func (inst *Instance) enqueueJob(
 	}
 	defer frame.Discard()
 
+	err = bindIterationLocals(frame, ev.iterLocal)
+	if err != nil {
+		return err
+	}
+
 	input, err := ew.BindJobInput(ctx, newExecEnv(inst, frame, nil))
 	if err != nil {
 		return err

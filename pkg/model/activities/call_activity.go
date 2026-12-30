@@ -197,8 +197,8 @@ func (ca *CallActivity) CallInputs() []string {
 }
 
 // CallOutputs returns the names of the declared Output parameters — the call
-// contract's return values the loop reads from the completed child and commits
-// into the caller's scope (by name, ADR-023, §2.7).
+// contract's return values the loop reads from the completed child and the
+// execution of the call commits into the caller's scope (by name, ADR-023, §2.7).
 func (ca *CallActivity) CallOutputs() []string {
 	return ca.paramNames(data.Output)
 }
@@ -238,8 +238,8 @@ func (ca *CallActivity) ProcessEvent(
 }
 
 // Exec runs after the child ended and the caller resumed. On a normal
-// completion the outputs are already committed into the caller's scope by the
-// loop, so the execution is the standard activity completion — select the
+// completion it stores the outputs in the frame of this execution, from where
+// they are committed like those of a task (ADR-025, §2.13), and selects the
 // outgoing flows. On a child fault the delivered outcome carries the terminal
 // error: return it so the caller track faults and the error chain (ADR-023,
 // §2.6) catches it at THIS node (a typed BpmnError → an Error boundary;
@@ -253,8 +253,16 @@ func (ca *CallActivity) Exec(
 		return nil, err
 	}
 
-	if delivered && co.Err() != nil {
-		return nil, co.Err()
+	if delivered {
+		if co.Err() != nil {
+			return nil, co.Err()
+		}
+
+		if outs := co.Outputs(); len(outs) > 0 {
+			if err := re.Put(outs...); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	return ca.selectOutgoing(ctx, re)

@@ -59,6 +59,10 @@ type PendingTrigger struct {
 	// Armed is the definition that the wait was armed with, if it isn't EDef: a
 	// signal comes with the definition of its sender.
 	Armed flow.EventDefinition
+	// Lost says that no trigger has come: the subscription that the engine has held for
+	// this wait is gone, for this reason. An instance in memory is told so, and one that is
+	// rebuilt subscribes anew.
+	Lost error
 	// TrackID is the dehydrated track being woken (its recorded node is the
 	// wait node the continuation fork re-enters), or the track that the fired
 	// boundary guards.
@@ -210,10 +214,8 @@ func (inst *Instance) restoreFrom(
 	// a recorded caller re-PARKS instead of re-invoking its child — the adoption
 	// re-links to the recorded child; a second InvokeProcess would duplicate the
 	// child instance (ADR-033, §2.10).
-	for i := range doc.Calls {
-		if tr, ok := inst.tracks[doc.Calls[i].TrackID]; ok {
-			tr.callRestored = true
-		}
+	if err := inst.markRestoredCallers(doc); err != nil {
+		return err
 	}
 
 	// a recorded wait-throw thrower re-PARKS instead of re-entering its throw
@@ -466,6 +468,8 @@ func (inst *Instance) restoreTracks(
 	// §2.4). A Schema-1 document carries none and every boundary simply re-arms
 	// fresh, which is what that document was written expecting.
 	inst.seedBoundaryPlans(doc.Boundaries)
+	inst.seedHandlerPlans(doc.Handlers)
+	inst.interrupted = doc.Interrupted
 
 	pending, err := inst.takeFiredArm(pending)
 	if err != nil {
@@ -611,6 +615,7 @@ func (inst *Instance) continuationTrack(
 			Completed:    rec.Iteration.Completed,
 			ConditionMet: rec.Iteration.ConditionMet,
 			Staging:      rec.Iteration.Staging,
+			Last:         rec.Iteration.Last,
 		}
 	} else {
 		t.miSeed = rec.MI
@@ -707,6 +712,7 @@ func restoredTrack(
 			Completed:    rec.Iteration.Completed,
 			ConditionMet: rec.Iteration.ConditionMet,
 			Staging:      rec.Iteration.Staging,
+			Last:         rec.Iteration.Last,
 		}
 	}
 

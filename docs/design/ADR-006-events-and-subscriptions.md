@@ -17,10 +17,9 @@
 > the waiter lifecycle (§2.5), Error events (§2.6), Conditional events (§2.7),
 > Link events (§2.8 — intra-process GOTO by static name-pairing, the one
 > "event" that is not a subscription), and the in-instance delivery contract
-> (§2.9, v.5 — per-delivery payload binding, per-kind multiplicity among an
-> instance's concurrent waiters, iteration-granular message correlation). Implementation rides the events-workstream SRD(s); some parts are
-> conception ahead of code, exactly as ADR-005 decides Inclusive/Complex joins
-> ahead of their implementation.
+> (§2.9 — per-delivery payload binding, per-kind multiplicity among an
+> instance's concurrent waiters, iteration-granular correlation of every wait
+> for a message).
 
 ## 1. Context
 
@@ -29,8 +28,7 @@
 ADR-001 defines the runtime core and a **generic** `context` cancellation
 cascade (Engine → Instance → track). It does **not** define how external event
 arrivals (Message / Timer / Signal) reach a running instance, nor the
-BPMN-specific nodes that *trigger* cancellation. At v.1's authoring the runtime moved a track
-to `TrackWaitForEvent` and registered an event-node's definitions, but the
+BPMN-specific nodes that *trigger* cancellation. The
 **delivery edge** (how a trigger is routed back to the right track), the
 **cancellation-trigger nodes** (Terminate End Event, interrupting boundary
 event), and the **wait-release** shape are this ADR's scope. §2.1–§2.3 decide
@@ -80,10 +78,10 @@ The `EventHub` is the in-process realization of these strategies. The decision:
   trigger to a track, spawning a continuation, or starting the termination
   cascade all happen lock-free, serialized against ordinary track events.
 
-- **Routing within the instance.** A delivered trigger carries the identity of
-  the subscription it satisfies (the waiting node). The loop routes it to the
-  **one** waiting track that registered that subscription and releases it (§2.3);
-  for an instantiating start event the broker/hub spawns a fresh instance instead
+- **Routing within the instance.** A delivered trigger carries its event
+  definition. The loop finds what waits for it: an execution that waits at a
+  node, a boundary event or an Event Sub-Process. A message goes to **exactly
+  one** of them (§2.9.3), a signal to all (§2.9.2). For an instantiating start event the broker/hub spawns a fresh instance instead
   (cross-instance instantiation is ADR-015's concern, correlation is
   ADR-014/ADR-016's).
 
@@ -153,9 +151,8 @@ track runs on (§10.5.6).
   goes on. **The Error
   *event* model — throw points, `errorRef` matching, scope-chain propagation,
   catch, and the unmatched outcome — is detailed in §2.6.** Scope-chain
-  propagation was landed by the sub-process/boundary workstream and is decided
-  by [ADR-023](ADR-023-sub-process-and-call-activity.md), §2.6 (refreshed at
-  v.6 — v.1 wrote this as future work); ADR-006 fixes the *delivery* and
+  propagation is decided
+  by [ADR-023](ADR-023-sub-process-and-call-activity.md), §2.6; ADR-006 fixes the *delivery* and
   *interruption* model it uses.
 - *Handler multiplicity* (§10.5.6 p278): at most **one interrupting handler per
   Event Declaration** on a given activity; non-interrupting handlers are
@@ -186,12 +183,13 @@ flowchart TD
 
 A subscription is the registry entry that lets §2.1 route a trigger back to the
 right track. **When** it is created and removed differs by subscriber kind, and
-the standard prescribes three distinct lifecycles:
+four lifecycles are distinct:
 
 | Subscriber | Subscribe | Unsubscribe |
 |---|---|---|
 | **In-flow waiter** — Intermediate catch / ReceiveTask / Timer (§13.5.2) | when the **token reaches** the node (waiting starts on arrival; the track moves to `TrackWaitForEvent`) | on **consume** — the trigger occurs, is consumed once, outgoing flows are followed; or on track cancel |
 | **Boundary handler, non-compensation** — Message / Timer / Signal / Conditional / Error / Escalation (§10.5.6, §13.5.3) | on the guarded activity's **entry** (it becomes active) | on the activity's **exit** — normal completion **or** interruption. This activity-lifetime subscription is what makes §2.4's subscribe-before-publish hold for the whole activity |
+| **Event Sub-Process start** — Message / Timer / Signal / Conditional | when the **scope opens** that the Event Sub-Process stands in | when that scope ends, or an interrupting Event Sub-Process of it fires (ADR-023, §2.10) |
 | **Compensation boundary handler** (§13.5.5) | **not a live subscription** — becomes *eligible* only when the guarded activity reaches **`Completed`** (a data snapshot is captured at that moment) | when the **enclosing scope finishes** (for a top-level activity, that scope **is** the instance) |
 
 - **Why compensation is different.** A compensation handler does not catch a live
@@ -209,7 +207,7 @@ the standard prescribes three distinct lifecycles:
   delivery and §2.5 lifecycle. Durable release across restart is the persistence
   ADR's.
 - **Pre-arriving messages are the broker's job.** A message that arrives before
-  its ReceiveTask/catch is reached is buffered by the `MessageBroker` and
+  anything subscribes for it is buffered by the `MessageBroker` and
   delivered on subscribe (§2.4, ADR-014) — the one case that legitimately
   pre-arrives is not the hub's to store.
 
@@ -230,7 +228,7 @@ contract, replacing the accidental at-most-once behaviour:
   §10.5.1) and harmless for any other kind. (Removes the "error if no waiter"
   defect.)
 - **Messages are buffered by the broker, not the hub.** An external **message**
-  arriving before its `ReceiveTask` / catch subscribes is held in the
+  arriving before anything subscribes for it is held in the
   `MessageBroker`'s inbox and delivered on subscribe ([ADR-014](ADR-014-message-handling.md)).
   So the one case that genuinely needs pre-subscribe buffering is the broker's
   job; the hub stays a live dispatcher, not a store. The hub never duplicates the
@@ -274,29 +272,48 @@ This single-ownership model is what `TimeWaiter`, ADR-014's `MessageWaiter`, and
 any future waiter obey, and it is the mechanics ADR-013's `Thresher.Shutdown`
 drives.
 
-**(v.3)** Conditional subscriptions are the **deliberate exception** to this
+Conditional subscriptions are the **deliberate exception** to this
 sole-hub pattern: their trigger source is the instance's own data commits, so
 they are owned by the instance loop, never registered as hub waiters — §2.7
 Ownership. Every externally-triggered wait (message, timer, signal) stays
 hub-owned as above.
 
-**A refused correlation key.** A message waiter may serve several processors, and each
-may add its own correlation keys to the one subscription at the broker. If the broker
-refuses the first new key of a processor that joins, only this processor is turned away.
-If it has already taken one of them and refuses the next, the subscription holds a part
-of the keys and cannot be repaired: the hub discards the whole subscription. The
-processor that joined gets the error. The others lose their wait, and the engine logs
-how many they are. A key that an instance learns while it already waits is different: if
-it is refused, the engine logs it, and the subscription stays without that key.
+**The correlation keys of a subscription.** A message waiter may serve several
+processors, and each names the correlation keys that it waits by. The one subscription
+at the broker has the keys that the processors name now. A key that a processor brings or
+learns is added. When a wait ends and nobody names its key any more, the key leaves the
+broker. Otherwise the waiter would take the next message with that key, which nobody here
+waits for, away from an instance that does. The port of the broker can't take a key back,
+so the waiter ends the subscription, returns to the broker what it hasn't delivered, and
+subscribes anew. A message that comes in between waits at the broker (§2.4). A processor
+that names no key takes every message, so while there is one, no key leaves. If the broker
+doesn't end the old subscription, the waiter keeps it with that key, logs it, and tries again
+when the keys change next.
+
+The changes of one subscription go to the broker one after another. So the broker must not
+register a wait for the same message from within `Subscribe`, `AddKey` or `Unsubscribe`: that
+wait would stand behind the call that it comes from. From within these calls the broker may
+end a wait.
+
+**A refused correlation key.** If the broker refuses the first new key of a processor that
+joins, only this processor is turned away. If it has already taken one of them and refuses
+the next, the subscription holds a part of the keys and cannot be repaired: the hub discards
+the whole subscription, and the processor that joined gets the error. If the broker refuses
+the new subscription after a key has left, there is none either. In both cases the others
+lose their wait, and each is treated as if the broker had refused it at the start: a
+node that waits fails (ADR-036, §2.1), and so does an instance whose boundary event or
+Event Sub-Process waits. An instance that isn't in memory comes back and subscribes anew.
+The engine logs how many subscribers have lost their wait. A key that an instance learns while it already
+waits is different: if it is refused, the engine logs it, and the subscription stays
+without that key.
 
 ### 2.6 Error events: throw, propagation, and catch
 
 §2.2 fixes that an Error boundary is *always interrupting* and that Error uses the
 **propagation** strategy; this section details the Error *event* model the engine
 realizes — the throw points, the matching, the scope-chain propagation, and the
-catch and unmatched outcomes. (The boundary **interruption mechanism** — how a
-*running* activity is actually stopped — is the boundary workstream's, refining
-§2.2; it is not re-decided here.)
+catch and unmatched outcomes. How a boundary event stops a *running* activity is decided
+by [ADR-018](ADR-018-boundary-events-and-activity-interruption.md).
 
 **The Error object (§10.5.1; `event-definitions.md`).** An `ErrorEventDefinition`
 carries an optional `errorRef` (0..1) to an `Error`, which carries an `errorCode`
@@ -304,8 +321,7 @@ carries an optional `errorRef` (0..1) to an `Error`, which carries an `errorCode
 optional `structureRef` (the error payload's `ItemDefinition`). An Error event
 definition is valid at **three positions only** (`conformance.md`): an **End
 Event** (throw), a **Boundary Event** (catch — always interrupting), and an
-**Event Sub-Process Start Event** (catch — landed with the interrupting Event
-Sub-Process, ADR-023, §2.10).
+**Event Sub-Process Start Event** (catch — ADR-023, §2.10).
 
 **Throw — two sources.**
 - An **Error End Event** ends its path by throwing its associated `Error`
@@ -337,11 +353,8 @@ pair — §2.2).
 drives its guarded activity to `Failing` (§13.3.2; `activity-lifecycle.md`) and a
 token is generated on the boundary's **exception flow**; per §10.5.6 the activity
 is cancelled **after** the boundary's outgoing flow is followed (the §10.5.6 §7
-interrupting-handler runtime order). *How* the running activity is interrupted is
-fixed by the boundary workstream that refines §2.2 — ADR-006 owns only the event
-model. The second standard catch path — an **Error Event Sub-Process** start
-(`conformance.md`: event-sub-process only) — landed with the Event
-Sub-Process (ADR-023, §2.10): the scope-chain walk considers a scope's
+interrupting-handler runtime order). The second standard catch path — an **Error Event Sub-Process** start
+(`conformance.md`: event-sub-process only; ADR-023, §2.10): the scope-chain walk considers a scope's
 event-sub Error handler alongside the composite's Error boundary.
 
 **Unmatched — an incident or an instance fault (engine choice).** If no catcher matches
@@ -386,9 +399,9 @@ condition becomes true. A condition is a type of Expression" (Tables
 |---|---|
 | **Intermediate Catch** (in-flow wait) | **In scope.** The catch parks like any wait node (§2.3 in-flow row: subscribe on arrival, consume on fire). |
 | **Boundary** — interrupting and non-interrupting (Table 10.90; non-interrupting explicitly permitted for Conditional, `events.md`) | **In scope.** Arm on the guarded activity's entry, disarm on its exit (§2.3 boundary row — Conditional was already listed there); interrupting fires cancel the activity per §2.2, non-interrupting fires fork per §2.2 and may **re-fire** on a fresh false→true edge (the Table 10.84 edge rule, below). |
-| **Event-Based Gateway arm** | **In scope.** The gateway's deferred choice ([ADR-005, §2.12](ADR-005-gateways-and-joins.md)) admits Conditional arms — "the 'Events following' are intermediate catching events: Message, Timer, Signal, Conditional" (`gateways.md`). A conditional arm is armed like a catch when the token reaches the gateway; the first fire among all arms wins the race and disarms the rest. This closes the arms deferral ADR-005, §2.12 recorded. |
+| **Event-Based Gateway arm** | **In scope.** The gateway's deferred choice ([ADR-005, §2.12](ADR-005-gateways-and-joins.md)) admits Conditional arms — "the 'Events following' are intermediate catching events: Message, Timer, Signal, Conditional" (`gateways.md`). A conditional arm is armed like a catch when the token reaches the gateway; the first fire among all arms wins the race and disarms the rest. |
 | **Start Event (top-level)** | **Not supported — an engine choice, indefinitely.** Table 10.84 (§10.5.2): the condition "**MUST NOT refer to the data context or instance attribute of the Process** (as the Process instance has not yet been created). Instead, it MAY refer to **static Process attributes and states of entities in the environment**. The specification of mechanisms to access such states is **out of scope of the standard**." The engine has **no** static-process-attribute or environment-entity surface — a conformant top-level start condition would have nothing legal to reference; reference engines reduce it to an explicit evaluate-API with caller-supplied data (Camunda 7's condition evaluation; Camunda 8's staged gRPC evaluation). A Conditional trigger on a **top-level** Start Event is therefore **rejected at model validation** (the process-level placement check, run at registration before any instance) — fail-fast, not the silent never-fires the permissive allow-list would produce; the event's *construction* surface stays legal, since the same Start Event serves the event-sub-process home below. Should a real host need appear, the evaluate-API is the named shape; nothing here precludes it. |
-| **Event Sub-Process start** | **The home for a Conditional start — landed** (ADR-023, §2.10; `sub-processes.md` lists Conditional among event-sub-process start types). Unlike the top-level case, an event sub-process runs **inside a live instance**: its start condition legally references the **enclosing scope's data** (§10.4.3), evaluated by the same commit-diff re-evaluation this section decides — no new data surface needed. The conditional start is armed loop-local as the scope's own subscription and fires on the false→true edge (or at arm time). |
+| **Event Sub-Process start** | **The home for a Conditional start** (ADR-023, §2.10; `sub-processes.md` lists Conditional among event-sub-process start types). Unlike the top-level case, an event sub-process runs **inside a live instance**: its start condition legally references the **enclosing scope's data** (§10.4.3), evaluated by the same commit-diff re-evaluation this section decides — no new data surface needed. The conditional start is armed loop-local as the scope's own subscription and fires on the false→true edge (or at arm time). |
 
 An End Event (or any throw position) cannot carry a Conditional trigger —
 catch-only by the standard's tables; already rejected at configuration.
@@ -438,7 +451,7 @@ catch-only by the standard's tables; already rejected at configuration.
     process-level mode or completeness validation is needed. A **wrong**
     statement is the author's contract (declared next to the expression's
     logic, visible in the model); a declarative introspectable expression
-    (the expression-layer workstream) implements the same capability
+    implements the same capability
     **structurally** — exact and error-free — and a conservative
     compile-time source analyzer on the codegen seam may derive it for
     functors, both failing toward re-evaluation, never toward a miss.
@@ -545,24 +558,21 @@ residue.
 #### Engine notes
 
 - **Link does not ride the subscription machinery — and does not motivate a
-  `SubscriptionKey()` generalization.** The signal-events conception (§2.4/§2.5)
-  parked a name-keyed-matching generalization "until Link lands, the second
-  name-keyed event." That premise is now **retired**: Link is a static redirect,
-  not a runtime name-matched subscription, so **Signal remains the only**
-  name-keyed hub subscription and the generalization stays unjustified (one
-  consumer). The `docs/backlog.md` item is re-scoped accordingly.
-- **The Link throw diverges from the generic throw path.** The existing
-  intermediate-throw `Exec` emits its definitions through the producer and then
+  `SubscriptionKey()` generalization.** Link is a static redirect,
+  not a runtime name-matched subscription, so **Signal is the only**
+  name-keyed hub subscription, and one consumer doesn't justify a general
+  mechanism.
+- **The Link throw diverges from the generic throw path.** Any other
+  intermediate throw emits its definitions through the producer and then
   returns its outgoing flows; a Link throw has **no** outgoing flow and emits
-  **no** hub event — it yields the resolved target's outgoing flows instead. The
-  landing SRD gives Link its own throw/redirect handling rather than routing it
-  through `PropagateEvent`.
+  **no** hub event — it yields the resolved target's outgoing flows instead.
 
-### 2.9 In-instance delivery: the payload binds per delivery; multiplicity per kind (v.5)
+### 2.9 In-instance delivery: the payload binds per delivery; multiplicity per kind
 
-One instance can hold **several concurrent executions waiting on the same
-event definition at the same catch node** — the canonical producer is a
-parallel Multi-Instance activity whose iterations each wait at their catch
+One instance can hold **several concurrent waits for the same event definition
+at the same node**: a catch event, a Receive Task, a boundary event or the start of
+an Event Sub-Process. The canonical producer is a
+parallel Multi-Instance activity whose iterations each wait at theirs
 (every iteration is its own execution over the one node graph the instance
 runs, ADR-009; per-iteration execution contexts per ADR-025, §2.2 — a
 frame each, and a scope only where the activity is itself a scope host). This
@@ -576,16 +586,18 @@ the **receiving execution**: at delivery it captures the item from the
 definition it was handed and stages it in its **own execution frame**; the
 catch node binds outputs from that frame. A node is a *definition*,
 immutable at runtime — no mutable payload slot lives on a node, shared or
-otherwise. N concurrent deliveries into N executions stage N items in N
+otherwise. N concurrent deliveries into N waiting executions stage N items in N
 frames; there is no window in which one execution can observe a sibling's
 payload. (This sharpens "the waiter carries the arrived payload to the
 node" of the first edition of ADR-014, §2.5: the payload's destination is the **delivery**; the
 node only declares which outputs exist.)
 
 A boundary event and the start of an Event Sub-Process have no execution that waits.
-Their item is written when they fire: that of a boundary into the scope of the activity
-that it guards, before the token leaves by the boundary; that of an Event Sub-Process into
-the scope that it belongs to (ADR-023, §2.10).
+The item of their message or signal is written when they fire: that of a boundary into the
+scope in which the guarded activity stands, before the token leaves by the boundary; that of
+an Event Sub-Process into the scope in which it stands (ADR-023, §2.10). A scope is shared. If
+such an event fires again, its item replaces the earlier one, and whoever reads it from then
+on sees the later one.
 
 #### 2.9.2 Multiplicity per kind.
 
@@ -609,30 +621,11 @@ publication semantics quoted above.
 
 #### 2.9.3 Iteration-granular message correlation.
 
-Each concurrently-waiting execution's subscription carries a **correlation key derived
-from its iteration's split input item** (the datum ADR-025, §2.6 binds per iteration); the
-message waiter matches an envelope to **exactly one** subscription over the
-per-subscription key machinery (ADR-016; ADR-014, §2.6's key seam).
-
-It holds for **every** wait for a message: a catch event, a Receive Task, a boundary event
-and the start of an Event Sub-Process. Each of them belongs to the conversation of its
-instance as well (ADR-016, §2.4), so a message of another conversation fires none of them.
-
-A wait for a message in the body of a parallel Multi-Instance activity, at any depth of its
-Sub-Processes, or a parallel Receive Task, that declares **no** iteration correlation is
-**refused at registration**: with N identical subscriptions delivery is genuinely ambiguous, and
-a loud modeling error beats an arbitrary pick (the uncaught-events posture — nothing routes
-silently). A message that is meant for all iterations belongs to a boundary event of the
-parallel activity itself: there is one of it for each execution of the activity, and it needs no
-key unless the activity stands in the body of a parallel one too. An Event-Based Gateway has no
-iteration correlation, and a key declared on its arm isn't used, so it isn't refused. As soon as
-two of its executions wait, the instance fails, and so it does wherever two tokens wait at one
-event for its message without a key. The process that a Call Activity calls isn't checked: each
-iteration calls an instance of its own, and these are told apart as any two instances of one
-process are.
-
-Two different events that name one message and wait in one instance at the same time aren't
-refused. The message serves one of them, and which one isn't defined.
+Each wait for a message in an iteration has a **correlation key derived from the data of
+its iteration**, such as the split input item (ADR-025, §2.6). Of the waits for one event
+definition a message goes to **exactly one**, the one with its key (ADR-016; ADR-014, §2.6).
+This holds for a catch event, a Receive Task, a boundary event and the start of an Event
+Sub-Process.
 
 Iterations may derive equal values, because the values come from data. Each
 message then serves the one with the lowest ordinal among those that wait when
@@ -640,13 +633,34 @@ it arrives, the ordinals of an outer activity first. This is the order of
 §2.9.5, and a restart does not change it. It is no
 refusal: the model cannot prevent equal data.
 
-#### 2.9.5 For an iterated node, the subscriber is the decorator (v.6).
+Every wait for a message belongs to the conversation of its instance as well (ADR-016, §2.4),
+so a message of another conversation fires none of them.
+
+**A wait without a key is refused at registration** if it stands in the body of a parallel
+Multi-Instance activity, at any depth of its Sub-Processes, or if it is a parallel Receive
+Task. With N identical subscriptions delivery is genuinely ambiguous, and a loud modeling
+error beats an arbitrary pick. Three cases are left:
+
+- **A message for all iterations** belongs to a boundary event of the parallel activity
+  itself. There is one of it for each execution of the activity, so it needs no key, unless
+  the activity stands in the body of a parallel one too.
+- **An Event-Based Gateway** has no iteration correlation, and a key that is declared on an arm
+  isn't used. A gateway in such a body isn't refused, but as soon as two of its executions
+  wait for one message, the instance fails. It fails in the same way wherever two tokens wait
+  at one event for its message without a key.
+- **The process that a Call Activity calls** isn't checked. Each iteration calls an instance of
+  its own, and these are told apart as any two instances of one process are.
+
+**Two different events that name one message** may wait in one instance at the same time. If
+both accept a message, one of them gets it, and which one isn't defined: a key tells the
+iterations of one event apart and says nothing of the order of two events.
+
+#### 2.9.5 For an iterated node, the subscriber is the decorator.
 
 §2.9.1–
-§2.9.4 decide how a delivery finds the right *execution*; they left open who
-the hub knows as the **subscriber**, and the answer had been "whichever runtime
-object happened to be executing" — an execution, or the instance itself. For an
-activity carrying loop characteristics it is now the **decorator**
+§2.9.4 decide how a delivery finds the right *execution*. This section decides whom
+the hub knows as the **subscriber**. For an
+activity carrying loop characteristics it is the **decorator**
 (ADR-025, §2.13): one processor identity per iterated activity.
 
 Nothing about matching changes. The hub still resolves an envelope to exactly
@@ -662,10 +676,9 @@ pass, and after a restart every waiting iteration must be re-armed **before any
 delivery is accepted** (ADR-025, §2.13) — not because an unmatched envelope
 would be lost, since the broker buffers one until a matching subscription
 appears, but because a partially armed set can match it into the wrong
-iteration. With each execution registering as itself
-there was no party responsible for either, which is precisely why the engine
-used to refuse an iterated *waiting* activity: a second iteration either never
-armed or served the first one's subscription. The decorator is that party.
+iteration. If each execution registered as itself, no party would be
+responsible for either: a second iteration would never arm, or it would serve the
+subscription of the first. The decorator is that party.
 
 **One subscription per definition, and the decorator dispatches it.** The
 host holds **one** subscription per definition and fans an arriving
@@ -674,8 +687,7 @@ iteration.
 
 The reason is the same one that made the decorator the subscriber at all:
 **the hub must not learn that an activity iterates.** Giving the hub's entry an iteration-ordinal
-**discriminator** — the alternative, and the one this section first reached
-for — would put the iteration vocabulary into registration, matching and
+**discriminator** — the alternative — would put the iteration vocabulary into registration, matching and
 unregistration, which is iteration knowledge in a driver: the thing ADR-025,
 §2.13a removes everywhere else. Under one subscription the hub sees exactly
 what it sees for a plain node: one processor, one definition, one entry, and
@@ -684,8 +696,7 @@ what it sees for a plain node: one processor, one definition, one entry, and
 Three problems disappear rather than being solved:
 
 - **Re-arming per pass.** A wait is armed when a track ARRIVES at a node, and
-  an in-place iteration never re-arrives, which is the defect that made an
-  iterated waiting activity unsupported. A subscription scoped to the ACTIVITY
+  an in-place iteration never re-arrives. A subscription scoped to the ACTIVITY
   is armed once and outlives every pass, so there is no per-pass arming to
   forget.
 - **Re-arming after a restart.** "Every waiting iteration re-armed before any
@@ -715,16 +726,17 @@ the same order the compensation sweep and the teardown already rely on. A
 concurrent or arrival-ordered dispatch would make two runs of one model
 disagree with no way for a reader to predict either.
 
-**Consequently a parallel Multi-Instance over a Message catch REQUIRES an
-iteration correlation key.** N iterations waiting point-to-point with no way to
+**Consequently a parallel Receive Task REQUIRES an
+iteration correlation key**, as every wait in a parallel body does (§2.9.3). N iterations waiting point-to-point with no way to
 tell them apart is ambiguous in the model, not merely in this engine:
 "first in ordinal order" is a defensible rule for a sequential iteration,
 where exactly one iteration waits at a time and each pass consumes one
 envelope, and an arbitrary one where N wait at once. The model declares the
 key (`WithIterationCorrelation`) or the engine refuses the construct.
 
-**Scope.** This governs activities with loop characteristics. A plain node's
-registration is unchanged: it has one execution, which is its own subscriber.
+**Scope.** This governs activities with loop characteristics. A node without them has no
+decorator: each of its executions is a subscriber of its own, and in a parallel body §2.9.3
+tells them apart.
 
 #### 2.9.4 The queue owns the waiter's life.
 
@@ -738,7 +750,7 @@ subscriptions.)
 
 ## 3. Consequences
 
-- **Link events express intra-process GOTO without a subscription (v.4).** On-page
+- **Link events express intra-process GOTO without a subscription.** On-page
   loops and off-page connectors resolve as a static, validated name-pairing and a
   loop-local token redirect — no hub round-trip, no waiter, no timing race — the
   simplest event kind, decided against the wait-node model it superficially
@@ -747,10 +759,10 @@ subscriptions.)
   waiter is guaranteed delivery; a thrown-into-the-void signal is a no-op;
   messages are broker-buffered; nothing is durable. The "lost event" ambiguity is
   gone.
-- **Data-driven waiting is expressible without polling (v.3).** A process
+- **Data-driven waiting is expressible without polling.** A process
   reacts to its own committed state ("credit limit exceeded", "stock below
   threshold") through Conditional catches, boundaries, and gateway arms — the
-  §2.9.4 commit-diff substrate makes the re-evaluation exact and cheap, with
+  commit-diff of ADR-011, §2.9.4 makes the re-evaluation exact and cheap, with
   no hidden mid-activity firing.
 - **The inbound edge is a single serialized owner.** External signals join track
   events in the one loop goroutine (§2.1), so adding event delivery, termination,
@@ -769,10 +781,6 @@ subscriptions.)
 - **No durable delivery (by design).** A process waiting on an event across an
   engine restart is resumed by the persistence of ADR-033, not by the hub; a
   deliberate boundary, not a silent gap.
-- **Conception ahead of code, explicitly.** Boundary interruption and
-  Error/Escalation propagation (§2.2 engine notes) are decided here but land with
-  the sub-process/boundary workstream and its SRD — the ADR-005 pattern (decide
-  the join taxonomy, implement Parallel first).
 
 ## 4. Alternatives considered
 
@@ -786,11 +794,11 @@ subscriptions.)
   subscribe first). Rejected: a message genuinely can arrive before its
   `ReceiveTask` is reached; forbidding that makes correct collaborations
   unrunnable. The broker's bounded inbox is the right place for that one case.
-- **Make "no waiter" an error (keep current).** Rejected: it is wrong for signal
+- **Make "no waiter" an error.** Rejected: it is wrong for signal
   broadcast (no listener is normal, §10.5.1) and turns a benign condition into a
   failure; a logged no-op is correct.
-- **Per-waiter self-ownership (waiter removes itself, no central owner).** The
-  current half-state. Rejected: it is exactly the double-removal race and gives no
+- **Per-waiter self-ownership (waiter removes itself, no central owner).**
+  Rejected: it is exactly the double-removal race and gives no
   place to synchronize shutdown. Single hub ownership is the fix.
 - **A second inbound channel per trigger kind (separate message/timer/signal
   edges into the loop).** Rejected: it multiplies the loop's select arms and the
@@ -826,15 +834,16 @@ Advisory, not gating — for the implementing SRD(s):
 None. The delivery contract (§2.4), the waiter lifecycle (§2.5), the inbound
 delivery edge and per-instance subscription identity (§2.1), the
 cancellation-trigger nodes (§2.2 — Terminate + interrupting/non-interrupting
-boundary), the wait-node subscription model (§2.3), Conditional events (§2.7),
-and Link events (§2.8 — static intra-container pairing, loop-local redirect, not
-a subscription) are decided as conception.
+boundary), the wait-node subscription model (§2.3), Error events (§2.6),
+Conditional events (§2.7), Link events (§2.8 — static intra-container pairing,
+loop-local redirect, not a subscription) and the delivery inside an instance (§2.9)
+are decided.
 The in-memory wait-release mechanics are delegated to
 [ADR-007](ADR-007-in-memory-long-waits.md), durable rehydration to
 [ADR-033](ADR-033-persistence-and-state.md), and scope-chain
 Error/Escalation propagation to
-[ADR-023](ADR-023-sub-process-and-call-activity.md), §2.6, which has since
-landed it — these are delegations, not open questions.
+[ADR-023](ADR-023-sub-process-and-call-activity.md), §2.6
+— these are delegations, not open questions.
 
 ## 7. References
 
@@ -853,15 +862,13 @@ landed it — these are delegations, not open questions.
 - [ADR-014 Message Handling](ADR-014-message-handling.md) — its `MessageWaiter`
   obeys §2.4/§2.5; the broker owns the pre-subscribe message buffering §2.4 defers
   to it.
-- **(v.3)** [ADR-011 Process Data Flow](ADR-011-process-data-flow.md) — its
+- [ADR-011 Process Data Flow](ADR-011-process-data-flow.md) — its
   §2.9.4 commit-diff (the committed changed-path set) is §2.7's re-evaluation
-  signal; ADR-011 anticipated conditional events as that seam's future consumer.
-- **(v.3)** [ADR-005 Gateways & Joins](ADR-005-gateways-and-joins.md) — its
-  §2.12 Event-Based Gateway whose deferred Conditional arms §2.7 opens.
-- **(v.3)** [ADR-018 Boundary Events](ADR-018-boundary-events-and-activity-interruption.md) — the
-  boundary arm/disarm machinery §2.7's conditional boundary rides; its §2.7
-  deferred list names Conditional — at this amendment's landing that row gains
-  a "decided in ADR-006" annotation (a sync note, not an ADR-018 re-decision).
+  signal.
+- [ADR-005 Gateways & Joins](ADR-005-gateways-and-joins.md) — its
+  §2.12 Event-Based Gateway, whose Conditional arms §2.7 decides.
+- [ADR-018 Boundary Events](ADR-018-boundary-events-and-activity-interruption.md) — the
+  boundary arm/disarm machinery §2.7's conditional boundary rides.
 - [docs/bpmn-spec/semantics/event-handling.md](../bpmn-spec/semantics/event-handling.md)
   — §10.5.1 resolution strategies, §10.5.6 boundary/handler rules, §10.5.7 scopes:
   grounds §2.1/§2.2.
@@ -890,4 +897,4 @@ landed it — these are delegations, not open questions.
 | v.1 | 2026-06-18 | Ruslan Gabitov | Accepted. Event-delivery & event-triggered-cancellation conception relocated from ADR-001 and authored in full: §2.1 external-signal delivery (single serialized inbound edge, per-instance subscription identity, publication/direct/propagation/implicit reach per §10.5.1), §2.2 cancellation-trigger nodes (Terminate End Event §13.5.6 over ADR-001's cascade; interrupting/non-interrupting boundary §10.5.6/§13.5.3; Error/Escalation propagation + handler multiplicity as engine notes), §2.3 wait-node subscription **lifecycle** (subscribe/unsubscribe per subscriber kind — in-flow on arrival/consume, non-compensation boundary on activity entry/exit, compensation boundary armed on `Completed` until enclosing scope finishes; §13.5.2/§13.5.3/§13.5.5; release mechanics delegated to ADR-007, compensation *handling* + the optional off-by-default `compensate-on-terminate` extension delegated to a future Compensation ADR; terminate runs **no** compensation by default per §13.5.6), §2.4 in-memory delivery contract (subscribe-before-publish, no-waiter no-op, broker-buffered messages, non-durable; remediates audit 2.4), §2.5 sole-hub waiter lifecycle (`WaitGroup`-synchronized shutdown, no self-removal, no leak on `Stop` error, single-lock registry; remediates audit 2.5). Standard-grounded against `docs/bpmn-spec/` (§10.5.1/§10.5.6/§10.5.7, §13.5.2/§13.5.3/§13.5.6). Refines ADR-001; siblings ADR-002, ADR-007, ADR-009, ADR-013, ADR-014. Conception; implementation rides the events-workstream SRD(s). |
 | v.6 | 2026-12-28 | Ruslan Gabitov | **Accepted.** §2.4: a message that a subscription has taken and given to nobody goes back to the broker. §2.9.3: of the iterations with an equal value, the one with the lowest ordinals gets the message. Adds §2.9.5 — for an activity carrying loop characteristics the registered SUBSCRIBER is the decorator (ADR-025, §2.13): one processor identity per iterated activity. Matching is untouched — the hub still resolves an envelope to exactly one subscription by correlation (§2.9.3) and serves a signal to every subscription (§2.9.2) — and so is the receiving execution, which still captures the payload into its own frame (§2.9.1); only the registered identity moves, and with it the responsibility to dispatch to the instance owning the matched subscription. The identity is what makes the set re-armable: a sequential iteration re-arms every pass, and after a restart every waiting instance must be re-armed before any delivery is accepted — not against loss, since the broker buffers an unmatched envelope until a matching subscription appears, but against a partially armed set matching an envelope into the WRONG instance — with each execution registering as itself, no party owns either, which is why the engine refuses an iterated WAITING activity today. The decorator holds ONE subscription per definition and fans an arriving delivery out to the instances waiting on it, rather than one subscription per instance: an ordinal discriminator in the hub's entry — the alternative first reached for — would put iteration vocabulary into registration, matching and unregistration, which is iteration knowledge in a driver (ADR-025, §2.13a). Under one subscription §2.9.4's pair identity needs no amendment. Dispatch is by the trigger's NATURE — Signal, Timer and Conditional reach every waiting instance (§2.9.2 already broadcasts a signal); a Message is point-to-point and reaches exactly one, the instance whose iteration correlation matches (§2.9.3) or, when instances are indistinguishable, the first still waiting IN ORDINAL ORDER, the only order available and therefore the specified one. Consequently a PARALLEL Multi-Instance over a Message catch requires an iteration correlation key: "first in ordinal order" is defensible where exactly one instance waits at a time and arbitrary where N do. Lifetime: registered while ANY instance awaits the definition. This is also what removes the arrival-armed defect that made an iterated waiting activity unsupported — a subscription scoped to the ACTIVITY outlives every pass, so there is no per-pass arming to forget, and a restart re-arms one subscription rather than N. §2.9's opening and §2.9.3 now refer to ADR-025, whose §2.2 replaced per-instance parallel scopes with a frame per iteration and a scope only where the activity is a scope host. Three stale claims refreshed at the bump, since a version re-asserts the whole document: scope-chain Error/Escalation propagation was written twice as future work ("lands with the sub-process/boundary workstream") when ADR-023, §2.6 has long decided it — both now refer to it, alongside references for the two other delegations (ADR-007, ADR-033); and §1.1's "the runtime today moves a track to TrackWaitForEvent but the delivery edge is missing" describes the pre-ADR baseline this document removed, so it is re-tensed to say so rather than reading as current. |
 | v.7 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.5: what happens when the broker refuses a correlation key.** |
-| v.8 | 2026-12-30 | Ruslan Gabitov | **Draft.** **§2.9.3: the correlation of iterations and of the conversation holds for every wait for a message**, for a boundary event and the start of an Event Sub-Process too. A wait without a key in the body of a parallel activity is refused at registration. §2.9.1: where the item of a boundary event is written. |
+| v.8 | 2026-12-30 | Ruslan Gabitov | **Draft.** **§2.5: a correlation key leaves the broker when nobody waits by it any more, and a wait whose subscription the broker refuses later fails like one that it refuses at once.** **§2.9.3: the correlation of iterations and of the conversation holds for every wait for a message**, for a boundary event and the start of an Event Sub-Process too. A wait without a key in the body of a parallel activity is refused at registration. §2.9.1: where the item of a boundary event is written. §2.1, §2.3: what waits for a trigger besides an execution. Sentences about plans and past states of the code are gone. |
