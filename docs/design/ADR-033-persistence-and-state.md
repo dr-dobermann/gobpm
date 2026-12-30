@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | Draft |
-| Version | v.9 **§2.2: a save follows every pass of a Standard Loop.** §2.4: the goroutines end with the whole instance, not one by one. |
+| Version | v.9 |
 | Date | 2026-12-29 |
 | Owner | Ruslan Gabitov |
 | Refines | [SAD-001](SAD-001-vision-and-architecture.md), §10 (save/restore as P0: "goroutines are the execution medium, persistence is the state of record"), [ADR-001](ADR-001-execution-model.md) (the runtime whose state this makes durable), [ADR-007](ADR-007-in-memory-long-waits.md) (the in-memory long-wait model — dehydration & wake-on-trigger — whose durable half this owns) |
@@ -103,13 +103,15 @@ atomically per instance, containing only what cannot be re-derived:
 9. **The routing state of an open Ad-Hoc Sub-Process**
    ([ADR-035](ADR-035-adhoc-sub-process.md)): what has completed, what is
    offered, and whether the routing has stopped.
-10. **The armed boundary events** (ADR-007, §2.4) **and Event Sub-Processes**
-    (ADR-023, §2.10): which activity or which open scope each one guards; the
-    deadline and the cycle position of a timer, and whether it has fired for
-    the last time; the last value of a condition. A timer whose deadline passed
-    while the instance was away fires at once, and a repeating one then waits
-    for its next cycle. A condition that was true before the restart fires only
-    after it has been false (ADR-006, §2.7).
+10. **The armed boundary events** (ADR-007, §2.4) with the activity that each
+    one guards, **and the timers and conditions of the armed Event
+    Sub-Processes** (ADR-023, §2.10) with the open scope that each one guards.
+    Of a timer the record holds the deadline, the cycle position and whether it
+    has fired for the last time; of a condition its last value. A timer whose
+    deadline passed while the instance was away fires at once, and a repeating
+    one then waits for its next cycle. A condition that was true in the record
+    fires only after it has been false (ADR-006, §2.7). The record also names
+    the scopes that an interrupting Event Sub-Process has taken.
 11. **The incidents** (ADR-036, §2.5), the dead-lettered ones too, and
     whether the scope in which the step failed is over.
 12. **What the instance tells of itself**: when it started, who completed
@@ -118,8 +120,8 @@ atomically per instance, containing only what cannot be re-derived:
 
 Everything else is **derived at hydration by re-walking the re-cloned
 graph**: how a boundary event or an Event Sub-Process is armed, and in which open
-scopes the Event Sub-Processes are armed (in none where an interrupting one already
-runs), routing tables,
+scopes the Event Sub-Processes are armed (in none that an interrupting one has taken,
+and in none that is ending), routing tables,
 subscriptions re-registered from the wait descriptors, condition
 re-evaluation wiring. Node definitions are shared and immutable — they
 are never serialized; the registered process (at the pinned version)
@@ -186,8 +188,8 @@ explicit:
 - **Effects are at-least-once.** Recovery may re-emit an outbound
   message or re-announce a task whose pre-crash send raced the
   checkpoint. The receiving seams already tolerate this: a message
-  finds no wait that has already fired (a non-interrupting boundary is the
-  exception, ADR-007, §2.5), the job queue reconciles by
+  finds no wait that has already fired (a non-interrupting boundary event or
+  Event Sub-Process is the exception, ADR-007, §2.5), the job queue reconciles by
   lock state (ADR-021 owns its own durability and reclaim), the task
   distributor re-announces parked tasks idempotently (the
   announce/take model of [ADR-020](ADR-020-human-interaction-execution-model.md)).
@@ -204,8 +206,8 @@ model** this ADR makes durable:
 - A track reaching a long wait writes its wait descriptor into the
   checkpoint (§2.2's wait transition), registers the in-memory
   subscription, and stays in its goroutine as long as another part of the
-  instance works. When every track is in a long wait, the whole instance
-  leaves memory: the goroutines and the loop end until a trigger arrives.
+  instance works. When every track is in a long wait and
+  every other wait has a holder (ADR-007, §2.4), the whole instance leaves memory: the goroutines and the loop end until a trigger arrives.
 - A token that waits at a join is no long wait: what it waits for is
   another token of its instance. So an instance doesn't dehydrate as long
   as one of its tokens waits at a join, also if all others are in long
@@ -235,7 +237,8 @@ model** this ADR makes durable:
   distributor, and its completion follows the normal path; a **message/signal wait**
   re-registers its subscription — a message that arrived while the
   engine was down waits at the broker, if the broker outlives the engine
-  (§2.8), and a signal thrown then is missed; an
+  (§2.8), and a signal thrown then is missed; a **condition** goes on from
+  its last value (§2.1, item 10); an
   **in-flight job** is enqueued again under its recorded id, because
   a queue in memory ends with the engine; where the queue has survived
   by its own contract (ADR-021), the id tells the worker and the
@@ -572,7 +575,8 @@ a refusal because nothing signals it. Hence the rule set:
   A compensation handler that runs when the record is written starts
   again from its beginning (§2.1, item 6), so its joins are empty then.
   The record therefore leaves out the scopes that the handler has opened,
-  with their data, tokens and incidents. It names the child instances that
+  with their data, tokens and incidents and with the boundary events and
+  Event Sub-Processes that are armed in them. It names the child instances that
   the handler has called, its own call included, and the restore cancels
   them before the handler starts again: the handler calls anew, and no
   child is left without a caller.
@@ -592,6 +596,11 @@ a refusal because nothing signals it. Hence the rule set:
   later counts there as a first one, as before. It
   may also hold a token that a scope left behind at a Parallel join when it
   ended; such a token is dropped if no scope is open under its path.
+  Nor does such a record hold the timers and conditions of the Event
+  Sub-Processes and the last value of a boundary event's condition. They
+  begin anew: the timer counts from the restore, and a condition that is
+  true fires. It doesn't name the interrupted scopes either, so the Event
+  Sub-Processes are armed there again.
 - **Child instances are durable, symmetrically linked.** Every
   instance the engine runs — root or called child — checkpoints under
   the same repository, the same engine group and the same discipline;
