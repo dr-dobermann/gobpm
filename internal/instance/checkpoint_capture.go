@@ -330,6 +330,7 @@ func (ls *loopState) captureDocument(
 	doc.AdHoc = ls.adHocRecords()
 	doc.Boundaries = ls.boundaryRecords()
 	doc.Handlers = ls.handlerRecords()
+	doc.Interrupted = ls.interruptedRecords()
 	doc.Incidents = inst.incidentRecords()
 
 	return withoutHandlers(doc), ""
@@ -414,6 +415,20 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 			out = append(out, rec)
 		}
 	}
+
+	return out
+}
+
+// interruptedRecords names the scopes that an interrupting Event Sub-Process has taken
+// (ADR-033, §2.1, item 10).
+func (ls *loopState) interruptedRecords() []string {
+	out := make([]string, 0, len(ls.scopeInterrupted))
+
+	for path := range ls.scopeInterrupted {
+		out = append(out, string(path))
+	}
+
+	slices.Sort(out)
 
 	return out
 }

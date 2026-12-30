@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dr-dobermann/gobpm/internal/eventproc/eventhub/waiters"
@@ -111,7 +112,11 @@ func (ls *loopState) guardScope(
 
 	ws := make([]*scopeHandlerWatch, 0, len(nodes))
 
-	for _, n := range nodes {
+	// The nodes come from a map. Of two conditions that become true together the first one
+	// armed fires, so the order is fixed.
+	byID := func(a, b flow.Node) int { return cmp.Compare(a.ID(), b.ID()) }
+
+	for _, n := range slices.SortedFunc(slices.Values(nodes), byID) {
 		if !isEventSubHandler(n) {
 			continue
 		}
@@ -138,7 +143,10 @@ func (ls *loopState) guardScope(
 		}
 
 		ws = append(ws, w)
-		ls.reportHandler(w, observability.PhaseArmed)
+
+		if !w.spent {
+			ls.reportHandler(w, observability.PhaseArmed)
+		}
 	}
 
 	if len(ws) == 0 {
@@ -200,9 +208,10 @@ func (ls *loopState) armHandler(w *scopeHandlerWatch) error {
 	return nil
 }
 
-// planHandler fixes the deadlines of a timer: the recorded ones, or those of its
-// expressions, which are read only here. The hub takes them from the watch
-// (TimerDeadlineHint), and a recorded deadline that has passed fires at once.
+// planHandler fixes the first deadline and the cycles of a timer: the recorded ones, or
+// those of its expressions. The hub takes them from the watch (TimerDeadlineHint), and a
+// recorded deadline that has passed fires at once. The interval of a repeating timer isn't
+// recorded, so the watch and the hub read its expression.
 func (ls *loopState) planHandler(
 	w *scopeHandlerWatch, rec checkpoint.HandlerRecord,
 ) (err error) {
@@ -219,38 +228,6 @@ func (ls *loopState) planHandler(
 	return err
 }
 
-// markInterrupted finds the restored scopes in which an interrupting handler runs. The
-// record doesn't name them: such a handler has a token in the scope, or an incident. It
-// comes before the tokens are spawned, because a boundary event that has come fires then
-// (ADR-023, §2.10). Loop goroutine only.
-func (ls *loopState) markInterrupted(initial []*track) {
-	for _, t := range initial {
-		if interruptsScope(t.currentStep().node) {
-			ls.scopeInterrupted[t.scopePath] = true
-		}
-	}
-
-	for _, inc := range ls.inst.incidents {
-		// a dead letter may outlive its scope, and a later run has the same path
-		if _, open := ls.scopes[inc.scopePath]; inc.scopeGone ||
-			!open && inc.scopePath != ls.inst.sc.root ||
-			!inc.state.open() && inc.state != incidentDeadLettered {
-			continue
-		}
-
-		if node, ok := ls.incidentNode(inc); ok && interruptsScope(node) {
-			ls.scopeInterrupted[inc.scopePath] = true
-		}
-	}
-}
-
-// rootIsOver says whether the record was taken when nothing was left to do in the root: an
-// interrupting handler has ended there, and what it has interrupted isn't in the record.
-// A restored token at a join runs again until it waits there, so it counts here.
-func (ls *loopState) rootIsOver() bool {
-	return ls.active == 0 && ls.inst.openIncidents() == 0 && ls.inst.deadLetters() == 0
-}
-
 // armRestoredHandlers arms the Event Sub-Processes of the root and of the restored scopes,
 // the outer ones first. An interrupted scope has no armed handler any more, and neither has
 // one that is ending or whose work is over (ADR-023, §2.10). Loop goroutine only, after
@@ -259,7 +236,7 @@ func (ls *loopState) armRestoredHandlers(ctx context.Context) error {
 	// the plans describe the runs of the scopes that the record knows
 	defer clear(ls.inst.handlerPlans)
 
-	if root := ls.inst.sc.root; !ls.scopeInterrupted[root] && !ls.rootIsOver() {
+	if root := ls.inst.sc.root; !ls.scopeInterrupted[root] {
 		if err := ls.guardScope(ctx, rootNodes(ls.inst), root); err != nil {
 			return err
 		}
@@ -288,18 +265,6 @@ func (ls *loopState) armRestoredHandlers(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-// interruptsScope says whether a token at node runs an Event Sub-Process that has
-// interrupted its scope. A compensation handler interrupts nothing.
-func interruptsScope(node flow.Node) bool {
-	if !isEventSubHandler(node) {
-		return false
-	}
-
-	start, def, ok := triggeredStartOf(node)
-
-	return ok && def.Type() != flow.TriggerCompensation && isInterrupting(start)
 }
 
 // isInterrupting is the mode of a triggered start: interrupting, unless the node says
@@ -452,6 +417,25 @@ func (ls *loopState) runNonInterruptingHandler(
 	ls.spawn(ctx, ht)
 }
 
+// adoptHandlerSeq goes on with the numbers of the restored non-interrupting runs, those that
+// have failed included. A new run with the number of an old one would wait for its scope.
+func (ls *loopState) adoptHandlerSeq(initial []*track) {
+	adopt := func(seg string) {
+		// only such a run has a segment of its own
+		if n, err := strconv.Atoi(seg[strings.LastIndexByte(seg, '-')+1:]); err == nil {
+			ls.handlerSeq = max(ls.handlerSeq, n)
+		}
+	}
+
+	for _, t := range initial {
+		adopt(t.scopeSeg)
+	}
+
+	for _, inc := range ls.inst.incidents {
+		adopt(inc.scopeSeg)
+	}
+}
+
 // runScopeHandler executes the interrupting cancel-and-run for a fired handler
 // (ADR-023, §2.10), shared by the trigger-fire path (fireScopeHandler), the
 // Error-chain catch (matchErrorScopeChain) and the Escalation catch
@@ -467,21 +451,11 @@ func (ls *loopState) runScopeHandler(
 ) {
 	ls.scopeInterrupted[w.path] = true
 
-	// the handler's own child scope (E/sp-handler): kept out of the sibling
-	// cancel. The handler's executor opens it later, by a request to this loop.
-	childPrefix, err := w.path.Append(scopeSegment(w.handler))
-	if err != nil {
-		ls.inst.fail(err)
-		ls.stopAll()
-
-		return
-	}
-
 	// bind the trigger's payload into the enclosing scope, so the handler's
 	// inner nodes observe the event data by walking up from their own child
 	// scope (one scope down from a born-from-event instance's root bind).
 	if payload != nil {
-		if err = ls.inst.sc.bindEventPayloadAt(w.path, payload); err != nil {
+		if err := ls.inst.sc.bindEventPayloadAt(w.path, payload); err != nil {
 			ls.inst.fail(err)
 			ls.stopAll()
 
@@ -511,77 +485,40 @@ func (ls *loopState) runScopeHandler(
 	ls.spawn(ctx, ht)
 
 	// cancel the enclosing scope's other tracks — its data plane STAYS OPEN, so
-	// the handler runs in the parent's data context; the handler track and its
-	// own child scope are kept.
-	ls.interruptScopeSiblings(ctx, w.path, ht.ID(), childPrefix)
+	// the handler runs in the parent's data context; the handler track is kept.
+	ls.interruptScopeSiblings(ctx, w.path, ht.ID())
 
 	// the scope is interrupted — its other handlers no longer guard it, and the
 	// fired handler's own waiter is one-shot.
 	ls.disarmScopeHandlers(w.path)
 }
 
-// interruptScopeSiblings stops every live track under path except the handler
-// track keepID and its own child subtree keepPrefix, and closes the nested
-// scopes among the canceled siblings — leaving the enclosing scope's own data
-// plane and entry (and the handler's own scope) intact (ADR-023,
-// §2.10). It mirrors cancelScope but preserves the scope itself: the handler
-// runs on in it, and the stopped siblings decrement the scope's drain counter
-// through their own evEnded (each goroutine returns and emits it), so the scope
-// completes only once the handler also drains. A canceled nested track's later
-// evEnded finds its entry already gone and no-ops, so no stray host-resume
-// fires. Runs on the loop goroutine.
+// interruptScopeSiblings cancels everything in the scope at path except the handler track
+// keepID, whose own scope isn't open yet (ADR-023, §2.10). The scope itself stays: the
+// handler runs on in it, and the stopped siblings leave it through their own evEnded, so it
+// completes only once the handler has drained too. The scopes under it are canceled as
+// units. Runs on the loop goroutine.
 func (ls *loopState) interruptScopeSiblings(
 	ctx context.Context,
 	path scope.DataPath,
 	keepID string,
-	keepPrefix scope.DataPath,
 ) {
 	for _, t := range ls.inst.tracks {
-		if t.ID() == keepID || underScope(t.scopePath, keepPrefix) ||
-			!underScope(t.scopePath, path) {
-			continue
+		if t.ID() != keepID && t.scopePath == path {
+			t.stop()
+			ls.interrupt(t)
 		}
+	}
 
-		t.stop()
-		ls.interrupt(t)
+	for _, p := range slices.Sorted(maps.Keys(ls.scopes)) {
+		if p != path && underScope(p, path) {
+			ls.cancelScope(ctx, p, observability.PhaseCanceled)
+		}
 	}
 
 	// a step that has failed and waits for the operator is canceled with the
 	// others (ADR-036, §2.4)
-	ls.overtakeIncidents(ctx, func(inc *incident) bool {
-		return underScope(inc.scopePath, path) &&
-			!underScope(inc.scopePath, keepPrefix)
-	})
-
-	// close the nested scopes STRICTLY under path (the siblings' own
-	// composites), deepest-first; path itself and the handler's own child
-	// scope (keepPrefix) are preserved.
-	sub := []scope.DataPath{}
-
-	for p := range ls.scopes {
-		if len(p) > len(path) && underScope(p, path) &&
-			!underScope(p, keepPrefix) {
-			sub = append(sub, p)
-		}
-	}
-
-	slices.SortFunc(sub, func(a, b scope.DataPath) int {
-		return len(b) - len(a)
-	})
-
-	for _, p := range sub {
-		entry := ls.scopes[p]
-		ls.removeScope(p)
-		ls.disarmScopeHandlers(p)
-
-		if err := ls.inst.sc.plane.CloseScope(p); err != nil {
-			ls.inst.Logger().Debug("interrupted-scope close failed",
-				observability.AttrScopePath, string(p), observability.AttrError, err.Error())
-		}
-
-		ls.reportScope(observability.PhaseCanceled, entry.node, p,
-			scopeLoopCounter(entry.node, entry.host))
-	}
+	ls.overtakeIncidents(ctx, func(inc *incident) bool { return inc.scopePath == path })
 }
 
 // disarmAllScopeHandlers tears down every armed handler across all scopes: the

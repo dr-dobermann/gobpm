@@ -162,7 +162,7 @@ func (sw *signalWaiter) EventProcessors() []eventproc.EventProcessor {
 	sw.m.Lock()
 	defer sw.m.Unlock()
 
-	return sw.processors
+	return slices.Clone(sw.processors)
 }
 
 // ProcessorCount reports the waiter's broadcast-set size. It backs the hub's

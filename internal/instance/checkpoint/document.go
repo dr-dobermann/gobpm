@@ -134,6 +134,9 @@ type Document struct {
 	// §2.1, item 10). Any other one is derived. Without the table a timer and a condition
 	// begin anew.
 	Handlers []HandlerRecord `json:"handlers,omitempty"`
+	// Interrupted are the paths of the scopes that an interrupting Event Sub-Process has
+	// taken. No Event Sub-Process is armed there any more, also when the handler is over.
+	Interrupted []string `json:"interrupted,omitempty"`
 	// Incidents is the incident table (Schema 3) — open AND closed: a
 	// dead-lettered incident's record is the durable dead letter (ADR-036,
 	// §2.5), so closing never removes it.

@@ -45,6 +45,9 @@ type trackEvent struct {
 	// handler is the armed Event Sub-Process of an evScopeHandlerFire. Its node wouldn't
 	// say which scope it guards.
 	handler *scopeHandlerWatch
+	// watch is the armed boundary event that the hub has fired. nil if the event comes from
+	// a holder or from the loop.
+	watch *boundaryWatch
 	// err is the reason of an evGiveUp.
 	err     error
 	changes []data.Change

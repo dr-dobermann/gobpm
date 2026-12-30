@@ -452,6 +452,7 @@ func (inst *Instance) restoreTracks(
 	// fresh, which is what that document was written expecting.
 	inst.seedBoundaryPlans(doc.Boundaries)
 	inst.seedHandlerPlans(doc.Handlers)
+	inst.interrupted = doc.Interrupted
 
 	pending, err := inst.takeFiredArm(pending)
 	if err != nil {

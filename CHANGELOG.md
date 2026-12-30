@@ -231,6 +231,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an error. A condition that stayed true fired a second time, also at a boundary event.
 - **An interrupting Event Sub-Process works in every run of its Sub-Process** (#452): in the next pass
   of a loop its trigger was ignored.
+- **Two tokens at one Sub-Process don't disturb each other** (#452). One of them waits for the place. Its
+  boundary event canceled the scope of the other one, or was ignored after an Event Sub-Process had
+  interrupted that scope. And if the first token left by a boundary event, by an error, an escalation,
+  a cancel or a completion condition, the waiting one hung for ever. A crash at the moment when the
+  place passes from one to the other ran the Sub-Process once more after the restart.
+- **Event Sub-Processes and what they have interrupted** (#452): after a restart a second run of a
+  non-interrupting one waited for the restored run, and an interrupting one ran again beside a
+  dead letter. A canceled step of a nested Sub-Process that ended late could close the next run of it.
 - **A joining gateway goes on after a restart.** The branches that had arrived, and which
   ones a Complex gateway had yet to consume, were lost: the instance hung, or the steps behind the
   gateway were left out or ran twice. (#450)

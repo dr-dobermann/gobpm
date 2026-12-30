@@ -175,6 +175,9 @@ type Instance struct {
 	// (ADR-033, §2.1, item 10), consumed as the loop arms them at its start. Nil for an
 	// instance that wasn't restored.
 	handlerPlans map[handlerKey]checkpoint.HandlerRecord
+	// interrupted are the recorded scopes that an interrupting Event Sub-Process has taken.
+	// The loop takes them over at its start.
+	interrupted []string
 	// firedArm is the boundary that the wake came for. The arm fires it at once.
 	// Written by Restore, cleared by the loop when the initial arms are done.
 	firedArm *heldArm

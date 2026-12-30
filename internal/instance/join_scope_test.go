@@ -825,7 +825,7 @@ func TestAJoinForgetsAnEndedScope(t *testing.T) {
 		},
 		"interrupted": func(ls *loopState, _ scope.DataPath, _ *scopeEntry) {
 			ls.interruptScopeSiblings(context.Background(),
-				ls.inst.sc.root, "handler", "/handler")
+				ls.inst.sc.root, "handler")
 		},
 		"instance over": func(ls *loopState, _ scope.DataPath, _ *scopeEntry) {
 			ls.forget()

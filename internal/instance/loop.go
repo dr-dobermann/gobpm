@@ -242,7 +242,12 @@ func (inst *Instance) adoptRestored(
 func (inst *Instance) spawnInitial(
 	ctx context.Context, ls *loopState, initial []*track,
 ) bool {
-	ls.markInterrupted(initial)
+	// before the first token: a boundary event that has come fires with it (ADR-023, §2.10)
+	for _, path := range inst.interrupted {
+		ls.scopeInterrupted[scope.DataPath(path)] = true
+	}
+
+	ls.adoptHandlerSeq(initial)
 
 	for _, t := range initial {
 		ls.spawn(ctx, t)

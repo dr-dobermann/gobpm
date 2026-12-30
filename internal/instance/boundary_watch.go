@@ -205,6 +205,7 @@ func (w *boundaryWatch) ProcessEvent(
 		track: w.host,
 		node:  w.boundary,
 		eDef:  eDef,
+		watch: w,
 	})
 
 	return nil
@@ -372,11 +373,18 @@ func (ls *loopState) releaseBoundaryHolds(trackID string) {
 
 // retakeBoundaryHolds holds the boundaries of a failed track again. They stay armed
 // over its incident (ADR-036, §2.4), but the withdrawal of the track's own wait
-// takes every hold of the track, theirs included.
+// takes every hold of the track, theirs included. One that no holder takes this time waits
+// at the hub.
 func (ls *loopState) retakeBoundaryHolds(trackID string) {
 	for _, w := range ls.watchers[trackID] {
-		if w.held {
-			w.held = ls.holdBoundary(w)
+		if !w.held {
+			continue
+		}
+
+		if err := ls.armWatch(w); err != nil {
+			ls.failArm(w, ls.position[trackID], err)
+
+			return
 		}
 	}
 }
@@ -679,6 +687,11 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 		return // the host already completed and disarmed — the fire lost the race.
 	}
 
+	// the hub was still delivering when the host left, and it has come here again since
+	if ev.watch != nil && !slices.Contains(ls.watchers[hostID], ev.watch) {
+		return
+	}
+
 	if w := watchOf(ls.watchers[hostID], ev); w != nil && !ls.spendDeadline(w) {
 		return
 	}
@@ -699,8 +712,8 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	// interruption its scope allows. If an event-sub already interrupted that
 	// scope, this boundary fire is suppressed — the two cooperate rather than
 	// double-fire.
-	child, composite := ls.hostChildScope(ev.track)
-	if be.CancelActivity() && composite && ls.scopeInterrupted[child] {
+	child, opened := ls.hostChildScope(ev.track)
+	if be.CancelActivity() && opened && ls.scopeInterrupted[child] {
 		return
 	}
 
@@ -731,9 +744,10 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	}
 }
 
-// hostChildScope returns the open child-scope path of a composite host and
-// whether the host is a composite at all — the scope path both the interrupting
-// boundary (the shared budget, ADR-023, §2.10) and cancelHostScope reference.
+// hostChildScope returns the scope that host has opened for its Sub-Process, and whether it
+// is open. Another token at the same activity computes the same path, so the owner is
+// compared: a token that waits for the place has no scope yet (ADR-025, §2.9.3a). An
+// iterated host has scopes of other names (iterationScopesOf).
 func (ls *loopState) hostChildScope(host *track) (scope.DataPath, bool) {
 	node, ok := ls.position[host.ID()].(scopeHost)
 	if !ok {
@@ -745,7 +759,9 @@ func (ls *loopState) hostChildScope(host *track) (scope.DataPath, bool) {
 		return "", false // an unopenable path can't hold an open scope.
 	}
 
-	return child, true
+	entry, open := ls.scopes[child]
+
+	return child, open && entry.host == host
 }
 
 // cancelHostScope cancels the open child scope of a composite host, if any —
@@ -758,7 +774,7 @@ func (ls *loopState) cancelHostScope(ctx context.Context, host *track) {
 	// teardown a fired completionCondition asks for.
 	if open := ls.iterationScopesOf(host); len(open) > 0 {
 		for _, p := range open {
-			ls.cancelScope(ctx, p, observability.PhaseCanceled)
+			ls.vacateScope(ctx, p)
 		}
 
 		return
@@ -769,7 +785,7 @@ func (ls *loopState) cancelHostScope(ctx context.Context, host *track) {
 		return
 	}
 
-	ls.cancelScope(ctx, child, observability.PhaseCanceled)
+	ls.vacateScope(ctx, child)
 }
 
 // exitThrough ends a composite host because of what happened in its scope at path:
@@ -779,10 +795,10 @@ func (ls *loopState) cancelHostScope(ctx context.Context, host *track) {
 func (ls *loopState) exitThrough(
 	ctx context.Context, path scope.DataPath, host *track, bev flow.BoundaryEvent,
 ) {
-	ls.cancelScope(ctx, path, observability.PhaseCanceled)
+	ls.vacateScope(ctx, path)
 
 	for _, p := range ls.iterationScopesOf(host) {
-		ls.cancelScope(ctx, p, observability.PhaseCanceled)
+		ls.vacateScope(ctx, p)
 	}
 
 	if bev != nil {

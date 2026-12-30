@@ -366,20 +366,7 @@ func interruptedBody(
 	step := holdCalls(1).task(t, "step")
 	wire(t, sub, [2]flow.Element{startEvent(t, "s"), step},
 		[2]flow.Element{step, endEvent(t, "e")})
-	require.NoError(t, sub.Add(joinHandler(t,
-		func(es *activities.SubProcess, start flow.Element) {
-			split, join, away := fork(t), newJoin(t, "parallel"), endEvent(t, "away")
-			xor := xorGate(t)
-			wire(t, es, [2]flow.Element{start, split},
-				[2]flow.Element{split, join}, [2]flow.Element{split, xor},
-				[2]flow.Element{join, endEvent(t, "je")})
-			require.NoError(t, es.Add(away))
-			linkIf(t, xor, away, always(true))
-
-			_, err := flow.Link(xor.(flow.SequenceSource), join.(flow.SequenceTarget),
-				foundation.WithID("f-b"), flow.WithCondition(always(false)))
-			require.NoError(t, err)
-		})))
+	require.NoError(t, sub.Add(stillHandler(t)))
 
 	sig, err := events.NewSignal("late",
 		data.MustItemDefinition(values.NewVariable(1)))
@@ -393,6 +380,25 @@ func interruptedBody(
 		[2]flow.Element{be, endEvent(t, "ae")}))
 
 	return inst, cp
+}
+
+// stillHandler is an interrupting Event Sub-Process that comes to stand still at a join.
+func stillHandler(t *testing.T) *activities.SubProcess {
+	t.Helper()
+
+	return joinHandler(t, func(es *activities.SubProcess, start flow.Element) {
+		split, join, away := fork(t), newJoin(t, "parallel"), endEvent(t, "away")
+		xor := xorGate(t)
+		wire(t, es, [2]flow.Element{start, split},
+			[2]flow.Element{split, join}, [2]flow.Element{split, xor},
+			[2]flow.Element{join, endEvent(t, "je")})
+		require.NoError(t, es.Add(away))
+		linkIf(t, xor, away, always(true))
+
+		_, err := flow.Link(xor.(flow.SequenceSource), join.(flow.SequenceTarget),
+			foundation.WithID("f-b"), flow.WithCondition(always(false)))
+		require.NoError(t, err)
+	})
 }
 
 // FIX-092 T-17: the token that threw a compensation waits for a handler that stands still,

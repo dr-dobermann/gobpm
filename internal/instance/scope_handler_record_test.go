@@ -23,6 +23,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
 // startedBy is an Event Sub-Process with one step and the given trigger.
@@ -83,10 +84,13 @@ func timerOfRecord(d *checkpoint.Document) *checkpoint.HandlerRecord {
 func TestATimerOfAHandlerAfterARestart(t *testing.T) {
 	for name, tc := range map[string]struct {
 		cycles, fired int
+		away          time.Duration // how long the engine was down
 	}{
-		"before it fires":       {cycles: 1},
-		"between two cycles":    {cycles: 3, fired: 1},
-		"after its last firing": {cycles: 2, fired: 2},
+		"before it fires":                    {cycles: 1, away: 30 * time.Minute},
+		"after its date":                     {cycles: 1, away: 2 * time.Hour},
+		"between two cycles":                 {cycles: 3, fired: 1, away: 30 * time.Minute},
+		"after the date of the second cycle": {cycles: 3, fired: 1, away: 3 * time.Hour},
+		"after its last firing":              {cycles: 2, fired: 2, away: 30 * time.Minute},
 	} {
 		for where, inSub := range map[string]bool{"root": false, "Sub-Process": true} {
 			t.Run(name+", "+where, func(t *testing.T) {
@@ -127,13 +131,15 @@ func TestATimerOfAHandlerAfterARestart(t *testing.T) {
 				rec := timerOfRecord(doc)
 				require.Equal(t, tc.fired > 0, rec.Timer.Deadline.After(first),
 					"every cycle has a deadline of its own")
-				rec.Timer.Deadline = rec.Timer.Deadline.Add(-30 * time.Minute)
+				rec.Timer.Deadline = rec.Timer.Deadline.Add(-tc.away)
 
 				again, cp2 := restartWith(t, cpRuntime(t), doc, s)
 				served(t, again)
 
 				w := cp2.scopeWatch()
 				require.Equal(t, left > 0, w != nil)
+				require.Equal(t, left > 0, cp2.facts.handlerPhases()[observability.PhaseArmed],
+					"a timer that has fired its last time isn't armed")
 
 				if w != nil {
 					deadline, cycles, ok := w.TimerDeadlineHint("")
@@ -161,6 +167,8 @@ func TestATimerOfTheNextPassAfterARestart(t *testing.T) {
 	require.NoError(t, sub.Add(startedBy(t, "late", holdCalls(), everyHour(t, 1))))
 
 	_, s, store, _ := recordedWith(t, inProcess(t, sub))
+	// the first call must be that of the old instance, which stays held
+	eventually(t, "the step runs", func() bool { return step.calls.Load() == 1 })
 	doc := recordWith(t, store, func(d *checkpoint.Document) bool {
 		return timerOfRecord(d) != nil && recordedAt(d, "step") == 1
 	})
@@ -189,6 +197,7 @@ func TestARecordWithoutHandlers(t *testing.T) {
 	step := holdCalls(1)
 	_, s, store, _ := recordedWith(t,
 		guarded(t, step, startedBy(t, "late", holdCalls(), everyHour(t, 1)), true))
+	eventually(t, "the step runs", func() bool { return step.calls.Load() == 1 })
 	doc := recordWith(t, store, func(d *checkpoint.Document) bool {
 		return timerOfRecord(d) != nil && recordedAt(d, "step") == 1
 	})
@@ -305,6 +314,7 @@ func TestAnOuterHandlerAfterARestart(t *testing.T) {
 			joinCond(func(context.Context, data.Source) bool { return met.Load() }))))))
 
 	_, s, store, _ := recordedWith(t, inProcess(t, outer))
+	eventually(t, "the step runs", func() bool { return step.calls.Load() == 1 })
 	doc := recordWith(t, store, func(d *checkpoint.Document) bool {
 		return recordedAt(d, "step") == 1
 	})

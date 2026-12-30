@@ -157,8 +157,8 @@ func (ls *loopState) inDeadlock() bool {
 func (ls *loopState) boundariesArmed() bool {
 	for _, ww := range ls.watchers {
 		for _, w := range ww {
-			child, composite := ls.hostChildScope(w.host)
-			spent := composite && w.boundary.CancelActivity() && ls.scopeInterrupted[child]
+			child, opened := ls.hostChildScope(w.host)
+			spent := opened && w.boundary.CancelActivity() && ls.scopeInterrupted[child]
 
 			if !w.fired && !spent {
 				return true

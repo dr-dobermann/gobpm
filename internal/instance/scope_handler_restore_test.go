@@ -2,7 +2,9 @@ package instance
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -181,10 +183,19 @@ func TestARestartWhileAHandlerRuns(t *testing.T) {
 			served(t, again)
 			require.Equal(t, len(tc.opts) > 0, cp2.scopeWatch() != nil)
 
+			runs := int32(2)
+			if len(tc.opts) > 0 {
+				runs++
+
+				fire(t, cp2, 1)
+				eventually(t, "the next run doesn't wait for the restored one",
+					func() bool { return handled.calls.Load() == runs })
+			}
+
 			handled.release(2)
 			step.release(1)
 			requireJoinsCompleted(t, again)
-			require.EqualValues(t, 2, handled.calls.Load())
+			require.Equal(t, runs, handled.calls.Load())
 		})
 	}
 }
@@ -215,35 +226,20 @@ func TestAHandlerInterruptsEveryPass(t *testing.T) {
 // FIX-093 T-1: which restored scopes get their Event Sub-Processes back.
 func TestTheRestoredScopesWithHandlers(t *testing.T) {
 	for name, tc := range map[string]struct {
-		entry scopeEntry
-		runs  func(t *testing.T) flow.Node
-		inc   *incident // of an interrupting handler
-		armed bool
+		entry       scopeEntry
+		interrupted bool
+		armed       bool
 	}{
-		"an open one":               {armed: true},
-		"one that has been ended":   {entry: scopeEntry{endPending: observability.PhaseCanceled}},
-		"one whose work is over":    {entry: scopeEntry{drainPending: true}},
-		"a canceled Transaction":    {entry: scopeEntry{aborting: true}},
-		"beside a handler":          {runs: func(t *testing.T) flow.Node { return handlerOf(t, holdCalls()) }},
-		"beside a failed handler":   {inc: &incident{}},
-		"beside a dead letter":      {inc: &incident{state: incidentDeadLettered}},
-		"beside a resolved one":     {inc: &incident{state: incidentResolved}, armed: true},
-		"beside one of an old run":  {inc: &incident{scopeGone: true}, armed: true},
-		"beside a compensation":     {runs: compensationHandler, armed: true},
-		"beside a parallel handler": {runs: func(t *testing.T) flow.Node { return handlerOf(t, holdCalls(), true) }, armed: true},
+		"an open one":             {armed: true},
+		"an interrupted one":      {interrupted: true},
+		"one that has been ended": {entry: scopeEntry{endPending: observability.PhaseCanceled}},
+		"one whose work is over":  {entry: scopeEntry{drainPending: true}},
+		"a canceled Transaction":  {entry: scopeEntry{aborting: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, data.CreateDefaultStates())
 
-			sub, err := activities.NewSubProcess("body", foundation.WithID("body"))
-			require.NoError(t, err)
-
-			step := holdCalls().task(t, "step")
-			wire(t, sub, [2]flow.Element{startEvent(t, "s"), step},
-				[2]flow.Element{step, endEvent(t, "e")})
-			require.NoError(t, sub.Add(handlerOf(t, holdCalls())))
-
-			s, err := snapshot.New(inProcess(t, sub))
+			s, err := snapshot.New(guarded(t, holdCalls(), handlerOf(t, holdCalls()), true))
 			require.NoError(t, err)
 
 			cp := &capturingProducer{procs: map[string]eventproc.EventProcessor{}}
@@ -251,41 +247,142 @@ func TestTheRestoredScopesWithHandlers(t *testing.T) {
 			require.NoError(t, err)
 
 			ls, path := newLoopState(inst), inst.sc.root+"/sp-body"
-			tc.entry.node = sub
+			tc.entry.node = s.Nodes["body"]
 			ls.scopes[path] = &tc.entry
-
-			if tc.inc != nil {
-				tc.inc.node, tc.inc.scopePath = handlerOf(t, holdCalls()), path
-				gone := &incident{node: tc.inc.node, scopePath: path + "/sp-gone"}
-				inst.incidents = map[string]*incident{"i": tc.inc, "gone": gone}
-			}
-
-			var tt []*track
-			if tc.runs != nil {
-				tt = []*track{{scopePath: path, steps: []*stepInfo{{node: tc.runs(t)}}}}
-			}
-
-			ls.markInterrupted(tt)
+			ls.scopeInterrupted[path] = tc.interrupted
 
 			require.NoError(t, ls.armRestoredHandlers(t.Context()))
 			require.Equal(t, tc.armed, cp.scopeWatch() != nil)
-			require.NotContains(t, ls.scopeInterrupted, path+"/sp-gone")
 		})
 	}
 }
 
-// compensationHandler is an Event Sub-Process that undoes its Sub-Process.
-func compensationHandler(t *testing.T) flow.Node {
-	t.Helper()
+// FIX-093 T-12: a dead letter keeps the scope open behind the interrupting handler. After a
+// restart the handler doesn't run a second time.
+func TestADeadLetterBehindAHandler(t *testing.T) {
+	for name, inSub := range map[string]bool{"root": false, "Sub-Process": true} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, data.CreateDefaultStates())
 
-	es, err := activities.NewSubProcess("undo", activities.WithTriggeredByEvent())
-	require.NoError(t, err)
+			var ok atomic.Bool
 
-	def, err := events.NewCompensationEventDefinition(nil, true)
-	require.NoError(t, err)
-	start, err := events.NewStartEvent("undo-start", events.WithCompensationTrigger(def))
-	require.NoError(t, err)
-	require.NoError(t, es.Add(start))
+			handled := holdCalls()
+			fails := failsUntil(t, "fails", &ok, errors.New("boom"))
+			elems := [][2]flow.Element{
+				{startEvent(t, "s"), fails}, {fails, endEvent(t, "e")}}
+			p := joinProcess(t, elems...)
+			require.NoError(t, p.Add(handlerOf(t, handled)))
 
-	return es
+			if inSub {
+				sub, err := activities.NewSubProcess("body", foundation.WithID("body"))
+				require.NoError(t, err)
+
+				fails = failsUntil(t, "fails", &ok, errors.New("boom"))
+				wire(t, sub, [2]flow.Element{startEvent(t, "s"), fails},
+					[2]flow.Element{fails, endEvent(t, "e")})
+				require.NoError(t, sub.Add(handlerOf(t, handled)))
+				p = inProcess(t, sub)
+			}
+
+			inst, s, store, cp := recordedWith(t, p)
+			operate(t, inst, IncidentDrop, openIncident(t, inst))
+			fire(t, cp, 1)
+			eventually(t, "the handler runs", func() bool { return handled.calls.Load() == 1 })
+
+			doc := recordWith(t, store, func(d *checkpoint.Document) bool {
+				return len(d.Interrupted) == 1 && recordedAt(d, "handle") == 0
+			})
+
+			again, cp2 := restartWith(t, cpRuntime(t), doc, s)
+			served(t, again)
+			require.Nil(t, cp2.scopeWatch())
+		})
+	}
+}
+
+// FIX-093 T-13: a step in a nested Sub-Process doesn't obey its cancellation at once. Its
+// late end doesn't count in the next run of that scope.
+func TestALateEndOfAnInterruptedStep(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	step := holdCalls(1, 2)
+	step.deaf = true
+
+	inner := bodyOf(t, step, nil)
+	outer, err := activities.NewSubProcess("outer", foundation.WithID("outer"))
+	require.NoError(t, err)
+	wire(t, outer, [2]flow.Element{startEvent(t, "os"), inner},
+		[2]flow.Element{inner, endEvent(t, "oe")})
+	require.NoError(t, outer.Add(handlerOf(t, holdCalls())))
+
+	b := tokensAt(t, outer, step, 2, false)
+	fire(t, b.p.capturingProducer, 1)
+	eventually(t, "the second token runs the step", func() bool {
+		return b.behind.calls.Load() == 1 && step.calls.Load() == 2
+	})
+
+	step.release(1)
+	time.Sleep(30 * time.Millisecond)
+	require.EqualValues(t, 1, b.behind.calls.Load())
+
+	step.release(2)
+	requireJoinsCompleted(t, b.Instance)
+	require.EqualValues(t, 2, b.behind.calls.Load())
+}
+
+// FIX-093 T-14: the handlers of a scope are armed in one order, whatever the order in which
+// the model gives them.
+func TestTheOrderOfHandlers(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	for range 20 {
+		p := joinProcess(t, [2]flow.Element{startEvent(t, "s"), endEvent(t, "e")})
+		for _, id := range []string{"c", "a", "b"} {
+			require.NoError(t, p.Add(startedBy(t, id, holdCalls(),
+				events.WithConditionalTrigger(mustCondDef(t, always(false))))))
+		}
+
+		s, err := snapshot.New(p)
+		require.NoError(t, err)
+		inst, err := New(s, scope.EmptyDataPath, cpRuntime(t),
+			&capturingProducer{procs: map[string]eventproc.EventProcessor{}}, nil)
+		require.NoError(t, err)
+
+		ls := newLoopState(inst)
+		require.NoError(t, ls.armRestoredHandlers(t.Context()))
+
+		order := ""
+		for _, w := range ls.conds {
+			order += w.handler.handler.ID()
+		}
+
+		require.Equal(t, "abc", order)
+	}
+}
+
+// FIX-093 T-13: the interrupting handler cancels a failed step of its scope too. Nobody can
+// retry it, and the instance ends.
+func TestAHandlerCancelsAFailedStep(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	var ok atomic.Bool
+
+	fails := failsUntil(t, "fails", &ok, errors.New("boom"))
+	p := joinProcess(t, [2]flow.Element{startEvent(t, "s"), fails},
+		[2]flow.Element{fails, endEvent(t, "e")})
+	require.NoError(t, p.Add(handlerOf(t, holdCalls())))
+
+	inst, _, _, cp := recordedWith(t, p)
+	openIncident(t, inst)
+	fire(t, cp, 1)
+	requireJoinsCompleted(t, inst)
+}
+
+// FIX-093 T-17: the runs of a non-interrupting handler get new numbers after a restart, also
+// if a run that has failed has the highest one.
+func TestTheNumbersOfRestoredRuns(t *testing.T) {
+	inst, ls := openInstance(t)
+	inst.incidents = map[string]*incident{"i": {scopeSeg: "sp-h-7"}, "plain": {}}
+	ls.adoptHandlerSeq([]*track{{scopeSeg: "sp-h-3"}, {}})
+	require.Equal(t, 7, ls.handlerSeq)
 }

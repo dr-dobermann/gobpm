@@ -274,7 +274,7 @@ func (tw *timeWaiter) EventProcessors() []eventproc.EventProcessor {
 	tw.m.Lock()
 	defer tw.m.Unlock()
 
-	return tw.processors
+	return slices.Clone(tw.processors)
 }
 
 // Process processed single event given by EventHub through EventPropagate
@@ -332,8 +332,10 @@ func (tw *timeWaiter) Service(ctx context.Context) error {
 
 	// The wait is set here and not in the goroutine: the clock may move before that one
 	// runs.
-	first := tw.rt.Clock().After(tw.duration)
-	if !tw.next.IsZero() {
+	var first <-chan time.Time
+	if tw.next.IsZero() {
+		first = tw.rt.Clock().After(tw.duration)
+	} else {
 		first = clock.At(tw.rt.Clock(), tw.next)
 	}
 
