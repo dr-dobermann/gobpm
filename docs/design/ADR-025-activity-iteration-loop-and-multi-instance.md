@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft (v.5.1 — flips back to Accepted when the §2.13–§2.15 changes land) |
+| Status | Draft |
 | Version | v.5.1 |
 | Date | 2026-08-17 |
 | Owner | Ruslan Gabitov |
@@ -114,13 +114,14 @@ activity kind:
   activity once per pass, each pass in a **fresh execution frame**. A frame is
   already the per-execution data boundary (ADR-010), so a new frame per
   iteration *is* the isolation — no heavier construct is needed, and the
-  activity's single outgoing flow is followed once, after the loop exits.
+  activity chooses its outgoing flows once, after the loop exits
+  (ADR-005, §2.13).
 - **A composite activity (Sub-Process, Call Activity)** iterates by **re-opening
   its child scope per iteration** — the ADR-023 nested-scope open/drain/close
   lifecycle it already runs for its body. Sequential iteration = the scope for
   iteration *i+1* opens only after iteration *i*'s scope has drained and closed
-  (the re-entry seam); the composite follows its single outgoing flow once, after
-  the final iteration.
+  (the re-entry seam); the composite chooses its outgoing flows once, after
+  the final iteration (ADR-005, §2.13).
 
 Both mechanisms share one lifecycle shape — run, test the continuation, repeat —
 and both let a boundary event on the looped activity arm **once** and guard every
@@ -221,8 +222,8 @@ The loop exposes a per-iteration **`loopCounter`** (0-based) to expressions
 inside the activity and to `loopCondition`. Standard Loop has **no** collection
 data-flow, no parallelism, no completion condition, and no `behavior` — those
 are Multi-Instance concepts. When the loop finishes (condition `false` or the
-maximum reached), control flows out of the activity's outgoing sequence flow
-once.
+maximum reached), control leaves the activity once, by the flows that it chooses
+(ADR-005, §2.13).
 
 ### 2.4 Multi-Instance — cardinality decided once at activation
 
@@ -343,7 +344,8 @@ Two rules, and they differ deliberately:
 **An iteration that produced no result leaves a gap** in the array of a Standard Loop
 or in a map: its slot of the array is there and empty, and the map gets no entry for
 it, whether the activity is a task or a Sub-Process. No key is evaluated then. The item
-is looked up as any other datum, from the iteration outwards, so one that the iteration
+is looked up first among the outputs that the iteration has filled, and then as any
+other datum, from the iteration outwards, so one that the iteration
 wrote into the enclosing scope, or found there, is its result.
 
 **An iteration of a Sub-Process that is ended from inside is completed**: by a Terminate

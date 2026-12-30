@@ -172,9 +172,10 @@ Behavior worth knowing:
 - **Activation rule.** The rule is a disjunction of `Triple`s; the join fires as
   soon as *any* triple is satisfied. Guards and reachability are read only by
   the loop (`Recheck`), never off the arriving track's goroutine — the
-  single-writer discipline that keeps per-instance state race-free.
-- **Fires once.** The gateway owns its per-instance arrival state under its own
-  mutex and flips to *fired* on the first satisfied triple. Later arrivals are
+  single-writer discipline that keeps the arrival state race-free.
+- **Fires once.** The gateway keeps its arrival state apart for every execution scope,
+  so for every iteration of a Sub-Process, and flips to *fired* on the first satisfied triple
+  of a scope. Later arrivals are
   counted (the count is monotonic) but do not re-fire — they are trailing
   tokens.
 - **A lost token aborts.** Unlike the OR-join, if a branch goes elsewhere the
