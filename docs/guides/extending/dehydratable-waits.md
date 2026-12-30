@@ -51,6 +51,7 @@ own evaluated state. The engine's own implementations:
 |---|---|---|
 | Intermediate catch (timer) | `true` | the engine holds the absolute deadline |
 | Intermediate catch (message / signal) | `true` | a receive is a pure wait — arbitrarily long, externally driven |
+| Receive Task | `true` | the same; one that repeats waits again after the rebuild and gets the message then |
 | Intermediate catch (**conditional**) | `false` | its trigger is the instance's *own* data commits; releasing the instance would destroy the thing that fires it |
 | User Task | `true` | the task lives in the distributor's inbox, independent of residency |
 | Event-Based Gateway | `true` | the wait node is the *gateway*, not its arms — but see below |
@@ -81,6 +82,7 @@ type WaitHolders interface {
     HoldSubscription(instanceID, trackID string, eDef flow.EventDefinition,
         convKeys []string, kind WaitKind, iteration *WaitIteration) error
     HoldTask(instanceID, trackID, taskID string) error
+    EndWait(instanceID, trackID string)
     ReleaseWaits(instanceID, trackID string)
     MoveWaits(instanceID, fromTrackID, toTrackID string)
 }
@@ -95,10 +97,11 @@ live instance and after the rebuild in a released one.
 
 `WaitIteration` names the iteration that waits at a catch with an iteration
 correlation: the declared key, the value it waits for and its ordinals. The engine
-holds one wait for each parallel iteration, and a message wakes the one whose value it
+holds one wait for each parallel iteration of a Sub-Process, and a message wakes the one whose value it
 has; of several with the same value, the one with the lowest ordinals. If the engine
 can't hold such a wait, the iteration gets an incident instead of a subscription of its
-own. For every other wait it is `nil`.
+own. For every other wait it is `nil`, also for a parallel Receive Task, whose iterations
+share one hold.
 
 **Implemented by the engine, consumed by the instance loop** — you do not
 implement this. It is documented because it explains the guarantee: at arm time
@@ -110,11 +113,14 @@ from its checkpoint before delivering.
 A held wait is a released instance's only way back, so the engine surrenders a
 hold only once a wake has succeeded, or once the record says that there is nothing
 left to wake: the instance is finished or gone, or it doesn't wait for this event any
-more. A wake that fails keeps its hold. A timer is tried again after
+more. A wake that fails keeps its hold. A timer or a message is tried again after
 `WithWakeRetryBackoff`, so the instance recovers by itself once the cause clears.
 
-`ReleaseWaits` withdraws *every* hold a track owns at once — which is also how an
-Event-Based Gateway's losing arms are released when one wins. A track really can
+`EndWait` withdraws the holds of the wait that is over — which is also how an
+Event-Based Gateway's losing arms are released when one wins. The boundaries of the
+activity stay held until it ends, so one that repeats keeps its deadline.
+`ReleaseWaits` withdraws *every* hold of a track that has left its activity or is over, also
+when the instance ends. A track really can
 own several: an Event-Based Gateway holds one per arm, and a wait guarded by a
 timer boundary holds its own deadline alongside the boundary's. `MoveWaits` gives
 the holds of a failed track to the one that retries its node, so its boundaries

@@ -1149,23 +1149,34 @@ func (d *iterDecorator) parkIteration(e *nodeExec, step *stepInfo) error {
 // armFanOut registers the activity for the events that its iterations wait for. The
 // decorator does it once and only after every iteration has declared its wait: the
 // subscription brings all their keys to the broker, and a message that came earlier
-// would find nobody (ADR-006, §2.4 and §2.9.5). The engine doesn't hold these waits, so
-// the instance stays in memory (#412).
+// would find nobody (ADR-006, §2.4 and §2.9.5). If the engine holds the subscription, the
+// instance can leave memory (ADR-007, §2.4).
 func (d *iterDecorator) armFanOut(step *stepInfo) error {
 	en, ok := step.node.(flow.EventNode)
 	if !ok {
 		return nil
 	}
 
+	allHeld := true
+
 	for _, def := range en.Definitions() {
 		if !d.awaited(def) {
 			continue
 		}
 
+		if d.t.holdForIterations(def, d.CorrelationKeys()) {
+			continue
+		}
+
+		allHeld = false
+
 		if err := d.t.instance.RegisterEvent(d, def); err != nil {
 			return registrationErr(en, def, err)
 		}
 	}
+
+	d.t.held.Store(allHeld)
+	d.t.instance.emit(trackEvent{kind: evWaitArmed, track: d.t, node: en})
 
 	return nil
 }

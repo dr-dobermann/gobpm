@@ -111,11 +111,16 @@ type WaitHolders interface {
 	// must keep the wait resident.
 	HoldTask(instanceID, trackID, taskID string) error
 
-	// ReleaseWaits withdraws EVERY hold taken for a track — its deadline, its
-	// subscriptions, or the whole set an Event-Based Gateway armed. Called when
-	// the wait fires, when the instance tears down, and (the EBG case) when one
-	// arm wins and its siblings must be released. Idempotent: withdrawing
-	// unknown holds is a no-op.
+	// EndWait withdraws the holds of the node that the track waits at (WaitNode): its
+	// deadline, its subscriptions, or the whole set of an Event-Based Gateway. Called
+	// when the wait is over and the track goes on. The boundaries of the activity
+	// stay held: they guard it until it ends, and a repeating one waits again
+	// (ADR-007, §2.4). Withdrawing unknown holds is a no-op.
+	EndWait(instanceID, trackID string)
+
+	// ReleaseWaits withdraws EVERY hold taken for a track, those of the boundaries
+	// included. Called when the track leaves the activity and when the instance tears
+	// down. Idempotent: withdrawing unknown holds is a no-op.
 	ReleaseWaits(instanceID, trackID string)
 
 	// MoveWaits gives the holds of one track to another: a retried activity goes

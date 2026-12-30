@@ -103,6 +103,9 @@ type claim struct {
 	// behind says that the last save of this engine's own instance has failed: the
 	// record is older than the wait that fired.
 	behind bool
+	// iterated says that the wait belongs to an activity that repeats, which keeps its
+	// holds: its other iterations wait on.
+	iterated bool
 }
 
 // claimAttempts bounds how often a claim reads a record that keeps changing.
@@ -184,7 +187,10 @@ func (t *Thresher) tryClaim(
 		return nil, refuse(finishedAlready, instanceID, t.id)
 	}
 
-	c := &claim{doc: doc, s: s, behind: behind}
+	c := &claim{
+		doc: doc, s: s, behind: behind,
+		iterated: !behind && instance.WaitOfIterations(doc, s, wait),
+	}
 	if rec.Lease.Owner != t.id {
 		c.prevOwner = rec.Lease.Owner
 	}

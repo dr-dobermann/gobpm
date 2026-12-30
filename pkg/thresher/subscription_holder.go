@@ -51,6 +51,12 @@ type subHolder struct {
 // never reaches a released instance.
 func (h *subHolder) CorrelationKeys() []string { return h.convKeys }
 
+// WaitMoved implements eventproc.InstanceWait: another engine has the instance and holds
+// this wait now, so this one forgets it.
+func (h *subHolder) WaitMoved() {
+	h.th.dropSubscriptions(func(_ subKey, held *subHolder) bool { return held == h })
+}
+
 // ProcessEvent is the hub's delivery point: hand the trigger to the wake path.
 // An error here would be reported by the hub against the holder, so failures
 // are surfaced through the engine's own reporting instead (never fatal to the
@@ -245,6 +251,19 @@ func (t *Thresher) pendingOf(
 	}, h.again
 }
 
+// EndWait implements exec.WaitHolders: the wait of the node is over, and what guards the
+// activity stays.
+func (t *Thresher) EndWait(instanceID, trackID string) {
+	if t.timerSvc != nil {
+		t.timerSvc.endWait(instanceID, trackID)
+	}
+
+	t.dropSubscriptions(func(k subKey, h *subHolder) bool {
+		return k.instanceID == instanceID && k.trackID == trackID &&
+			h.kind == exec.WaitNode
+	})
+}
+
 // ReleaseWaits implements exec.WaitHolders: withdraw EVERY hold taken for a
 // track — its timer deadline and all its subscriptions (the whole set an
 // Event-Based Gateway armed). Idempotent.
@@ -269,8 +288,45 @@ func (t *Thresher) releaseInstanceHolds(instanceID string) {
 	})
 }
 
-// dropSubscriptions gives up the subscriptions that match.
-func (t *Thresher) dropSubscriptions(match func(subKey, *subHolder) bool) {
+// takeOutdatedHolds withdraws the subscriptions of the claimed instances that another
+// engine has had meanwhile. Such a subscription may have moved to that engine (ADR-033,
+// §2.8), so the instance subscribes anew when it is rebuilt.
+func (t *Thresher) takeOutdatedHolds(claims []*claim) map[subKey]*subHolder {
+	outdated := map[string]bool{}
+	for _, c := range claims {
+		outdated[c.rec.ID] = t.hasRunElsewhere(c)
+	}
+
+	return t.dropSubscriptions(func(k subKey, _ *subHolder) bool {
+		return outdated[k.instanceID]
+	})
+}
+
+// holdAgain takes back what takeOutdatedHolds has withdrawn, because the instance couldn't
+// be rebuilt: these subscriptions may be the only ones that can still wake it. The caller
+// still has the claims, or another engine could subscribe first and lose its subscription.
+func (t *Thresher) holdAgain(taken map[subKey]*subHolder) {
+	for key, h := range taken {
+		t.subMu.Lock()
+		t.subs[key] = h
+		t.subMu.Unlock()
+
+		if err := (instanceSide{t}).RegisterEvent(h, h.eDef); err != nil {
+			t.dropHold(key, h, nil)
+
+			t.cfg.logger.Error("a wait of an instance can't be held any more",
+				observability.AttrInstanceID, key.instanceID,
+				observability.AttrTrackID, key.trackID,
+				observability.AttrEventDefinitionID, key.eDefID,
+				observability.AttrError, err.Error())
+		}
+	}
+}
+
+// dropSubscriptions gives up the subscriptions that match, and returns them.
+func (t *Thresher) dropSubscriptions(
+	match func(subKey, *subHolder) bool,
+) map[subKey]*subHolder {
 	dropped := map[subKey]*subHolder{}
 
 	t.subMu.Lock()
@@ -290,6 +346,8 @@ func (t *Thresher) dropSubscriptions(match func(subKey, *subHolder) bool) {
 	for k, h := range dropped {
 		t.withdraw(k.instanceID, k.trackID, h)
 	}
+
+	return dropped
 }
 
 // withdraw takes one holder off the hub. A failure is a Debug fact, never an
@@ -312,8 +370,9 @@ func (t *Thresher) withdraw(instanceID, trackID string, h *subHolder) {
 //
 // A message that is refused because the instance or the wait isn't this engine's any
 // more is not dropped: the hold is given up, and the answer eventproc.ErrNotTaken makes
-// the waiter return the message to the broker (ADR-033, §2.8). So does a message whose
-// wake was interrupted by the stop of the engine.
+// the waiter return the message to the broker (ADR-033, §2.8). If the wake fails, the
+// message is kept and the wake is tried again until it succeeds, the hold is given up or
+// the engine stops; then the message is returned too.
 func (t *Thresher) wakeFromSubscription(
 	h *subHolder, eDef flow.EventDefinition,
 ) error {
@@ -321,19 +380,21 @@ func (t *Thresher) wakeFromSubscription(
 		refused := t.siblingsOf(h)
 		pending, again := t.pendingOf(h, eDef)
 		err := t.wakeInstance(h.instanceID, pending)
-		message := h.eDef.Type() == flow.TriggerMessage
 
-		// the stop has interrupted the wake: another engine may take the message
-		if message && err != nil && !correlationDrop(err) && t.stopping() {
-			t.reportReturned(h, pending, err)
-
-			return eventproc.ErrNotTaken
-		}
-
-		if !message || refusedFor(err) == 0 {
+		if h.eDef.Type() != flow.TriggerMessage || err == nil || correlationDrop(err) {
 			t.reportDropOrFailure(h, pending, eDef, again, err)
 
 			return nil
+		}
+
+		if refusedFor(err) == 0 {
+			if t.failedWakeMayBeRepeated(h, err) {
+				continue
+			}
+
+			t.reportReturned(h, pending, err)
+
+			return eventproc.ErrNotTaken
 		}
 
 		refused[h] = again
@@ -346,6 +407,29 @@ func (t *Thresher) wakeFromSubscription(
 
 		// the instance has come back meanwhile, and the message is for it
 	}
+}
+
+// failedWakeMayBeRepeated reports the failed wake and waits for the time of the next one.
+// It returns false if the engine stops, because another one may take the message then, or
+// if h isn't held any more.
+func (t *Thresher) failedWakeMayBeRepeated(h *subHolder, err error) bool {
+	engCtx, running := t.engineContext()
+	if !running || engCtx.Err() != nil {
+		return false
+	}
+
+	t.reportWakeFailure(h.instanceID, err)
+
+	select {
+	case <-t.cfg.Clock().After(t.cfg.wakeBackoff):
+	case <-engCtx.Done():
+		return false
+	}
+
+	t.subMu.Lock()
+	defer t.subMu.Unlock()
+
+	return t.subs[h.key()] == h
 }
 
 // stopping reports whether the engine doesn't run any more.

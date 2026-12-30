@@ -174,6 +174,9 @@ type Instance struct {
 	// firedArm is the boundary that the wake came for. The arm fires it at once.
 	// Written by Restore, cleared by the loop when the initial arms are done.
 	firedArm *heldArm
+	// firedWait is the message that the wake came for, if an activity that repeats waits
+	// for it. Written by Restore alone.
+	firedWait *firedWait
 	foundation.BaseElement
 	observers  []obsReg
 	trackCount atomic.Int64
@@ -258,6 +261,20 @@ func (inst *Instance) seedBoundaryPlans(rr []checkpoint.BoundaryRecord) {
 			boundaryID: r.BoundaryID,
 			defIndex:   r.DefIndex,
 		}] = r
+	}
+}
+
+// moveBoundaryPlans gives the plans of a dehydrated track to the one that goes on in its
+// place. The boundaries are the same: one that has fired doesn't fire again, and the
+// deadline of the others stays (ADR-007, §2.3 and §2.4).
+func (inst *Instance) moveBoundaryPlans(from, to string) {
+	for k, rec := range inst.boundaryPlans {
+		if k.trackID == from {
+			delete(inst.boundaryPlans, k)
+
+			k.trackID = to
+			inst.boundaryPlans[k] = rec
+		}
 	}
 }
 

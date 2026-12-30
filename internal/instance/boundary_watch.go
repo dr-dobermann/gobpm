@@ -92,7 +92,8 @@ func (w *boundaryWatch) stands(a heldArm) bool {
 
 // FireBoundary hands the trigger of a held boundary to the loop, and reports whether
 // the loop took it: false means that the instance has left memory, and the trigger
-// has to bring it back. A boundary that isn't armed any more is dropped by the loop.
+// has to bring it back. A trigger for a boundary that isn't armed any more is dropped by
+// the loop, and for a message the error is eventproc.ErrNotTaken.
 // eDefID names the definition that the boundary was armed with, and eDef is the trigger
 // with what it carries: the two differ for a signal.
 func (inst *Instance) FireBoundary(
@@ -116,20 +117,24 @@ func (inst *Instance) FireBoundary(
 
 	return inst.offer(trackEvent{
 		kind: evBoundary, arm: &heldArm{trackID: trackID, defID: eDefID, eDef: eDef},
-	}), nil
+	})
 }
 
 // applyBoundary fires a boundary for the trigger of the hub, which knows the watch,
 // or for that of a holder, which knows the arm. Loop goroutine only.
 func (ls *loopState) applyBoundary(ctx context.Context, ev trackEvent) {
 	if ev.arm != nil {
-		ls.fireHeldBoundary(ctx, *ev.arm)
+		if ls.fireHeldBoundary(ctx, *ev.arm) {
+			ev.taken()
+		}
 
 		return
 	}
 
 	if isMessage(ev.eDef) {
-		ls.fireMessage(ctx, ev.eDef)
+		if ls.fireMessage(ctx, ev.eDef) {
+			ev.taken()
+		}
 
 		return
 	}
@@ -153,13 +158,14 @@ func (ls *loopState) leaveBy(ctx context.Context, host *track, bev flow.Boundary
 
 // fireHeldBoundary fires what a holder's trigger stands for. Two boundaries of one
 // activity may share the definition of a timer or a signal, and then both fire. A message
-// of another conversation fires none (ADR-016, §2.4). Loop goroutine only.
-func (ls *loopState) fireHeldBoundary(ctx context.Context, a heldArm) {
+// of another conversation fires none (ADR-016, §2.4). It reports false if the boundary
+// isn't armed. Loop goroutine only.
+func (ls *loopState) fireHeldBoundary(ctx context.Context, a heldArm) bool {
 	var armed []*boundaryWatch
 
 	for _, ws := range ls.watchers {
 		for _, w := range ws {
-			if w.stands(a) {
+			if w.stands(a) && (!isMessage(a.eDef) || !w.spent(ls)) {
 				armed = append(armed, w)
 			}
 		}
@@ -171,16 +177,18 @@ func (ls *loopState) fireHeldBoundary(ctx context.Context, a heldArm) {
 			observability.AttrTrackID, a.trackID,
 			observability.AttrEventDefinitionID, a.defID)
 
-		return
+		return false
 	}
 
 	if isMessage(a.eDef) && ls.inst.corr.validateAndAssociate(ctx, a.eDef) {
-		return
+		return true
 	}
 
 	for _, w := range armed {
 		w.fire(ctx, ls, a.eDef)
 	}
+
+	return true
 }
 
 // TimerDeadlineHint implements waiters.DeadlineHinter for a boundary arm: a
@@ -234,18 +242,17 @@ func (w *boundaryWatch) ID() string {
 // boundary's event fires. It hands the fire to the per-instance loop as evBoundary
 // (carrying the guarded host track and the fired boundary node) and returns once
 // enqueued, not once applied — the loop owns the interruption (eventproc.EventProcessor).
+// For a message it waits for the answer of the loop (see Instance.askTaken).
 func (w *boundaryWatch) ProcessEvent(
 	_ context.Context,
 	eDef flow.EventDefinition,
 ) error {
-	w.host.instance.emit(trackEvent{
+	return w.host.instance.askTaken(trackEvent{
 		kind:  evBoundary,
 		track: w.host,
 		node:  w.boundary,
 		eDef:  eDef,
 	})
-
-	return nil
 }
 
 // planBoundary fixes a timer boundary's firing plan at arm time (ADR-007,
@@ -416,24 +423,6 @@ func (ls *loopState) releaseBoundaryHolds(trackID string) {
 
 	if held {
 		inst.waitHolders.ReleaseWaits(inst.ID(), trackID)
-	}
-}
-
-// retakeBoundaryHolds holds the boundaries of a failed track again. They stay armed
-// over its incident (ADR-036, §2.4), but the withdrawal of the track's own wait
-// takes every hold of the track, theirs included.
-func (ls *loopState) retakeBoundaryHolds(trackID string) {
-	for _, w := range ls.watchers[trackID] {
-		if w.held {
-			var err error
-
-			w.held, err = ls.holdBoundary(w)
-			if err != nil {
-				ls.failArm(w, w.boundary, err)
-
-				return
-			}
-		}
 	}
 }
 
@@ -683,12 +672,9 @@ func (ls *loopState) disarmBoundaries(trackID string) {
 	// not outlive it — a stale hold would wake a later cycle for a guard that no
 	// longer exists.
 	//
-	// ReleaseWaits is all-or-nothing per track, and that is correct here
-	// rather than merely convenient: every path that disarms — the track left
-	// the activity, ended, failed, or its scope was torn down — is a path on
-	// which the track's OWN wait is over too, and already surrendered on
-	// delivery. A non-interrupting boundary fire, the one case where the host
-	// keeps its wait, does not disarm.
+	// ReleaseWaits takes the holds of the track's own wait along. That is over too on
+	// every path that disarms: the track left the activity, ended, failed, or its
+	// scope was torn down.
 	ls.releaseBoundaryHolds(trackID)
 
 	for _, w := range ls.watchers[trackID] {
@@ -768,7 +754,7 @@ func (ls *loopState) fireBoundary(ctx context.Context, ev trackEvent) {
 	// double-fire.
 	child, composite := ls.hostChildScope(ev.track)
 	if be.CancelActivity() && composite && ls.scopeInterrupted[child] {
-		return
+		return // a message is asked for that before (see messageWatch.spent)
 	}
 
 	if err := ls.bindBoundaryItem(ctx, ev.track, ev.node, ev.eDef); err != nil {

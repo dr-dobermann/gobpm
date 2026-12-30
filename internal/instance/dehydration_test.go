@@ -526,6 +526,11 @@ func (f *fakeHolders) MoveWaits(instanceID, from, to string) {
 	f.moved = append(f.moved, instanceID+"|"+from+"|"+to)
 }
 
+// EndWait keeps no kinds: the tests of the engine show that the boundaries stay.
+func (f *fakeHolders) EndWait(instanceID, trackID string) {
+	f.ReleaseWaits(instanceID, trackID)
+}
+
 func (f *fakeHolders) ReleaseWaits(instanceID, trackID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -811,7 +816,9 @@ func TestOfferReportsAReleasedLoop(t *testing.T) {
 		"a released loop must report the trigger as NOT taken")
 
 	// the message shape reports the same way (it routes track-less).
-	require.False(t, inst.offer(trackEvent{kind: evDeliver, eDef: def}))
+	delivered, err = inst.offer(trackEvent{kind: evDeliver, eDef: def})
+	require.NoError(t, err)
+	require.False(t, delivered)
 }
 
 // TestWokenForkRunsThrough covers the continuation fork END TO END inside the
@@ -1095,7 +1102,11 @@ func TestWakeParkedTrackRoutesMessagesTrackless(t *testing.T) {
 			values.NewVariable(""))), nil)
 
 	got := make(chan trackEvent, 1)
-	go func() { got <- <-inst.triggers }()
+	go func() {
+		ev := <-inst.triggers
+		ev.taken()
+		got <- ev
+	}()
 
 	delivered, err := inst.WakeParkedTrack(tr.ID(), msg)
 	require.NoError(t, err)

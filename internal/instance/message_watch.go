@@ -26,6 +26,9 @@ type messageAddress struct {
 // address gives the address itself, so that the kinds of watches look alike to the loop.
 func (a *messageAddress) address() *messageAddress { return a }
 
+// WaitMoved implements eventproc.InstanceWait, as messageWait does.
+func (a *messageAddress) WaitMoved() {}
+
 // CorrelationKeys implements eventproc.KeyedProcessor: the broker brings only what is
 // for this watch.
 func (a *messageAddress) CorrelationKeys() []string {
@@ -61,6 +64,9 @@ type messageWatch interface {
 	definition() flow.EventDefinition
 	// fire runs the event with the message that has come.
 	fire(ctx context.Context, ls *loopState, eDef flow.EventDefinition)
+	// spent says that the event can't run any more, because another one has interrupted
+	// its scope (ADR-023, §2.10).
+	spent(ls *loopState) bool
 }
 
 func (w *boundaryWatch) definition() flow.EventDefinition { return w.def }
@@ -77,6 +83,20 @@ func (w *scopeHandlerWatch) fire(
 	ctx context.Context, ls *loopState, eDef flow.EventDefinition,
 ) {
 	ls.fireScopeHandler(ctx, trackEvent{handler: w, eDef: eDef})
+}
+
+func (w *boundaryWatch) spent(ls *loopState) bool {
+	if !w.boundary.CancelActivity() {
+		return false
+	}
+
+	child, composite := ls.hostChildScope(w.host)
+
+	return composite && ls.scopeInterrupted[child]
+}
+
+func (w *scopeHandlerWatch) spent(ls *loopState) bool {
+	return w.interrupting && ls.scopeInterrupted[w.path]
 }
 
 // isMessage reports whether the definition is that of a message.
@@ -149,7 +169,9 @@ func (ls *loopState) watchesFor(defID string) []messageWatch {
 // goroutine only.
 func (ls *loopState) applyHandlerFire(ctx context.Context, ev trackEvent) {
 	if isMessage(ev.eDef) {
-		ls.fireMessage(ctx, ev.eDef)
+		if ls.fireMessage(ctx, ev.eDef) {
+			ev.taken()
+		}
 
 		return
 	}
@@ -159,25 +181,40 @@ func (ls *loopState) applyHandlerFire(ctx context.Context, ev trackEvent) {
 
 // fireMessage fires the one watch that a message is for (ADR-006, §2.9.2). The hub brings
 // the message to each of them, so the copies after the first are dropped. A message of
-// another conversation fires none (ADR-016, §2.4). Loop goroutine only.
-func (ls *loopState) fireMessage(ctx context.Context, eDef flow.EventDefinition) {
+// another conversation, or for no iteration that waits, fires none (ADR-016, §2.4). It
+// reports false if no watch waits for the message at all, and then it goes back to the
+// broker (ADR-006, §2.4). Loop goroutine only.
+func (ls *loopState) fireMessage(ctx context.Context, eDef flow.EventDefinition) bool {
 	id := eDef.ID()
-	if ls.stopping || ls.served[id] == eDef {
-		return
+	if ls.served[id] == eDef {
+		return true
 	}
 
-	w := ls.addressee(ctx, eDef)
+	if ls.stopping {
+		return false
+	}
+
+	armed := slices.DeleteFunc(ls.watchesFor(id), func(w messageWatch) bool {
+		return w.spent(ls)
+	})
+	if len(armed) == 0 {
+		return false
+	}
+
+	w := ls.addressee(ctx, armed, eDef)
 	if w == nil {
-		return
+		return true
 	}
 
 	ls.served[id] = eDef
 
 	if ls.inst.corr.validateAndAssociate(ctx, eDef) {
-		return
+		return true
 	}
 
 	w.fire(ctx, ls, eDef)
+
+	return true
 }
 
 // addressee picks the watch that a message is for: the only one without a key, or of
@@ -185,13 +222,8 @@ func (ls *loopState) fireMessage(ctx context.Context, eDef flow.EventDefinition)
 // All watches of a definition stand at one event, so they have one key. nil if no watch
 // waits for it.
 func (ls *loopState) addressee(
-	ctx context.Context, eDef flow.EventDefinition,
+	ctx context.Context, armed []messageWatch, eDef flow.EventDefinition,
 ) messageWatch {
-	armed := ls.watchesFor(eDef.ID())
-	if len(armed) == 0 {
-		return nil
-	}
-
 	name := armed[0].address().key.name
 	if name == "" {
 		return armed[0]

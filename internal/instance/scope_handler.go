@@ -44,18 +44,17 @@ func (w *scopeHandlerWatch) ID() string {
 // ProcessEvent is called by the hub when the handler's trigger fires: it emits
 // evScopeHandlerFire to the loop, where the fire is arbitrated against the
 // scope's interrupting budget and run (ADR-023, §2.10). Runs off the hub
-// goroutine — it only emits, never mutates loop state.
+// goroutine — it only emits, never mutates loop state, and for a message it waits for the
+// answer of the loop (see Instance.askTaken).
 func (w *scopeHandlerWatch) ProcessEvent(
 	_ context.Context,
 	eDef flow.EventDefinition,
 ) error {
-	w.inst.emit(trackEvent{
+	return w.inst.askTaken(trackEvent{
 		kind:    evScopeHandlerFire,
 		handler: w,
 		eDef:    eDef,
 	})
-
-	return nil
 }
 
 // armScopeHandlers arms every Event Sub-Process declared directly in nodes at

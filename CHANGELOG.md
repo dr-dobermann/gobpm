@@ -162,8 +162,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   queue keeps the one it has. Run it against your own dispatcher. (#405)
 - **The repository conformance suite checks a lease that is renewed and released.** Run it
   against your own store. (#405)
-- **`exec.WaitHolders` has a new method, `MoveWaits`.** Your own implementation
-  needs it.
+- **`exec.WaitHolders` has two new methods, `MoveWaits` and `EndWait`.** Your own implementation
+  needs them.
 - **An instance with an armed Event Sub-Process or a repeating timer boundary stays in
   memory.** It left memory before, and lost the event. (#405)
 - **Error texts that name an ADR have a comma before the section and no version**:
@@ -242,6 +242,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was gone from the registry and still started instances.
 - **One message on which the expression of the key fails doesn't end the automatic start of its process.** No message
   started an instance any more until the engine was restarted.
+- **A message for a wait that is already over goes back to the broker** (#415, ADR-006, §2.4). An
+  instance in memory dropped it: the second of two messages that came at once, one for the other
+  arm of an Event-Based Gateway, one for a boundary event whose activity had just completed. A
+  message for another conversation is still dropped.
+- **A message whose wake fails is kept** (#415, ADR-033, §2.8), for example because the store doesn't
+  answer. It was lost. The engine wakes the instance again after the pause of
+  `thresher.WithWakeRetryBackoff`, as it does for a timer.
+- **The subscriptions of an instance move with it to another engine** (#414, ADR-033, §2.8). The engine
+  that had it before could get its messages, and published them again. The default broker does it;
+  your own can by the new optional interface `messaging.WaitSubscriber`.
+- **A boundary event keeps its deadline while its activity goes on** (ADR-007, §2.4). A timer boundary
+  of a sequential User Task lost it at the end of a pass if the instance had left memory. A reminder
+  that had fired made the instance fail when the message of its Receive Task came.
+- **An instance that waits in a Receive Task leaves memory** (#412, ADR-007, §2.4), as one at a
+  message catch does. It held its goroutines until the message came. The same holds for a
+  Receive Task that repeats, in turn or in parallel.
 - **A compensation handler that fails doesn't end the compensation** (#434, ADR-026, §2.11). The
   other activities were never compensated, no fact named them, and a Transaction left through
   its Cancel boundary as if all were undone. The rest waits for the incident now; a retry has

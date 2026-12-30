@@ -460,6 +460,8 @@ func (inst *Instance) restoreTracks(
 		return err
 	}
 
+	pending = inst.takeFiredWait(doc, pending)
+
 	legacy, ordinals := legacyLeafIterations(inst, doc)
 	inst.restoredLeafOrdinals = ordinals
 
@@ -494,6 +496,9 @@ func (inst *Instance) restoreTracks(
 
 		if pending != nil && rec.ID == pending.TrackID {
 			t, err = inst.continuationTrack(node, rec, pending)
+			if err == nil {
+				inst.moveBoundaryPlans(rec.ID, t.ID())
+			}
 		} else {
 			t, err = restoredTrack(node, inst, rec)
 		}

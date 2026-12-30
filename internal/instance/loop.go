@@ -12,6 +12,7 @@ import (
 
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 
+	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
@@ -31,6 +32,9 @@ import (
 // only.
 type loopState struct {
 	inst *Instance
+
+	// firedWait is inst.firedWait until the message in it is settled.
+	firedWait *firedWait
 
 	// renewC fires when the lease may have to be renewed; nil without checkpointing.
 	renewC <-chan time.Time
@@ -179,6 +183,7 @@ type loopState struct {
 func newLoopState(inst *Instance) *loopState {
 	return &loopState{
 		inst:             inst,
+		firedWait:        inst.firedWait,
 		waiting:          map[string]struct{}{},
 		msgIdx:           map[string][]msgSub{},
 		served:           map[string]flow.EventDefinition{},
@@ -815,6 +820,11 @@ func (ls *loopState) forget() {
 // apply applies one track→loop event to the loop-owned state on the loop
 // goroutine. Called only by loop().
 func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
+	// what no branch has taken goes back to the broker (ADR-006, §2.4)
+	defer ev.reply(eventproc.ErrNotTaken)
+
+	ls.settleFiredWait(ctx, ev)
+
 	if trackEnds.Has(ev.kind) {
 		ev.track.running = false
 	}
@@ -1174,7 +1184,9 @@ func (ls *loopState) resolveMsgSub(
 // it touches the loop-owned maps without a lock.
 func (ls *loopState) dispatchToParked(ctx context.Context, ev trackEvent) {
 	if ev.track == nil {
-		ls.dispatchMessage(ctx, ev.eDef)
+		if ls.dispatchMessage(ctx, ev.eDef) {
+			ev.taken()
+		}
 
 		return
 	}
@@ -1189,31 +1201,42 @@ func (ls *loopState) dispatchToParked(ctx context.Context, ev trackEvent) {
 
 // dispatchMessage hands a message to the one execution that it is for (ADR-006, §2.9.2),
 // found by the id of the definition, and by the iteration correlation if several wait. If
-// none waits, the message is dropped. So is one whose correlation does not match this
-// conversation, which is gated here, on the loop goroutine, the sole owner of instance
+// none waits any more, it reports false, and the message goes back to the broker (ADR-006,
+// §2.4). One whose correlation does not match this conversation or a waiting iteration is
+// dropped. That is gated here, on the loop goroutine, the sole owner of instance
 // conversation state: the execution stays parked for the next message (ADR-017, §2).
 func (ls *loopState) dispatchMessage(
 	ctx context.Context, eDef flow.EventDefinition,
-) {
+) bool {
 	id := eDef.ID()
 
 	// two waits at one node, in two iterations of an outer activity, are two
 	// subscribers, and the hub gives each the same message
 	if ls.served[id] == eDef {
-		return
+		return true
 	}
 
-	sub, ok := ls.resolveMsgSub(ctx, ls.msgIdx[id], eDef)
+	waits := ls.msgIdx[id]
+	if len(waits) == 0 {
+		return false // a losing arm, or the wait has got its event already
+	}
+
+	sub, ok := ls.resolveMsgSub(ctx, waits, eDef)
 	if !ok {
-		return
+		return true
 	}
 
 	if _, parked := ls.waiting[sub.track.ID()]; !parked {
-		return // losing arm / already delivered → drop
+		return false
 	}
 
+	// Before the delivery: the receiver goes on at once, and its next wait needs the keys.
 	if ls.inst.corr.validateAndAssociate(ctx, eDef) {
-		return
+		return true
+	}
+
+	if sub.iterProc != nil && !ls.deliverToIteration(sub, id, eDef) {
+		return false // its activity has ended meanwhile
 	}
 
 	ls.served[id] = eDef
@@ -1221,30 +1244,31 @@ func (ls *loopState) dispatchMessage(
 	if sub.iterProc == nil {
 		ls.flipNotParked(sub.track)
 		sub.track.evtCh <- eDef
-
-		return
 	}
 
-	ls.deliverToIteration(sub, id, eDef)
+	return true
 }
 
 // deliverToIteration hands a message to the decorator of the iteration that waits for it
 // (ADR-006, §2.9.5) and ends this wait. The track stays parked while another iteration of
-// its activity waits: it is one entry that stands for all of them.
+// its activity waits: it is one entry that stands for all of them. It reports false if the
+// iteration doesn't wait any more.
 func (ls *loopState) deliverToIteration(
 	sub msgSub, id string, eDef flow.EventDefinition,
-) {
+) bool {
 	ls.msgIdx[id] = slices.DeleteFunc(ls.msgIdx[id], func(s msgSub) bool {
 		return s.track == sub.track && s.ord == sub.ord
 	})
 
-	sub.iterProc.deliverTo(sub.ord, eDef)
+	taken := sub.iterProc.deliverTo(sub.ord, eDef)
 
 	if !slices.ContainsFunc(ls.msgIdx[id], func(s msgSub) bool {
 		return s.track == sub.track
 	}) {
 		ls.flipNotParked(sub.track)
 	}
+
+	return taken
 }
 
 // flipNotParked removes tr from the parked set and clears its message-index and
@@ -1572,13 +1596,10 @@ func (ls *loopState) applyFailed(ctx context.Context, ev trackEvent) {
 		ls.clearPosition(ev.track)
 	}
 
-	// the same withdrawal evEnded performs, for the track that failed rather
-	// than ended: its wait is over either way.
-	ev.track.releaseHolds()
+	// The wait of a failed track is over. Its boundaries stay held over an incident.
+	ev.track.endHeldWait()
 
-	if incident {
-		ls.retakeBoundaryHolds(ev.track.ID())
-	} else {
+	if !incident {
 		ls.disarmBoundaries(ev.track.ID())
 	}
 }
@@ -1762,6 +1783,7 @@ func (ls *loopState) dehydrateTrack(t *track) {
 //
 // Any of these keeps the instance resident:
 //   - it has no checkpointing, or an interaction pins it;
+//   - the message that it was brought back for isn't delivered yet;
 //   - a wait or a boundary is un-held, or a wait is non-dehydratable;
 //   - a track executes, is parked at a join or has a trigger on its way, or an
 //     iteration is busy;
@@ -1771,7 +1793,7 @@ func (ls *loopState) dehydrateTrack(t *track) {
 func (ls *loopState) maybeDehydrate(ctx context.Context) {
 	inst := ls.inst
 	if inst.cpOwner == "" || ls.dehydrating || ls.stopping ||
-		len(ls.forking) > 0 || inst.pinnedResident() {
+		len(ls.forking) > 0 || inst.pinnedResident() || ls.firedWait != nil {
 		return
 	}
 

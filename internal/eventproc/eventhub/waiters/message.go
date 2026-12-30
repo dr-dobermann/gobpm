@@ -53,6 +53,9 @@ type messageWaiter struct {
 	// queue-level binding makes a second one.
 	sent       map[string]struct{}
 	processors []eventproc.EventProcessor
+	// rejoined are the processors that have registered since deliver looked last. One that
+	// registers again has a new wait, whatever it has answered for the old one.
+	rejoined []eventproc.EventProcessor
 	// pendingKeys holds correlation keys learned BEFORE the broker
 	// subscription exists. They used to be dropped, which lost a
 	// Multi-Instance iteration's key whenever it was derived while a
@@ -62,6 +65,10 @@ type messageWaiter struct {
 	pendingKeys []string
 	state       eventproc.EventWaiterState
 	m           sync.Mutex
+	// asking is true while deliver asks the processors: only then rejoined is kept.
+	asking bool
+	// named says that the broker keeps the subscription for the wait of an instance.
+	named bool
 }
 
 // AddKey extends the waiter's broker subscription with key (lazy association,
@@ -245,6 +252,10 @@ func (mw *messageWaiter) AddEventProcessor(ep eventproc.EventProcessor) error {
 		mw.processors = append(mw.processors, ep)
 	}
 
+	if mw.asking {
+		mw.rejoined = append(mw.rejoined, ep)
+	}
+
 	return nil
 }
 
@@ -410,12 +421,24 @@ func (mw *messageWaiter) discardSubscription(
 	// the final state is a coin toss between Failed and Stopped.
 	mw.m.Lock()
 	mw.sub = nil
+
+	_, over := terminalStates[mw.state]
+	served := mw.stopCh != nil
+
+	if served && !over {
+		close(mw.stopCh) // a broker needn't close the channel
+	}
+
 	mw.state = eventproc.WSFailed
 	mw.m.Unlock()
 
 	uerr := sub.Unsubscribe()
 
-	mw.giveBack(sub, nil)
+	// the goroutine of a waiter that serves returns the messages itself: two that do it
+	// would mix up their order
+	if !served {
+		mw.giveBack(sub, nil)
+	}
 
 	e := errs.New(
 		errs.M(msg),
@@ -476,7 +499,7 @@ func (mw *messageWaiter) EventProcessors() []eventproc.EventProcessor {
 	mw.m.Lock()
 	defer mw.m.Unlock()
 
-	return mw.processors
+	return slices.Clone(mw.processors)
 }
 
 // Process isn't used by the messageWaiter: messages arrive through the broker
@@ -530,7 +553,7 @@ func (mw *messageWaiter) Service(ctx context.Context) error {
 	// so nothing sends any of them a second time later.
 	keys = mw.unsentKeys(keys)
 
-	sub, err := mw.rt.MessageBroker().Subscribe(ctx, mw.name, keys...)
+	sub, err := mw.subscribe(ctx, procs, keys)
 	if err != nil {
 		mw.setState(eventproc.WSFailed)
 
@@ -577,6 +600,65 @@ func (mw *messageWaiter) Service(ctx context.Context) error {
 	return nil
 }
 
+// subscribe asks the broker for the messages. The wait of an instance is named, if the
+// broker can use that: it may have moved here from another engine.
+func (mw *messageWaiter) subscribe(
+	ctx context.Context, procs []eventproc.EventProcessor, keys []string,
+) (messaging.Subscription, error) {
+	broker := mw.rt.MessageBroker()
+
+	ws, ok := broker.(messaging.WaitSubscriber)
+	if !ok || !slices.ContainsFunc(procs, func(p eventproc.EventProcessor) bool {
+		_, ok := p.(eventproc.InstanceWait)
+
+		return ok
+	}) {
+		return broker.Subscribe(ctx, mw.name, keys...)
+	}
+
+	mw.named = true
+
+	return ws.SubscribeWait(ctx, mw.eDef.ID(), mw.name, keys...)
+}
+
+// brokerHasClosed ends the waiter whose subscription the broker has ended. For a wait that
+// the broker keeps apart this means that it has moved to another engine (ADR-033, §2.8). Any
+// other subscription has broken: nobody gets its messages now, so that is an error.
+func (mw *messageWaiter) brokerHasClosed() {
+	procs, ended := mw.endRunning()
+	if !ended {
+		return // it has been stopped, and another one listens already
+	}
+
+	log, msg := mw.rt.Logger().Error,
+		"the broker has closed a subscription: its messages reach nobody here any more"
+	if mw.named {
+		log, msg = mw.rt.Logger().Debug, "a wait has moved to another engine"
+	}
+
+	log(msg, observability.AttrWaiterID, mw.id, observability.AttrMessageName, mw.name)
+
+	for _, p := range procs {
+		if w, ok := p.(eventproc.InstanceWait); ok {
+			w.WaitMoved()
+		}
+	}
+}
+
+// endRunning ends a waiter that nothing has ended yet, and returns whom it has served.
+func (mw *messageWaiter) endRunning() ([]eventproc.EventProcessor, bool) {
+	mw.m.Lock()
+	defer mw.m.Unlock()
+
+	if _, over := terminalStates[mw.state]; over {
+		return nil, false
+	}
+
+	mw.state = eventproc.WSEnded
+
+	return slices.Clone(mw.processors), true
+}
+
 // runMessageService waits for matching envelopes (or a stop/cancel) and forwards each
 // one to the waiting node. A taken message does not end the waiter (ADR-017, §2): it
 // loops, forwarding every coarse-matched message, until the context is canceled, it is
@@ -602,6 +684,10 @@ func (mw *messageWaiter) runMessageService(
 
 		mw.giveBack(sub, notTaken)
 
+		// Only now: the next wait for the message subscribes when it finds this one gone, and
+		// a message that is still here would come to it after a later one.
+		mw.reportEnded()
+
 		close(mw.done) // signal goroutine exit for EventHub.Shutdown drain
 	}()
 
@@ -621,7 +707,7 @@ func (mw *messageWaiter) runMessageService(
 
 		case env, ok := <-ch:
 			if !ok {
-				mw.setStateUnlessFailed(eventproc.WSStopped)
+				mw.brokerHasClosed()
 
 				return
 			}
@@ -629,8 +715,6 @@ func (mw *messageWaiter) runMessageService(
 			err := mw.processMessageEvent(ctx, env)
 			if errors.Is(err, eventproc.ErrNotTaken) {
 				notTaken = append(notTaken, env)
-
-				mw.reportUntaken()
 
 				return
 			}
@@ -652,10 +736,10 @@ func (mw *messageWaiter) runMessageService(
 
 // processMessageEvent forwards the payload-carrying event to every registered
 // processor, then reports the fire to the hub. It never removes itself — the
-// EventHub is the sole remover (ADR-006, §2.5). A processor's ProcessEvent is
-// fire-and-forget (ADR-017, §2): the receiver's loop runs the correlation
-// gate and drops a mismatch on its side, so the waiter forwards unconditionally
-// and a non-nil return is a real delivery failure, not a correlation mismatch.
+// EventHub is the sole remover (ADR-006, §2.5). The receiver's loop runs the correlation
+// gate and drops a mismatch on its side (ADR-017, §2), so the waiter forwards
+// unconditionally and a non-nil return is a real delivery failure, not a correlation
+// mismatch, or says that nobody has taken the message.
 func (mw *messageWaiter) processMessageEvent(
 	ctx context.Context,
 	env messaging.Envelope,
@@ -715,16 +799,18 @@ func (mw *messageWaiter) processMessageEvent(
 }
 
 // deliver forwards eDef to every registered processor, returning the first
-// delivery error. A processor's ProcessEvent is fire-and-forget (ADR-017,
-// §2): the receiver's loop runs the correlation gate and drops a mismatch on
-// its side, so a non-nil return is a real delivery failure, not a mismatch.
+// delivery error. The receiver's loop runs the correlation gate and drops a mismatch on
+// its side (ADR-017, §2), so a non-nil return is a real delivery failure, not a mismatch.
 // ErrNotTaken is no failure: deliver returns it if no processor has taken the message.
-// One that has joined meanwhile is asked too, and if there is none, the waiter has ended.
+// One that has registered meanwhile is asked too, and if there is none, the waiter has
+// ended.
 func (mw *messageWaiter) deliver(
 	ctx context.Context,
 	eDef flow.EventDefinition,
 ) error {
 	var asked []eventproc.EventProcessor
+
+	defer mw.stopAsking()
 
 	for {
 		processors := mw.unaskedOrEnd(asked)
@@ -759,8 +845,17 @@ func (mw *messageWaiter) deliver(
 	}
 }
 
-// unaskedOrEnd returns the processors that are not in asked. If there are none, it ends
-// the waiter under the same lock, so that nobody joins one that serves no more.
+// stopAsking ends what unaskedOrEnd has begun.
+func (mw *messageWaiter) stopAsking() {
+	mw.m.Lock()
+	defer mw.m.Unlock()
+
+	mw.rejoined, mw.asking = nil, false
+}
+
+// unaskedOrEnd returns the processors that are not in asked, or have registered again since
+// the last call. If there are none, it ends the waiter under the same lock, so that nobody
+// joins one that serves no more.
 func (mw *messageWaiter) unaskedOrEnd(
 	asked []eventproc.EventProcessor,
 ) []eventproc.EventProcessor {
@@ -770,10 +865,13 @@ func (mw *messageWaiter) unaskedOrEnd(
 	var left []eventproc.EventProcessor
 
 	for _, ep := range mw.processors {
-		if !slices.ContainsFunc(asked, sameProcessor(ep)) {
+		if !slices.ContainsFunc(asked, sameProcessor(ep)) ||
+			slices.ContainsFunc(mw.rejoined, sameProcessor(ep)) {
 			left = append(left, ep)
 		}
 	}
+
+	mw.rejoined, mw.asking = nil, true
 
 	if _, over := terminalStates[mw.state]; len(left) == 0 && !over {
 		mw.state = eventproc.WSEnded
@@ -782,10 +880,10 @@ func (mw *messageWaiter) unaskedOrEnd(
 	return left
 }
 
-// reportUntaken tells the hub that the waiter has ended because nobody has taken its
-// message. If the processors have unregistered already, the hub has stopped the waiter
-// and doesn't know it any more.
-func (mw *messageWaiter) reportUntaken() {
+// reportEnded tells the hub that the waiter has ended because nobody has taken its
+// message, or the broker has closed the subscription. If the processors have unregistered
+// already, the hub has stopped the waiter and doesn't know it any more.
+func (mw *messageWaiter) reportEnded() {
 	if mw.State() != eventproc.WSEnded {
 		return
 	}

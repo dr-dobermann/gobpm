@@ -2,6 +2,7 @@ package thresher
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,12 @@ type timerHold struct {
 	// re-enter one that is slow or already failing. Cleared by deferHold when
 	// the wake fails; the hold is deleted outright when it succeeds.
 	firing bool
+}
+
+// armingHold is a deadline that is being armed: the prefix of its track and its kind.
+type armingHold struct {
+	prefix string
+	kind   exec.WaitKind
 }
 
 // holdKey identifies a hold by the WAIT it stands for — the definition
@@ -71,7 +78,7 @@ type timerService struct {
 	// token, NOT by track: the entry lives only for the duration of one
 	// HoldTimer, so the map is bounded by concurrent arms rather than growing
 	// with every track the engine has ever seen.
-	arming map[uint64]string // token → the track prefix being armed
+	arming map[uint64]armingHold
 	// kick re-runs the loop's deadline computation after a hold is added or
 	// removed (buffered depth 1 — a coalescing signal, never blocks the caller).
 	kick       chan struct{}
@@ -95,7 +102,7 @@ func newTimerService(
 		wake:    wake,
 		backoff: backoff,
 		holds:   map[string]timerHold{},
-		arming:  map[uint64]string{},
+		arming:  map[uint64]armingHold{},
 		kick:    make(chan struct{}, 1),
 	}
 }
@@ -125,12 +132,15 @@ func (ts *timerService) deferHold(h timerHold, next time.Time) {
 
 // beginArm announces an in-flight arm for a track and returns its token. The
 // caller MUST pass the token to hold.
-func (ts *timerService) beginArm(instanceID, trackID string) uint64 {
+func (ts *timerService) beginArm(
+	instanceID, trackID string, kind exec.WaitKind,
+) uint64 {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 
 	ts.armingNext++
-	ts.arming[ts.armingNext] = trackPrefix(instanceID, trackID)
+	ts.arming[ts.armingNext] = armingHold{
+		prefix: trackPrefix(instanceID, trackID), kind: kind}
 
 	return ts.armingNext
 }
@@ -185,23 +195,29 @@ func (ts *timerService) releaseOne(instanceID, trackID, eDefID string) {
 // release withdraws EVERY deadline a track holds (the instance terminated, the
 // wait was canceled, or a sibling won an EBG race). Idempotent.
 func (ts *timerService) release(instanceID, trackID string) {
-	ts.releaseAll(trackPrefix(instanceID, trackID))
+	ts.releaseAll(trackPrefix(instanceID, trackID), exec.WaitNode, exec.WaitBoundary)
 }
 
-// releaseAll withdraws the deadlines whose key begins with prefix.
-func (ts *timerService) releaseAll(prefix string) {
+// endWait withdraws the deadlines of the node that a track waits at. Those of the
+// boundaries stay.
+func (ts *timerService) endWait(instanceID, trackID string) {
+	ts.releaseAll(trackPrefix(instanceID, trackID), exec.WaitNode)
+}
+
+// releaseAll withdraws the deadlines of these kinds whose key begins with prefix.
+func (ts *timerService) releaseAll(prefix string, kinds ...exec.WaitKind) {
 	ts.mu.Lock()
 
-	for k := range ts.holds {
-		if strings.HasPrefix(k, prefix) {
+	for k, h := range ts.holds {
+		if strings.HasPrefix(k, prefix) && slices.Contains(kinds, h.kind) {
 			delete(ts.holds, k)
 		}
 	}
 
 	// Cancel any arm still in flight for these waits, so a hold that began
 	// before this release cannot land after it.
-	for token, p := range ts.arming {
-		if strings.HasPrefix(p, prefix) {
+	for token, a := range ts.arming {
+		if strings.HasPrefix(a.prefix, prefix) && slices.Contains(kinds, a.kind) {
 			delete(ts.arming, token)
 		}
 	}
@@ -213,7 +229,7 @@ func (ts *timerService) releaseAll(prefix string) {
 
 // releaseInstance withdraws every deadline of an instance.
 func (ts *timerService) releaseInstance(instanceID string) {
-	ts.releaseAll(instanceID + "|")
+	ts.releaseAll(instanceID+"|", exec.WaitNode, exec.WaitBoundary)
 }
 
 // move gives the deadlines of one track to another. One that is firing just now

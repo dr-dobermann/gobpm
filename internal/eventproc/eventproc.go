@@ -18,9 +18,9 @@ import (
 var ErrRejected = errors.New("event rejected: not for this processor")
 
 // ErrNotTaken is returned by an EventProcessor that hasn't taken the event and takes no
-// other one for this wait: the instance belongs to another engine now, or the wait is
-// over. The waiter of a message gives the message back to the broker then (ADR-033,
-// §2.8).
+// other one for this wait: the wait is over (ADR-006, §2.4), or the instance belongs to
+// another engine now (ADR-033, §2.8). The waiter of a message gives the message back to
+// the broker then.
 var ErrNotTaken = errors.New("event not taken: the wait isn't this processor's any more")
 
 // ErrWaiterOver is returned by an EventWaiter that takes no more processors, because it
@@ -182,6 +182,17 @@ type KeyedProcessor interface {
 	// CorrelationKeys returns the keys this processor's messages are routed
 	// by. An empty result is normal and means "route by message name alone".
 	CorrelationKeys() []string
+}
+
+// InstanceWait is an EventProcessor that is the wait of a process instance, or stands in
+// for one. The id of its event definition names the wait in every engine that has the
+// instance (ADR-007, §2.4), so its subscription can move with the instance (ADR-033, §2.8).
+type InstanceWait interface {
+	EventProcessor
+
+	// WaitMoved tells that the subscription is over, because the broker has given the wait
+	// to another subscriber. The processor isn't called any more for it.
+	WaitMoved()
 }
 
 // KeyedWaiter is an EventWaiter whose broker delivery is filtered by

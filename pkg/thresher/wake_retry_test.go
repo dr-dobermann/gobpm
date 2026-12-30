@@ -418,3 +418,29 @@ func TestATimerIsNotLostWhenTheClockJumps(t *testing.T) {
 		t.Fatal("the timer is lost")
 	}
 }
+
+// FIX-081 T-3: the end of a wait withdraws the deadline of the node, also one that is just
+// being armed. The deadlines of its boundary events stay.
+func TestTheEndOfAWaitKeepsTheBoundaryDeadlines(t *testing.T) {
+	ts := newTimerService(clocktest.New(wakeEpoch), time.Hour,
+		func(string, *instance.PendingTrigger) bool { return true })
+
+	at := func(track string, kind exec.WaitKind) timerHold {
+		return timerHold{instanceID: "i", trackID: track, kind: kind,
+			deadline: wakeEpoch.Add(time.Hour)}
+	}
+
+	for _, c := range []struct {
+		track string
+		kind  exec.WaitKind
+		kept  bool
+	}{{"node", exec.WaitNode, false}, {"boundary", exec.WaitBoundary, true}} {
+		require.True(t, ts.hold(at(c.track, c.kind), ts.beginArm("i", c.track, c.kind)))
+		ts.endWait("i", c.track)
+		require.Len(t, ts.holds, map[bool]int{true: 1}[c.kept], c.track)
+
+		arming := ts.beginArm("i", c.track, c.kind)
+		ts.endWait("i", c.track)
+		require.Equal(t, c.kept, ts.hold(at(c.track, c.kind), arming), c.track)
+	}
+}

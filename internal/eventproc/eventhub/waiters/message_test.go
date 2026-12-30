@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -419,19 +420,67 @@ func TestMessageWaiterContextCancel(t *testing.T) {
 	}, time.Second, 10*time.Millisecond)
 }
 
+// movedProc is the wait of an instance that counts how often it is told that it has moved.
+type movedProc struct {
+	*mockeventproc.MockEventProcessor
+
+	moved *atomic.Int32
+}
+
+func (p movedProc) WaitMoved() { p.moved.Add(1) }
+
+// FIX-080 T-11: the broker closes the channel of a subscription by itself. The hub and the
+// wait are told, so that the wait can subscribe again.
 func TestMessageWaiterClosedChannel(t *testing.T) {
-	ep := mockeventproc.NewMockEventProcessor(t)
+	ep := movedProc{mockeventproc.NewMockEventProcessor(t), &atomic.Int32{}}
 	hub := mockeventproc.NewMockEventHub(t)
+	eDef := msgEventDef(t)
 
 	rt := brokerRT{EngineRuntime: enginert.Default(), broker: closedChBroker{}}
 
-	w, err := waiters.NewMessageWaiter(hub, ep, msgEventDef(t), "", rt)
+	w, err := waiters.NewMessageWaiter(hub, ep, eDef, "", rt)
 	require.NoError(t, err)
+
+	hub.EXPECT().WaiterFired(eDef.ID(), w.ID()).Return(nil).Once()
 	require.NoError(t, w.Service(context.Background()))
 
-	require.Eventually(t, func() bool {
-		return w.State() == eventproc.WSStopped
-	}, time.Second, 10*time.Millisecond)
+	<-w.Done()
+	require.Equal(t, eventproc.WSEnded, w.State())
+	require.EqualValues(t, 1, ep.moved.Load())
+}
+
+// waitsBroker counts the subscriptions that name their wait.
+type waitsBroker struct {
+	*membroker.Broker
+
+	named *atomic.Int32
+}
+
+func (b waitsBroker) SubscribeWait(
+	ctx context.Context, waitID, name string, keys ...string,
+) (messaging.Subscription, error) {
+	b.named.Add(1)
+
+	return b.Broker.SubscribeWait(ctx, waitID, name, keys...)
+}
+
+// FIX-080 T-16: only the wait of an instance is named to the broker. The start event of a
+// process has the same definition in every engine, and each of them listens for it.
+func TestOnlyTheWaitOfAnInstanceIsNamed(t *testing.T) {
+	plain := mockeventproc.NewMockEventProcessor(t)
+	broker := waitsBroker{membroker.New(), &atomic.Int32{}}
+
+	for i, ep := range []eventproc.EventProcessor{
+		plain, movedProc{plain, &atomic.Int32{}},
+	} {
+		w, err := waiters.NewMessageWaiter(mockeventproc.NewMockEventHub(t), ep,
+			msgEventDef(t), "",
+			brokerRT{EngineRuntime: enginert.Default(), broker: broker})
+		require.NoError(t, err)
+		require.NoError(t, w.Service(context.Background()))
+		require.EqualValues(t, i, broker.named.Load())
+		require.NoError(t, w.Stop())
+	}
 }
 
 func TestMessageWaiterSubscribeError(t *testing.T) {
@@ -1134,4 +1183,57 @@ func TestAddKeyReportsABrokerRefusal(t *testing.T) {
 	require.Error(t, adder.AddKey("learned"),
 		"a refused key must be reported, not silently dropped — the caller "+
 			"decides whether to degrade")
+}
+
+// oneKeyBroker accepts one added key and refuses the next one. It never closes a channel.
+type oneKeyBroker struct{ messaging.MessageBroker }
+
+func (b oneKeyBroker) Subscribe(
+	ctx context.Context, name string, keys ...string,
+) (messaging.Subscription, error) {
+	sub, err := b.MessageBroker.Subscribe(ctx, name, keys...)
+
+	return &oneKeySub{Subscription: sub}, err
+}
+
+type oneKeySub struct {
+	messaging.Subscription
+
+	added int
+}
+
+func (s *oneKeySub) AddKey(key string) error {
+	if s.added++; s.added > 1 {
+		return errors.New("the broker refused the key")
+	}
+
+	return s.Subscription.AddKey(key)
+}
+
+// FIX-080 T-12: a waiter whose subscription is given up while it runs ends its goroutine,
+// although the broker doesn't close the channel.
+func TestAFailedWaiterRunsNoMore(t *testing.T) {
+	first := mockeventproc.NewMockEventProcessor(t)
+	first.EXPECT().ID().Return("first").Maybe()
+
+	joiner := mockeventproc.NewMockEventProcessor(t)
+	joiner.EXPECT().ID().Return("joiner").Maybe()
+
+	w, err := waiters.NewMessageWaiter(mockeventproc.NewMockEventHub(t),
+		keyedProc{MockEventProcessor: first, keys: []string{"k"}}, msgEventDef(t), "",
+		brokerRT{EngineRuntime: enginert.Default(),
+			broker: oneKeyBroker{membroker.New()}})
+	require.NoError(t, err)
+	require.NoError(t, w.Service(context.Background()))
+
+	require.Error(t, join(t, w,
+		keyedProc{MockEventProcessor: joiner, keys: []string{"k1", "k2"}}))
+
+	select {
+	case <-w.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the goroutine of the failed waiter still runs")
+	}
+
+	require.Equal(t, eventproc.WSFailed, w.State())
 }

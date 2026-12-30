@@ -45,6 +45,9 @@ type trackEvent struct {
 	// handler is the armed Event Sub-Process of an evScopeHandlerFire. Its node wouldn't
 	// say which scope it guards.
 	handler *scopeHandlerWatch
+	// answer takes what the loop says of a message, once (see Instance.askTaken). nil for
+	// every other event.
+	answer chan error
 	// err is the reason of an evGiveUp.
 	err     error
 	changes []data.Change
@@ -59,6 +62,33 @@ type trackEvent struct {
 	// owed says that the move or the merge is counted in track.movesOwed.
 	owed bool
 	kind trackEventKind
+}
+
+// message returns the message that the event brings, whichever way it came, or nil.
+func (ev *trackEvent) message() flow.EventDefinition {
+	eDef := ev.eDef
+	if ev.arm != nil {
+		eDef = ev.arm.eDef
+	}
+
+	if !isMessage(eDef) {
+		return nil
+	}
+
+	return eDef
+}
+
+// taken answers that the message is served, or is for nobody in this instance and dropped
+// (ADR-006, §2.4). Only the first answer counts.
+func (ev *trackEvent) taken() { ev.reply(nil) }
+
+// reply answers for the message of the event, if it brings one that nobody has answered
+// for yet.
+func (ev *trackEvent) reply(err error) {
+	select {
+	case ev.answer <- err:
+	default: // answered already, or nobody asks
+	}
 }
 
 // messageKey is the iteration correlation of a wait: the name of the declared key and

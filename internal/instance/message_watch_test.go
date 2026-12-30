@@ -337,12 +337,6 @@ func TestAHeldBoundaryNamesItsIteration(t *testing.T) {
 	_, err := ls.holdBoundary(w)
 	require.ErrorContains(t, err, "declined")
 
-	w.held = true
-	ls.watchers[w.host.ID()] = []*boundaryWatch{w}
-	ls.retakeBoundaryHolds(w.host.ID())
-	require.False(t, w.held)
-	require.ErrorContains(t, inst.LastErr(), "declined")
-
 	require.Empty(t, (&messageAddress{}).CorrelationKeys())
 	require.Nil(t, (&messageAddress{}).iteration())
 }
@@ -443,4 +437,49 @@ func TestAnItemThatCannotBeBoundFailsTheInstance(t *testing.T) {
 
 	_, _, err = inst.iterationKeyAt(nil, nil, catch, "/no/such/scope")
 	require.Error(t, err)
+}
+
+// FIX-077 T-12: another event has interrupted the activity, so neither its boundary event nor
+// its Event Sub-Process can run any more. Their message isn't taken; one that doesn't
+// interrupt takes its message.
+func TestAMessageForAnInterruptedScope(t *testing.T) {
+	for name, tc := range map[string]struct{ interrupting, spent, taken bool }{
+		"over":            {interrupting: true, spent: true},
+		"not interrupted": {interrupting: true, taken: true},
+		"it runs beside":  {spent: true, taken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sp, err := activities.NewSubProcess("sp")
+			require.NoError(t, err)
+
+			inst, _, _, _, _ := guardedHostInstance(t, &recordingProducer{}, nil)
+			def := firedConfirm(t, "d", "b")
+			host := bareTrack(t, inst, sp)
+
+			bnd, err := events.NewBoundaryEvent("bnd", sp,
+				def.(*events.MessageEventDefinition), tc.interrupting)
+			require.NoError(t, err)
+
+			ls := newLoopState(inst)
+			ls.position[host.ID()] = sp
+
+			child, _ := ls.hostChildScope(host)
+			ls.scopeInterrupted[child] = tc.spent
+
+			watch := &boundaryWatch{host: host, boundary: bnd, def: def}
+			ls.watchers[host.ID()] = []*boundaryWatch{watch}
+			require.Equal(t, tc.taken, !watch.spent(ls))
+
+			handler := &scopeHandlerWatch{path: child, interrupting: tc.interrupting}
+			require.Equal(t, tc.taken, !handler.spent(ls))
+
+			if tc.taken {
+				return
+			}
+
+			require.False(t, ls.fireMessage(t.Context(), def))
+			require.False(t, ls.fireHeldBoundary(t.Context(),
+				heldArm{trackID: host.ID(), defID: def.ID(), eDef: def}))
+		})
+	}
 }

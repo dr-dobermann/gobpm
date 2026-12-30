@@ -312,6 +312,52 @@ func TestAProcessorThatJoinsDuringARefusalGetsTheMessage(t *testing.T) {
 	require.ErrorIs(t, w.AddEventProcessor(joins), eventproc.ErrWaiterOver)
 }
 
+// FIX-077 T-7: a processor refuses the message for its old wait and has registered a new
+// one meanwhile. It is asked again, and the waiter goes on for it.
+func TestAProcessorThatRegistersAgainIsAskedAgain(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	eDef := msgEventDef(t)
+	hub := mockeventproc.NewMockEventHub(t)
+	hub.EXPECT().WaiterFired(eDef.ID(), mock.Anything).Return(nil).Maybe()
+
+	b := &fullBroker{ch: make(chan messaging.Envelope, 1)}
+	b.ch <- messaging.Envelope{Name: "order placed", Payload: 1}
+
+	var w eventproc.EventWaiter
+
+	asked, taken := 0, make(chan struct{})
+	p := mockeventproc.NewMockEventProcessor(t)
+	p.EXPECT().ID().Return("p").Maybe()
+	p.EXPECT().ProcessEvent(mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, flow.EventDefinition) error {
+			asked++
+			if asked == 1 {
+				return errors.Join(eventproc.ErrNotTaken, w.AddEventProcessor(p))
+			}
+
+			close(taken)
+
+			return nil
+		}).Times(2)
+
+	w, err := waiters.NewMessageWaiter(hub, p, eDef, "",
+		brokerRT{enginert.Default(), b})
+	require.NoError(t, err)
+	require.NoError(t, w.Service(t.Context()))
+
+	select {
+	case <-taken:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the processor waits for nothing")
+	}
+
+	require.Equal(t, eventproc.WSRunned, w.State())
+	require.NoError(t, w.Stop())
+	<-w.Done()
+	require.Empty(t, b.back)
+}
+
 // deafBroker answers a publication only when its context ends.
 type deafBroker struct{ *fullBroker }
 

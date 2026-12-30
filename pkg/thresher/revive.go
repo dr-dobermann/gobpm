@@ -2,12 +2,15 @@ package thresher
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 
+	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/instance"
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
+	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
@@ -77,8 +80,11 @@ func (t *Thresher) revive(ctx context.Context, r revival) error {
 		return err
 	}
 
+	outdated := t.takeOutdatedHolds(tree.claims)
+
 	insts, err := tree.build(r)
 	if err != nil {
+		t.holdAgain(outdated)
 		tree.giveBack(ctx)
 
 		return err
@@ -89,6 +95,7 @@ func (t *Thresher) revive(ctx context.Context, r revival) error {
 			built.Discard()
 		}
 
+		t.holdAgain(outdated)
 		tree.giveBack(ctx)
 
 		return claimErr("the engine has been stopped", err)
@@ -104,6 +111,20 @@ func (t *Thresher) revive(ctx context.Context, r revival) error {
 		if err := t.resume(ctx, part, c, insts[i]); err != nil {
 			return err
 		}
+	}
+
+	return triggerTaken(tree.claims[0], insts[0], r.pending)
+}
+
+// triggerTaken refuses a message that the instance hasn't taken after all, so that it goes
+// back to the broker. The record may be behind the wait that fired: the instance gets the
+// message when it has come to that wait again.
+func triggerTaken(
+	c *claim, inst *instance.Instance, pending *instance.PendingTrigger,
+) error {
+	if errors.Is(inst.AwaitTrigger(), eventproc.ErrNotTaken) || c.behind &&
+		pending.EDef != nil && pending.EDef.Type() == flow.TriggerMessage {
+		return refuse(waitGone, c.rec.ID, "")
 	}
 
 	return nil
@@ -291,16 +312,24 @@ func (t *Thresher) resume(
 	return nil
 }
 
+// hasRunElsewhere reports whether another engine has claimed the instance since this one
+// has had it. If this one never has, it holds nothing of it.
+func (t *Thresher) hasRunElsewhere(c *claim) bool {
+	inst, err := t.instanceByID(c.rec.ID)
+
+	return err != nil || inst.Incarnation()+1 != c.rec.Lease.Incarnation
+}
+
 // endWait releases the holds of the track whose wait has ended with the trigger; for an
 // Event-Based Gateway these are the arms that have lost as well. The track goes on under
 // a new id. It comes after everything that can fail, because the holds are the only way
 // back.
 //
-// Without a trigger the tracks wait again, and so does a track whose boundary has fired:
-// nothing is released.
+// Without a trigger the tracks wait again, and so does a track whose boundary has fired or
+// whose activity repeats: nothing is released.
 func (t *Thresher) endWait(c *claim, pending *instance.PendingTrigger) {
 	switch {
-	case pending == nil:
+	case pending == nil, c.iterated:
 
 	case c.behind:
 		t.endUnsavedWait(c, pending)

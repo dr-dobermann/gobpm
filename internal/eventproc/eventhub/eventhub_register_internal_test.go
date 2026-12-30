@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
+	"github.com/dr-dobermann/gobpm/pkg/renv"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -288,4 +291,91 @@ func TestWaiterFired(t *testing.T) {
 	require.NotEmpty(t, facts.free)
 	require.NotContains(t, facts.free, false,
 		"the host is told without the lock of the hub")
+}
+
+// FIX-080 T-5: registrations for one definition at the same time build one waiter, since a
+// second one would end the subscription of the first.
+func TestOneWaiterIsBuiltForADefinition(t *testing.T) {
+	hub, err := New(enginert.Default())
+	require.NoError(t, err)
+	require.NoError(t, hub.Start(context.Background()))
+	t.Cleanup(func() { require.NoError(t, hub.Shutdown(context.Background())) })
+
+	def, err := events.NewTerminateEventDefinition()
+	require.NoError(t, err)
+
+	var built, asked atomic.Int32
+
+	build := func(_ eventproc.EventHub, ep eventproc.EventProcessor,
+		_ flow.EventDefinition, _ renv.EngineRuntime,
+	) (eventproc.EventWaiter, error) {
+		built.Add(1)
+
+		for asked.Load() < 5 {
+			time.Sleep(time.Millisecond)
+		}
+
+		time.Sleep(20 * time.Millisecond) // the others look for the waiter meanwhile
+
+		w := newCountingWaiter(def)
+
+		return w, w.AddEventProcessor(ep)
+	}
+
+	var wg sync.WaitGroup
+
+	for i := range 5 {
+		ep := mockeventproc.NewMockEventProcessor(t)
+		ep.EXPECT().ID().Return(fmt.Sprint("ep-", i)).Maybe()
+
+		wg.Go(func() {
+			asked.Add(1)
+			assert.NoError(t, hub.registerWaiter(ep, def, build))
+		})
+	}
+
+	wg.Wait()
+	require.EqualValues(t, 1, built.Load())
+	require.Len(t, hub.waiters[def.ID()].EventProcessors(), 5)
+}
+
+// FIX-080 T-7: the hub is stopped while a registration waits for the waiter that another one
+// builds. It builds none of its own then.
+func TestAStoppedHubBuildsNoWaiter(t *testing.T) {
+	hub, err := New(enginert.Default())
+	require.NoError(t, err)
+	require.NoError(t, hub.Start(context.Background()))
+
+	def, err := events.NewTerminateEventDefinition()
+	require.NoError(t, err)
+
+	hub.m.Lock()
+	hub.starting[def.ID()] = 1
+	hub.m.Unlock()
+
+	ep := mockeventproc.NewMockEventProcessor(t)
+	ep.EXPECT().ID().Return("late").Maybe()
+
+	failed := make(chan error, 1)
+	go func() {
+		failed <- hub.registerWaiter(ep, def, func(eventproc.EventHub,
+			eventproc.EventProcessor, flow.EventDefinition, renv.EngineRuntime,
+		) (eventproc.EventWaiter, error) {
+			t.Error("a stopped hub builds a waiter")
+
+			return newCountingWaiter(def), nil
+		})
+	}()
+
+	time.Sleep(20 * time.Millisecond)
+	require.Empty(t, failed)
+	require.NoError(t, hub.Shutdown(context.Background()))
+
+	// the other one still builds
+	select {
+	case err := <-failed:
+		require.ErrorContains(t, err, "shut down")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the registration still waits")
+	}
 }

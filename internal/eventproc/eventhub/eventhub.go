@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/eventproc/eventhub/waiters"
@@ -271,10 +272,11 @@ type waiterBuilder func(
 // RegisterEvent and RegisterPersistentEvent.
 //
 // The lookup and the insert are two critical sections, because the waiter is built
-// and started between them, unlocked. Two concurrent registrations of the same
-// eDef.ID() may therefore both build one; publishWaiter installs the first, and
-// the other registration joins it and stops its own, so that no waiter and no
-// serving goroutine is orphaned.
+// and started between them, unlocked. A second registration of the same eDef.ID()
+// waits for the first and joins its waiter: two waiters would subscribe for one wait,
+// and a broker that keeps one subscription per wait would end that of the first
+// (ADR-033, §2.8). Registrations of other definitions don't wait. If a waiter appears
+// in between all the same, publishWaiter joins it and stops the new one.
 //
 // What may run under eh.m is decided by ONE property: whether the call is
 // FOREIGN — whether it can reach the host (a broker, a processor, a logger the
@@ -319,6 +321,10 @@ func (eh *EventHub) registerWaiter(
 
 	defer eh.endStart(eDef.ID())
 
+	if w != nil {
+		eh.awaitEnded(w)
+	}
+
 	// SLOW PATH — building and starting a waiter is FOREIGN work: a message
 	// waiter's Service subscribes to the host's broker, which may be remote and
 	// may block. Holding the hub's one lock across it would stall every
@@ -345,6 +351,29 @@ func (eh *EventHub) registerWaiter(
 	}
 
 	return eh.publishWaiter(ep, eDef, w)
+}
+
+// endedTimeout bounds the wait for a waiter that has ended, so that a broker that doesn't
+// answer can't hold a registration for good.
+const endedTimeout = 5 * time.Second
+
+// awaitEnded waits until w, which has ended, has returned the messages that nobody has
+// taken. The next waiter would get a later message before them otherwise. A waiter that has
+// failed isn't waited for: it may be in a call of the one who registers.
+func (eh *EventHub) awaitEnded(w eventproc.EventWaiter) {
+	done := w.Done()
+	if done == nil || w.State() != eventproc.WSEnded {
+		return
+	}
+
+	limit := time.NewTimer(endedTimeout)
+	defer limit.Stop()
+
+	select {
+	case <-done:
+	case <-eh.ctx.Done():
+	case <-limit.C:
+	}
 }
 
 // endStart ends what joinExistingWaiter has begun by not finding a waiter: the new one is
@@ -453,13 +482,22 @@ func (eh *EventHub) undoFailedJoin(
 }
 
 // joinExistingWaiter adds ep to the waiter already serving eDef, if there is
-// one. Registry work only, so it runs under eh.m.
+// one. If one is being started, it waits for it. If there is one that has ended, it
+// returns it, not joined. Registry work only, so it runs under eh.m.
 func (eh *EventHub) joinExistingWaiter(
 	ep eventproc.EventProcessor, eDef flow.EventDefinition,
 ) (joined bool, w eventproc.EventWaiter, err error) {
 	eh.m.Lock()
 	defer eh.m.Unlock()
 
+	w, ok := eh.waiters[eDef.ID()]
+	for !ok && eh.starting[eDef.ID()] > 0 && eh.getState() != hubStopped {
+		eh.started.Wait()
+
+		w, ok = eh.waiters[eDef.ID()]
+	}
+
+	// after the pause: the hub may have been stopped in it
 	if eh.getState() == hubStopped {
 		return false, nil, errs.New(
 			errs.M("event hub is shut down; registration rejected"),
@@ -467,7 +505,6 @@ func (eh *EventHub) joinExistingWaiter(
 			errs.D(observability.AttrEventDefinitionID, eDef.ID()))
 	}
 
-	w, ok := eh.waiters[eDef.ID()]
 	if !ok {
 		eh.starting[eDef.ID()]++
 
@@ -480,7 +517,7 @@ func (eh *EventHub) joinExistingWaiter(
 		eh.dropWaiterLocked(eDef.ID(), w)
 		eh.starting[eDef.ID()]++
 
-		return false, nil, nil
+		return false, w, nil
 	}
 
 	if err != nil {
@@ -611,6 +648,7 @@ func (eh *EventHub) Shutdown(ctx context.Context) error {
 	// Remove all up front: the registry is clean regardless of any Stop error.
 	eh.waiters = map[string]eventproc.EventWaiter{}
 	eh.signalIdx = map[string][]eventproc.EventWaiter{}
+	eh.started.Broadcast() // nobody waits for a waiter that is being started any more
 	eh.m.Unlock()
 
 	// Report AFTER the unlock: Reporter() is the engine's producer, which fans

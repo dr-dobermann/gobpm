@@ -282,7 +282,7 @@ from, so nothing ever releases). What releases today:
   checkpoint-and-rebuild round trip, so it keeps its in-memory waiter
   and the instance stays resident. A **repeating** timer also stays
   resident.
-- **A message or signal catch** — released. A receive is a pure wait,
+- **A message or signal catch, or a Receive Task** — released. A receive is a pure wait,
   arbitrarily long and entirely externally driven, so there is no
   threshold. The engine takes over the subscription, **keyed to the
   instance's conversation**: a message for a different conversation is
@@ -344,8 +344,9 @@ it is rebuilt.
 A dehydrated instance has no loop to renew its lease, so its last
 checkpoint gives the lease back. On one engine nothing changes: the holder
 in memory owns the wake. If a wake fails (say the pinned process version is
-not registered on this engine), the hold is **kept and retried**, so the
-instance recovers by itself once the cause clears.
+not registered on this engine), the hold is **kept and retried** with the timer or the
+message that has come, so the instance recovers by itself once the cause clears. A signal
+is not tried again.
 
 With several engines, more than one may hold the waits of the same
 instance, because a starting engine takes over what nobody owns. The one
@@ -353,7 +354,9 @@ that gets the trigger first claims the instance and runs it. The others look
 at the record before they wake anything. While its lease is valid, a timer is
 tried again later, and a signal is dropped with a warning that names the owner. A
 message goes back to the broker: the engine gives its subscription up and publishes the
-message again, so the broker hands it to the owner. That is one more reason why the
+message again, so the broker hands it to the owner. The default broker moves the
+subscription to the owner as soon as that has the instance, so this is rare
+([`WaitSubscriber`](../extending/message-broker.md)). It is one more reason why the
 engines of a group share one broker. When the wait is over, they give their holds up.
 `WaitCompletion` on such an
 engine looks at the record once in a lease window, and returns an error of
