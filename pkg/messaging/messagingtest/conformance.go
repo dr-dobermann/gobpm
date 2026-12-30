@@ -448,7 +448,8 @@ func subscribeWait(
 }
 
 // testAWaitMoves subscribes twice for one wait: the second subscription gets what the
-// first one hasn't read, in its order, and everything that comes later.
+// first one hasn't read, and everything that comes later. The order isn't checked: the
+// contract doesn't say in which order a broker brings what is published.
 func testAWaitMoves(t tb, b messaging.MessageBroker) {
 	t.Helper()
 
@@ -467,11 +468,14 @@ func testAWaitMoves(t tb, b messaging.MessageBroker) {
 	publish(t, b, env("order", "k2"))
 
 	second := subscribeWait(t, b, "w", "order", "k1")
-	for i := range many {
-		e := expectEnvelope(t, second, "order", "k1")
-		if e.Payload != strconv.Itoa(i) {
-			t.Fatalf("delivered %v in the place of %d: the order has changed", e.Payload, i)
-		}
+
+	got := map[any]bool{}
+	for range many {
+		got[expectEnvelope(t, second, "order", "k1").Payload] = true
+	}
+
+	if len(got) != many {
+		t.Fatalf("%d different messages are delivered of %d", len(got), many)
 	}
 
 	expectSilence(t, second, "it has no key for the last one yet")

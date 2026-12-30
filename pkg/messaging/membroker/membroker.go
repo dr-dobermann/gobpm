@@ -153,8 +153,11 @@ func (b *Broker) remove(sub *subscription) <-chan struct{} {
 
 	close(sub.over)
 
-	// what has waited for sub to have room may be for another one now
-	b.drainAllLocked()
+	// What has waited for sub to have room may be for another one now. The envelope that is
+	// just brought to sub comes before it, see takeBack.
+	if sub.fed == nil {
+		b.drainAllLocked()
+	}
 
 	b.logger.Debug("membroker: unsubscribed", observability.AttrMessageName, sub.name)
 
@@ -342,6 +345,8 @@ func (b *Broker) takePlace(sub *subscription) {
 	close(old.over)
 
 	fed := old.fed
+	old.fed = taking // its Unsubscribe waits until its channel is empty
+
 	b.mu.Unlock()
 
 	if fed != nil {
@@ -357,11 +362,16 @@ func (b *Broker) takePlace(sub *subscription) {
 
 	close(old.ch)
 
-	sub.fed = nil
+	// a third one may have taken the place of sub meanwhile
+	if sub.fed == taking {
+		sub.fed = nil
 
-	// what doesn't match sub may be for another one
+		b.drainInboxLocked(sub)
+	}
+
+	// What doesn't match sub may be for another one. The rest may exceed the cap of the
+	// inbox until the next message is put there: a move drops nothing by itself.
 	b.drainAllLocked()
-	b.evictInboxLocked()
 
 	b.logger.Debug("membroker: subscription replaced",
 		observability.AttrMessageName, old.name, "left", len(left))
@@ -440,6 +450,8 @@ func (b *Broker) feed(sub *subscription, fed chan struct{}) {
 	for {
 		e, ok := b.nextFor(sub)
 		if !ok {
+			b.takeBack(sub)
+
 			return
 		}
 
@@ -453,19 +465,22 @@ func (b *Broker) feed(sub *subscription, fed chan struct{}) {
 	}
 }
 
-// takeBack finds another place for the envelope that feed has had no room for when sub
-// ended. That of a replaced one is for its successor (see takePlace).
-func (b *Broker) takeBack(sub *subscription, e messaging.Envelope) {
+// takeBack finds another place for what sub, if it has ended, has had no room for: the
+// envelope that feed was bringing it, if any, and then what has waited behind that. That of
+// a replaced one is for its successor (see takePlace).
+func (b *Broker) takeBack(sub *subscription, e ...messaging.Envelope) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	if sub.replaced {
-		sub.held = append(sub.held, e)
+		sub.held = append(sub.held, e...)
 
 		return
 	}
 
-	b.routeLocked(e)
+	b.inbox = append(e, b.inbox...)
+
+	b.drainAllLocked()
 }
 
 // nextFor takes the first envelope for sub out of the inbox. If there is none, sub isn't

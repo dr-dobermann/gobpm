@@ -1230,6 +1230,7 @@ func (ls *loopState) dispatchMessage(
 		return false
 	}
 
+	// Before the delivery: the receiver goes on at once, and its next wait needs the keys.
 	if ls.inst.corr.validateAndAssociate(ctx, eDef) {
 		return true
 	}

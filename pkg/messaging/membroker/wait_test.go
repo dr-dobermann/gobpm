@@ -2,10 +2,14 @@ package membroker
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dr-dobermann/gobpm/pkg/messaging"
 )
 
 // FIX-080 T-6: a subscription that is over gets nothing for a key that is added to it, be it
@@ -68,7 +72,7 @@ func TestAWaitMovesUnderLoad(t *testing.T) {
 }
 
 // FIX-080 T-9: what the successor doesn't match goes to another one that waits for it. It
-// counts for the limit of the inbox.
+// counts for the limit of the inbox when the next message comes.
 func TestWhatAMovedWaitLeaves(t *testing.T) {
 	b := New(WithMaxInbox(3))
 
@@ -83,8 +87,10 @@ func TestWhatAMovedWaitLeaves(t *testing.T) {
 	_, err = b.SubscribeWait(context.Background(), "w", "m", "k3")
 	require.NoError(t, err)
 	inOrder(t, other.C(), 0, 1)
+	require.Len(t, b.inbox, 5, "the move drops nothing")
+	numbered(t, b, "k2", 5, 6)
 	require.Len(t, b.inbox, 3)
-	inOrder(t, subscribe(t, b, "m", "k2").C(), 2, 5)
+	inOrder(t, subscribe(t, b, "m", "k2").C(), 3, 6)
 }
 
 // FIX-080 T-10: a message for a busy subscriber with its key isn't given to a wildcard, until
@@ -101,10 +107,56 @@ func TestAWildcardTakesNoMessageWithASubscriber(t *testing.T) {
 	require.NoError(t, busy.Unsubscribe())
 	require.Len(t, busy.C(), subBuffer)
 
-	got := map[any]bool{}
-	for range 3 {
-		got[(<-wild.C()).Payload] = true
-	}
+	inOrder(t, wild.C(), subBuffer, subBuffer+3)
+}
 
-	require.Len(t, got, 3)
+// FIX-080 T-14: another subscription with the key of a wait takes nothing of what the wait
+// leaves to its successor.
+func TestTheSuccessorComesFirst(t *testing.T) {
+	b := New()
+	other := subscribe(t, b, "m", "k1")
+
+	_, err := b.SubscribeWait(context.Background(), "w", "m", "k2")
+	require.NoError(t, err)
+	numbered(t, b, "k2", 0, 3)
+	require.NoError(t, other.AddKey("k2"))
+
+	next, err := b.SubscribeWait(context.Background(), "w", "m", "k2")
+	require.NoError(t, err)
+	require.Empty(t, other.C())
+	inOrder(t, next.C(), 0, 3)
+}
+
+// FIX-080 T-15: the holder of the old subscription ends it while the wait moves. When its
+// Unsubscribe is over, nothing is left for it to return.
+func TestTheOldOneEndsWhileTheWaitMoves(t *testing.T) {
+	for range 200 {
+		b := New()
+
+		old, err := b.SubscribeWait(context.Background(), "w", "m", "k")
+		require.NoError(t, err)
+		numbered(t, b, "k", 0, subBuffer+3)
+
+		moved := make(chan messaging.Subscription, 1)
+
+		go func() {
+			next, err := b.SubscribeWait(context.Background(), "w", "m", "k")
+			assert.NoError(t, err)
+			moved <- next
+		}()
+
+		for open := true; open; { // until it is replaced
+			select {
+			case <-old.(brokerSub).sub.over:
+				open = false
+			default:
+				runtime.Gosched()
+			}
+		}
+
+		require.NoError(t, old.Unsubscribe())
+		_, open := <-old.C()
+		require.False(t, open)
+		inOrder(t, (<-moved).C(), 0, subBuffer+3)
+	}
 }

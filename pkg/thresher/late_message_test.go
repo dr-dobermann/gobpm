@@ -256,14 +256,12 @@ func TestAMessageOfAFailedWakeIsReturned(t *testing.T) {
 
 				reads := b.repo.reads.Load()
 
-				defer func() { require.Equal(t, reads, b.repo.reads.Load()) }()
+				for range 50 {
+					b.clk.Advance(time.Second)
+					time.Sleep(time.Millisecond)
+				}
 
-				go func() {
-					for range 50 {
-						b.clk.Advance(time.Second)
-						time.Sleep(time.Millisecond)
-					}
-				}()
+				require.Equal(t, reads, b.repo.reads.Load())
 
 			default:
 				b.repo.broken.Store(false)

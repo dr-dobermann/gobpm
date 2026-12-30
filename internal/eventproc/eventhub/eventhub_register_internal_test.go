@@ -370,6 +370,12 @@ func TestAStoppedHubBuildsNoWaiter(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	require.Empty(t, failed)
 	require.NoError(t, hub.Shutdown(context.Background()))
-	hub.endStart(def.ID())
-	require.ErrorContains(t, <-failed, "shut down")
+
+	// the other one still builds
+	select {
+	case err := <-failed:
+		require.ErrorContains(t, err, "shut down")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the registration still waits")
+	}
 }

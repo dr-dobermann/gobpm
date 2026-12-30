@@ -62,7 +62,8 @@ The optional interface `WaitSubscriber` with `SubscribeWait(ctx, waitID, name, k
 `SubscribeWait`: a new subscription replaces the one with the same `waitID`, takes over what is left in
 its channel, in its order, and closes it. The channel may just be filled by the goroutine that serves a
 busy subscriber, so the change waits for that goroutine to end. What the new subscription doesn't match is
-offered to the others, and a message with a key isn't given to a wildcard while a subscriber with that
+offered to the others after that. A move drops nothing: the limit of the inbox applies again when the
+next message is put there. A message with a key isn't given to a wildcard while a subscriber with that
 key exists, as in `Publish`.
 
 #### §3.2.3 `pkg/messaging/messagingtest/conformance.go`
@@ -114,6 +115,9 @@ has the last subscription.
 | T-11 | the broker closes a channel by itself | the hub and the wait are told |
 | T-12 | a running waiter loses its subscription, and the broker doesn't close the channel | its goroutine ends |
 | T-13 | the instance can't be rebuilt | the engine subscribes first and gives the claim back then |
+| T-14 | another subscription has the key of a wait that moves | the successor gets what is left |
+| T-15 | the old subscription is ended while the wait moves | nothing is left in it when `Unsubscribe` is over; the successor gets all, in order |
+| T-16 | a start event and the wait of an instance subscribe | only the latter names its wait |
 
 ### §4.2 The gate
 
@@ -135,6 +139,10 @@ Known limits:
 - An engine that stands still for longer than its lease may subscribe for an instance that another
   engine has by then, and ends the subscription of that one. The next message comes to it, is returned,
   and waits with the broker until the instance waits anew. The broker doesn't know the claims.
+- If the rebuild of an instance fails and the broker then refuses the subscription that the engine takes
+  back, the engine doesn't listen for that wait. It logs an error.
+- Two waits of one definition register the same new key at once, and the broker refuses the key. Only
+  the first registration fails; the second one isn't told.
 
 ---
 

@@ -92,6 +92,7 @@ boundaries of a failed activity stay held.
 |---|---|---|
 | T-1 | a reminder has fired, then the Receive Task gets its message, or the User Task is completed | the instance completes, the reminder has run once, no hold is left |
 | T-2 | a sequential User Task with a deadline of 24 hours; a pass ends after 23 | the deadline fires after 24 hours from the start |
+| T-3 | the wait of a node ends while its deadline, or that of a boundary, is held or being armed | only the deadline of the node is withdrawn |
 
 The tests of incidents with an armed boundary (ADR-036 v.2 §2.4) cover the removal of
 `retakeBoundaryHolds`.

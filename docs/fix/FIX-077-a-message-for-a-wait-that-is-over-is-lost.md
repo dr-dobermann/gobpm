@@ -106,6 +106,7 @@ record doesn't have is refused after the rebuild, by the same class.
 | T-11 | a message comes for a wait that the record doesn't have | the instance goes on from the record and gets the message at that wait |
 | T-12 | a message comes for a boundary event or an Event Sub-Process whose scope another event has interrupted | not taken |
 | T-13 | the activity ends while the loop hands a message to one of its iterations | not taken |
+| T-14 | the track that a message is for has got its event already | not taken |
 
 ### §4.2 The gate
 

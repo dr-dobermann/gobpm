@@ -239,7 +239,9 @@ contract, replacing the accidental at-most-once behaviour:
   broker may hand over several messages before the first of them is processed.
   When the wait ends, the engine ends the subscription and publishes those that
   are left, in the order in which they came. Without this they would be lost,
-  although the broker would have kept them had they come a moment later. An
+  although the broker would have kept them had they come a moment later. The
+  broker puts them behind what it still holds, so of many messages that wait a
+  later one may be served before an earlier one. An
   instance in memory answers for each message whether it has been *taken*:
 
   | The instance | Answer | The message |

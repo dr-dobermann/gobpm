@@ -449,6 +449,40 @@ func TestMessageWaiterClosedChannel(t *testing.T) {
 	require.EqualValues(t, 1, ep.moved.Load())
 }
 
+// waitsBroker counts the subscriptions that name their wait.
+type waitsBroker struct {
+	*membroker.Broker
+
+	named *atomic.Int32
+}
+
+func (b waitsBroker) SubscribeWait(
+	ctx context.Context, waitID, name string, keys ...string,
+) (messaging.Subscription, error) {
+	b.named.Add(1)
+
+	return b.Broker.SubscribeWait(ctx, waitID, name, keys...)
+}
+
+// FIX-080 T-16: only the wait of an instance is named to the broker. The start event of a
+// process has the same definition in every engine, and each of them listens for it.
+func TestOnlyTheWaitOfAnInstanceIsNamed(t *testing.T) {
+	plain := mockeventproc.NewMockEventProcessor(t)
+	broker := waitsBroker{membroker.New(), &atomic.Int32{}}
+
+	for i, ep := range []eventproc.EventProcessor{
+		plain, movedProc{plain, &atomic.Int32{}},
+	} {
+		w, err := waiters.NewMessageWaiter(mockeventproc.NewMockEventHub(t), ep,
+			msgEventDef(t), "",
+			brokerRT{EngineRuntime: enginert.Default(), broker: broker})
+		require.NoError(t, err)
+		require.NoError(t, w.Service(context.Background()))
+		require.EqualValues(t, i, broker.named.Load())
+		require.NoError(t, w.Stop())
+	}
+}
+
 func TestMessageWaiterSubscribeError(t *testing.T) {
 	ep := mockeventproc.NewMockEventProcessor(t)
 	hub := mockeventproc.NewMockEventHub(t)

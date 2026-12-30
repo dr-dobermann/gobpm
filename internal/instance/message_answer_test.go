@@ -133,3 +133,17 @@ func TestAnEndedLoopTakesNoMessage(t *testing.T) {
 	newLoopState(full).dropLate(ev)
 	require.ErrorIs(t, full.answerTo(ev), eventproc.ErrNotTaken)
 }
+
+// FIX-077 T-14: the index still names a track that has got its event already.
+func TestAMessageForATrackThatHasItsEvent(t *testing.T) {
+	inst, err := New(watchedItems(t, false, make(chan string, 1), itemExpr()),
+		scope.EmptyDataPath, enginert.Default(), &recordingProducer{}, nil)
+	require.NoError(t, err)
+
+	ls := newLoopState(inst)
+	ls.msgIdx["wait"] = []msgSub{{track: bareTrack(t, inst, nil)}}
+
+	require.ErrorIs(t, answered(ls, trackEvent{
+		kind: evDeliver, eDef: firedConfirm(t, "wait", "b/ORD-1")}),
+		eventproc.ErrNotTaken)
+}

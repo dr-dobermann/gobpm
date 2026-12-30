@@ -421,16 +421,24 @@ func (mw *messageWaiter) discardSubscription(
 	// the final state is a coin toss between Failed and Stopped.
 	mw.m.Lock()
 	mw.sub = nil
-	mw.state = eventproc.WSFailed
 
-	if mw.stopCh != nil {
+	_, over := terminalStates[mw.state]
+	served := mw.stopCh != nil
+
+	if served && !over {
 		close(mw.stopCh) // a broker needn't close the channel
 	}
+
+	mw.state = eventproc.WSFailed
 	mw.m.Unlock()
 
 	uerr := sub.Unsubscribe()
 
-	mw.giveBack(sub, nil)
+	// the goroutine of a waiter that serves returns the messages itself: two that do it
+	// would mix up their order
+	if !served {
+		mw.giveBack(sub, nil)
+	}
 
 	e := errs.New(
 		errs.M(msg),
@@ -635,8 +643,6 @@ func (mw *messageWaiter) brokerHasClosed() {
 			w.WaitMoved()
 		}
 	}
-
-	mw.reportEnded()
 }
 
 // endRunning ends a waiter that nothing has ended yet, and returns whom it has served.
@@ -678,6 +684,10 @@ func (mw *messageWaiter) runMessageService(
 
 		mw.giveBack(sub, notTaken)
 
+		// Only now: the next wait for the message subscribes when it finds this one gone, and
+		// a message that is still here would come to it after a later one.
+		mw.reportEnded()
+
 		close(mw.done) // signal goroutine exit for EventHub.Shutdown drain
 	}()
 
@@ -705,8 +715,6 @@ func (mw *messageWaiter) runMessageService(
 			err := mw.processMessageEvent(ctx, env)
 			if errors.Is(err, eventproc.ErrNotTaken) {
 				notTaken = append(notTaken, env)
-
-				mw.reportEnded()
 
 				return
 			}
@@ -873,8 +881,8 @@ func (mw *messageWaiter) unaskedOrEnd(
 }
 
 // reportEnded tells the hub that the waiter has ended because nobody has taken its
-// message, or the broker has closed the subscription. If the processors have unregistered already, the hub has stopped the waiter
-// and doesn't know it any more.
+// message, or the broker has closed the subscription. If the processors have unregistered
+// already, the hub has stopped the waiter and doesn't know it any more.
 func (mw *messageWaiter) reportEnded() {
 	if mw.State() != eventproc.WSEnded {
 		return
