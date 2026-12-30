@@ -15,6 +15,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
+	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
 // awaitKind classifies what an activity iteration is currently waiting on.
@@ -146,6 +147,10 @@ type nodeExec struct {
 	// an event wait is the only kind a leaf can hold — it opens no scope and
 	// owns no child instance.
 	parked atomic.Bool
+
+	// iteration says that this is one execution of several, so the activity chooses the
+	// outgoing flows and this execution doesn't.
+	iteration bool
 
 	// finished marks an iteration whose run has returned, however it ended.
 	//
@@ -293,6 +298,7 @@ func (d *iterDecorator) buildIteration(
 	}
 
 	e := newNodeExec(d.t, d.step, ord)
+	e.iteration = true
 
 	// a SEQUENTIAL pass feeds the declared result too, from its own frame —
 	// the fan-out wires this in iterationFor, and a pass that did not would
@@ -343,8 +349,7 @@ func (d *iterDecorator) recordIteration(total, completed, terminated int) {
 // A composite re-runs executeNode: its node execution is what selects the
 // flow, and the body already ran in the child scopes. A leaf must NOT —
 // executing the node IS the activity, and the iterations already did that N
-// times (ADR-025, §2.2), so its declared outgoing flows are followed
-// directly.
+// times (ADR-025, §2.2), so it only chooses among its flows (ADR-005, §2.13).
 func (d *iterDecorator) exitFlows(
 	ctx context.Context,
 ) ([]*flow.SequenceFlow, error) {
@@ -352,7 +357,31 @@ func (d *iterDecorator) exitFlows(
 		return d.t.executeNode(ctx, d.step)
 	}
 
-	return d.step.node.Outgoing(), nil
+	return d.t.chooseFlows(ctx, d.step.node)
+}
+
+// chooseFlows lets a leaf activity whose iterations are over choose among its outgoing
+// flows. The conditions read the scope of the activity, with the results that it has
+// published.
+func (t *track) chooseFlows(
+	ctx context.Context, node flow.Node,
+) ([]*flow.SequenceFlow, error) {
+	chooser, ok := node.(interface {
+		SelectOutgoing(
+			ctx context.Context, re renv.RuntimeEnvironment,
+		) ([]*flow.SequenceFlow, error)
+	})
+	if !ok {
+		return node.Outgoing(), nil
+	}
+
+	f, err := t.instance.sc.openFrameAt("exit", node.ID(), t.scopePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Discard()
+
+	return chooser.SelectOutgoing(ctx, newExecEnv(t.instance, f, nil))
 }
 
 // run drives every iteration and follows the activity's outgoing flow ONCE,
@@ -390,55 +419,41 @@ func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	d.t.record(TrackExecutingStep)
 	d.t.updateState(TrackIterating)
 
-	var nextFlows []*flow.SequenceFlow
-
 	for i := start; i < n; i++ {
-		flows, stop, err := d.runIteration(ctx, it, i, n)
-		if err != nil {
-			return nil, err
+		stop, rerr := d.runIteration(ctx, it, i, n)
+		if rerr != nil {
+			return nil, rerr
 		}
-
-		nextFlows = flows
 
 		if stop {
 			break
 		}
 	}
 
-	if err := it.publishOutput(d.t); err != nil {
-		return nil, err
+	if perr := it.publishOutput(d.t); perr != nil {
+		return nil, perr
 	}
 
-	if err := d.results.publish(d.t); err != nil {
-		return nil, err
+	if perr := d.results.publish(d.t); perr != nil {
+		return nil, perr
 	}
 
 	d.t.miState = nil
 	d.t.setLoopCounter(0)
 	d.live.Store(nil)
 
-	// a condition-stopped (or zero-flow) run still leaves via the
-	// activity's outgoing flow, exactly once. A composite's iterations
-	// return no flows at all — its node has not executed yet — so the exit
-	// is always the one that produces them.
-	//
 	// The exit runs while the track is STILL iterating, and leaving the
 	// state early is a real error rather than a tidiness question: a
 	// composite's exit executes its node, so it would record a SECOND step
 	// for an activity that is one step of its token.
-	exit := nextFlows
-	if nextFlows == nil || d.composite {
-		flows, ferr := d.exitFlows(ctx)
-		if ferr != nil {
-			return nil, ferr
-		}
-
-		exit = flows
+	flows, ferr := d.exitFlows(ctx)
+	if ferr != nil {
+		return nil, ferr
 	}
 
 	d.t.updateState(TrackProcessStepResults)
 
-	return exit, nil
+	return flows, nil
 }
 
 // runIteration executes iteration i through its own executor, and refuses if
@@ -455,23 +470,23 @@ func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 // Its DECISION is tested on its own (refuseIfParked).
 func (d *iterDecorator) runIteration(
 	ctx context.Context, it miIterator, i, n int,
-) ([]*flow.SequenceFlow, bool, error) {
+) (stop bool, err error) {
 	d.live.Store(&execHandle{e: d.buildIteration(ctx, i)})
 
 	// cleared when this iteration is done, so the field means what it says:
 	// nil between iterations (see loopDecorator.runPass).
 	defer d.live.Store(nil)
 
-	flows, stop, err := d.runPass(ctx, it, i, n)
+	stop, err = d.runPass(ctx, it, i, n)
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 
 	if perr := d.refuseIfParked(i); perr != nil {
-		return nil, false, perr
+		return false, perr
 	}
 
-	return flows, stop, nil
+	return stop, nil
 }
 
 // refuseIfParked is the guard's decision, separated from its call site so it
@@ -714,7 +729,7 @@ func (d *iterDecorator) runParallel(
 	// restored from an old MIGroupRecord: a record without a set restores as "all N
 	// still to run", and the second would re-run the iterations that the restore
 	// had found complete (ADR-033, §2.10).
-	if err := d.postPosition(ctx, n-len(insts), states); err != nil {
+	if err := d.postPosition(ctx, n-len(insts), 0, states); err != nil {
 		return nil, err
 	}
 
@@ -922,9 +937,10 @@ const (
 // postPosition tells the loop's iteration mirror which iterations are live.
 // A leaf opens no scope and spawns no track, so neither the drain protocol
 // nor the track table can show the capture anything — this post is the only
-// source, and its roundtrip is the fence that makes the read loop-safe.
+// source, and its roundtrip is the fence that makes the read loop-safe. counted
+// says how many iterations the post adds to the completed ones.
 func (d *iterDecorator) postPosition(
-	ctx context.Context, completed int, states []string,
+	ctx context.Context, completed int, counted int32, states []string,
 ) error {
 	insts := make([]checkpoint.IterationEntry, 0, len(states))
 
@@ -933,8 +949,14 @@ func (d *iterDecorator) postPosition(
 			checkpoint.IterationEntry{Ordinal: ord, State: st})
 	}
 
+	// a composite iteration runs in tracks of its own, and its host writes nothing
+	if d.composite {
+		counted = 0
+	}
+
 	_, err := d.t.instance.scopeExchange(ctx, scopeRequest{
 		op:        scopeIterPost,
+		counted:   counted,
 		host:      d.t,
 		node:      d.step.node,
 		iterKind:  d.iterKind(),
@@ -1009,7 +1031,7 @@ func (b *parallelBarrier) took(
 	// a completed iteration IS the observable transition (ADR-033, §2.2): the
 	// whole N-iteration run is one step execution emitting no track events, so
 	// without this post the position never persists.
-	if err := b.d.postPosition(ctx, b.completed, b.run.states); err != nil {
+	if err := b.d.postPosition(ctx, b.completed, 1, b.run.states); err != nil {
 		b.fail(ctx, err)
 
 		return
@@ -1190,7 +1212,7 @@ func (d *iterDecorator) applyParallel(
 		}
 	}
 
-	return d.finishParallel(it, run, b, step)
+	return d.finishParallel(ctx, it, run, b, step)
 }
 
 // applyDelivery applies one delivery of a batch and reports whether it ended an
@@ -1367,14 +1389,15 @@ func (d *iterDecorator) awaitParallel(
 		return nil, errStopped
 	}
 
-	return d.finishParallel(it, run, b, step)
+	return d.finishParallel(ctx, it, run, b, step)
 }
 
 // finishParallel settles the activity once every iteration is accounted for:
 // the ADR-025, §2.9 counts, the durable account, the assembled output, and
 // the one traversal of the activity's outgoing flow.
 func (d *iterDecorator) finishParallel(
-	it miIterator, run parallelRun, b *parallelBarrier, step *stepInfo,
+	ctx context.Context, it miIterator, run parallelRun, b *parallelBarrier,
+	step *stepInfo,
 ) ([]*flow.SequenceFlow, error) {
 	t := d.t
 
@@ -1402,11 +1425,15 @@ func (d *iterDecorator) finishParallel(
 
 	t.miState = nil
 	t.setLoopCounter(0)
+
+	flows, err := t.chooseFlows(ctx, step.node)
+	if err != nil {
+		return nil, err
+	}
+
 	t.updateState(TrackProcessStepResults)
 
-	// the activity's declared outgoing flow is followed once, on exit —
-	// executing the node IS the activity, and the iterations already did.
-	return step.node.Outgoing(), nil
+	return flows, nil
 }
 
 // sequentialStep publishes the post-drain counts, throws the behavior event
@@ -1515,6 +1542,8 @@ func (d *iterDecorator) iterationFor(
 		step:  &stepInfo{node: d.step.node, inFlow: d.step.inFlow},
 		ord:   ord,
 		local: local,
+
+		iteration: true,
 	}
 
 	if st.staging != nil || d.results != nil {
@@ -1710,6 +1739,9 @@ func newNodeExec(t *track, step *stepInfo, ordinal int) *nodeExec {
 	return &nodeExec{t: t, step: step, ord: ordinal}
 }
 
+// forIteration reports whether e is one of several executions of its activity.
+func (e *nodeExec) forIteration() bool { return e != nil && e.iteration }
+
 // run executes the node once, as this iteration.
 func (e *nodeExec) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	return e.t.executeNodeAs(ctx, e.step, activityIteration{
@@ -1770,7 +1802,7 @@ func (e *nodeExec) state() iterationState {
 // than duplicated into a second driver — see each guard for why it exists.
 func (d *iterDecorator) runPass(
 	ctx context.Context, it miIterator, i, n int,
-) ([]*flow.SequenceFlow, bool, error) {
+) (bool, error) {
 	t, step := d.t, d.step
 
 	t.setLoopCounter(i)
@@ -1779,7 +1811,7 @@ func (d *iterDecorator) runPass(
 	// the host scope — the activity's frame resolves them by walk-up, exactly as
 	// a seeded composite body does.
 	if err := it.bindIteration(ctx, t, i); err != nil {
-		return nil, false, err
+		return false, err
 	}
 
 	// re-arm the step for another execution (the same idiom a Standard Loop
@@ -1794,7 +1826,7 @@ func (d *iterDecorator) runPass(
 	// if a future caller breaks that.
 	h := d.live.Load()
 	if h == nil {
-		return nil, false, errs.Invariant(
+		return false, errs.Invariant(
 			"no live instance for %q at ordinal %d", d.step.node.Name(), i)
 	}
 
@@ -1817,18 +1849,16 @@ func (d *iterDecorator) runPass(
 		// parked-work identity: three passes over a User Task are three
 		// offers, one at a time (ADR-020, §2.12).
 		if err := d.classifyPass(h.e, step); err != nil {
-			return nil, false, err
+			return false, err
 		}
 	}
 
-	flows, err := h.e.run(ctx)
-
-	if err != nil {
-		return nil, false, err
+	if _, err := h.e.run(ctx); err != nil {
+		return false, err
 	}
 
 	if err := d.captureOutput(ctx, i); err != nil {
-		return nil, false, err
+		return false, err
 	}
 
 	t.miState.completed++
@@ -1843,27 +1873,24 @@ func (d *iterDecorator) runPass(
 	// widen the window in which a capture sees a drained iteration still
 	// counted as running.
 	if !d.composite {
-		if err := d.postPosition(ctx, t.miState.completed, nil); err != nil {
-			return nil, false, err
+		if err := d.postPosition(ctx, t.miState.completed, 1, nil); err != nil {
+			return false, err
 		}
 	}
 
-	// serr, not err: reusing the name would extend the run() error's live
-	// range to the end of the function and turn the two `if err :=` guards
-	// above into shadows.
 	stop, serr := d.sequentialStep(ctx, it, n)
 	if serr != nil {
-		return nil, false, serr
+		return false, serr
 	}
 
 	if stop {
 		if _, err := t.instance.scopeExchange(ctx,
 			scopeRequest{op: scopeNote, host: t}); err != nil {
-			return nil, false, err
+			return false, err
 		}
 	}
 
-	return flows, stop, nil
+	return stop, nil
 }
 
 // captureOutput reads the iteration's declared output item from the host

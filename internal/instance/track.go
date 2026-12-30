@@ -362,11 +362,19 @@ type track struct {
 	// pendingCompletions). Its own lock rather than m, because the capture
 	// reads them while holding m's read lock.
 	iterMu sync.Mutex
+	// joinGate makes the check of interrupted and the arrival at a join one step, so a
+	// canceled token never marks a join (ADR-005, §2.4.1). The loop alone writes
+	// interrupted, and holds the gate for that; the track holds it to arrive.
+	joinGate sync.Mutex
 	// movesOwed counts the moves that the record can already show and the loop has not
 	// applied yet, if a record without them would lose something: a branch of a fork,
 	// or a completed activity that can be compensated (ADR-033, §2.2).
 	movesOwed atomic.Int32
-	stopIt    atomic.Bool
+	// ahead counts the executions of this track that have begun to write their data and
+	// that its position doesn't show as over yet (ADR-033, §2.2). The parallel iterations
+	// of a task share the track, so it is a count.
+	ahead  atomic.Int32
+	stopIt atomic.Bool
 	// held is set at arm time when this track's wait registered an engine-level
 	// holder that can wake a released instance (ADR-007, §2.4): a timer's
 	// deadline, a message or signal subscription, or a human task. It gates the
@@ -398,10 +406,6 @@ type track struct {
 	// interrupted says that the loop has ended this track from outside
 	// (loopState.interrupt). Loop-owned, like cancel.
 	interrupted bool
-	// joinGate makes the check of interrupted and the arrival at a join one step, so a
-	// canceled token never marks a join (ADR-005, §2.4.1). The loop alone writes
-	// interrupted, and holds the gate for that; the track holds it to arrive.
-	joinGate sync.Mutex
 	// scopeGone says that the scope of this track was canceled with it. The next
 	// iteration may have opened one under the same path, and what this track still
 	// reports doesn't concern that one. Loop-owned.
@@ -2404,7 +2408,7 @@ func (t *track) executeNodeAs(
 		return nil, perr
 	}
 
-	nexts, err := t.executeNodeCore(ctx, step, ne, f)
+	nexts, err := t.executeNodeCore(ctx, step, ne, f, ai.exec.forIteration())
 
 	// The interruption checkpoint (ADR-018, §2.2): cancellation wins over the
 	// returned error AND over success. A boundary fire (or instance terminate)
@@ -2505,10 +2509,14 @@ func (t *track) executeNodeCore(
 	step *stepInfo,
 	ne exec.NodeExecutor,
 	f *scope.Frame,
+	iteration bool,
 ) ([]*flow.SequenceFlow, error) {
 	step.state = StepExecuting
 
-	nexts, err := ne.Exec(ctx, newExecEnv(t.instance, f, t))
+	env := newExecEnv(t.instance, f, t)
+	env.iteration = iteration
+
+	nexts, err := ne.Exec(ctx, env)
 	if err != nil {
 		return nil, err
 	}
@@ -2552,6 +2560,17 @@ func (t *track) announceGatewayDecision(
 	})
 }
 
+// beginCommit says that a step begins to write its data. It waits while a record is read, so
+// that the record has the data of a step and the position behind it, or neither. The mark
+// goes when the position shows the end of the step: advance, setLoopCounter, or the
+// loop's own account of the iterations (scopeIterPost).
+func (t *track) beginCommit() {
+	t.instance.cut.RLock()
+	defer t.instance.cut.RUnlock()
+
+	t.ahead.Add(1)
+}
+
 // finalizeNodeExecution marks the step ended, enters the results-processing
 // stage, runs the producer role and commits the execution frame — the only
 // moment the node's results reach the container scope, as one atomic batch.
@@ -2572,6 +2591,9 @@ func (t *track) finalizeNodeExecution(
 	if t.stepTransitionsVisible() {
 		t.updateState(TrackProcessStepResults)
 	}
+
+	// ahead of the outputs: an association writes into a Data Object at once
+	t.beginCommit()
 
 	if err := t.uploadOutgoingData(ctx, step.node, f); err != nil {
 		return err
@@ -2681,6 +2703,7 @@ func (t *track) advance(succs []successor) error {
 	}
 
 	t.steps = append(t.steps, &nextStep)
+	t.ahead.Store(0)
 	// the id named the work of the node just left; the next node has its own
 	t.taskID = ""
 	// and so did the pass and the results, if that node was iterated
@@ -2990,6 +3013,8 @@ func (t *track) setLoopCounter(i int) {
 	}
 
 	t.loopCounter = i
+	// the passes before this one are over
+	t.ahead.Store(0)
 }
 
 // loopCounterSnap reads the ordinal under the mutex — the loop-side

@@ -1649,9 +1649,9 @@ func (ls *loopState) recheckJoin(node flow.Node, t *track) {
 	switch j := node.(type) {
 	case exec.ActivationJoin:
 		// Complex gateway: the loop owns the fire/abort decision (with guard
-		// evaluation). A token that leaves can only make the activation unsatisfiable — never
-		// newly fire it — so the abort path lives here; firing resumes the parked
-		// survivor via fireOrJoin.
+		// evaluation). A token that leaves can make the activation unsatisfiable, and it can
+		// have changed the data that a guard reads, so the join may fire too; firing resumes
+		// the parked survivor via fireOrJoin.
 		dec, err := j.Recheck(t.scopeID,
 			ls.inst.guardEval(ls.inst.ctx, t.scopePath), fc)
 
