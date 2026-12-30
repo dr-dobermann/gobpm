@@ -143,6 +143,10 @@ func WithInputCollection(ref, item string) MultiInstanceOption {
 				errs.C(errorClass, errs.InvalidParameter, errs.EmptyNotAllowed))
 		}
 
+		if err := data.CheckReservedName(item, errorClass); err != nil {
+			return err
+		}
+
 		mi.loopDataInputRef = ref
 		mi.inputDataItem = item
 
@@ -150,9 +154,9 @@ func WithInputCollection(ref, item string) MultiInstanceOption {
 	}
 }
 
-// WithInputItemDefinition gives the per-instance datum of WithInputCollection an
-// ItemDefinition (ADR-025, §2.6). The datum has its id in every instance, so an operation
-// whose input message has an item of the same id takes the element of the instance. The
+// WithInputItemDefinition gives the item of WithInputCollection an
+// ItemDefinition (ADR-025, §2.6). The item has its id in every iteration, so an operation
+// whose input message has an item of the same id takes the element of its iteration. The
 // value of def isn't used.
 func WithInputItemDefinition(def *data.ItemDefinition) MultiInstanceOption {
 	return func(mi *MultiInstanceLoopCharacteristics) error {
@@ -161,6 +165,11 @@ func WithInputItemDefinition(def *data.ItemDefinition) MultiInstanceOption {
 				errs.M("WithInputItemDefinition: a nil item definition isn't "+
 					"allowed"),
 				errs.C(errorClass, errs.InvalidParameter, errs.EmptyNotAllowed))
+		}
+
+		// the values of the engine have their names as ids (ADR-025, §2.9.2)
+		if err := data.CheckReservedName(def.ID(), errorClass); err != nil {
+			return err
 		}
 
 		mi.inputItemDefinition = def
@@ -179,6 +188,10 @@ func WithOutputCollection(ref, item string) MultiInstanceOption {
 				errs.M("WithOutputCollection: both the collection ref and the "+
 					"per-instance item name are required"),
 				errs.C(errorClass, errs.InvalidParameter, errs.EmptyNotAllowed))
+		}
+
+		if err := data.CheckReservedName(item, errorClass); err != nil {
+			return err
 		}
 
 		mi.loopDataOutputRef = ref

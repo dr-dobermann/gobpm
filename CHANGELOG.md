@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: the input and the output item of a Multi-Instance can't have a name that the engine
+  publishes** (`loopCounter`, `ITERATION_ID` and the others), nor can the item definition of the
+  input item have it as its id. `NewMultiInstance` refuses them.
+- **Breaking: a BPMN file with two `inputDataItem` or two `outputDataItem` in one Multi-Instance is
+  refused.** The second one replaced the first without a word.
 - **Breaking: a wait for a message in the body of a parallel Multi-Instance needs an iteration
   correlation** (#416, ADR-006 v.8). A process with a message catch, a `ReceiveTask`, a message
   boundary or an Event Sub-Process that a message starts, without
@@ -242,6 +247,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one had left.
 - **A signal that fires a boundary event gives its item to the steps behind it too.** It is
   written into the scope in which the guarded activity stands.
+- **What a message or a signal brings to a boundary event or an Event Sub-Process moves the
+  conditional events** that depend on it. They weren't evaluated until some activity changed data.
+- **One message fires one boundary event**, also if two of them share an event definition and the
+  engine holds their waits. A message for the previous item of an activity no longer fires the
+  event that waits for the next one.
+- **A message whose correlation key can't be read is dropped if the instance has a key of that
+  name already.** It was taken as a message of the conversation.
+- **The key of the first message that an instance sends reaches the waits it already has.**
+- **What an event interrupts can't write over what the event has brought**, neither the step of
+  the guarded activity nor the steps inside it.
+- **What an iteration writes is its result, also under the name of its input item.** The output
+  collection got the input.
 - **Of two data of a node with one item definition the first declared one is found.** It was a
   random one. The input item of an iteration comes after the inputs and the properties of its
   activity.

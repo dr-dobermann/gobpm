@@ -164,3 +164,20 @@ func TestTheInputItemMayHaveADefinition(t *testing.T) {
 		activities.WithInputItemDefinition(def))
 	require.ErrorContains(t, err, "needs WithInputCollection")
 }
+
+// FIX-098 T-11: an item can't take the name or the id of a value of the engine.
+func TestAnItemWithAReservedNameIsRefused(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	coll := activities.WithInputCollection("orders", "order")
+	def := data.MustItemDefinition(values.NewVariable(""), foundation.WithID("loopCounter"))
+
+	for _, opts := range [][]activities.MultiInstanceOption{
+		{activities.WithInputCollection("orders", "loopCounter")},
+		{coll, activities.WithOutputCollection("results", "ITERATION_ID")},
+		{coll, activities.WithInputItemDefinition(def)},
+	} {
+		_, err := activities.NewMultiInstance(opts...)
+		require.ErrorContains(t, err, "published by the engine")
+	}
+}

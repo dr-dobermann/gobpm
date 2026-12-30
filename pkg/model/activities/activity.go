@@ -24,7 +24,7 @@ type activity struct {
 	loopCharacteristics LoopCharacteristics
 	roles               map[string]*hi.ResourceRole
 	defaultFlow         *flow.SequenceFlow
-	properties          map[string]*data.Property
+	properties          []*data.Property
 	IoSpec              *data.InputOutputSpecification
 	dataAssociations    map[data.Direction][]*data.Association
 	incidentRetry       tasks.RetryPolicy
@@ -47,7 +47,6 @@ func newActivity(
 	cfg := activityConfig{
 		name:             strings.TrimSpace(name),
 		roles:            map[string]*hi.ResourceRole{},
-		props:            map[string]*data.Property{},
 		startQ:           1,
 		complQ:           1,
 		baseOpts:         []options.Option{},
@@ -110,14 +109,9 @@ func newActivity(
 // boundaries onto this cloned host. Copying the model boundaries here would leak
 // shared nodes into the instance.
 func (a *activity) clone() (activity, error) {
-	props, err := data.CloneProperties(slices.Collect(maps.Values(a.properties)))
+	props, err := data.CloneProperties(a.properties)
 	if err != nil {
 		return activity{}, err
-	}
-
-	properties := make(map[string]*data.Property, len(props))
-	for _, p := range props {
-		properties[p.Name()] = p
 	}
 
 	return activity{
@@ -125,7 +119,7 @@ func (a *activity) clone() (activity, error) {
 		loopCharacteristics: a.loopCharacteristics,
 		roles:               a.roles,
 		defaultFlow:         a.defaultFlow,
-		properties:          properties,
+		properties:          props,
 		IoSpec:              a.IoSpec,
 		dataAssociations:    a.dataAssociations,
 		incidentRetry:       a.incidentRetry,
@@ -150,7 +144,7 @@ func (a *activity) Roles() []*hi.ResourceRole {
 // Properties implements an data.PropertyOwner interface and returns
 // copy of the Activity properties.
 func (a *activity) Properties() []*data.Property {
-	return slices.Collect(maps.Values(a.properties))
+	return slices.Clone(a.properties)
 }
 
 // LoopCharacteristics returns the activity's loop/multi-instance marker, or nil

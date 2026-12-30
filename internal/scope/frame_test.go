@@ -508,9 +508,15 @@ func TestFrameLookupKeepsTheOrderOfDeclaration(t *testing.T) {
 		"bound":      func(f *Frame) error { return f.BindLocal(sharedDef(t, names...)...) },
 		"puts":       func(f *Frame) error { return f.Put(sharedDef(t, names...)...) },
 		"outputs": func(f *Frame) error {
+			err := f.InstantiateOutputs(params)
+			_, hidden := f.GetDataByID("shared")
 			f.ShowOutputs()
 
-			return f.InstantiateOutputs(params)
+			if hidden == nil {
+				return errors.New("an output is seen before the node has ended")
+			}
+
+			return err
 		},
 		"a property before what was bound": func(f *Frame) error {
 			return errors.Join(
@@ -543,4 +549,39 @@ func TestFrameLookupKeepsTheOrderOfDeclaration(t *testing.T) {
 
 		require.Equal(t, names, got)
 	}
+}
+
+// FIX-098 T-10: what a node has written is its result, also under the name of an input.
+// Before the node has ended the input is what it reads.
+func TestAPutComesBeforeTheInputInTheResult(t *testing.T) {
+	put := func(v string) data.Data {
+		p, err := data.ReadyValueParameter("answer", values.NewVariable(v))
+		require.NoError(t, err)
+
+		return p
+	}
+
+	_, f := newTestFrame(t)
+	require.NoError(t, f.BindLocal(put("old")))
+	require.NoError(t, f.Put(put("first")))
+	require.NoError(t, f.Put(put("new")))
+
+	read := func() any {
+		d, err := f.GetOwn("answer")
+		require.NoError(t, err)
+
+		return d.Value().Get(t.Context())
+	}
+
+	require.Equal(t, "old", read())
+	f.ShowOutputs()
+	require.Equal(t, "new", read())
+
+	_, untouched := newTestFrame(t)
+	require.NoError(t, untouched.BindLocal(put("old")))
+	untouched.ShowOutputs()
+
+	d, err := untouched.GetOwn("answer")
+	require.NoError(t, err)
+	require.Equal(t, "old", d.Value().Get(t.Context()))
 }

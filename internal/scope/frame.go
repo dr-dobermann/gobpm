@@ -56,7 +56,7 @@ type Frame struct {
 	produced bool
 }
 
-// ShowOutputs makes the filled outputs the first source of the frame. It is called when the
+// ShowOutputs makes the filled outputs and the puts the first source of the frame. It is called when the
 // node is over and its outputs are filled, before the commit: what reads the frame from then
 // on, the result of an iteration and the key of that result, asks for what the node has
 // produced (ADR-025, §2.6.1).
@@ -449,32 +449,33 @@ func (f *Frame) Discard() {
 // declaration (ADR-010, §2.1). OUTPUTS are deliberately excluded — an output instance
 // is a write target, and resolving it would let a not-yet-filled output
 // shadow the data meant to fill it (the producer stage looks the fill value
-// up by the output's own ItemDefinition id). After ShowOutputs that stage is over, and the
-// filled ones come first.
+// up by the output's own ItemDefinition id). After ShowOutputs that stage is over, and what the
+// node has produced comes first: the filled outputs, then the puts.
 func (f *Frame) lookup(finder dataFinder) (data.Data, bool) {
+	own := func(d data.Data) bool { return finder(d) }
+
 	if f.produced {
-		for _, out := range f.outputs.list() {
-			if out.State().Name() == data.ReadyDataState.Name() && finder(out) {
-				return out, true
-			}
+		ready := func(p *data.Parameter) bool {
+			return p.State().Name() == data.ReadyDataState.Name() && finder(p)
 		}
-	}
 
-	for _, in := range f.inputs.list() {
-		if finder(in) {
-			return in, true
+		if out, ok := f.outputs.find(ready); ok {
+			return out, true
 		}
-	}
 
-	for _, pr := range append(f.props.list(), f.bound.list()...) {
-		if finder(pr) {
-			return pr, true
-		}
-	}
-
-	for _, pt := range f.puts.list() {
-		if finder(pt) {
+		if pt, ok := f.puts.find(own); ok {
 			return pt, true
+		}
+	}
+
+	if in, ok := f.inputs.find(
+		func(p *data.Parameter) bool { return finder(p) }); ok {
+		return in, true
+	}
+
+	for _, g := range []*group[data.Data]{f.props, f.bound, f.puts} {
+		if d, ok := g.find(own); ok {
+			return d, true
 		}
 	}
 

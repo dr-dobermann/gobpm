@@ -703,6 +703,20 @@ func TestMultiInstanceItemTypeImports(t *testing.T) {
 	}
 }
 
+// FIX-098 T-12: a second item of one kind would replace the first without a word.
+func TestMultiInstanceWithTwoItems(t *testing.T) {
+	for _, item := range []string{"inputDataItem", "outputDataItem"} {
+		two := `<bpmn:` + item + ` id="x1" name="a"/><bpmn:` + item + ` id="x2" name="b"/>`
+		doc := `<bpmn:multiInstanceLoopCharacteristics id="mi1">` + two +
+			`</bpmn:multiInstanceLoopCharacteristics>`
+
+		_, err := importEventDoc(t, miDoc(doc))
+		if err == nil || !strings.Contains(err.Error(), "two <"+item+">") {
+			t.Errorf("%s: error = %v, want the second item refused", item, err)
+		}
+	}
+}
+
 // TestMultiInstanceCardinalityImports is T-6: the integer-typed
 // expression the model's guard demands.
 func TestMultiInstanceCardinalityImports(t *testing.T) {

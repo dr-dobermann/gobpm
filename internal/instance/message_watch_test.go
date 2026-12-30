@@ -408,7 +408,7 @@ func TestAWakeForABoundaryKeepsItsMessage(t *testing.T) {
 	w := &boundaryWatch{host: bareTrack(t, host, nil), def: firedConfirm(t, "d", "")}
 	w.formerHosts = []string{"t"}
 
-	require.True(t, newLoopState(host).occurred(w))
+	require.True(t, newLoopState(host).occurred(t.Context(), w))
 	require.Same(t, p.EDef, w.trigger)
 }
 
@@ -435,8 +435,10 @@ func TestAnItemThatCannotBeBoundFailsTheInstance(t *testing.T) {
 
 	lost := bareTrack(t, inst, host)
 	lost.scopePath = "/no/such/scope"
-	require.Error(t, ls.bindBoundaryItem(t.Context(), lost, bnd, def))
-	require.NoError(t, ls.bindBoundaryItem(t.Context(), lost, bnd, sigDefN(t, "s")))
+	_, err := ls.bindBoundaryItem(t.Context(), lost, bnd, def)
+	require.Error(t, err)
+	_, err = ls.bindBoundaryItem(t.Context(), lost, bnd, sigDefN(t, "s"))
+	require.NoError(t, err)
 
 	catch, err := events.NewIntermediateCatchEvent("c", def,
 		events.WithIterationCorrelation("iterKey", itemExpr()))

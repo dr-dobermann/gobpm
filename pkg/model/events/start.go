@@ -60,8 +60,7 @@ func NewStartEvent(
 	}
 
 	sc := startConfig{
-		name:  name,
-		props: map[string]*data.Property{},
+		name: name,
 		// interrupting defaults to true — the BPMN default for an event sub-process
 		// start (BPMN §13.5.4); WithNonInterrupting flips it. The flag applies only
 		// to event-sub-process starts.

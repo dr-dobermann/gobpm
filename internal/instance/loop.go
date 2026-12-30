@@ -1862,7 +1862,7 @@ func (ls *loopState) dehydratableParked(ctx context.Context) []*track {
 			// or escalate" would simply never escalate. This is the same per-arm rule
 			// an Event-Based Gateway already applies to its arms, at the granularity a
 			// boundary needs. The kinds that resolve directly — Error, Escalation,
-			// Compensation, Cancel — never enter this map at all (armOne skips
+			// Compensation, Cancel — never enter this map at all (planOne skips
 			// them), so they cost no residency; a loop-owned Conditional watch is
 			// never holdable and correctly keeps its instance resident.
 			if !ls.boundariesHeld(t.ID()) {

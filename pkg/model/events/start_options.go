@@ -15,7 +15,7 @@ type (
 	startOption func(*startConfig) error
 
 	startConfig struct {
-		props          map[string]*data.Property
+		props          []*data.Property
 		correlationKey *bpmncommon.CorrelationKey
 		name           string
 		baseOpts       []options.Option
@@ -58,7 +58,8 @@ func (o correlationKeyOption) declared() (*bpmncommon.CorrelationKey, error) {
 // sends, as a Send Task does, so that the message reaches the instance of its
 // conversation. If the payload has no key, the message goes by its name only.
 //
-// A nil key is refused, and so is a key on an event that throws no message.
+// A nil key is refused, and so is a key on an End Event or an Intermediate
+// Throw Event that throws no message.
 func WithCorrelationKey(key *bpmncommon.CorrelationKey) options.Option {
 	return correlationKeyOption{key: key}
 }
@@ -82,7 +83,8 @@ func (o startOption) IsNil() bool {
 // ------------------ data.PropertyConfigurator interface ----------------------
 
 // AddProperty adds non-empty property in startConfig.
-// if there aleready exists the property with same id it will be overwritten.
+// if there aleready exists the property with same id it will be overwritten and
+// keeps its place.
 func (sc *startConfig) AddProperty(prop *data.Property) error {
 	if prop == nil {
 		return errs.New(
@@ -90,7 +92,7 @@ func (sc *startConfig) AddProperty(prop *data.Property) error {
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
-	sc.props[prop.ID()] = prop
+	sc.props = setProperty(sc.props, prop)
 
 	return nil
 }
@@ -123,7 +125,7 @@ func (sc *startConfig) Validate() error {
 func (sc *startConfig) startEvent() (*StartEvent, error) {
 	ce, err := newCatchEvent(
 		sc.name,
-		map2slice(sc.props),
+		sc.props,
 		sc.defs,
 		sc.parallel,
 		sc.baseOpts...)

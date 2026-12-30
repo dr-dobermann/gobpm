@@ -173,7 +173,7 @@ func msgEDefID(t *testing.T, name, value, id string) *events.MessageEventDefinit
 // of the conversation key-set (SRD-017 FR-1): the first value for a key wins, a
 // later value for a held key does not overwrite, and empty inputs are no-ops.
 func TestAssociateConversationKeySetIfAbsent(t *testing.T) {
-	inst := &Instance{}
+	inst := &Instance{s: &snapshot.Snapshot{}}
 	inst.corr = correlator{inst: inst, keys: map[string]string{}}
 
 	inst.AssociateConversationKey("orderKey", "ORD-1")
@@ -204,7 +204,7 @@ func TestAssociateConversationKeySetIfAbsent(t *testing.T) {
 // TestAssociateConversationKeyConcurrent exercises the correlator's lock under
 // concurrent association from many goroutines (forked tracks run concurrently).
 func TestAssociateConversationKeyConcurrent(t *testing.T) {
-	inst := &Instance{}
+	inst := &Instance{s: &snapshot.Snapshot{}}
 	inst.corr = correlator{inst: inst, keys: map[string]string{}}
 
 	var wg sync.WaitGroup
@@ -229,7 +229,7 @@ func TestAssociateConversationKeyConcurrent(t *testing.T) {
 // values otherwise) and that the Instance exposes its values as the declared
 // subscription filter (SRD-017 §4.3, SRD-027 FR-8).
 func TestConversationKeyValues(t *testing.T) {
-	inst := &Instance{}
+	inst := &Instance{s: &snapshot.Snapshot{}}
 	inst.corr = correlator{inst: inst, keys: map[string]string{}}
 
 	if vals := inst.corr.values(); vals != nil {

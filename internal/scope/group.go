@@ -37,3 +37,16 @@ func (g *group[T]) list() []T {
 
 	return all
 }
+
+// find gives the first member in the order of the declaration that ok accepts.
+func (g *group[T]) find(ok func(T) bool) (T, bool) {
+	for _, n := range g.names {
+		if v := g.items[n]; ok(v) {
+			return v, true
+		}
+	}
+
+	var none T
+
+	return none, false
+}

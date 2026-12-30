@@ -87,6 +87,16 @@ func TestAThrownMessageFindsItsConversation(t *testing.T) {
 		completes(t, h)
 	}
 
-	require.ElementsMatch(t, []string{"ORD-1/ORD-1", "ORD-2/ORD-2"},
-		[]string{<-done, <-done})
+	got := make([]string, 0, 2)
+
+	for range 2 {
+		select {
+		case s := <-done:
+			got = append(got, s)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %v have got their message", got)
+		}
+	}
+
+	require.ElementsMatch(t, []string{"ORD-1/ORD-1", "ORD-2/ORD-2"}, got)
 }

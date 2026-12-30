@@ -13,6 +13,7 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
+	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
@@ -58,7 +59,7 @@ func (w *scopeHandlerWatch) TimerDeadlineHint(string) (time.Time, int, bool) {
 }
 
 // ID returns the identity of the watch for the hub. The hub keeps one subscriber per
-// identity, and all instances and iterations share the nodes, so the instance and the
+// identity, and the clones of a node in all instances have one id, so the instance and the
 // scope are parts of it.
 func (w *scopeHandlerWatch) ID() string {
 	return "scope-handler:" + w.inst.ID() + ":" + string(w.path) + ":" +
@@ -412,8 +413,13 @@ func (ls *loopState) runNonInterruptingHandler(
 	// inner nodes via walk-up (as the interrupting handler does). Concurrent
 	// non-interrupting handlers share this binding: the payload of a later
 	// trigger replaces that of an earlier one (ADR-023, §2.10).
+	var changes []data.Change
+
 	if payload != nil {
-		if err := ls.inst.sc.bindEventPayloadAt(w.path, payload); err != nil {
+		var err error
+
+		changes, err = ls.inst.sc.bindEventPayloadAt(w.path, payload)
+		if err != nil {
 			ls.inst.fail(err)
 			ls.stopAll()
 
@@ -426,6 +432,7 @@ func (ls *loopState) runNonInterruptingHandler(
 	ht.scopeSeg = scopeSegment(w.handler) + "-" + strconv.Itoa(ls.handlerSeq)
 	ls.inst.trackCount.Add(1)
 	ls.spawn(ctx, ht)
+	ls.dataChanged(ctx, w.handler, changes)
 }
 
 // adoptHandlerSeq goes on with the numbers of the restored non-interrupting runs, those that
@@ -461,12 +468,18 @@ func (ls *loopState) runScopeHandler(
 	payload flow.EventDefinition,
 ) {
 	ls.scopeInterrupted[w.path] = true
+	ls.endSteps(w.path)
 
 	// bind the trigger's payload into the enclosing scope, so the handler's
 	// inner nodes observe the event data by walking up from their own child
 	// scope (one scope down from a born-from-event instance's root bind).
+	var changes []data.Change
+
 	if payload != nil {
-		if err := ls.inst.sc.bindEventPayloadAt(w.path, payload); err != nil {
+		var err error
+
+		changes, err = ls.inst.sc.bindEventPayloadAt(w.path, payload)
+		if err != nil {
 			ls.inst.fail(err)
 			ls.stopAll()
 
@@ -502,6 +515,21 @@ func (ls *loopState) runScopeHandler(
 	// the scope is interrupted — its other handlers no longer guard it, and the
 	// fired handler's own waiter is one-shot.
 	ls.disarmScopeHandlers(w.path)
+
+	ls.dataChanged(ctx, w.handler, changes)
+}
+
+// endSteps ends the steps in the scopes, and in those below, that an event is about to
+// interrupt: a result that one of them gives from now on is discarded, so it can't replace
+// what the event writes (ADR-018, §2.2).
+func (ls *loopState) endSteps(scopes ...scope.DataPath) {
+	for _, t := range ls.inst.tracks {
+		if slices.ContainsFunc(scopes, func(p scope.DataPath) bool {
+			return underScope(t.scopePath, p)
+		}) {
+			t.cancelRun()
+		}
+	}
 }
 
 // interruptScopeSiblings cancels everything in the scope at path except the handler track

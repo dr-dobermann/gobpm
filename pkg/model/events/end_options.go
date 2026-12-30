@@ -14,7 +14,7 @@ type (
 	endOption func(*endConfig) error
 
 	endConfig struct {
-		props    map[string]*data.Property
+		props    []*data.Property
 		name     string
 		baseOpts []options.Option
 		defs     []flow.EventDefinition
@@ -65,7 +65,8 @@ func (ec *endConfig) Validate() error {
 // ---------------- data.PropertyConfigurator interface ------------------------
 
 // AddProperty adds non-empty property in startConfig.
-// if there aleready exists the property with same id it will be overwritten.
+// if there aleready exists the property with same id it will be overwritten and
+// keeps its place.
 func (ec *endConfig) AddProperty(prop *data.Property) error {
 	if prop == nil {
 		return errs.New(
@@ -73,7 +74,7 @@ func (ec *endConfig) AddProperty(prop *data.Property) error {
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
-	ec.props[prop.ID()] = prop
+	ec.props = setProperty(ec.props, prop)
 
 	return nil
 }
@@ -84,7 +85,7 @@ func (ec *endConfig) AddProperty(prop *data.Property) error {
 func (ec *endConfig) endEvent() (*EndEvent, error) {
 	te, err := newThrowEvent(
 		ec.name,
-		map2slice(ec.props),
+		ec.props,
 		ec.defs,
 		ec.baseOpts...)
 	if err != nil {

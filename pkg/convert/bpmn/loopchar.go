@@ -612,6 +612,10 @@ func (p *parser) parseLoopChild(spec *loopSpec, se xml.StartElement) error {
 		return p.loopRef(&spec.outputRef, se)
 
 	case tagInputDataItem:
+		if spec.hasInputItem {
+			return errTwoItems(se)
+		}
+
 		spec.hasInputItem = true
 
 		spec.inputItemType = strings.TrimSpace(attrValue(se, attrItemSubjectRef))
@@ -619,6 +623,10 @@ func (p *parser) parseLoopChild(spec *loopSpec, se xml.StartElement) error {
 		return p.loopItem(&spec.inputItem, se)
 
 	case tagOutputDataItem:
+		if spec.hasOutputItem {
+			return errTwoItems(se)
+		}
+
 		spec.hasOutputItem = true
 
 		return p.loopItem(&spec.outputItem, se)
@@ -809,4 +817,13 @@ func (p *parser) parseImplicitEvent(cx *complexSpec, se xml.StartElement) error 
 			}
 		}
 	}
+}
+
+// errTwoItems refuses a second item of one kind: a Multi-Instance has at most one of each
+// (BPMN §10.3.8, Table 10.29), and which of the two is meant isn't said.
+func errTwoItems(se xml.StartElement) error {
+	return errs.New(
+		errs.M("bpmn: a multi-instance has two <%s>; it can have one",
+			se.Name.Local),
+		errs.C(errorClass, errs.InvalidObject))
 }

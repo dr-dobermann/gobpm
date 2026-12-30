@@ -390,8 +390,9 @@ func ledgerEntryFromRecord(
 // thing out again. The body runs N extra times per stray record, and nothing
 // fails: the work is simply done more than once.
 //
-// The host is the one the group names; every other record on the same node is
-// an instance. A COMPOSITE group is untouched — its instances were child
+// The host is the one the group names; every other record on the same node in the same
+// scope is an instance, unless another group names it: the activity may run in several
+// iterations of an outer one. A COMPOSITE group is untouched — its instances were child
 // scopes, which adoptRestoredGroups rebuilds from the group's Open paths, and
 // its host is the only track that was ever recorded for the node.
 //
@@ -405,6 +406,11 @@ func legacyLeafIterations(
 ) (map[string]bool, map[string][]int) {
 	if len(doc.MIGroups) == 0 {
 		return nil, nil
+	}
+
+	hosts := map[string]bool{}
+	for i := range doc.MIGroups {
+		hosts[doc.MIGroups[i].HostTrack] = true
 	}
 
 	legacy := map[string]bool{}
@@ -429,7 +435,7 @@ func legacyLeafIterations(
 
 		for j := range doc.Tracks {
 			rec := &doc.Tracks[j]
-			if rec.NodeID == host.NodeID && rec.ID != grp.HostTrack {
+			if rec.NodeID == host.NodeID && rec.ScopePath == host.ScopePath && !hosts[rec.ID] {
 				legacy[rec.ID] = true
 				ordinals[grp.HostTrack] = append(
 					ordinals[grp.HostTrack], rec.LoopCounter)

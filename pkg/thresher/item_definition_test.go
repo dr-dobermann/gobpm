@@ -88,9 +88,14 @@ func TestAnOperationTakesTheItemOfItsIteration(t *testing.T) {
 
 				got := make(chan string, 9)
 				op, err := gooper.New("take", func(ctx context.Context,
-					_ service.DataReader, in *data.ItemDefinition,
+					r service.DataReader, in *data.ItemDefinition,
 				) (*data.ItemDefinition, error) {
-					got <- fmt.Sprint(in.Structure().Get(ctx))
+					n, err := r.GetData("loopCounter")
+					if err != nil {
+						return nil, err
+					}
+
+					got <- fmt.Sprint(n.Value().Get(ctx), "=", in.Structure().Get(ctx))
 
 					return nil, nil
 				}, gooper.WithInMessage(bpmncommon.MustMessage("in", wanted)))
@@ -121,7 +126,7 @@ func TestAnOperationTakesTheItemOfItsIteration(t *testing.T) {
 					slices.Sort(taken)
 				}
 
-				require.Equal(t, []string{"a", "b", "c"}, taken)
+				require.Equal(t, []string{"0=a", "1=b", "2=c"}, taken)
 			})
 		}
 	}
@@ -196,7 +201,7 @@ func TestAnOperationTakesADatumAfterARestore(t *testing.T) {
 					return nil, err
 				}
 
-				got <- d.Name()
+				got <- fmt.Sprint(d.Name(), "=", d.Value().Get(ctx))
 
 				return nil, nil
 			})
@@ -209,7 +214,7 @@ func TestAnOperationTakesADatumAfterARestore(t *testing.T) {
 			take, err := activities.NewServiceTask("take", op, activities.WithoutParams())
 			require.NoError(t, err)
 
-			steps, name := []flow.Element{ut, take}, "items"
+			steps, want := []flow.Element{ut, take}, "items=[a]"
 
 			if nested {
 				mi, err := activities.NewMultiInstance(
@@ -227,7 +232,7 @@ func TestAnOperationTakesADatumAfterARestore(t *testing.T) {
 				require.NoError(t, err)
 				addChain(t, body, start, ut, take, end)
 
-				steps, name = []flow.Element{body}, "item"
+				steps, want = []flow.Element{body}, "item=a"
 			}
 
 			p := iterCorrAround(t, "od", []string{"a"}, steps...)
@@ -241,7 +246,7 @@ func TestAnOperationTakesADatumAfterARestore(t *testing.T) {
 			}, 5*time.Second, 5*time.Millisecond)
 
 			completeTask(t, th, dist.taskIDs()[0])
-			served(t, got, name)
+			served(t, got, want)
 			completes(t, h)
 		})
 	}
