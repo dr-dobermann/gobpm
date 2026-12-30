@@ -16,6 +16,7 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/enginert"
 	"github.com/dr-dobermann/gobpm/internal/eventproc/eventhub/waiters"
 	"github.com/dr-dobermann/gobpm/pkg/clock/clocktest"
+	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/messaging"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/goexpr"
@@ -166,37 +167,44 @@ func TestMessageWaiterFailFastOnHubReportError(t *testing.T) {
 func TestTimerWaiterLogsRealFailureNotCompletion(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 
-	t.Run("normal completion is silent", func(t *testing.T) {
-		clk := clocktest.New(time.Now())
-		rt, cap := capRT()
-		rt = rt.WithClock(clk)
+	// the processor may unregister itself on the event, and then the hub doesn't know the
+	// waiter any more (FIX-095)
+	for name, answer := range map[string]error{
+		"":                     nil,
+		", processor has left": errs.New(errs.C(errs.ObjectNotFound)),
+	} {
+		t.Run("normal completion is silent"+name, func(t *testing.T) {
+			clk := clocktest.New(time.Now())
+			rt, cap := capRT()
+			rt = rt.WithClock(clk)
 
-		hub := mockeventproc.NewMockEventHub(t)
-		hub.EXPECT().WaiterFired(mock.Anything, mock.Anything).Return(nil).Maybe()
+			hub := mockeventproc.NewMockEventHub(t)
+			hub.EXPECT().WaiterFired(mock.Anything, mock.Anything).Return(answer).Maybe()
 
-		fired := make(chan struct{}, 1)
-		ep := mockeventproc.NewMockEventProcessor(t)
-		ep.EXPECT().ProcessEvent(mock.Anything, mock.Anything).
-			RunAndReturn(func(context.Context, flow.EventDefinition) error {
-				fired <- struct{}{}
+			fired := make(chan struct{}, 1)
+			ep := mockeventproc.NewMockEventProcessor(t)
+			ep.EXPECT().ProcessEvent(mock.Anything, mock.Anything).
+				RunAndReturn(func(context.Context, flow.EventDefinition) error {
+					fired <- struct{}{}
 
-				return nil
-			})
+					return nil
+				})
 
-		w, err := waiters.NewTimeWaiter(hub, ep, oneShotTimerEDef(t), "", rt)
-		require.NoError(t, err)
-		require.NoError(t, w.Service(context.Background()))
+			w, err := waiters.NewTimeWaiter(hub, ep, oneShotTimerEDef(t), "", rt)
+			require.NoError(t, err)
+			require.NoError(t, w.Service(context.Background()))
 
-		advanceUntilFire(t, clk, fired, time.Second)
-		select {
-		case <-w.Done():
-		case <-time.After(2 * time.Second):
-			t.Fatal("one-shot timer did not complete")
-		}
+			advanceUntilFire(t, clk, fired, time.Second)
+			select {
+			case <-w.Done():
+			case <-time.After(2 * time.Second):
+				t.Fatal("one-shot timer did not complete")
+			}
 
-		_, ok := cap.find(slog.LevelError, "timer waiter delivery failed")
-		require.False(t, ok, "a normal completion must not log an Error")
-	})
+			_, ok := cap.find(slog.LevelError, "timer waiter delivery failed")
+			require.False(t, ok, "a normal completion must not log an Error")
+		})
+	}
 
 	t.Run("terminal hub-report failure logs Error", func(t *testing.T) {
 		clk := clocktest.New(time.Now())

@@ -92,7 +92,7 @@ The same register/park/deliver/resume loop backs every catching event, but the
 |---|---|---|---|
 | Message | message waiter | a broker delivery matching the subscription | **one** subscriber (routed, correlated) |
 | Signal | signal waiter | a broadcast of the matching signal name | **every** waiting catcher at once |
-| Timer | time waiter | a clock tick | the one waiter that armed it |
+| Timer | time waiter | a clock tick | the one subscriber that armed it; two tokens at one timer have a timer each |
 
 A **message** is point-to-point and correlated: the broker delivers it to the
 one subscription whose keys match, buffering it in a bounded inbox if nobody is

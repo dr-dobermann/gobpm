@@ -137,7 +137,10 @@ func TestTimeWaiter(t *testing.T) {
 					nil, nil)
 			})
 
-			// event procesor failure
+			// event processor failure: the timer is over, and the hub is told so
+			mockHub.EXPECT().WaiterFired(mock.Anything, "one_seconds_timer").
+				Return(nil).Once()
+
 			oneSecondsEDef := events.MustTimerEventDefinition(
 				goexpr.Must(
 					nil,
@@ -446,8 +449,10 @@ func TestTimerWaiterRemoveEventProcessor(t *testing.T) {
 	// nil processor rejected on add too.
 	require.Error(t, w.AddEventProcessor(nil))
 
-	require.NoError(t, w.AddEventProcessor(ep2))
-	require.Len(t, w.EventProcessors(), 2)
+	// FIX-095: the timer is the schedule of ep1, and nobody joins it.
+	require.NoError(t, w.AddEventProcessor(ep1))
+	require.ErrorContains(t, w.AddEventProcessor(ep2), "serves another event processor")
+	require.Len(t, w.EventProcessors(), 1)
 
 	// removing an unregistered processor is an ObjectNotFound error.
 	err = w.RemoveEventProcessor(other)
@@ -461,13 +466,7 @@ func TestTimerWaiterRemoveEventProcessor(t *testing.T) {
 	// nil processor rejected.
 	require.Error(t, w.RemoveEventProcessor(nil))
 
-	// remove one -> one left.
 	require.NoError(t, w.RemoveEventProcessor(ep1))
-	require.Len(t, w.EventProcessors(), 1)
-	require.Contains(t, w.EventProcessors(), ep2)
-
-	// remove the last -> empty.
-	require.NoError(t, w.RemoveEventProcessor(ep2))
 	require.Empty(t, w.EventProcessors())
 }
 

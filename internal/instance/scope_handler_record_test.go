@@ -288,6 +288,34 @@ func staysTrue(t *testing.T, boundary, inSub bool) {
 	eventually(t, "the event fires again", func() bool { return handled.calls.Load() == 2 })
 }
 
+// FIX-093 T-8: the last record before the end has no token. After a restart from it the
+// instance completes, and a condition that has become true starts nothing.
+func TestARestartAfterTheLastStep(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	var met atomic.Bool
+
+	def := mustCondDef(t, joinCond(func(context.Context, data.Source) bool {
+		return met.Load()
+	}))
+	handled := holdCalls()
+
+	inst, s, store, _ := recordedWith(t, guarded(t, holdCalls(),
+		startedBy(t, "watch", handled, events.WithConditionalTrigger(def)), false))
+	requireJoinsCompleted(t, inst)
+
+	doc := recordWith(t, store, func(d *checkpoint.Document) bool {
+		return d.Status == Active.String() && len(d.Tracks) == 0
+	})
+
+	met.Store(true)
+
+	again, cp := restartWith(t, cpRuntime(t), doc, s)
+	requireJoinsCompleted(t, again)
+	require.Zero(t, handled.calls.Load())
+	require.Nil(t, cp.scopeWatch())
+}
+
 // FIX-093 T-7: a condition that has become true while the engine was down closes the inner
 // scope before its handler would be armed.
 func TestAnOuterHandlerAfterARestart(t *testing.T) {

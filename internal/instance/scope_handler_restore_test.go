@@ -349,6 +349,7 @@ func TestTheOrderOfHandlers(t *testing.T) {
 		require.NoError(t, err)
 
 		ls := newLoopState(inst)
+		ls.active = 1 // a token is in the root
 		require.NoError(t, ls.armRestoredHandlers(t.Context()))
 
 		order := ""

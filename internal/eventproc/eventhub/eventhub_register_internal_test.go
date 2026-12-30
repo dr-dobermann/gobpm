@@ -60,8 +60,11 @@ func TestRegisterEventConcurrent(t *testing.T) {
 	defer cancel()
 	require.NoError(t, hub.Start(ctx))
 
-	// a far-future timer shared by all registrations.
-	eDef := timerAt(time.Now().Add(time.Hour))
+	// a signal shared by all registrations; a timer isn't shared (TestEachTimerIsItsOwn)
+	sig, err := events.NewSignal("shared", nil)
+	require.NoError(t, err)
+	eDef, err := events.NewSignalEventDefinition(sig)
+	require.NoError(t, err)
 
 	const n = 12
 
@@ -213,7 +216,9 @@ func TestWaiterFired(t *testing.T) {
 	})
 
 	t.Run("unknown waiter rejected", func(t *testing.T) {
+		facts.ids = nil
 		err := hub.WaiterFired("nope", "w")
+		require.Equal(t, []string{"w"}, facts.ids, "it has fired all the same")
 		require.Error(t, err)
 
 		var ae *errs.ApplicationError

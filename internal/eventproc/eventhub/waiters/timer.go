@@ -219,9 +219,9 @@ func (tw *timeWaiter) EventDefinition() flow.EventDefinition {
 	return tw.eDef
 }
 
-// AddEventProcessor adds single EventProcessor into waiter's list of
-// EventProcessors, waiting for the EventDefinition.
-// If the EventProcessor already exists in waiters queue, no errors returned.
+// AddEventProcessor takes only the processor that the waiter was made for: the waiter is
+// its schedule, and another one needs its own (ADR-006, §2.9.2). A waiter that has ended
+// refuses with eventproc.ErrWaiterOver: nothing would serve ep.
 func (tw *timeWaiter) AddEventProcessor(ep eventproc.EventProcessor) error {
 	if ep == nil {
 		return errs.New(
@@ -232,8 +232,16 @@ func (tw *timeWaiter) AddEventProcessor(ep eventproc.EventProcessor) error {
 	tw.m.Lock()
 	defer tw.m.Unlock()
 
-	if idx := slices.IndexFunc(tw.processors, sameProcessor(ep)); idx == -1 {
-		tw.processors = append(tw.processors, ep)
+	if _, over := terminalStates[tw.state]; over {
+		return eventproc.ErrWaiterOver
+	}
+
+	if !slices.ContainsFunc(tw.processors, sameProcessor(ep)) {
+		return errs.New(
+			errs.M("the timer serves another event processor"),
+			errs.C(TimerWaiterError, errs.InvalidParameter),
+			errs.D(observability.AttrWaiterID, tw.id),
+			errs.D(observability.AttrEventProcessorID, ep.ID()))
 	}
 
 	return nil
@@ -420,6 +428,14 @@ func (tw *timeWaiter) runTimerService(ctx context.Context, first <-chan time.Tim
 // re-acquire only to mutate state.
 func (tw *timeWaiter) processTimerEvent(ctx context.Context) error {
 	tw.m.Lock()
+
+	// the select may have picked the event although the waiter is stopped
+	if _, over := terminalStates[tw.state]; over {
+		tw.m.Unlock()
+
+		return errTimerCompleted
+	}
+
 	processors := append([]eventproc.EventProcessor(nil), tw.processors...)
 	eDef := tw.eDef
 	tw.m.Unlock()
@@ -433,7 +449,8 @@ func (tw *timeWaiter) processTimerEvent(ctx context.Context) error {
 			tw.state = eventproc.WSFailed
 			tw.m.Unlock()
 
-			return err
+			// nobody serves the timer any more, so the hub takes it away
+			return errors.Join(err, tw.reportFired(eDef))
 		}
 	}
 
@@ -449,12 +466,10 @@ func (tw *timeWaiter) processTimerEvent(ctx context.Context) error {
 		tw.m.Unlock()
 
 		// Terminal: report the fire; the EventHub (sole remover, ADR-006,
-		// §2.5) removes the waiter. WaiterFired errors only on hub-state
-		// divergence (this waiter absent from the registry it registered into) —
-		// fail-fast: propagate it as a real fault so runTimerService logs it at
-		// Error (ADR-022, §2.3). On the normal path return the completion
+		// §2.5) removes the waiter. An error is a real fault, and runTimerService
+		// logs it (ADR-022, §2.3). On the normal path return the completion
 		// sentinel, which runTimerService recognizes and drops silently.
-		if err := tw.hub.WaiterFired(eDef.ID(), tw.id); err != nil {
+		if err := tw.reportFired(eDef); err != nil {
 			return err
 		}
 
@@ -468,6 +483,19 @@ func (tw *timeWaiter) processTimerEvent(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// reportFired tells the hub that the timer has ended. The hub doesn't know the waiter any
+// more if the processor has unregistered itself on the event: then nothing is left to do.
+func (tw *timeWaiter) reportFired(eDef flow.EventDefinition) error {
+	err := tw.hub.WaiterFired(eDef.ID(), tw.id)
+
+	var ae *errs.ApplicationError
+	if errors.As(err, &ae) && ae.HasClass(errs.ObjectNotFound) {
+		return nil
+	}
+
+	return err
 }
 
 // Stop terminates waiting cycle of the waiter.

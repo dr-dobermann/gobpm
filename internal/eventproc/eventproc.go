@@ -68,7 +68,8 @@ type EventHub interface {
 	Run(context.Context) error
 
 	// RemoveWaiter removes the waiter registered for the given event
-	// definition ID from the EventHub waiter's list.
+	// definition ID from the EventHub waiter's list. A timer isn't removed so: each of
+	// its processors has a waiter (ADR-006, §2.9.2), which goes with the processor.
 	//
 	// The method takes the eventDefinition ID rather than the waiter
 	// itself so callers (including a waiter calling cleanup on itself)

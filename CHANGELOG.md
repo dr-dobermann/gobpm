@@ -239,6 +239,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Event Sub-Processes and what they have interrupted** (#452): after a restart a second run of a
   non-interrupting one waited for the restored run, and an interrupting one ran again beside a
   dead letter. A canceled step of a nested Sub-Process that ended late could close the next run of it.
+- **Each wait has its own timer** (#452). Two tokens at one activity with a timer, or parallel
+  iterations with a timer inside, shared the schedule of the first one: the later timer fired too
+  early, and a repeating one lost cycles. A timer that had worked sometimes left the error
+  `waiter isn't found` in the log.
 - **A joining gateway goes on after a restart.** The branches that had arrived, and which
   ones a Complex gateway had yet to consume, were lost: the instance hung, or the steps behind the
   gateway were left out or ran twice. (#450)

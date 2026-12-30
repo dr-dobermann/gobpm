@@ -228,6 +228,12 @@ func (ls *loopState) planHandler(
 	return err
 }
 
+// rootIsOver says whether nothing is left to do in the root. The last record before the end
+// of an instance is such a one: the instance completes after a restart, and arms nothing.
+func (ls *loopState) rootIsOver() bool {
+	return ls.active == 0 && ls.inst.openIncidents() == 0 && ls.inst.deadLetters() == 0
+}
+
 // armRestoredHandlers arms the Event Sub-Processes of the root and of the restored scopes,
 // the outer ones first. An interrupted scope has no armed handler any more, and neither has
 // one that is ending or whose work is over (ADR-023, §2.10). Loop goroutine only, after
@@ -236,7 +242,7 @@ func (ls *loopState) armRestoredHandlers(ctx context.Context) error {
 	// the plans describe the runs of the scopes that the record knows
 	defer clear(ls.inst.handlerPlans)
 
-	if root := ls.inst.sc.root; !ls.scopeInterrupted[root] {
+	if root := ls.inst.sc.root; !ls.scopeInterrupted[root] && !ls.rootIsOver() {
 		if err := ls.guardScope(ctx, rootNodes(ls.inst), root); err != nil {
 			return err
 		}
