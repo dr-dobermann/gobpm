@@ -103,9 +103,13 @@ atomically per instance, containing only what cannot be re-derived:
 9. **The routing state of an open Ad-Hoc Sub-Process**
    ([ADR-035](ADR-035-adhoc-sub-process.md)): what has completed, what is
    offered, and whether the routing has stopped.
-10. **The armed boundary events** (ADR-007, §2.4): which activity each one
-    guards, the deadline and the cycle position of a timer, and whether it
-    has fired for the last time.
+10. **The armed boundary events** (ADR-007, §2.4) **and Event Sub-Processes**
+    (ADR-023, §2.10): which activity or which open scope each one guards; the
+    deadline and the cycle position of a timer, and whether it has fired for
+    the last time; the last value of a condition. A timer whose deadline passed
+    while the instance was away fires at once, and a repeating one then waits
+    for its next cycle. A condition that was true before the restart fires only
+    after it has been false (ADR-006, §2.7).
 11. **The incidents** (ADR-036, §2.5), the dead-lettered ones too, and
     whether the scope in which the step failed is over.
 12. **What the instance tells of itself**: when it started, who completed
@@ -113,8 +117,9 @@ atomically per instance, containing only what cannot be re-derived:
     ended.
 
 Everything else is **derived at hydration by re-walking the re-cloned
-graph**: how a boundary event is armed, the event sub-processes of every open scope
-(none in a scope where an interrupting one already runs), routing tables,
+graph**: how a boundary event or an Event Sub-Process is armed, and in which open
+scopes the Event Sub-Processes are armed (in none where an interrupting one already
+runs), routing tables,
 subscriptions re-registered from the wait descriptors, condition
 re-evaluation wiring. Node definitions are shared and immutable — they
 are never serialized; the registered process (at the pinned version)
@@ -708,7 +713,7 @@ a refusal because nothing signals it. Hence the rule set:
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| v.9 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1, item 8, and §2.10: the record keeps what a synchronizing join knows**: the incoming flow of a waiting token, the survivor, and which tokens are trailing. Without it a restart left steps out in silence, ran them twice, or left the instance waiting forever. §2.10 also says how a record of an earlier engine is read. **§2.1, items 9 to 11: the record also holds the state of an Ad-Hoc Sub-Process, the armed boundary events and the incidents**; the text counted them as derived or left them out. **§2.10: a record leaves out what a running compensation handler has opened; the handler starts again, and the instances that it has called are canceled.** **§2.2: which records are not written because a part would be missing**; the text said that all state changes on the loop. A record lies between two steps: it has the data of a step and the position behind it, or neither. §2.4: a token that waits at a join keeps its instance from dehydrating. §1: the state before this ADR is told as the past. **§2.2: a save follows the end of every node, and every save is synchronous**; the engine saved only when a token began to wait or ended, so a crash repeated all steps since. The write-behind mode and the lazy recovery (§2.5) are rejected alternatives now: N and O in §4. §5 says what the document doesn't decide and holds no plans. |
+| v.9 | 2026-12-29 | Ruslan Gabitov | **Draft.** **§2.1, item 8, and §2.10: the record keeps what a synchronizing join knows**: the incoming flow of a waiting token, the survivor, and which tokens are trailing. Without it a restart left steps out in silence, ran them twice, or left the instance waiting forever. §2.10 also says how a record of an earlier engine is read. **§2.1, items 9 to 11: the record also holds the state of an Ad-Hoc Sub-Process, the armed boundary events and Event Sub-Processes, and the incidents**; the text counted them as derived or left them out. **§2.10: a record leaves out what a running compensation handler has opened; the handler starts again, and the instances that it has called are canceled.** **§2.2: which records are not written because a part would be missing**; the text said that all state changes on the loop. A record lies between two steps: it has the data of a step and the position behind it, or neither. §2.4: a token that waits at a join keeps its instance from dehydrating. §1: the state before this ADR is told as the past. **§2.2: a save follows the end of every node, and every save is synchronous**; the engine saved only when a token began to wait or ended, so a crash repeated all steps since. The write-behind mode and the lazy recovery (§2.5) are rejected alternatives now: N and O in §4. §5 says what the document doesn't decide and holds no plans. |
 | v.8 | 2026-12-29 | Ruslan Gabitov | Accepted. **§2.2: an engine without a configured Repository writes no checkpoints.** **§2.7: when `Migrator` is called, and for which extension.** **§2.8: the recovery listing leaves out suspended instances.** |
 | v.7 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8: a message for an instance of another engine goes back to the broker; v.6 dropped it and relied on a repetition by the sender, who isn't told. A last save that fails is repeated while the lease is valid, and an end that could not be saved is reported with an error; v.6 made one attempt and reported the end as any other. A signal is dropped, not repeated. The engines of a group share one message broker. §2.3: correlation routes a message and doesn't recognize a repeated one. §2.5 and §2.6 no longer count on a sender that repeats a message either. |
 | v.6 | 2026-12-27 | Ruslan Gabitov | Accepted. §2.8 decides what v.5 left open about the ownership of an instance: when a lease is renewed and released, what a refused save means, what happens to a lost instance and to those who wait for it (the state `Detached`), when a trigger may claim, and the second listing after a start. §2.10: a claimable child whose caller another engine holds is no failure; a trigger finishes an interrupted cancel cascade as recovery does. §4: alternatives G to J. §5: the search for orphans while an engine runs. §2.5: a recovered job is enqueued again under its id. References to other documents lose their versions. Motivated by #405: two engines on one store could run one instance at the same time. |
