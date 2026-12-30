@@ -207,6 +207,9 @@ type stepInfo struct {
 	// incoming flow delivered the arriving token.
 	inFlow *flow.SequenceFlow
 	state  stepState
+	// joined says that the token is past the synchronization of the join at node: it is
+	// the survivor. It holds until the token leaves the node.
+	joined bool
 }
 
 // execHandle carries an activityExec through an atomic.Pointer — the
@@ -249,6 +252,9 @@ type track struct {
 	evtCh       chan flow.EventDefinition
 	taskID      string
 	scopePath   scope.DataPath
+	// scopeID names the run of the scope at scopePath for the joins (ADR-005, §2.4.1).
+	// The loop sets it before the goroutine of the track starts.
+	scopeID string
 	// delivery is what THIS track has received (ADR-006, §2.9.1):
 	// deliver() keeps the fired definition on the track's own goroutine, and
 	// the pass that waited for it, or the arm of the gate that did, takes it
@@ -356,11 +362,19 @@ type track struct {
 	// pendingCompletions). Its own lock rather than m, because the capture
 	// reads them while holding m's read lock.
 	iterMu sync.Mutex
+	// joinGate makes the check of interrupted and the arrival at a join one step, so a
+	// canceled token never marks a join (ADR-005, §2.4.1). The loop alone writes
+	// interrupted, and holds the gate for that; the track holds it to arrive.
+	joinGate sync.Mutex
 	// movesOwed counts the moves that the record can already show and the loop has not
 	// applied yet, if a record without them would lose something: a branch of a fork,
 	// or a completed activity that can be compensated (ADR-033, §2.2).
 	movesOwed atomic.Int32
-	stopIt    atomic.Bool
+	// ahead counts the executions of this track that have begun to write their data and
+	// that its position doesn't show as over yet (ADR-033, §2.2). The parallel iterations
+	// of a task share the track, so it is a count.
+	ahead  atomic.Int32
+	stopIt atomic.Bool
 	// held is set at arm time when this track's wait registered an engine-level
 	// holder that can wake a released instance (ADR-007, §2.4): a timer's
 	// deadline, a message or signal subscription, or a human task. It gates the
@@ -416,17 +430,22 @@ type track struct {
 }
 
 // record appends a track-state transition to the history, copy-on-write, and
-// publishes it atomically. It runs on the track's own run goroutine, and also on
-// the loop goroutine when the loop finalizes a QUIESCENT merged track (applyMerged
-// / recheckParked -> updateState(TrackMerged) -> record). That track's own
-// goroutine has already returned (AwaitingMerge) or is suspended on parkCh
-// (AwaitSync), so the loop-side read of t.steps is ordered after the track's last
-// write by the emit / parkCh handoff (the single writer of a quiescent track,
-// ADR-017, §2); t.m guards that read uniformly with the track's own appends.
+// publishes it atomically. The goroutine of the track calls it, and the loop too when it
+// ends a merged track (applyMerged, consumeTrailing). The two may meet: a token that has
+// just arrived at a join may be absorbed before it has noted that it waits. So the history
+// is written under t.m, and readers load it without the lock.
 func (t *track) record(state trackState) {
-	t.m.RLock()
+	t.m.Lock()
+	node := t.noteState(state)
+	t.m.Unlock()
+
+	t.publishState(state, node)
+}
+
+// noteState appends the state to the history and returns the node of the step. The caller
+// holds t.m.
+func (t *track) noteState(state trackState) flow.Node {
 	node := t.steps[len(t.steps)-1].node
-	t.m.RUnlock()
 
 	old := t.hist.Load()
 
@@ -435,15 +454,18 @@ func (t *track) record(state trackState) {
 		base = *old
 	}
 
-	at := t.instance.now()
-
 	next := make([]stepUpdate, len(base), len(base)+1)
 	copy(next, base)
-	next = append(next, stepUpdate{node: node, state: state, at: at})
+	next = append(next, stepUpdate{node: node, state: state, at: t.instance.now()})
 
 	t.hist.Store(&next)
 
-	// Publish the transition to host observers (ADR-013, §2.2): identity + the
+	return node
+}
+
+// publishState tells the observers of a state of the track.
+func (t *track) publishState(state trackState, node flow.Node) {
+	// To host observers (ADR-013, §2.2): identity + the
 	// real node phase, never payload. Non-blocking at the sink; a no-op when no
 	// one is observing. The phase is the un-collapsed track state (ADR-013,
 	// §2.10), not the 3-value token projection — that projection stays on the
@@ -1712,27 +1734,33 @@ func (t *track) inState(ss ...trackState) bool {
 	return slices.Contains(ss, state)
 }
 
-// updateState sets new state for the track if its not in final state.
-// If track has a token, its state will be updated accordingly.
+// updateState sets a new state of the track and notes it in the history. TrackMerged is
+// final: a token that another one has absorbed at a join must not go on, even if it has yet
+// to note that it waits there.
 func (t *track) updateState(newState trackState) {
-	t.m.RLock()
-	state := t.state
-	t.m.RUnlock()
+	t.m.Lock()
 
-	if state == newState {
+	if t.state == newState || t.state == TrackMerged {
+		t.m.Unlock()
+
 		return
 	}
 
-	t.m.Lock()
 	t.state = newState
-	t.m.Unlock()
 
 	// Per-node Executing entries are recorded in prepareNodeExecution so each
 	// visited node appears even when the track stays in ExecutingStep across
 	// consecutive nodes; here we record the other (wait / terminal) states.
-	if newState != TrackExecutingStep {
-		t.record(newState)
+	if newState == TrackExecutingStep {
+		t.m.Unlock()
+
+		return
 	}
+
+	node := t.noteState(newState)
+	t.m.Unlock()
+
+	t.publishState(newState, node)
 }
 
 // currentState returns the track's state under the read lock.
@@ -1980,7 +2008,15 @@ func (t *track) run(
 		// at a synchronizing join the node decides whether this token proceeds
 		// (the completing arrival, the survivor) or waits (AwaitingMerge — the
 		// goroutine returns). Synchronization settles before the node executes.
-		if proceed := t.synchronize(step); !proceed {
+		proceed, err := t.synchronize(step)
+		if err != nil {
+			t.lastErr = err
+			t.updateState(TrackFailed)
+
+			return
+		}
+
+		if !proceed {
 			return
 		}
 
@@ -2073,7 +2109,15 @@ func (t *track) discardOrFail(ctx context.Context, err error) {
 // join has many parents, but TokenPath.ParentID holds one. The convergence is
 // represented by the absorbed tracks' own path entries — each terminating at
 // the join, Consumed — not by folding their ids into the survivor's parent slot.
-func (t *track) synchronize(step *stepInfo) (proceed bool) {
+//
+// The attempt of a retry is past the join already, and proceeds.
+//
+// An error means that the engine has given the join wrong parameters.
+func (t *track) synchronize(step *stepInfo) (proceed bool, err error) {
+	if step.joined {
+		return true, nil
+	}
+
 	// A converging Complex gateway (ADR-005, §2.11) is an ActivationJoin, not a
 	// SynchronizingJoin — handle it on its own path.
 	if aj, ok := step.node.(exec.ActivationJoin); ok &&
@@ -2083,7 +2127,7 @@ func (t *track) synchronize(step *stepInfo) (proceed bool) {
 
 	sj, ok := step.node.(exec.SynchronizingJoin)
 	if !ok || len(step.node.Incoming()) <= 1 {
-		return true
+		return true, nil
 	}
 
 	var inFlowID string
@@ -2091,14 +2135,42 @@ func (t *track) synchronize(step *stepInfo) (proceed bool) {
 		inFlowID = step.inFlow.ID()
 	}
 
-	complete, merged := sj.Arrive(inFlowID, t.ID())
+	var (
+		complete bool
+		merged   []string
+	)
+
+	// a record that shows the survivor behind the join has to show the merge too, and
+	// the loop has yet to hear of it
+	t.movesOwed.Add(1)
+
+	arrived, err := t.arrive(func() (err error) {
+		complete, merged, err = sj.Arrive(t.scopeID, inFlowID, t.ID())
+
+		return err
+	})
+	if !complete {
+		t.movesOwed.Add(-1)
+	}
+
+	if err != nil {
+		return false, arrivalRefused(step.node, err)
+	}
+
+	if !arrived {
+		return false, nil
+	}
+
 	if complete {
 		// the completing arrival is the survivor: declare the merge (the loop
 		// flips the absorbed tracks to Merged) and proceed. prev is not touched —
 		// see the doc comment on why convergence is not a parent edge.
-		t.instance.emit(trackEvent{kind: evMerged, track: t, mergedIDs: merged})
+		t.markSurvivor()
+		t.instance.emit(trackEvent{
+			kind: evMerged, track: t, mergedIDs: merged, owed: true,
+		})
 
-		return true
+		return true, nil
 	}
 
 	// A non-completing arrival at a reachability join (OR-join) cannot decide
@@ -2116,18 +2188,54 @@ func (t *track) synchronize(step *stepInfo) (proceed bool) {
 		case <-t.parkCh:
 			// resumed: the survivor proceeds into the node; a track the loop
 			// merged away returns (its run() ends).
-			return !t.inState(TrackMerged)
+			return !t.inState(TrackMerged), nil
 
 		case <-t.ctx.Done():
 			t.updateState(TrackCanceled)
 
-			return false
+			return false, nil
 		}
 	}
 
 	t.updateState(TrackAwaitingMerge)
 
-	return false
+	return false, nil
+}
+
+// arrivalRefused is the error of a join that has refused an arrival. The parameters come
+// from the engine alone, so it is a broken invariant and fails the instance: an arrival
+// can't fail otherwise (ADR-033, §2.10).
+func arrivalRefused(node flow.Node, err error) error {
+	return errs.New(
+		errs.M("broken invariant: join %q has refused an arrival", node.ID()),
+		errs.C(errs.BrokenInvariant),
+		errs.E(err))
+}
+
+// markSurvivor says that the track goes on from the join at which it stands. The record
+// reads the mark, so it is written under the mutex.
+func (t *track) markSurvivor() {
+	t.m.Lock()
+	t.steps[len(t.steps)-1].joined = true
+	t.m.Unlock()
+}
+
+// arrive reports the token to a join, unless the loop has canceled the track: such a track
+// ends as canceled, and the join never hears of it.
+func (t *track) arrive(report func() error) (arrived bool, err error) {
+	t.joinGate.Lock()
+	canceled := t.interrupted
+
+	if !canceled {
+		err = report()
+	}
+	t.joinGate.Unlock()
+
+	if canceled {
+		t.updateState(TrackCanceled)
+	}
+
+	return !canceled, err
 }
 
 // synchronizeActivation handles a converging Complex gateway (ADR-005, §2.11): it
@@ -2137,18 +2245,33 @@ func (t *track) synchronize(step *stepInfo) (proceed bool) {
 // unsatisfiable rule is surfaced there, the single writer of lastErr).
 func (t *track) synchronizeActivation(
 	step *stepInfo, aj exec.ActivationJoin,
-) bool {
+) (proceed bool, err error) {
 	var inFlowID string
 	if step.inFlow != nil {
 		inFlowID = step.inFlow.ID()
 	}
 
-	if aj.Record(inFlowID, t.ID()) {
+	var firedAlready bool
+
+	arrived, err := t.arrive(func() (err error) {
+		firedAlready, err = aj.Record(t.scopeID, inFlowID, t.ID())
+
+		return err
+	})
+	if err != nil {
+		return false, arrivalRefused(step.node, err)
+	}
+
+	if !arrived {
+		return false, nil
+	}
+
+	if firedAlready {
 		// a trailing token after the gateway fired (a discriminator / partial join
 		// consumes the later arrivals): end this track, consumed at the join.
 		t.updateState(TrackMerged)
 
-		return false
+		return false, nil
 	}
 
 	// Park and let the loop decide (it owns reachability + guard evaluation): on
@@ -2160,12 +2283,12 @@ func (t *track) synchronizeActivation(
 
 	select {
 	case <-t.parkCh:
-		return !t.inState(TrackMerged)
+		return !t.inState(TrackMerged), nil
 
 	case <-t.ctx.Done():
 		t.updateState(TrackCanceled)
 
-		return false
+		return false, nil
 	}
 }
 
@@ -2285,7 +2408,7 @@ func (t *track) executeNodeAs(
 		return nil, perr
 	}
 
-	nexts, err := t.executeNodeCore(ctx, step, ne, f)
+	nexts, err := t.executeNodeCore(ctx, step, ne, f, ai.exec.forIteration())
 
 	// The interruption checkpoint (ADR-018, §2.2): cancellation wins over the
 	// returned error AND over success. A boundary fire (or instance terminate)
@@ -2386,10 +2509,14 @@ func (t *track) executeNodeCore(
 	step *stepInfo,
 	ne exec.NodeExecutor,
 	f *scope.Frame,
+	iteration bool,
 ) ([]*flow.SequenceFlow, error) {
 	step.state = StepExecuting
 
-	nexts, err := ne.Exec(ctx, newExecEnv(t.instance, f, t))
+	env := newExecEnv(t.instance, f, t)
+	env.iteration = iteration
+
+	nexts, err := ne.Exec(ctx, env)
 	if err != nil {
 		return nil, err
 	}
@@ -2433,6 +2560,17 @@ func (t *track) announceGatewayDecision(
 	})
 }
 
+// beginCommit says that a step begins to write its data. It waits while a record is read, so
+// that the record has the data of a step and the position behind it, or neither. The mark
+// goes when the position shows the end of the step: advance, setLoopCounter, or the
+// loop's own account of the iterations (scopeIterPost).
+func (t *track) beginCommit() {
+	t.instance.cut.RLock()
+	defer t.instance.cut.RUnlock()
+
+	t.ahead.Add(1)
+}
+
 // finalizeNodeExecution marks the step ended, enters the results-processing
 // stage, runs the producer role and commits the execution frame — the only
 // moment the node's results reach the container scope, as one atomic batch.
@@ -2454,6 +2592,9 @@ func (t *track) finalizeNodeExecution(
 		t.updateState(TrackProcessStepResults)
 	}
 
+	// ahead of the outputs: an association writes into a Data Object at once
+	t.beginCommit()
+
 	if err := t.uploadOutgoingData(ctx, step.node, f); err != nil {
 		return err
 	}
@@ -2461,6 +2602,8 @@ func (t *track) finalizeNodeExecution(
 	// take this instance's own output before the commit makes the name a
 	// shared one (ADR-025, §2.6).
 	if ai.capture != nil {
+		f.ShowOutputs()
+
 		if cerr := ai.capture(f); cerr != nil {
 			return cerr
 		}
@@ -2493,7 +2636,11 @@ func (t *track) checkFlows(flows []*flow.SequenceFlow) error {
 // (ADR-035, §2.2).
 func (t *track) advance(succs []successor) error {
 	if len(succs) == 0 {
+		// parallel iterations have steps of their own and leave this one untouched: run
+		// would take it for a step still to do
+		t.currentStep().state = StepEnded
 		t.updateState(TrackEnded)
+
 		return nil
 	}
 
@@ -2558,6 +2705,7 @@ func (t *track) advance(succs []successor) error {
 	}
 
 	t.steps = append(t.steps, &nextStep)
+	t.ahead.Store(0)
 	// the id named the work of the node just left; the next node has its own
 	t.taskID = ""
 	// and so did the pass and the results, if that node was iterated
@@ -2867,6 +3015,8 @@ func (t *track) setLoopCounter(i int) {
 	}
 
 	t.loopCounter = i
+	// the passes before this one are over
+	t.ahead.Store(0)
 }
 
 // loopCounterSnap reads the ordinal under the mutex — the loop-side

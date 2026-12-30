@@ -170,6 +170,7 @@ func (inst *Instance) restoreFrom(
 	doc *checkpoint.Document, pending *PendingTrigger,
 ) error {
 	ctx := context.Background()
+	doc = withoutHandlers(doc)
 
 	if err := inst.restoreScopes(ctx, doc); err != nil {
 		return err
@@ -186,6 +187,10 @@ func (inst *Instance) restoreFrom(
 	}
 
 	if err := inst.restoreTracks(doc, pending); err != nil {
+		return err
+	}
+
+	if err := inst.restoreFiredJoins(doc); err != nil {
 		return err
 	}
 
@@ -455,12 +460,17 @@ func (inst *Instance) restoreTracks(
 	legacy, ordinals := legacyLeafIterations(inst, doc)
 	inst.restoredLeafOrdinals = ordinals
 
+	arrivals, err := inst.recordedArrivals(doc)
+	if err != nil {
+		return err
+	}
+
 	for i := range doc.Tracks {
 		rec := &doc.Tracks[i]
 
 		// a Schema-5 parallel LEAF instance isn't a track — rebuilding it as one
 		// would re-decorate the activity, see legacyLeafIterations.
-		if legacy[rec.ID] {
+		if legacy[rec.ID] || arrivals.leftover[rec.ID] {
 			continue
 		}
 
@@ -487,6 +497,10 @@ func (inst *Instance) restoreTracks(
 
 		if err != nil {
 			return err
+		}
+
+		if a, atJoin := arrivals.at[rec.ID]; atJoin {
+			t.steps[0].inFlow, t.steps[0].joined = a.flow, a.survivor
 		}
 
 		inst.tracks[t.ID()] = t

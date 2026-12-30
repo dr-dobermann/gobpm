@@ -96,6 +96,8 @@ type scopeEntry struct {
 	tx     *activities.TransactionCharacteristics
 	node   flow.Node
 	parent scope.DataPath
+	// runID names this run of the scope for the joins in it (openScope).
+	runID string
 	// endPending is the phase of an end from inside (endScopeEarly) that came before
 	// the re-attach, which completes it too; empty if there was none.
 	endPending observability.Phase
@@ -208,13 +210,18 @@ func (ls *loopState) seedScope(
 		return
 	}
 
-	seeds := scopeSeeds(sh)
+	var seeds []successor
+
 	if isEventSubHandler(sh) {
 		seeds = handlerSeeds(sh)
+	} else {
+		for _, n := range scopeSeeds(sh) {
+			seeds = append(seeds, successor{node: n})
+		}
 	}
 
-	for _, n := range seeds {
-		nt, err := newTrack(n, ls.inst, nil)
+	for _, s := range seeds {
+		nt, err := newTrack(s.node, ls.inst, nil)
 		if err != nil {
 			ls.inst.fail(errs.New(
 				errs.M("couldn't seed sub-process scope %q", string(child)),
@@ -229,6 +236,7 @@ func (ls *loopState) seedScope(
 		// goroutine, before the run goroutine exists (the position-seeding
 		// discipline).
 		nt.scopePath = child
+		nt.steps[0].inFlow = s.inFlow
 
 		ls.inst.trackCount.Add(1)
 		ls.inst.tracks[nt.ID()] = nt
@@ -367,7 +375,7 @@ func (ls *loopState) adoptRestoredScopes(initial []*track) error {
 		// would close nothing, and the re-attach that followed would find the path
 		// free and open a SECOND scope — running the body twice, which is the
 		// failure a restore exists to prevent.
-		ls.scopes[path] = &scopeEntry{
+		ls.openScope(path, &scopeEntry{
 			host:        host,
 			node:        node,
 			tx:          bindTransaction(node),
@@ -377,7 +385,7 @@ func (ls *loopState) adoptRestoredScopes(initial []*track) error {
 			instance:    ord >= 0,
 			ordinal:     max(ord, 0),
 			endPending:  ls.recordedEnding(path),
-		}
+		})
 		ls.waiting[host.ID()] = struct{}{}
 		host.resumesPass = ord < 0 && standardLoopOf(node) != nil
 	}
@@ -531,7 +539,7 @@ func (ls *loopState) adoptRestoredGroups(initial []*track) error {
 					errs.C(errorClass, errs.InvalidState))
 			}
 
-			ls.scopes[path] = &scopeEntry{
+			ls.openScope(path, &scopeEntry{
 				host:        host,
 				node:        node,
 				tx:          bindTransaction(node),
@@ -539,7 +547,7 @@ func (ls *loopState) adoptRestoredGroups(initial []*track) error {
 				ordinal:     o.Ordinal,
 				instance:    true,
 				awaitAttach: true,
-			}
+			})
 
 			live = append(live, checkpoint.IterationEntry{
 				Ordinal: o.Ordinal, State: iterationRunning,
@@ -806,9 +814,10 @@ func ordinalAfter(s, prefix string) (int, bool) {
 // incidentHoldsScope reports whether the incident still holds its scope's
 // pin: open states do, and so does a dead letter — the token died unconsumed,
 // the scope must never settle past it (ADR-036, §2.6). While a retry runs,
-// its track holds the scope instead.
+// its track holds the scope instead. An incident of an earlier run holds nothing: the
+// present scope has only its path.
 func incidentHoldsScope(inc *incident) bool {
-	return !inc.attempting &&
+	return !inc.attempting && !inc.scopeGone &&
 		(inc.state.open() || inc.state == incidentDeadLettered)
 }
 
@@ -924,7 +933,8 @@ func (ls *loopState) completeScope(
 		return
 	}
 
-	delete(ls.scopes, path)
+	ls.cancelLeftovers(entry.runID)
+	ls.removeScope(path)
 
 	// the scope's window closed — its Event Sub-Process handlers no longer guard
 	// anything.
@@ -1047,7 +1057,7 @@ func (ls *loopState) cancelScope(
 
 	for _, p := range sub {
 		entry := ls.scopes[p]
-		delete(ls.scopes, p)
+		ls.removeScope(p)
 
 		// the canceled scope's Event Sub-Process handlers no longer guard it.
 		ls.disarmScopeHandlers(p)

@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 
+	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
@@ -10,15 +11,17 @@ import (
 )
 
 // guardEval returns an exec.GuardEval that evaluates a Complex gateway's data guard
-// (ADR-005, §2.11) against the instance's process-level data. The activation
+// (ADR-005, §2.11) against the data visible at the scope of the join. The activation
 // decision happens at a point with no per-node execution frame (a track's Activate
-// before it executes, or the loop's death-recheck), so the guard reads a fresh frame
-// opened at the root scope — the same live, frame-free read the observe reader uses.
+// before it executes, or the loop's recheck), so the guard reads a fresh frame
+// opened there: it sees what the condition of an outgoing flow of the gateway sees.
 // The count and gate identities never reach this expression; only process data does,
 // so there is no name collision.
-func (inst *Instance) guardEval(ctx context.Context) exec.GuardEval {
+func (inst *Instance) guardEval(
+	ctx context.Context, at scope.DataPath,
+) exec.GuardEval {
 	return func(cond data.FormalExpression) (bool, error) {
-		f, err := inst.sc.openFrame("complex-guard", "complex-guard")
+		f, err := inst.sc.openFrameAt("complex-guard", "complex-guard", at)
 		if err != nil {
 			return false,
 				errs.New(

@@ -145,7 +145,10 @@ One **schema-versioned document per instance**, written by the
 instance's own event loop (the single writer — every cut is consistent
 by construction) after each observable transition: activation, a node's
 completion, the wait parks (event / human task / worker job), scope
-opens, and the terminal state. The document carries:
+opens, and the terminal state. So a crash repeats at most the steps
+that were running or had just ended, and your store sees up to one
+save for each node that a token leaves; quick steps may share one.
+The document carries:
 
 - the **pinned process version** — recovery re-clones exactly the
   version the instance started from;
@@ -373,10 +376,22 @@ ever re-executes, and no construct defers the capture:
 - **Parallel MI**: exactly the still-open instances re-open at their
   recorded ordinals; completed outputs (and the holes of canceled
   slots) survive.
+- A **joining gateway**: the tokens that wait there are recorded with
+  the flow that each came by, and a gateway that has fired is recorded
+  too, so the join goes on as if there had been no restart. A record of
+  an earlier engine (schema ≤ 7) has none of this. It is restored if the
+  flows follow from where the other tokens stand; otherwise the restore
+  is refused with `the record doesn't say by which flows the tokens at
+  join … came`, because a guess could skip or repeat a step. To avoid
+  that, let instances with a token at a joining gateway finish before
+  the upgrade. An older engine refuses a record of schema 8.
 - A **resolving compensation sweep**: the remaining queue resumes in
   reverse completion order; the handler that was RUNNING re-runs (a
   handler is an effect — at-least-once over its immutable snapshot);
-  the wait-throw resumes only after the drain.
+  the wait-throw resumes only after the drain. A handler that is or
+  contains a Sub-Process runs again from its beginning: what it had
+  opened is not in the record, and an instance that it had called is
+  terminated and called anew.
 - An **Ad-Hoc Sub-Process**: the routing state — completed counts, a
   manual container's pending offer, a fired completion condition —
   restores with the container, and the next Router decision sees the

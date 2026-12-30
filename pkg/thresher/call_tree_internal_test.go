@@ -338,7 +338,12 @@ func TestAnInterruptedCascadeEndsTheWholeTree(t *testing.T) {
 	root.Status = repository.StatusTerminated
 
 	mid := low["B"]
-	editDoc(t, &mid, func(d *checkpoint.Document) { d.ParentID = "A" })
+	editDoc(t, &mid, func(d *checkpoint.Document) {
+		d.ParentID = "A"
+		// a compensation handler has called C
+		d.Calls = d.Calls[:1]
+		d.Sweeps = []checkpoint.SweepRecord{{Calls: []string{"C"}}}
+	})
 
 	// one record of the lowest level can't be used, and doesn't stop the rest
 	odd := low["D"]

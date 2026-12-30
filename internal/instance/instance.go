@@ -144,6 +144,11 @@ type Instance struct {
 	// instance, and carrying no host for a Schema ≤ 6 document, which the
 	// adoption derives instead.
 	restoredScopes []checkpoint.ScopeRecord
+	// restoredJoins are the checkpoint-recorded joins that have fired; the loop restores
+	// them at start (ADR-005, §2.4.1).
+	restoredJoins []restoredJoin
+	// graph is what the joins need of the graph of nodes (joinGraph).
+	graph *joinGraph
 	// restoredSweeps are the checkpoint-recorded resolving compensation sweeps
 	// the loop resumes at start (ADR-033, §2.10); nil for a fresh instance.
 	restoredSweeps []checkpoint.SweepRecord
@@ -176,7 +181,11 @@ type Instance struct {
 	observers  []obsReg
 	trackCount atomic.Int64
 	obsMu      sync.RWMutex
-	obsID      uint64
+	// cut keeps a step from beginning to write its data while the loop reads a record
+	// (ADR-033, §2.2). The loop takes it for the reading and never waits for a track under
+	// it; a track takes it only to set its mark (track.beginCommit).
+	cut   sync.RWMutex
+	obsID uint64
 	// dehydrationPins suppresses release while a synchronous interaction is in
 	// flight (ADR-020, §2.1). A human task is IDLE by definition, so an instance
 	// hydrated to service a Take/Complete would release again before the action

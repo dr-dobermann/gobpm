@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
@@ -89,40 +90,110 @@ func TestRecheckJoinNonReachability(t *testing.T) {
 	p, split, _, _, _ := orDiamond(t)
 	inst := newDiamondInstance(t, p)
 
+	tr, err := newTrack(split, inst, nil)
+	require.NoError(t, err)
+
 	require.NotPanics(t, func() {
-		newLoopState(inst).recheckJoin(split)
+		newLoopState(inst).recheckJoin(split, tr)
 	})
 }
 
-// TestRecheckAwaitingJoinsIteratesParked covers the death-recheck reading the loop-owned parked
-// view (SRD-028 FR-3) instead of scanning tracks: with no parked tracks it does nothing, and with
-// a parked (non-reachability) node it dedupes by node and rechecks without panicking.
-func TestRecheckAwaitingJoinsIteratesParked(t *testing.T) {
+// askedJoin is a joining node that counts how often it is asked in each scope.
+type askedJoin struct {
+	*gateways.InclusiveGateway
+	asked map[string]int
+}
+
+func (j *askedJoin) Recheck(
+	scopeID string, _ exec.FlowChecker,
+) (complete bool, survivor string, merged []string) {
+	j.asked[scopeID]++
+
+	return false, "", nil
+}
+
+// TestRecheckJoins: a join is asked once for each scope in which a token waits at
+// it, not at all if no token waits, and not for a scope that isn't due.
+func TestRecheckJoins(t *testing.T) {
+	p, _, _, _, _ := orDiamond(t)
+	inst := newDiamondInstance(t, p)
+
+	ig, err := gateways.NewInclusiveGateway()
+	require.NoError(t, err)
+
+	j := &askedJoin{InclusiveGateway: ig, asked: map[string]int{}}
+	ls := newLoopState(inst)
+
+	due := map[string]struct{}{"s1": {}, "s2": {}}
+	at := func(scopeID string) *track {
+		tr, err := newTrack(j, inst, nil)
+		require.NoError(t, err)
+
+		tr.scopeID = scopeID
+		inst.tracks[tr.ID()] = tr
+		ls.position[tr.ID()] = j
+
+		return tr
+	}
+
+	// a token that is at the join and doesn't wait there yet
+	moving := at("s1")
+
+	ls.recheckJoins(due)
+	require.Empty(t, j.asked)
+
+	ls.dropPosition(moving.ID())
+
+	for _, scopeID := range []string{"s1", "s1", "s2", "s3"} {
+		ls.parked[at(scopeID).ID()] = j
+	}
+
+	ls.recheckJoins(due)
+	require.Equal(t, map[string]int{"s1": 1, "s2": 1}, j.asked)
+}
+
+// TestConsumeTrailing covers the trailing-token branch (FIX-006, SRD-028 FR-5/FR-6): a
+// token that parks at an OR-join which has ALREADY fired is consumed (Merged), woken, and dropped
+// from the loop-owned position/parked views.
+// A scope that an owed fork holds doesn't hold the other one, and is asked once after.
+func TestAHeldScopeDoesNotHoldItsNeighbour(t *testing.T) {
 	p, split, _, _, _ := orDiamond(t)
 	inst := newDiamondInstance(t, p)
 
-	t.Run("empty parked → no-op",
-		func(t *testing.T) {
-			require.NotPanics(t, func() {
-				newLoopState(inst).recheckAwaitingJoins()
-			})
-		})
+	ig, err := gateways.NewInclusiveGateway()
+	require.NoError(t, err)
 
-	t.Run("two tracks parked at one node → one recheck, deduped",
-		func(t *testing.T) {
-			ls := newLoopState(inst)
-			ls.position = map[string]flow.Node{"t1": split, "t2": split}
-			ls.parked = map[string]flow.Node{"t1": split, "t2": split}
-			require.NotPanics(t, func() {
-				ls.recheckAwaitingJoins()
-			})
-		})
+	j := &askedJoin{InclusiveGateway: ig, asked: map[string]int{}}
+	ls := newLoopState(inst)
+	at := func(node flow.Node, scopeID string) *track {
+		tr, err := newTrack(node, inst, nil)
+		require.NoError(t, err)
+
+		tr.scopeID = scopeID
+		inst.tracks[tr.ID()] = tr
+		ls.position[tr.ID()] = node
+
+		return tr
+	}
+
+	for _, scopeID := range []string{"held", "ready"} {
+		ls.parked[at(j, scopeID).ID()] = j
+		ls.dueScopes[scopeID] = struct{}{}
+	}
+
+	mover := at(split, "held")
+	ls.forking[mover.ID()] = struct{}{}
+
+	ls.askJoins()
+	require.Equal(t, map[string]int{"ready": 1}, j.asked)
+
+	delete(ls.forking, mover.ID())
+	ls.askJoins()
+	ls.askJoins()
+	require.Equal(t, map[string]int{"ready": 1, "held": 1}, j.asked)
 }
 
-// TestRecheckParkedTrailing covers the trailing-token branch (FIX-006, SRD-028 FR-5/FR-6): a
-// token that parks at an OR-join which has ALREADY fired is consumed (Merged), woken, and dropped
-// from the loop-owned position/parked views.
-func TestRecheckParkedTrailing(t *testing.T) {
+func TestConsumeTrailing(t *testing.T) {
 	_ = data.CreateDefaultStates()
 
 	p, err := process.New("or-trailing")
@@ -152,21 +223,23 @@ func TestRecheckParkedTrailing(t *testing.T) {
 
 	// Fire the OR-join with one arrival, the other incoming flow unreachable (empty occupied).
 	inFlow := join.Incoming()[0]
-	complete, _ := join.Arrive(inFlow.ID(), "winner")
+	complete, _, err := join.Arrive("s", inFlow.ID(), "winner")
+	require.NoError(t, err)
 	require.False(t, complete, "1 of 2 incoming → not complete on arrival")
-	fired, _, _ := join.Recheck(fixedFlowChecker{occupied: map[string]bool{}})
+	fired, _, _ := join.Recheck("s", fixedFlowChecker{occupied: map[string]bool{}})
 	require.True(t, fired, "the join fires when the other branch is unreachable")
 
 	// A token now parks at the already-fired join — a trailing arrival.
 	tr, err := newTrack(join, inst, nil)
 	require.NoError(t, err)
-	require.True(t, join.IsTrailing(tr.ID()))
+	tr.scopeID = "s"
+	require.True(t, join.IsTrailing(tr.scopeID, tr.ID()))
 
 	ls := newLoopState(inst)
 	ls.position[tr.ID()] = join
 	ls.parked[tr.ID()] = join
 
-	ls.recheckParked(tr)
+	require.True(t, ls.consumeTrailing(tr, join))
 
 	require.True(t, tr.inState(TrackMerged), "a trailing token is consumed (Merged)")
 	require.NotContains(t, ls.position, tr.ID(), "dropped from the position view")
@@ -182,7 +255,7 @@ func TestRecheckParkedTrailing(t *testing.T) {
 // TestApplyEventParkedDuringShutdown covers the shutdown guard of the evParked case (SRD-028
 // FR-3): once the loop is stopping, stopAll has cleared the parked view and joins do not fire,
 // so a late park must NOT be recorded — otherwise it would leave a stale entry a later
-// recheckAwaitingJoins would walk.
+// recheckJoins would walk.
 func TestApplyEventParkedDuringShutdown(t *testing.T) {
 	p, split, _, _, _ := orDiamond(t)
 	inst := newDiamondInstance(t, p)

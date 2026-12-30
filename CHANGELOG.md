@@ -38,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: the contracts of a joining gateway in `pkg/exec` name the execution scope.**
+  `Arrive`, `Record`, `Recheck` and `IsTrailing` take the id of the scope first; `Arrive`
+  and `Record` also return an error for a wrong parameter. `SynchronizingJoin` and
+  `ActivationJoin` have two more methods, `Withdraw` and `EndScope`, from the new
+  `exec.JoinScopes`. It concerns only those who implement a join themselves or call these
+  methods. (#448)
 - **Error texts name the document of a section** (#409). `UnsupportedElementError` prints
   `BPMN §13.3.4` where it printed `spec §13.3.4`, and other errors of the BPMN converter
   and of the model name BPMN or an ADR before the section. The sections of a lane, a
@@ -52,6 +58,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own `Clone`. (#407)
 - **The diff and the clone of large wrapped lists cost less** (#407): a clone of 1000 plain
   items took 78 µs and takes 3 µs.
+- **The record of an instance has schema 8** (#450): it holds the state of the joining
+  gateways. An older engine refuses such a record. A record of an earlier version in which
+  tokens wait at a joining gateway is restored if their flows follow from the rest of it,
+  and refused otherwise. A token in a scope that isn't open in the record is refused too,
+  unless it was left at a Parallel join when that scope ended: it is dropped.
+- `exec.ReachabilityJoin` and `exec.ActivationJoin` have the new methods `HasFired` and
+  `RestoreFired`, and `ActivationJoin` has `RequiresFlows`. The arrival at a gateway
+  refuses a flow that isn't one of its incoming flows. It concerns only those who
+  implement or call these interfaces themselves. (#450)
 - `exec.WaitHolders.HoldSubscription` has a new parameter: the iteration that waits. It
   concerns only those who implement the interface themselves (#406).
 - **`service.BindInput` no longer writes into the message it is given** (#406). *The
@@ -186,6 +201,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A joining gateway inside a Sub-Process joins the branches of each iteration.** All
+  iterations shared one state of the gateway: behind an Inclusive or a Complex join the
+  steps of the later iterations were left out without an error, and parallel iterations
+  could hang. An Inclusive join also waited for branches of the neighbour iterations. A
+  token left at a Parallel join by a pass that had ended counted in the next pass. (#448)
+- **An Event Sub-Process whose start event leads straight to a joining gateway** counts
+  that branch at the gateway. (#448)
+- **An Inclusive and a Complex join wait for a token that can come by a boundary event or
+  by a Link**, and fire as soon as the last branch goes elsewhere, not only when it ends.
+  They fired without the late branch, or hung. (#448)
+- **A retry of a step that failed at a joining gateway goes on** behind the gateway; it
+  waited there for ever. A given-up incident holds the join like an open one. (#448)
+- **A canceled Transaction no longer asks its joins** while it is compensated. An
+  Inclusive join there fired, and a Complex one failed the instance. (#448)
+- **A joining gateway goes on after a restart.** The branches that had arrived, and the
+  fact that the gateway had fired, were lost: the instance hung, or the steps behind the
+  gateway were left out or ran twice. (#450)
+- **A crash repeats only the steps that were running or had just ended** (#450). An instance
+  was saved when a token began to wait or ended, but not when it went from one node to the next,
+  so tasks in a row all ran again after a restart, and so did all passes of a Standard Loop over
+  a task. Now a save follows the end of every node and of every pass. Your store gets up to one
+  more save for each; steps that are over quickly may share one.
+- **A task that iterates respects the conditions of its outgoing flows.** A Multi-Instance over a
+  task, and a loop without a single pass, took all of them, the default flow too. Now the
+  activity chooses once, when its iterations are over. (#450)
+- **The declared results of a Standard Loop and of a parallel Multi-Instance are those of their
+  iterations.** For a task whose output has another name than its item, a result was the value
+  of an earlier iteration, or empty. (#450)
+- **A trigger reaches the Event Sub-Process of every scope that waits for it.** All
+  instances of a process, and all parallel iterations of a Sub-Process, were one subscriber,
+  so a signal started the handler of one of them only, and the end of one took the others'
+  subscription away.
+- **A condition isn't asked any more after another one has interrupted its activity or
+  scope.** If two conditions were true at the start, the second one was still evaluated, and an
+  error in it failed the instance.
+- **An Event Sub-Process that can't subscribe leaves no neighbour behind**: the handlers
+  that had subscribed before it stayed in the hub after the instance had failed.
+- **A dead letter of an earlier pass doesn't hold the present one after a restart.** The pass
+  has the same path, and it never ended.
+- **A Sub-Process whose data couldn't be set at the start can be retried.** Its data scope
+  stayed open, and the retry failed.
+- **An activity with parallel iterations and no outgoing flow ends.** It ran again and
+  again without an end: such an activity at the end of a process, and every compensation
+  handler with parallel iterations.
+- **Two tokens that come to an Inclusive or a Complex join by one flow don't hang the
+  instance.** The second one was left waiting forever. A token that is absorbed in the
+  moment of its arrival can't go on beside the survivor any more. (#448)
+- **An instance comes back when a compensation handler was running.** If the handler had
+  opened a scope or called a process, the restart failed with "has no host track" or lost
+  the instance. The handler now runs again from its beginning, and what it had called is
+  terminated first. (#450)
+- **The guard of a Complex join reads the data of its iteration**, `loopCounter` for
+  example. The instance failed with "activation rule is unsatisfiable". (#448)
 - **An instance of a process with a required input comes back** from its record: when the
   event that it waits for wakes it, and when another engine takes it over. It was refused
   with "required input … is unbound at launch" and stayed active in the store for ever. Such

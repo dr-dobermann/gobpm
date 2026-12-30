@@ -68,7 +68,7 @@ func readingHandler(
 // guardWith attaches a Compensation boundary on host routing to handler,
 // returning the nodes to Add.
 func guardWith(
-	t *testing.T, host flow.ActivityNode, handler *activities.ServiceTask,
+	t *testing.T, host, handler flow.ActivityNode,
 ) []flow.Element {
 	t.Helper()
 
@@ -635,4 +635,6 @@ func TestScopeOpenSeedCommitFailure(t *testing.T) {
 	require.True(t, answered, "a refusal is an answer, not a deferral")
 	require.Error(t, reply.err)
 	require.Empty(t, ls.scopes, "the half-seeded scope is not left behind")
+	require.Equal(t, []scope.DataPath{inst.sc.root}, inst.sc.plane.OpenPaths(),
+		"a retry can open the scope")
 }

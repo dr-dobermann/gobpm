@@ -78,18 +78,18 @@ func TestParallelGatewayArrive(t *testing.T) {
 	require.Len(t, pg.Incoming(), 2)
 
 	// first arrival: not complete, the arriving track id is recorded.
-	complete, merged := pg.Arrive(f1.ID(), "track-A")
+	complete, merged := arrive(t, pg, f1.ID(), "track-A")
 	require.False(t, complete)
 	require.Nil(t, merged)
 
 	// second (completing) arrival: complete; returns the absorbed track id, not
 	// the survivor's (track-B is the completing arrival).
-	complete, merged = pg.Arrive(f2.ID(), "track-B")
+	complete, merged = arrive(t, pg, f2.ID(), "track-B")
 	require.True(t, complete)
 	require.Equal(t, []string{"track-A"}, merged)
 
 	// the arrival state reset on fire: a fresh round starts incomplete again.
-	complete, merged = pg.Arrive(f1.ID(), "track-C")
+	complete, merged = arrive(t, pg, f1.ID(), "track-C")
 	require.False(t, complete)
 	require.Nil(t, merged)
 }
@@ -120,7 +120,7 @@ func TestParallelGatewayArriveConcurrent(t *testing.T) {
 
 	for i := range 2 {
 		go func(flowID, trackID string) {
-			c, m := pg.Arrive(flowID, trackID)
+			c, m, _ := pg.Arrive("s", flowID, trackID)
 			results <- res{complete: c, merged: m}
 		}(flows[i], trackIDs[i])
 	}

@@ -2,7 +2,6 @@ package gateways
 
 import (
 	"context"
-	"sync"
 
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
@@ -13,12 +12,12 @@ import (
 
 // ParallelGateway represents a BPMN parallel (AND) gateway. Diverging, it
 // activates every outgoing flow unconditionally (a fork); converging, it
-// synchronizes its incoming flows — it owns its per-instance arrival state and
-// serializes concurrent arrivals with its own mutex (ADR-005, §2.4 / ADR-009).
+// synchronizes its incoming flows — it owns its arrival state, separate for each
+// execution scope, and serializes concurrent arrivals with its own mutex
+// (ADR-005, §2.4 and §2.4.1, ADR-009).
 type ParallelGateway struct {
-	arrived map[string]string
+	joinScopes
 	Gateway
-	mu sync.Mutex
 }
 
 // NewParallelGateway creates a new ParallelGateway.
@@ -40,7 +39,6 @@ func NewParallelGateway(opts ...options.Option) (*ParallelGateway, error) {
 
 	return &ParallelGateway{
 			Gateway: *g,
-			arrived: map[string]string{},
 		},
 		nil
 }
@@ -52,40 +50,47 @@ func NewParallelGateway(opts ...options.Option) (*ParallelGateway, error) {
 func (pg *ParallelGateway) Clone() (flow.Node, error) {
 	return &ParallelGateway{
 		Gateway: pg.clone(),
-		arrived: map[string]string{},
 	}, nil
 }
 
 // Arrive records that arrivingTrackID reached the join on incomingFlowID and
-// reports whether the join is now complete (every incoming flow has delivered a
-// token). It is atomic under the gateway's own mutex, so concurrent track
+// reports whether the join is now complete in the scope scopeID (every incoming
+// flow has delivered a token there). It is atomic under the gateway's own mutex, so concurrent track
 // arrivals are serialized.
 //
-// A non-completing arrival is recorded and returns (false, nil). The completing
-// arrival returns (true, merged) — the ids of every track absorbed into the
+// A non-completing arrival is recorded and returns false. The completing arrival
+// returns true and merged — the ids of every track absorbed into the
 // join (the completing arrival itself is the survivor and is omitted) — and
-// clears the arrival state for reuse.
+// clears the arrival state of the scope for reuse. An empty scopeID or
+// arrivingTrackID is an error.
 func (pg *ParallelGateway) Arrive(
-	incomingFlowID, arrivingTrackID string,
-) (complete bool, merged []string) {
+	scopeID, incomingFlowID, arrivingTrackID string,
+) (complete bool, merged []string, err error) {
+	if err := checkArrival(
+		"ParallelGateway.Arrive", pg.Incoming(),
+		scopeID, incomingFlowID, arrivingTrackID); err != nil {
+		return false, nil, err
+	}
+
 	pg.mu.Lock()
 	defer pg.mu.Unlock()
 
-	pg.arrived[incomingFlowID] = arrivingTrackID
+	st := pg.of(scopeID)
+	st.arrived[incomingFlowID] = []string{arrivingTrackID}
 
-	if len(pg.arrived) < len(pg.Incoming()) {
-		return false, nil
+	if len(st.arrived) < len(pg.Incoming()) {
+		return false, nil, nil
 	}
 
-	for _, id := range pg.arrived {
-		if id != arrivingTrackID {
-			merged = append(merged, id)
+	for _, ids := range st.arrived {
+		if ids[0] != arrivingTrackID {
+			merged = append(merged, ids[0])
 		}
 	}
 
-	clear(pg.arrived)
+	delete(pg.states, scopeID)
 
-	return true, merged
+	return true, merged, nil
 }
 
 // Node returns the gateway as its concrete flow node, so a track reaching it via

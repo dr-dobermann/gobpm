@@ -107,6 +107,12 @@ func (ite *IntermediateThrowEvent) SetLinkTarget(target flow.Node) {
 	ite.linkTarget = target
 }
 
+// LinkTarget returns the target catch node that SetLinkTarget has set, and nil before.
+// Only a Link throw gets one.
+func (ite *IntermediateThrowEvent) LinkTarget() flow.Node {
+	return ite.linkTarget
+}
+
 // Clone returns a per-instance copy of the event.
 func (ite *IntermediateThrowEvent) Clone() (flow.Node, error) {
 	te, err := ite.clone()

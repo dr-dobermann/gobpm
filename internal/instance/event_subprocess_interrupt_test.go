@@ -370,7 +370,10 @@ func TestSharedInterruptingBudget(t *testing.T) {
 		ls.scopeInterrupted[scope.EmptyDataPath] = true // a prior fire spent it
 
 		ls.fireScopeHandler(t.Context(),
-			trackEvent{kind: evScopeHandlerFire, node: es})
+			trackEvent{
+				kind:    evScopeHandlerFire,
+				handler: ls.scopeHandlers[scope.EmptyDataPath][0],
+			})
 
 		require.False(t, rec.handlerPhases()[observability.PhaseFired],
 			"the spent budget suppresses the second event-sub fire")

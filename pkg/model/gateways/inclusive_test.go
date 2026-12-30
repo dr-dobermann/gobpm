@@ -260,68 +260,66 @@ func convergingOR(t *testing.T, n int) (*gateways.InclusiveGateway, []*flow.Sequ
 func TestORJoinArriveAllMarked(t *testing.T) {
 	ig, flows := convergingOR(t, 2)
 
-	complete, merged := ig.Arrive(flows[0].ID(), "t1")
+	complete, merged := arrive(t, ig, flows[0].ID(), "t1")
 	require.False(t, complete)
 	require.Nil(t, merged)
 
 	// the second (last) arrival marks every flow → fire; survivor is the live
 	// arriving track (last-in), t1 is merged.
-	complete, merged = ig.Arrive(flows[1].ID(), "t2")
+	complete, merged = arrive(t, ig, flows[1].ID(), "t2")
 	require.True(t, complete)
 	require.Equal(t, []string{"t1"}, merged)
 
 	// already fired → a further arrival is a no-op.
-	complete, _ = ig.Arrive(flows[0].ID(), "t3")
+	complete, _ = arrive(t, ig, flows[0].ID(), "t3")
 	require.False(t, complete)
 }
 
 func TestORJoinArriveParks(t *testing.T) {
 	ig, flows := convergingOR(t, 3)
 
-	complete, merged := ig.Arrive(flows[0].ID(), "t1")
+	complete, merged := arrive(t, ig, flows[0].ID(), "t1")
 	require.False(t, complete)
 	require.Nil(t, merged)
 
 	// a duplicate arrival on the same flow is ignored (still parked).
-	complete, _ = ig.Arrive(flows[0].ID(), "t1")
+	complete, _ = arrive(t, ig, flows[0].ID(), "t1")
 	require.False(t, complete)
 }
 
 func TestORJoinRecheckFiresFirstIn(t *testing.T) {
 	ig, flows := convergingOR(t, 3)
 
-	ig.Arrive(flows[0].ID(), "t1")
-	ig.Arrive(flows[1].ID(), "t2") // 2 of 3 marked → parked
+	arrive(t, ig, flows[0].ID(), "t1")
+	arrive(t, ig, flows[1].ID(), "t2") // 2 of 3 marked → parked
 
 	// the remaining flow is unreachable → fire; survivor is the earliest arrival
 	// (first-in, t1), the rest are merged.
-	complete, survivor, merged := ig.Recheck(stubChecker{reachable: nil})
+	complete, survivor, merged := ig.Recheck("s", stubChecker{reachable: nil})
 	require.True(t, complete)
 	require.Equal(t, "t1", survivor)
 	require.Equal(t, []string{"t2"}, merged)
 
 	// already fired → a further recheck is a no-op.
-	complete, _, _ = ig.Recheck(stubChecker{reachable: nil})
+	complete, _, _ = ig.Recheck("s", stubChecker{reachable: nil})
 	require.False(t, complete)
 }
 
 func TestORJoinRecheckNotComplete(t *testing.T) {
 	ig, flows := convergingOR(t, 3)
-	ig.Arrive(flows[0].ID(), "t1") // parked; f2, f3 un-marked
+	arrive(t, ig, flows[0].ID(), "t1") // parked; f2, f3 un-marked
 
 	// an un-marked flow is still reachable → not complete.
-	complete, _, _ := ig.Recheck(
-		stubChecker{reachable: []*flow.SequenceFlow{flows[2]}})
+	complete, _, _ := ig.Recheck("s", stubChecker{reachable: []*flow.SequenceFlow{flows[2]}})
 	require.False(t, complete)
 
 	// a reachability error is treated conservatively → not complete.
-	complete, _, _ = ig.Recheck(
-		stubChecker{err: errs.New(errs.M("boom"), errs.C("test", errs.OperationFailed))})
+	complete, _, _ = ig.Recheck("s", stubChecker{err: errs.New(errs.M("boom"), errs.C("test", errs.OperationFailed))})
 	require.False(t, complete)
 
 	// no arrival yet (empty order) → not complete.
 	idle, _ := convergingOR(t, 2)
-	complete, _, _ = idle.Recheck(stubChecker{})
+	complete, _, _ = idle.Recheck("s", stubChecker{})
 	require.False(t, complete)
 }
 

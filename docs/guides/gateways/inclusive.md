@@ -78,21 +78,28 @@ you never call these yourself:
 
 ```go
 type ReachabilityJoin interface {
-    SynchronizingJoin // Arrive(incomingFlowID, arrivingTrackID) (complete bool, merged []string)
-    Recheck(fc FlowChecker) (complete bool, survivor string, merged []string)
-    IsTrailing(arrivingTrackID string) bool
+    SynchronizingJoin // Arrive(scopeID, incomingFlowID, arrivingTrackID) (complete bool, merged []string, err error)
+    Recheck(scopeID string, fc FlowChecker) (complete bool, survivor string, merged []string)
+    IsTrailing(scopeID, arrivingTrackID string) bool
 }
 ```
 
 | Member | Role |
 |---|---|
-| `Arrive(flowID, trackID)` | record a token arriving on `flowID`; report count-only completion (every incoming flow marked) and the merged track ids. |
-| `Recheck(fc)` | re-prune now-unreachable incoming flows via the loop's `exec.FlowChecker` and fire without a new arrival — this is what lets an OR-join stop waiting on a branch that was never taken. |
-| `IsTrailing(trackID)` | report a late arrival that reached the join after a reachability fire, so the loop consumes rather than parks it. |
+| `Arrive(scopeID, flowID, trackID)` | record a token arriving on `flowID`; report count-only completion (every incoming flow marked) and the merged track ids. |
+| `Recheck(scopeID, fc)` | re-prune now-unreachable incoming flows via the loop's `exec.FlowChecker` and fire without a new arrival — this is what lets an OR-join stop waiting on a branch that was never taken. |
+| `IsTrailing(scopeID, trackID)` | report a late arrival that reached the join after a reachability fire, so the loop consumes rather than parks it. |
+| `Withdraw(scopeID, trackID)` | take back the arrival of a canceled token. |
+| `EndScope(scopeID)` | forget the arrivals of a scope that is over. |
 
-The join owns its per-instance arrival state under its own mutex (ADR-005,
+`scopeID` names one run of an execution scope: each iteration of a Sub-Process has
+its own, so the iterations share the node and not its arrivals (ADR-005, §2.4.1).
+
+The join owns its arrival state under its own mutex (ADR-005,
 §2.4 / ADR-009); the instance loop supplies reachability and re-checks the join
-when a token parks at it and on every token death.
+when a token parks at it and whenever a token of its scope leaves a node. A token counts too if a
+boundary event of its activity or a Link leads to the join, and so does a failed step
+until its incident is resolved.
 
 ## Build it
 

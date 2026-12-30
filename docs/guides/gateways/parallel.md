@@ -154,7 +154,8 @@ The engine drives the gateway through these — you rarely call them directly:
 | Method | Role |
 |---|---|
 | `Exec(ctx, re) ([]*flow.SequenceFlow, error)` | activate **every** outgoing flow unconditionally (§13.4.1) — no condition, no default, cannot fail. Drives both the diverging split (1→N) and the surviving track's continuation past a join. |
-| `Arrive(incomingFlowID, arrivingTrackID string) (complete bool, merged []string)` | record a token arriving at the join; report whether every incoming flow has now delivered. Atomic under the gateway's own mutex. |
+| `Arrive(scopeID, incomingFlowID, arrivingTrackID string) (complete bool, merged []string, err error)` | record a token arriving at the join in one execution scope; report whether every incoming flow has now delivered there. Atomic under the gateway's own mutex. |
+| `Withdraw(scopeID, trackID string)` / `EndScope(scopeID string)` | take back the arrival of a canceled token; forget the arrivals of a scope that is over. |
 | `Node() flow.Node` | return the concrete `ParallelGateway` so a track dispatches it as a `NodeExecutor`, not the embedded base `Gateway`. |
 | `Clone() (flow.Node, error)` | per-instance copy — shared immutable config, fresh arrival state. |
 | `Direction() GDirection` / `NodeType()` | introspection (inherited from `Gateway`). |
@@ -171,7 +172,7 @@ Behavior worth knowing:
   completing arrival (once every incoming flow has delivered) returns
   `complete=true` with `merged` — the ids of every track absorbed into the join;
   the completing arrival itself is the survivor and continues onward.
-- **Concurrency-safe.** Because the gateway owns its per-instance arrival state
+- **Concurrency-safe.** Because the gateway owns its arrival state, separate for each execution scope,
   and serializes concurrent arrivals with its own lock, two branches finishing at
   the same moment are handled correctly — exactly one token leaves the join.
 - **Scaling.** Add more `(split → workerN)` and `(workerN → join)` pairs; the

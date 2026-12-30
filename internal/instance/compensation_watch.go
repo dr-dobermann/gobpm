@@ -348,8 +348,13 @@ func (ls *loopState) finishSweep(ctx context.Context, sweep *compSweep) {
 // ADR-033, §2.3, well-defined over the immutable snapshot) — the parked
 // thrower re-registers for the drain's sentinel, and a Transaction-abort
 // sweep re-marks its scope aborting so residual drains keep deferring to
-// finalizeTransaction. Runs on the loop goroutine, after the initial spawns.
+// finalizeTransaction. What the interrupted handlers had called is ended first, also for
+// a sweep whose scope is canceled. Runs on the loop goroutine, after the initial spawns.
 func (ls *loopState) adoptRestoredSweeps(ctx context.Context) error {
+	if err := ls.endHandlerCalls(); err != nil {
+		return err
+	}
+
 	for i := range ls.inst.restoredSweeps {
 		rec := &ls.inst.restoredSweeps[i]
 

@@ -443,6 +443,7 @@ func waitingRecord(
 		Status:     "Active",
 		Tracks: []checkpoint.TrackRecord{{
 			ID: "t-1", State: "TrackDehydrated", NodeID: p.ID() + "-wait",
+			ScopePath: "/" + p.Name(),
 		}},
 	}
 

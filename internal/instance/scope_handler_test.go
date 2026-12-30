@@ -13,6 +13,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/stretchr/testify/require"
@@ -248,17 +249,20 @@ func TestScopeHandlerWatchHubFire(t *testing.T) {
 	start, def, ok := triggeredStartOf(es)
 	require.True(t, ok)
 
+	be, err := foundation.NewBaseElement()
+	require.NoError(t, err)
+
 	inst := &Instance{
-		events: make(chan trackEvent, 1), loopDone: make(chan struct{}),
+		BaseElement: *be,
+		events:      make(chan trackEvent, 1), loopDone: make(chan struct{}),
 	}
 	w := &scopeHandlerWatch{inst: inst, handler: es, start: start, def: def}
 
-	require.Equal(t, start.ID(), w.ID())
 	require.NoError(t, w.ProcessEvent(t.Context(), def))
 
 	ev := <-inst.events
 	require.Equal(t, evScopeHandlerFire, ev.kind)
-	require.Equal(t, es.ID(), ev.node.ID())
+	require.Same(t, w, ev.handler)
 }
 
 // TestArmScopeHandlersRegisterError (SRD-052 FR-5): a hub registration failure
@@ -342,7 +346,10 @@ func TestApplyRoutesScopeHandlerFire(t *testing.T) {
 	ls.stopping = true // the fire is dropped while terminating (no state touched)
 
 	require.NotPanics(t, func() {
-		ls.apply(t.Context(), trackEvent{kind: evScopeHandlerFire, node: es})
+		ls.apply(t.Context(), trackEvent{
+			kind:    evScopeHandlerFire,
+			handler: ls.scopeHandlers[scope.EmptyDataPath][0],
+		})
 	})
 	require.False(t, rec.handlerPhases()[observability.PhaseFired],
 		"a fire while stopping is dropped")
@@ -370,21 +377,134 @@ func TestScopeHandlerFireGuards(t *testing.T) {
 	}
 	ls.scopeHandlers[scope.EmptyDataPath] = []*scopeHandlerWatch{w}
 
-	// unarmed node (unknown to handlerWatchFor) — a benign no-op.
-	other := sigEventSub(t, "other", &atomic.Int32{})
-	require.NotPanics(t, func() {
-		ls.fireScopeHandler(t.Context(), trackEvent{
-			kind: evScopeHandlerFire, node: other,
+	// a watch of the same node that isn't armed, and none at all — benign no-ops.
+	late := *w
+	for _, unarmed := range []*scopeHandlerWatch{&late, nil} {
+		require.NotPanics(t, func() {
+			ls.fireScopeHandler(t.Context(), trackEvent{
+				kind: evScopeHandlerFire, handler: unarmed,
+			})
 		})
-	})
+	}
 
 	// the scope's budget is already spent — the fire is suppressed (FR-6).
 	ls.scopeInterrupted[scope.EmptyDataPath] = true
 	require.NotPanics(t, func() {
 		ls.fireScopeHandler(t.Context(), trackEvent{
-			kind: evScopeHandlerFire, node: es,
+			kind: evScopeHandlerFire, handler: w,
 		})
 	})
 	require.False(t, rec.handlerPhases()[observability.PhaseFired],
 		"neither guarded fire reaches the report")
+}
+
+// spyProducer keeps the subscribers of the hub and refuses the registration number failOn.
+type spyProducer struct {
+	recordingProducer
+	failOn, calls int
+	live          map[string]struct{}
+}
+
+func (p *spyProducer) RegisterEvent(
+	proc eventproc.EventProcessor, d flow.EventDefinition,
+) error {
+	if p.calls++; p.calls == p.failOn {
+		return errRegRejected
+	}
+
+	p.live[proc.ID()+d.ID()] = struct{}{}
+
+	return nil
+}
+
+func (p *spyProducer) UnregisterEvent(proc eventproc.EventProcessor, id string) error {
+	delete(p.live, proc.ID()+id)
+
+	return nil
+}
+
+// A handler that can't be armed stops the instance, and the ones armed before it leave the
+// hub.
+func TestAFailedArmWithdrawsTheEarlierHandlers(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	p := inProcess(t, holdCalls().task(t, "main"))
+	require.NoError(t, p.Add(sigEventSub(t, "first", &atomic.Int32{})))
+	require.NoError(t, p.Add(sigEventSub(t, "second", &atomic.Int32{})))
+
+	s, err := snapshot.New(p)
+	require.NoError(t, err)
+
+	hub := &spyProducer{failOn: 2, live: map[string]struct{}{}}
+	inst, err := New(s, scope.EmptyDataPath, enginert.Default(), hub, nil)
+	require.NoError(t, err)
+
+	runToDone(t, inst)
+	require.Equal(t, Terminated, inst.State())
+	require.Equal(t, 2, hub.calls)
+	require.Empty(t, hub.live)
+}
+
+// Two conditions are true when they are armed. The first one interrupts and disarms the
+// second, which isn't even asked then.
+func TestAnInterruptionAtTheArmEndsTheArming(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	yes, evals := true, 0
+	cond := func() *events.ConditionalEventDefinition {
+		return mustCondDef(t, condExpr(t, &yes, &evals))
+	}
+
+	t.Run("event sub-processes", func(t *testing.T) {
+		evals = 0
+
+		p := inProcess(t, holdCalls(1).task(t, "main"))
+		ran := holdCalls()
+
+		for _, name := range []string{"first", "second"} {
+			h, err := activities.NewSubProcess(name, activities.WithTriggeredByEvent())
+			require.NoError(t, err)
+			start, err := events.NewStartEvent(name+"-start",
+				events.WithConditionalTrigger(cond()))
+			require.NoError(t, err)
+
+			task, end := ran.task(t, name+"-task"), endEvent(t, name+"-end")
+			for _, e := range []flow.Element{start, task, end} {
+				require.NoError(t, h.Add(e))
+			}
+
+			linkAll(t, [2]flow.Element{start, task}, [2]flow.Element{task, end})
+			require.NoError(t, p.Add(h))
+		}
+
+		inst, _ := startJoins(t, p)
+		requireJoinsCompleted(t, inst)
+		require.EqualValues(t, 1, ran.calls.Load())
+		require.Equal(t, 1, evals)
+	})
+
+	t.Run("boundary events", func(t *testing.T) {
+		evals = 0
+
+		host := holdCalls(1).task(t, "main")
+		p := inProcess(t, host)
+		ran := holdCalls()
+
+		for _, name := range []string{"first", "second"} {
+			b, err := events.NewBoundaryEvent(name, host, cond(), true)
+			require.NoError(t, err)
+
+			task, end := ran.task(t, name+"-task"), endEvent(t, name+"-end")
+			for _, e := range []flow.Element{b, task, end} {
+				require.NoError(t, p.Add(e))
+			}
+
+			linkAll(t, [2]flow.Element{b, task}, [2]flow.Element{task, end})
+		}
+
+		inst, _ := startJoins(t, p)
+		requireJoinsCompleted(t, inst)
+		require.EqualValues(t, 1, ran.calls.Load())
+		require.Equal(t, 1, evals)
+	})
 }

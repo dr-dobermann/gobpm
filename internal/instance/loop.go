@@ -56,7 +56,7 @@ type loopState struct {
 	position map[string]flow.Node
 	// parked is the loop-owned parked-at-join view (ADR-017, §2): trackID → join node, for tracks
 	// suspended at a reachability/Complex join (TrackAwaitSync). Seeded on evParked from position,
-	// cleared when the track resumes-and-moves, is merged away, or ends. recheckAwaitingJoins
+	// cleared when the track resumes-and-moves, is merged away, or ends. recheckJoins
 	// iterates this map instead of scanning inst.tracks for the AwaitSync state.
 	parked map[string]flow.Node
 	// watchers is the loop-owned boundary-subscription view (ADR-006, §2.3): trackID → the
@@ -102,6 +102,8 @@ type loopState struct {
 	// queue). Opened by an activity instance's executor, drained by the
 	// terminal-event accounting, closed + host-resumed at zero.
 	scopes map[scope.DataPath]*scopeEntry
+	// dueScopes are the runs of scopes whose joins have to be asked again (askJoins).
+	dueScopes map[string]struct{}
 	// ledgers is the per-scope compensation completion ledger (ADR-026, §2.1):
 	// completion-ordered compensable entries with their data snapshots, keyed by
 	// the scope path they completed in (the root path included — it has no
@@ -137,6 +139,8 @@ type loopState struct {
 	// of the same node open distinct scopes instead of queueing behind one path.
 	// Monotonic, loop-owned.
 	handlerSeq int
+	// scopeRuns counts the scopes that have been opened, to number their runs.
+	scopeRuns int
 	// active counts the tracks whose run goroutine has not yet reported a
 	// terminal event; the loop exits when it returns to zero.
 	active int
@@ -181,6 +185,7 @@ func newLoopState(inst *Instance) *loopState {
 		iter:             map[string]*iterMirror{},
 		answered:         map[string]struct{}{},
 		forking:          map[string]struct{}{},
+		dueScopes:        map[string]struct{}{},
 		ledgers:          map[scope.DataPath][]*ledgerEntry{},
 		sweeps:           map[string]*sweepRun{},
 	}
@@ -200,6 +205,10 @@ func (inst *Instance) adoptRestored(
 	}
 
 	err := ls.adoptRestoredScopes(initial)
+	if err == nil {
+		err = ls.adoptRestoredJoins()
+	}
+
 	if err == nil {
 		err = ls.adoptRestoredAdHoc(initial)
 	}
@@ -399,6 +408,9 @@ func (inst *Instance) loop(ctx context.Context, initial []*track) {
 			// taskReq.
 			ls.handleScopeRequest(ctx, req)
 		}
+
+		// a request may have taken a token off its node too
+		ls.askJoins()
 	}
 
 	ls.exitLoop(ctx)
@@ -520,10 +532,26 @@ func (ls *loopState) finish(ctx context.Context) {
 // A restored track has no cancel until it is spawned, and a track spawned before
 // it may already interrupt it.
 func (ls *loopState) interrupt(t *track) {
+	t.joinGate.Lock()
 	t.interrupted = true
+	t.joinGate.Unlock()
 
 	if t.cancel != nil {
 		t.cancel()
+	}
+
+	// a dead track has nothing at a join, and it has no position
+	if _, live := ls.position[t.ID()]; live {
+		ls.withdrawArrival(t)
+	}
+
+	delete(ls.parked, t.ID())
+
+	// a running track may have moved on already, and the event of that move needs the
+	// position for the compensation ledger
+	if !t.running {
+		cancelAtJoin(t)
+		ls.dropPosition(t.ID())
 	}
 
 	ls.flipNotParked(t)
@@ -592,6 +620,7 @@ func (ls *loopState) spawn(ctx context.Context, t *track) {
 
 	ls.active++
 	t.running = true
+	t.scopeID = ls.runIDOf(t.scopePath)
 	ls.incScope(t)
 
 	// Seed the track's initial position on the loop goroutine, BEFORE its run goroutine starts
@@ -726,7 +755,10 @@ func (ls *loopState) forget() {
 	clear(ls.msgIdx)
 	ls.conds = nil
 	ls.retryC = nil
-	clear(ls.scopes)
+	for path := range ls.scopes {
+		ls.removeScope(path)
+	}
+
 	clear(ls.scopeInterrupted)
 	clear(ls.position)
 	clear(ls.parked)
@@ -756,6 +788,7 @@ func (ls *loopState) apply(ctx context.Context, ev trackEvent) {
 	}
 
 	ls.applyOwned(ctx, ev)
+	ls.askJoins()
 }
 
 // applyOwned is apply for an instance that this engine has.
@@ -805,21 +838,12 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 		// the track's run() returned — its activity window (if any) is over, so
 		// tear down the boundaries that guarded it.
 		ls.disarmBoundaries(ev.track.ID())
-		ls.recheckAwaitingJoins()
 
 	case evAwaiting:
-		// the track reached a synchronizing join, did not complete it, and its goroutine
-		// returned — no longer active, but retained as awaiting until the join fires (ADR-005,
-		// §2.4). Clear any index entry so it never outlives the track. Its token is still Alive
-		// at the join, so it STAYS in position (not in parked — AwaitingMerge is a Parallel
-		// join, not the AwaitSync reachability park).
-		ls.active--
-		ls.decScope(ctx, ev.track)
-		ls.clearMsgIdx(ev.track)
+		ls.applyAwaiting(ctx, ev.track)
 
 	case evMerged:
 		ls.applyMerged(ev)
-		ls.recheckAwaitingJoins()
 
 	case evParked:
 		ls.applyParked(ev)
@@ -863,6 +887,23 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 	}
 }
 
+// applyAwaiting handles a track that has reached a synchronizing join and did not complete
+// it: its goroutine has returned, so it is no longer active, but it is retained as awaiting
+// until the join fires (ADR-005, §2.4). Its token is still Alive at the join, so it STAYS
+// in position (not in parked — AwaitingMerge is a Parallel join, not the AwaitSync
+// reachability park), unless the track was canceled meanwhile. The index entry is cleared
+// so that it never outlives the track. Called only from apply.
+func (ls *loopState) applyAwaiting(ctx context.Context, t *track) {
+	ls.active--
+	ls.decScope(ctx, t)
+	ls.clearMsgIdx(t)
+
+	if t.interrupted {
+		cancelAtJoin(t)
+		ls.clearPosition(t)
+	}
+}
+
 // applyStop ends the work of the whole instance.
 func (ls *loopState) applyStop(ev trackEvent) {
 	if ev.kind == evGiveUp {
@@ -891,6 +932,7 @@ func (ls *loopState) applyMoved(ctx context.Context, ev trackEvent) {
 	}
 	ls.disarmBoundaries(ev.track.ID())
 	ls.position[ev.track.ID()] = ev.node
+	ls.joinsDue(ev.track.ID())
 	delete(ls.parked, ev.track.ID())
 	ls.armBoundaries(ctx, ev.track, ev.node)
 	// a retry attempt moving past its incident's node closed the incident — the
@@ -1212,7 +1254,7 @@ func (ls *loopState) clearMsgIdx(tr *track) {
 // (Ended / Failed / Merged-absorbed) no longer holds a token, so it must not count as an
 // occupied node or a parked-at-join arrival.
 func (ls *loopState) clearPosition(tr *track) {
-	delete(ls.position, tr.ID())
+	ls.dropPosition(tr.ID())
 	delete(ls.parked, tr.ID())
 }
 
@@ -1414,7 +1456,12 @@ func (ls *loopState) applyParked(ev trackEvent) {
 	}
 
 	ls.parked[ev.track.ID()] = ev.node
-	ls.recheckParked(ev.track)
+
+	// the arrival may complete the join, or a never-taken branch may already be
+	// unreachable: the join decides after this event
+	if !ls.consumeTrailing(ev.track, ev.node) {
+		ls.joinsDue(ev.track.ID())
+	}
 }
 
 // applyFailed handles a track failure on the loop goroutine (ADR-018, §2.4). It
@@ -1523,79 +1570,90 @@ func (ls *loopState) applyMerged(ev trackEvent) {
 		// transition into AwaitSync and could miss it, hanging the instance.
 		m.parkCh <- struct{}{}
 	}
+
+	if ev.owed {
+		ev.track.movesOwed.Add(-1)
+	}
 }
 
-// recheckAwaitingJoins re-evaluates every reachability join currently holding a
-// parked (AwaitSync) track — the death-trigger: a token death can make an
-// un-marked incoming flow unreachable and fire a join that has no further arrival
-// to ride (ADR-005, §2.10, fixing Camunda 7's arrival-only hang). Called only
-// from the loop goroutine on a track end / merge.
-func (ls *loopState) recheckAwaitingJoins() {
-	seen := map[string]bool{}
+// recheckJoins re-evaluates every reachability join at which a token of one of the scopes
+// waits (ADR-005, §2.10, fixing Camunda 7's arrival-only hang). Each join is asked once
+// for each scope. Called only by askJoins.
+func (ls *loopState) recheckJoins(scopeIDs map[string]struct{}) {
+	type joinInScope struct{ nodeID, scopeID string }
+
+	seen := map[joinInScope]bool{}
 
 	// parked holds exactly the AwaitSync tracks (id → join node), so the loop reads its own
 	// view instead of scanning inst.tracks for the state cross-goroutine.
-	for _, node := range ls.parked {
-		if seen[node.ID()] {
+	for id, node := range ls.parked {
+		t := ls.inst.tracks[id]
+		if t == nil {
 			continue
 		}
 
-		seen[node.ID()] = true
-		ls.recheckJoin(node)
+		if _, due := scopeIDs[t.scopeID]; !due {
+			continue
+		}
+
+		key := joinInScope{nodeID: node.ID(), scopeID: t.scopeID}
+		if seen[key] {
+			continue
+		}
+
+		seen[key] = true
+		ls.recheckJoin(node, t)
 	}
 }
 
-// recheckParked handles a track that just parked at a reachability join. If the join
-// already fired without recording this track (a late arrival deemed unreachable by an
-// earlier fire), the track is a trailing token: consume it (ADR-005, §2.10): flip it to
-// Merged and wake it, so its goroutine returns. Otherwise recheck the join — a
-// never-taken branch may already be unreachable, firing it now with no token death.
-func (ls *loopState) recheckParked(t *track) {
-	// the join node is the one the track parked on, recorded in the loop-owned parked view
-	// by the evParked case — no currentStep cross-read.
-	node := ls.parked[t.ID()]
-
-	if rj, ok := node.(exec.ReachabilityJoin); ok && rj.IsTrailing(t.ID()) {
-		t.updateState(TrackMerged)
-		// a trailing token is consumed (Merged) — drop it from the position/parked views so
-		// it stops counting: a Merged track is excluded.
-		ls.clearPosition(t)
-		t.parkCh <- struct{}{}
-
-		return
+// consumeTrailing ends a track that has parked at a reachability join which had already
+// fired without it (a late arrival deemed unreachable by an earlier fire): it is flipped
+// to Merged and woken, so its goroutine returns (ADR-005, §2.10). False if the track is
+// no trailing token.
+func (ls *loopState) consumeTrailing(t *track, node flow.Node) bool {
+	rj, ok := node.(exec.ReachabilityJoin)
+	if !ok || !rj.IsTrailing(t.scopeID, t.ID()) {
+		return false
 	}
 
-	ls.recheckJoin(node)
+	t.updateState(TrackMerged)
+	ls.clearPosition(t)
+	t.parkCh <- struct{}{}
+
+	return true
 }
 
-// recheckJoin re-evaluates a parked reachability join (OR-join) against the live
-// token positions and fires it when no un-marked incoming flow can still receive a
-// token (ADR-005, §2.10), or — for a complex (activation) join — aborts the instance
-// when the rule is unsatisfiable (ADR-005, §2.11). stopAll is the loop's terminate
+// recheckJoin re-evaluates a reachability join (OR-join) at which t waits against the
+// live token positions of the scope of t (ADR-005, §2.4.1) and fires it when no un-marked
+// incoming flow can still receive a token (ADR-005, §2.10), or — for a complex
+// (activation) join — aborts the instance when the rule is unsatisfiable (ADR-005,
+// §2.11). stopAll is the loop's terminate
 // action, invoked on an abort so termination does not race the resulting track-end
 // events (inst.fail alone only cancels ctx, leaving `stopping` unset). Called only
 // from the loop goroutine.
-func (ls *loopState) recheckJoin(node flow.Node) {
+func (ls *loopState) recheckJoin(node flow.Node, t *track) {
 	// The loop-owned position/parked maps drive BOTH the in-transit guard and the reachability
 	// the decision below uses (joinPositions), so they can't disagree — and neither reads a
 	// track cross-goroutine. An imminent arrival — a live token already on the join node but
 	// not yet parked (between its evMoved onto the join and its evParked) — is invisible to
 	// the backward reachability (it sits at the excluded join) and is not yet marked. Defer:
-	// it re-triggers this recheck via its own evParked once it parks.
-	occupied, inTransit := joinPositions(node, ls.position, ls.parked)
+	// its own evParked asks the join again once it parks.
+	occupied, inTransit := joinPositions(
+		node, ls.scopePositions(t.scopeID), ls.parked)
 	if inTransit {
 		return
 	}
 
-	fc := fixedFlowChecker{occupied: occupied}
+	fc := fixedFlowChecker{occupied: occupied, links: ls.inst.joinGraph().links}
 
 	switch j := node.(type) {
 	case exec.ActivationJoin:
 		// Complex gateway: the loop owns the fire/abort decision (with guard
-		// evaluation). A death can only make the activation unsatisfiable — never
-		// newly fire it — so the abort path lives here; firing resumes the parked
-		// survivor via fireOrJoin.
-		dec, err := j.Recheck(ls.inst.guardEval(ls.inst.ctx), fc)
+		// evaluation). A token that leaves can make the activation unsatisfiable, and it can
+		// have changed the data that a guard reads, so the join may fire too; firing resumes
+		// the parked survivor via fireOrJoin.
+		dec, err := j.Recheck(t.scopeID,
+			ls.inst.guardEval(ls.inst.ctx, t.scopePath), fc)
 
 		switch {
 		case err != nil:
@@ -1615,7 +1673,7 @@ func (ls *loopState) recheckJoin(node flow.Node) {
 		}
 
 	case exec.ReachabilityJoin:
-		if complete, survivor, merged := j.Recheck(fc); complete {
+		if complete, survivor, merged := j.Recheck(t.scopeID, fc); complete {
 			ls.fireOrJoin(survivor, merged)
 		}
 	}
@@ -1637,6 +1695,7 @@ func (ls *loopState) fireOrJoin(survivorID string, merged []string) {
 		observability.AttrTrackID, survivorID,
 		"merged", len(merged))
 
+	survivor.markSurvivor()
 	ls.applyMerged(trackEvent{track: survivor, mergedIDs: merged})
 
 	survivor.parkCh <- struct{}{}

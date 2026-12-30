@@ -51,7 +51,15 @@ import (
 // need: an absent HostTrack falls back to searching the restored track table,
 // precedence rule included. New documents are read by lookup, which is what
 // lets the search retire once Schema 6 leaves support.
-const CurrentSchema = 7
+//
+// 7 → 8 added the state of the joins (ADR-005, §2.4.1): the flow of a token at a
+// converging join, the mark of its survivor and the joins that have fired. An incident
+// says that its scope is gone. The children that a running compensation handler has called
+// moved from Calls into SweepRecord.Calls, and what the handler has opened isn't recorded;
+// Children returns all of them. A Schema ≤ 7 document has none of this. Its waiting tokens
+// get the free flows if their number leaves no doubt; otherwise it refuses to restore
+// (ADR-033, §2.10).
+const CurrentSchema = 8
 
 // Document is one instance's durable state (ADR-033, §2.1): identity + the
 // version pin, status, the scope table, conversation keys, the compensation
@@ -150,6 +158,9 @@ type Document struct {
 	// table's AdHocActivity assignments (ADR-033, §2.1).
 	AdHoc []AdHocRecord `json:"adhoc,omitempty"`
 
+	// FiredJoins are the joins that have fired in an open scope (Schema 8).
+	FiredJoins []JoinRecord `json:"fired_joins,omitempty"`
+
 	Schema  int `json:"schema"`
 	Version int `json:"version"` // the version pin (ADR-033, §2.1, item 1)
 }
@@ -176,6 +187,9 @@ type IncidentRecord struct {
 	Prev       []string        `json:"prev,omitempty"`
 	Data       json.RawMessage `json:"data,omitempty"`
 	Attempts   int             `json:"attempts"`
+	// ScopeGone says that the run of the scope in which the step failed is over. The
+	// path may name a later run by now. A document without it reads as before.
+	ScopeGone bool `json:"scope_gone,omitempty"`
 }
 
 // ScopeRecord is one open scope: its path, the codec-encoded data
@@ -270,10 +284,41 @@ type TrackRecord struct {
 	// every other track.
 	AdHocActivity string `json:"adhoc_activity,omitempty"`
 
+	// InFlow is the flow that brought the token to a converging join (Schema 8); empty
+	// at any other node.
+	InFlow string `json:"in_flow,omitempty"`
+
 	Prev      []string `json:"prev,omitempty"`
 	MsgDefIDs []string `json:"msg_def_ids,omitempty"`
 
 	LoopCounter int `json:"loop_counter,omitempty"`
+
+	// Survivor says that the token has passed the synchronization of the join at its
+	// node and goes on into the node (Schema 8).
+	Survivor bool `json:"survivor,omitempty"`
+}
+
+// Children returns the ids of the instances that this one has called and that haven't
+// returned, those of a compensation handler included.
+func (d *Document) Children() []string {
+	var ids []string
+
+	for i := range d.Calls {
+		ids = append(ids, d.Calls[i].ChildID)
+	}
+
+	for i := range d.Sweeps {
+		ids = append(ids, d.Sweeps[i].Calls...)
+	}
+
+	return ids
+}
+
+// JoinRecord names a join that has fired in an open scope (Schema 8). A token that comes
+// to it later is consumed.
+type JoinRecord struct {
+	NodeID    string `json:"node_id"`
+	ScopePath string `json:"scope_path"`
 }
 
 // ResultRecord is a declared array or map that is being assembled.
@@ -430,7 +475,10 @@ type SweepRecord struct {
 	ScopePath    string         `json:"scope_path"`
 	Running      *LedgerRecord  `json:"running,omitempty"`
 	Queue        []LedgerRecord `json:"queue,omitempty"`
-	Wait         bool           `json:"wait,omitempty"`
+	// Calls are the instances that the running handler has called (Schema 8). The handler
+	// runs again after a restart, so they are ended.
+	Calls []string `json:"calls,omitempty"`
+	Wait  bool     `json:"wait,omitempty"`
 }
 
 // AdHocRecord is one open Ad-Hoc container's routing state (Schema 5,

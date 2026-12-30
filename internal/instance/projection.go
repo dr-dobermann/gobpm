@@ -1,5 +1,7 @@
 package instance
 
+import "slices"
+
 // addToSnap appends a track to the lock-free tracks snapshot (copy-on-write).
 // Called only from loop() (the single writer); readers Load the snapshot.
 func (inst *Instance) addToSnap(t *track) {
@@ -8,6 +10,11 @@ func (inst *Instance) addToSnap(t *track) {
 	var base []*track
 	if old != nil {
 		base = *old
+	}
+
+	// a restored track is there already when the loop spawns it
+	if slices.Contains(base, t) {
+		return
 	}
 
 	next := make([]*track, len(base), len(base)+1)

@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"errors"
 
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
@@ -33,7 +34,8 @@ const (
 	//
 	// It serves a parallel Multi-Instance, leaf and composite, and a sequential
 	// leaf one. A sequential composite's position rides the drain
-	// (markIterDrain), and a Standard Loop doesn't post. A leaf has no choice —
+	// (markIterDrain), and a Standard Loop asks by scopeSave: its position is
+	// the pass number that the track has. A leaf has no choice —
 	// it opens no scope, so its mirror cannot ride the open/drain protocol at
 	// all. A parallel COMPOSITE could in principle be derived from
 	// its open scopes, but only between its first open and its last drain: the
@@ -41,6 +43,9 @@ const (
 	// finished activity, and it is exactly where a restore would lose the set.
 	// One authority for both parallel realizations is the simpler contract.
 	scopeIterPost
+	// scopeSave asks for a record after a pass of a Standard Loop over a leaf
+	// (ADR-033, §2.2).
+	scopeSave
 	// scopeCancelInstances tears down the still-open iteration scopes of one
 	// host and reports how many. It is asked by whoever CANCELED rather than by
 	// the iterations themselves: an iteration wakes from awaitDrain on a
@@ -126,6 +131,9 @@ type scopeRequest struct {
 	// a document captured mid-pass records the position that pass has not
 	// reached yet.
 	persist bool
+	// counted is how many executions of the track a scopeIterPost adds to the
+	// completed ones: they are no longer ahead of the record (track.ahead).
+	counted int32
 }
 
 // iterationCapture is one fanned-out composite iteration's output slot.
@@ -247,6 +255,8 @@ func (ls *loopState) handleScopeRequest(ctx context.Context, req scopeRequest) {
 		m := ls.ensureIterMirror(req.host, req.iterKind)
 		m.completed = req.completed
 		m.instances = req.insts
+		// before the answer: the host may begin the next one after it
+		req.host.ahead.Add(-req.counted)
 
 		req.reply <- scopeReply{}
 
@@ -255,6 +265,10 @@ func (ls *loopState) handleScopeRequest(ctx context.Context, req scopeRequest) {
 		// position never persists. That covers the activation post too — a fan-out
 		// that has decided which iterations to run has changed the iteration's
 		// durable position, whether or not any of them has finished.
+		ls.checkpointNow(ctx)
+	case scopeSave:
+		req.reply <- scopeReply{}
+
 		ls.checkpointNow(ctx)
 	case scopeCancelInstances:
 		ls.handleCancelIterations(ctx, req)
@@ -446,6 +460,11 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 	}
 
 	if err := ls.seedOpenedScope(req, child); err != nil {
+		// a retry opens the scope again, so nothing of it may stay
+		if cErr := ls.inst.sc.plane.CloseScope(child); cErr != nil {
+			err = errors.Join(err, cErr)
+		}
+
 		req.reply <- scopeReply{err: err}
 
 		return
@@ -456,7 +475,7 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 	// keeps the loop from treating it as idle. The DRAIN itself goes to the
 	// iteration that opened the scope, over the channel on the entry.
 	ls.waiting[req.host.ID()] = struct{}{}
-	ls.scopes[child] = &scopeEntry{
+	ls.openScope(child, &scopeEntry{
 		host:      req.host,
 		node:      req.node,
 		tx:        bindTransaction(req.node),
@@ -466,7 +485,7 @@ func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 		instance:  req.segment != "",
 		ordinal:   req.ordinal,
 		iterating: req.iterating,
-	}
+	})
 
 	// mirror the decorator's position for the capture; the runner is parked in
 	// its roundtrip, so the reads are fenced.

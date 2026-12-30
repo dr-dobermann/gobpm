@@ -895,14 +895,19 @@ func TestContinuationTrackInputFailureIsLoud(t *testing.T) {
 		condExpr(t, &val, &evals))
 	require.NoError(t, err)
 
-	// the woken track records a scope that the restore never reopened, so its
+	// the woken track records a scope that isn't open, so its
 	// prepared input has nowhere to land.
 	broken := *doc
 	broken.Tracks = append([]checkpoint.TrackRecord{}, doc.Tracks...)
 	broken.Tracks[0].ScopePath = "/no/such/scope"
 
-	_, err = Restore(&broken, s2, scope.EmptyDataPath,
-		enginert.Default(), ep, nil,
+	inst, err := New(s2, scope.EmptyDataPath, enginert.Default(), ep, nil)
+	require.NoError(t, err)
+
+	node, ok := s2.NodeByID(broken.Tracks[0].NodeID)
+	require.True(t, ok)
+
+	_, err = inst.continuationTrack(node, &broken.Tracks[0],
 		&PendingTrigger{
 			TrackID: broken.Tracks[0].ID,
 			EDef:    trigger,
@@ -910,6 +915,12 @@ func TestContinuationTrackInputFailureIsLoud(t *testing.T) {
 		})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "prepared input")
+
+	// Restore refuses such a record before it comes to the input
+	_, err = Restore(&broken, s2, scope.EmptyDataPath, enginert.Default(), ep, nil,
+		&PendingTrigger{TrackID: broken.Tracks[0].ID, EDef: trigger})
+	require.ErrorContains(t, err,
+		`is recorded in the scope "/no/such/scope", which isn't open`)
 }
 
 // TestValidatedTemplateGuards covers New's collaborator guards, which the
@@ -1161,6 +1172,8 @@ func TestWakeRefusesAForeignConversation(t *testing.T) {
 			ID:     "trk-1",
 			State:  TrackDehydrated.String(),
 			NodeID: catchNode.ID(),
+
+			ScopePath: "/" + s.ProcessName,
 		}},
 	}
 
