@@ -37,6 +37,9 @@ type condWatch struct {
 	boundary bool
 }
 
+// holds is the last value of the condition, false for an event that has none.
+func (w *condWatch) holds() bool { return w != nil && w.last }
+
 // conditionalDefs filters the Conditional definitions out of a catch node's
 // definition list, preserving their declaration order — the loop arms them in
 // exactly this order, and arming order is the multi-fire contract (ADR-006,
@@ -185,6 +188,7 @@ func (ls *loopState) armCondBoundary(
 		boundary: true,
 	}
 	w.deps = condDeps(w.def)
+	bw.cond = w
 
 	ls.conds = append(ls.conds, w)
 
@@ -195,7 +199,8 @@ func (ls *loopState) armCondBoundary(
 
 	w.last = val
 
-	if val {
+	// one that was true before a restart has fired (ADR-033, §2.1, item 10)
+	if val && !bw.met {
 		ls.fireCondWatch(ctx, w)
 	}
 
@@ -224,6 +229,7 @@ func (ls *loopState) armCondScopeHandler(
 		handler: sw,
 	}
 	w.deps = condDeps(w.def)
+	sw.cond = w
 
 	ls.conds = append(ls.conds, w)
 
@@ -234,7 +240,8 @@ func (ls *loopState) armCondScopeHandler(
 
 	w.last = val
 
-	if val {
+	// one that was true before a restart has fired (ADR-033, §2.1, item 10)
+	if val && !sw.met {
 		ls.fireCondWatch(ctx, w)
 	}
 }

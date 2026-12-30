@@ -73,7 +73,7 @@ the implementations.
 | Package | Import suffix | What lives there |
 |---|---|---|
 | `pkg/thresher` | `thresher` | the engine — `InstanceHandle`, `InstanceState`, `Option` (`With*`), `Run`/`Stop`, registration & starting. |
-| `pkg/exec` | `exec` | node-execution contracts (ADR-012) — `NodeExecutor`, `ActivationJoin`, data-binding consumer/producer, the `Frame` surface. |
+| `pkg/exec` | `exec` | node-execution contracts (ADR-012) — `NodeExecutor`, data-binding consumer/producer, the `Frame` surface. |
 | `pkg/renv` | `renv` | runtime-environment contracts — `EngineRuntime` (wired services) and per-execution `RuntimeEnvironment`. |
 | `pkg/eventproc` | `eventproc` | event-production contracts — `EventProcessor` (a node handling a fired event), `EventProducer`. |
 | `pkg/errs` | `errs` | the structured `ApplicationError` (message, `Classes`, `Details`) — every gobpm error. |

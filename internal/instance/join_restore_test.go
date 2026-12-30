@@ -168,15 +168,38 @@ func afterRestart(
 ) *Instance {
 	t.Helper()
 
+	inst, _ := observedRestart(t, doc, s, opts...)
+
+	return inst
+}
+
+// observedRestart is afterRestart with the facts of the restored instance.
+func observedRestart(
+	t *testing.T, doc *checkpoint.Document, s *snapshot.Snapshot, opts ...Option,
+) (*Instance, *obsRecorder) {
+	t.Helper()
+
+	return observedRestartOn(t, cpRuntime(t), doc, s, opts...)
+}
+
+// observedRestartOn is observedRestart with an engine of its own.
+func observedRestartOn(
+	t *testing.T, rt renv.EngineRuntime, doc *checkpoint.Document, s *snapshot.Snapshot,
+	opts ...Option,
+) (*Instance, *obsRecorder) {
+	t.Helper()
+
+	facts := &obsRecorder{}
 	inst, err := Restore(
-		doc, s, scope.EmptyDataPath, cpRuntime(t), laxEP(t), nil, nil, opts...)
+		doc, s, scope.EmptyDataPath, rt, laxEP(t), nil, nil, opts...)
 	require.NoError(t, err)
+	inst.AddObserver(facts.record)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	require.NoError(t, inst.Run(ctx))
 
-	return inst
+	return inst, facts
 }
 
 // restoreError is the error by which the restore refuses the document.
@@ -194,11 +217,18 @@ func restoreError(
 // asSchema7 makes the document one of an earlier engine.
 func asSchema7(doc *checkpoint.Document) *checkpoint.Document {
 	old := *doc
-	old.Schema, old.FiredJoins = 7, nil
+	old.Schema = 7
 	old.Tracks = append([]checkpoint.TrackRecord{}, doc.Tracks...)
 
 	for i := range old.Tracks {
 		old.Tracks[i].InFlow, old.Tracks[i].Survivor = "", false
+		old.Tracks[i].Trailing = nil
+	}
+
+	old.Incidents = append([]checkpoint.IncidentRecord{}, doc.Incidents...)
+
+	for i := range old.Incidents {
+		old.Incidents[i].Trailing, old.Incidents[i].ScopeGone = nil, false
 	}
 
 	return &old
@@ -279,6 +309,19 @@ func ended(t *testing.T, inst *Instance) State {
 	return inst.State()
 }
 
+// trailingAt lists the nodes of the tokens that are trailing for the join "join".
+func trailingAt(doc *checkpoint.Document) []string {
+	var at []string
+
+	for i := range doc.Tracks {
+		if slices.Contains(doc.Tracks[i].Trailing, "join") {
+			at = append(at, doc.Tracks[i].NodeID)
+		}
+	}
+
+	return at
+}
+
 // FIX-060 T-1: a join keeps its arrivals and its firing over a restart.
 func TestAJoinGoesOnAfterARestart(t *testing.T) {
 	for _, tc := range []struct {
@@ -286,20 +329,20 @@ func TestAJoinGoesOnAfterARestart(t *testing.T) {
 		branches []string
 		toJoin   bool
 		steps    int32
-		end      State
+		ends     bool // else it waits at the join
 		fired    bool // the join fires before the restart
 	}{
-		{"parallel", []string{"a", "b"}, true, 1, Completed, false},
-		{"parallel", []string{"a", "b"}, false, 0, Completed, false},
-		{"parallel", []string{"a"}, true, 1, Completed, false},
-		{"inclusive", []string{"a", "b"}, true, 1, Completed, false},
-		{"inclusive", []string{"a", "b"}, false, 1, Completed, false},
-		{"inclusive", []string{"a"}, false, 1, Completed, false},
-		{"complex 3", []string{"a", "b"}, true, 1, Completed, false},
-		{"complex 3", []string{"a", "b"}, false, 0, Terminated, false},
-		{"complex 2", []string{"a"}, true, 1, Completed, false},
-		{"complex 1", []string{"a"}, true, 1, Completed, true},
-		{"complex 1", []string{"a"}, false, 1, Completed, true},
+		{"parallel", []string{"a", "b"}, true, 1, true, false},
+		{"parallel", []string{"a", "b"}, false, 0, false, false},
+		{"parallel", []string{"a"}, true, 1, true, false},
+		{"inclusive", []string{"a", "b"}, true, 1, true, false},
+		{"inclusive", []string{"a", "b"}, false, 1, true, false},
+		{"inclusive", []string{"a"}, false, 1, true, false},
+		{"complex 3", []string{"a", "b"}, true, 1, true, false},
+		{"complex 3", []string{"a", "b"}, false, 0, false, false},
+		{"complex 2", []string{"a"}, true, 1, true, false},
+		{"complex 1", []string{"a"}, true, 1, true, true},
+		{"complex 1", []string{"a"}, false, 1, true, true},
 	} {
 		name := tc.kind + ", c comes"
 		if !tc.toJoin {
@@ -324,16 +367,20 @@ func TestAJoinGoesOnAfterARestart(t *testing.T) {
 			})
 			doc := m.tick.record(t, store, stop)
 
-			var fired []checkpoint.JoinRecord
+			var late []string
 			if tc.fired {
-				fired = []checkpoint.JoinRecord{
-					{NodeID: "join", ScopePath: string(inst.sc.root)}}
+				late = []string{"c"}
 			}
 
-			require.Equal(t, fired, doc.FiredJoins)
+			require.Equal(t, late, trailingAt(doc))
 
-			restored := afterRestart(t, doc, s)
-			require.Equal(t, tc.end, ended(t, restored))
+			restored, facts := observedRestart(t, doc, s)
+			if tc.ends {
+				require.Equal(t, Completed, ended(t, restored))
+			} else {
+				requireStill(t, restored, facts, "/joins", without(t, restored, "join", ""), 1)
+			}
+
 			require.Equal(t, tc.steps, m.after.calls.Load())
 		})
 	}
@@ -649,71 +696,72 @@ func sameFlow(
 	return joinProcess(t, append(flows, k.flows(t, split)...)...)
 }
 
-// FIX-060 T-7: a late token comes to a join that has fired before the restart.
-func TestAFiredJoinConsumesALateTokenAfterARestart(t *testing.T) {
-	for _, kind := range []string{"inclusive", "complex 2"} {
-		t.Run(kind, func(t *testing.T) {
+// A late token comes after a restart by a flow that has already brought one: it begins a
+// new round, and a Complex join that needs the other flow too can't fire any more.
+func TestALateTokenOfAServedFlowAfterARestart(t *testing.T) {
+	for _, tc := range []struct {
+		kind  string
+		steps int32
+		ends  bool
+	}{
+		{"inclusive", 2, true},
+		{"complex 2", 1, false},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
 			c, after, tick := holdCalls(1), holdCalls(), newTicker()
 			_, s, store, stop := recorded(t,
-				sameFlow(t, kind, c, holdCalls(), after, tick))
+				sameFlow(t, tc.kind, c, holdCalls(), after, tick))
 			eventually(t, "the join has fired", func() bool {
 				return after.calls.Load() == 1 && c.calls.Load() == 1
 			})
 
 			doc := tick.record(t, store, stop)
-			require.Len(t, doc.FiredJoins, 1)
-			require.Equal(t, "join", doc.FiredJoins[0].NodeID)
+			require.Empty(t, trailingAt(doc))
 
-			require.Equal(t, Completed, ended(t, afterRestart(t, doc, s)))
-			require.EqualValues(t, 1, after.calls.Load())
-		})
-	}
-}
+			restored, facts := observedRestart(t, doc, s)
+			if tc.ends {
+				require.Equal(t, Completed, ended(t, restored))
+			} else {
+				requireStill(t, restored, facts, "/joins", without(t, restored, "join", "b"), 1)
+			}
 
-// FIX-060 T-7, in an iteration: the join fired in one scope, and the root knows nothing of it.
-func TestAFiredJoinOfAnIterationAfterARestart(t *testing.T) {
-	for _, kind := range []string{"inclusive", "complex 2"} {
-		t.Run(kind, func(t *testing.T) {
-			c, after, tick := holdCalls(1), holdCalls(), newTicker()
-			_, body := oneFlow(t, kind, c, holdCalls(), after)
-			sub, err := activities.NewSubProcess("body", parallelMI(t, 2))
-			require.NoError(t, err)
-			wire(t, sub, body...)
-
-			split := fork(t)
-			inst, s, store, stop := recorded(t, joinProcess(t, append(
-				[][2]flow.Element{{startEvent(t, "p-start"), split}, {split, sub},
-					{sub, endEvent(t, "p-end")}}, tick.flows(t, split)...)...))
-			eventually(t, "one iteration waits for its late token", func() bool {
-				return after.calls.Load() == 2 && completedIterations(t, inst) == 1
-			})
-
-			doc := tick.record(t, store, stop)
-			require.Len(t, doc.FiredJoins, 1)
-			require.NotEqual(t, string(inst.sc.root), doc.FiredJoins[0].ScopePath)
-
-			require.Equal(t, Completed, ended(t, afterRestart(t, doc, s)))
-			require.Equal(t, oncePerIteration(2), after.perIteration())
+			require.Equal(t, tc.steps, after.calls.Load())
 		})
 	}
 }
 
 // FIX-060 T-21: what a record says of the joins is in the records after the restart too.
 func TestASecondRestartKeepsTheJoins(t *testing.T) {
-	c, after, tick := holdCalls(1), holdCalls(), newTicker()
-	_, s, store, stop := recorded(t,
-		sameFlow(t, "inclusive", c, holdCalls(), after, tick))
+	m := &lateBranch{
+		c: holdCalls(1, 2), after: holdCalls(), tick: newTicker(), toJoin: true,
+	}
+	other := holdCalls(1, 2) // its end in the restored instance writes a record
+	p := m.process(t, joinOf(t, "complex 1"), "a")
+	besides(t, p, other)
+
+	_, s, store, stop := recorded(t, p)
 	eventually(t, "the join has fired", func() bool {
-		return after.calls.Load() == 1 && c.calls.Load() == 1
+		return m.after.calls.Load() == 1 && m.c.calls.Load() == 1 &&
+			other.calls.Load() == 1
 	})
 
-	first := tick.record(t, store, stop)
+	first := m.tick.record(t, store, stop)
 	rt := cpRuntime(t)
 	again := &savesStore{Repository: rt.Repository()}
 	inst, err := Restore(first, s, scope.EmptyDataPath, savesRuntime{rt, again},
 		laxEP(t), nil, nil, WithCheckpointing("engine-B", "engine-A", time.Minute))
 	require.NoError(t, err)
 	require.NoError(t, inst.Run(t.Context()))
+	eventually(t, "c runs again", func() bool {
+		return m.c.calls.Load() == 2 && other.calls.Load() == 2
+	})
+	other.release(2)
+	eventually(t, "a record is written while c runs", func() bool {
+		return slices.ContainsFunc(again.saved(), func(d *checkpoint.Document) bool {
+			return recordedAt(d, "c") == 1 && recordedAt(d, "other") == 0
+		})
+	})
+	m.c.release(2)
 	require.Equal(t, Completed, ended(t, inst))
 
 	seen := map[string]bool{}
@@ -725,27 +773,25 @@ func TestASecondRestartKeepsTheJoins(t *testing.T) {
 	n := 0
 
 	for _, doc := range again.saved() {
-		if len(doc.Tracks) == 0 {
-			continue // the final record
+		if recordedAt(doc, "c") == 0 {
+			continue // the token has left c
 		}
 
 		n++
 
-		require.Equal(t, first.FiredJoins, doc.FiredJoins)
+		require.Equal(t, []string{"c"}, trailingAt(doc))
+
 		require.Equal(t, Completed, ended(t, afterRestart(t, doc, s)))
-		require.EqualValues(t, 1, after.calls.Load())
+		require.EqualValues(t, 1, m.after.calls.Load())
 	}
 
 	require.Positive(t, n)
 }
 
-// A token that still waits after a restart keeps its flow in the next record too.
-func TestASecondRestartKeepsAWaitingToken(t *testing.T) {
-	m := &lateBranch{
-		c: holdCalls(1, 2), after: holdCalls(), tick: newTicker(), toJoin: true,
-	}
-	other := holdCalls(1, 2) // its end in the restored instance writes a record
-	p := m.process(t, newJoin(t, "parallel"), "a")
+// besides adds a branch of its own to the process of a lateBranch.
+func besides(t *testing.T, p *process.Process, other *heldCalls) {
+	t.Helper()
+
 	task, end := other.task(t, "other"), endEvent(t, "other-end")
 	require.NoError(t, p.Add(task))
 	require.NoError(t, p.Add(end))
@@ -756,6 +802,16 @@ func TestASecondRestartKeepsAWaitingToken(t *testing.T) {
 			link(t, g, task)
 		}
 	}
+}
+
+// A token that still waits after a restart keeps its flow in the next record too.
+func TestASecondRestartKeepsAWaitingToken(t *testing.T) {
+	m := &lateBranch{
+		c: holdCalls(1, 2), after: holdCalls(), tick: newTicker(), toJoin: true,
+	}
+	other := holdCalls(1, 2) // its end in the restored instance writes a record
+	p := m.process(t, newJoin(t, "parallel"), "a")
+	besides(t, p, other)
 
 	inst, s, store, stop := recorded(t, p)
 	eventually(t, "a waits at the join", func() bool {
@@ -833,7 +889,7 @@ func waiting(t *testing.T, doc *checkpoint.Document) *checkpoint.TrackRecord {
 	return nil
 }
 
-// FIX-060 T-8: a record of schema 8 that contradicts itself is refused.
+// FIX-060 T-8 and FIX-061 T-13: a record of schema 8 that contradicts itself is refused.
 func TestARecordOfAJoinIsChecked(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 
@@ -851,23 +907,27 @@ func TestARecordOfAJoinIsChecked(t *testing.T) {
 				waiting(t, doc).InFlow = "nowhere"
 			}, `by "nowhere"`,
 		},
-		"a fired join that is a task": {
+		"trailing for a task": {
 			func(_ *testing.T, doc *checkpoint.Document) {
-				doc.FiredJoins = []checkpoint.JoinRecord{
-					{NodeID: "a", ScopePath: "/joins"}}
-			}, `fired join "a" isn't a join`,
+				doc.Tracks[0].Trailing = []string{"a"}
+			}, `is trailing for "a", which isn't a Complex join`,
 		},
-		"a fired join that isn't there": {
+		"trailing for a node that isn't there": {
 			func(_ *testing.T, doc *checkpoint.Document) {
-				doc.FiredJoins = []checkpoint.JoinRecord{
-					{NodeID: "nobody", ScopePath: "/joins"}}
-			}, `fired join "nobody" isn't a join`,
+				doc.Tracks[0].Trailing = []string{"nobody"}
+			}, `is trailing for "nobody", which isn't a Complex join`,
 		},
-		"a fired join in a closed scope": {
+		"trailing for an Inclusive join": {
 			func(_ *testing.T, doc *checkpoint.Document) {
-				doc.FiredJoins = []checkpoint.JoinRecord{
-					{NodeID: "join", ScopePath: "/joins/gone"}}
-			}, `scope "/joins/gone", which isn't open`,
+				doc.Tracks[0].Trailing = []string{"join"}
+			}, `is trailing for "join", which isn't a Complex join`,
+		},
+		"an incident that is trailing for a task": {
+			func(_ *testing.T, doc *checkpoint.Document) {
+				doc.Incidents = append(doc.Incidents, checkpoint.IncidentRecord{
+					ID: "i1", State: incidentDeadLettered.String(), ScopeGone: true,
+					Trailing: []string{"a"}})
+			}, `the incident i1 is trailing for "a"`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -879,8 +939,9 @@ func TestARecordOfAJoinIsChecked(t *testing.T) {
 }
 
 // A gateway of a joining kind that has one incoming flow isn't a join.
-func TestASplitIsNoFiredJoin(t *testing.T) {
-	split, err := gateways.NewInclusiveGateway(foundation.WithID("split"))
+func TestNoTokenIsTrailingForASplit(t *testing.T) {
+	split, err := gateways.NewComplexGateway(foundation.WithID("split"),
+		gateways.WithActivationThreshold(1))
 	require.NoError(t, err)
 
 	s, err := snapshot.New(joinProcess(t,
@@ -890,10 +951,9 @@ func TestASplitIsNoFiredJoin(t *testing.T) {
 
 	inst, err := New(s, scope.EmptyDataPath, cpRuntime(t), laxEP(t), nil)
 	require.NoError(t, err)
-	require.ErrorContains(t, inst.restoreFiredJoins(&checkpoint.Document{
-		FiredJoins: []checkpoint.JoinRecord{
-			{NodeID: "split", ScopePath: string(inst.sc.root)}},
-	}), `fired join "split" isn't a join`)
+	require.ErrorContains(t, inst.checkTrailing(&checkpoint.Document{
+		Tracks: []checkpoint.TrackRecord{{ID: "t1", Trailing: []string{"split"}}},
+	}), `the track t1 is trailing for "split"`)
 }
 
 // FIX-060 T-9: a record of an earlier engine doesn't say how the tokens came. It is
@@ -1098,74 +1158,6 @@ func TestFreeFlowsAreThoseOfTheScope(t *testing.T) {
 	}
 }
 
-// The record lists the fired joins of every open scope, in one order.
-func TestTheFiredJoinsOfEveryScope(t *testing.T) {
-	ls, join, _ := joinLoop(t, "inclusive")
-	root := ls.inst.sc.root
-	fj := join.(exec.FiringJoin)
-
-	require.Empty(t, ls.firedJoinRecords())
-	require.NoError(t, fj.RestoreFired(ls.runIDOf(root)))
-
-	want := []checkpoint.JoinRecord{{NodeID: join.ID(), ScopePath: string(root)}}
-
-	for _, name := range []string{"sp-one", "sp-three", "sp-two"} {
-		path, err := root.Append(name)
-		require.NoError(t, err)
-		ls.openScope(path, &scopeEntry{node: join})
-		require.NoError(t, fj.RestoreFired(ls.runIDOf(path)))
-
-		want = append(want,
-			checkpoint.JoinRecord{NodeID: join.ID(), ScopePath: string(path)})
-	}
-
-	require.Equal(t, want, ls.firedJoinRecords())
-}
-
-// The fired joins of one scope are listed in the order of their node ids.
-func TestTheFiredJoinsOfOneScope(t *testing.T) {
-	require.NoError(t, data.CreateDefaultStates())
-
-	ids := []string{"e", "d", "c", "b", "a"}
-	split := fork(t)
-
-	var flows [][2]flow.Element
-
-	for _, id := range ids {
-		join, err := gateways.NewInclusiveGateway(foundation.WithID(id),
-			gateways.WithDirection(gateways.Converging))
-		require.NoError(t, err)
-
-		flows = append(flows, [2]flow.Element{split, join},
-			[2]flow.Element{join, endEvent(t, "end-"+id)})
-	}
-
-	p := joinProcess(t,
-		append(flows, [2]flow.Element{startEvent(t, "s"), split})...)
-
-	for i := 0; i < len(flows); i += 2 {
-		link(t, split, flows[i][1])
-	}
-
-	ls := newLoopState(newDiamondInstance(t, p))
-	root := ls.inst.sc.root
-
-	var want []checkpoint.JoinRecord
-
-	slices.Reverse(ids)
-
-	for _, id := range ids {
-		n, ok := ls.inst.nodeByID(id)
-		require.True(t, ok)
-		require.NoError(t, n.(exec.FiringJoin).RestoreFired(ls.runIDOf(root)))
-
-		want = append(want,
-			checkpoint.JoinRecord{NodeID: id, ScopePath: string(root)})
-	}
-
-	require.Equal(t, want, ls.firedJoinRecords())
-}
-
 // forwardEvent passes on the next event of the loop until the test is over.
 func forwardEvent(t *testing.T, ls *loopState, to chan<- trackEvent) {
 	select {
@@ -1302,8 +1294,8 @@ func TestAnAbsorbedTokenStaysAbsorbed(t *testing.T) {
 	}
 }
 
-// FIX-060 T-16: two tokens have come by one flow. The join counts them as one, before
-// and after the restart.
+// FIX-060 T-16 and FIX-062 T-7: two tokens have come by one flow. After the restart too
+// the join counts both, and each needs one of the other flow.
 func TestTwoTokensOfOneFlowAfterARestart(t *testing.T) {
 	b, c, after, tick := holdCalls(1), holdCalls(), holdCalls(), newTicker()
 	inst, s, store, stop := recorded(t, sameFlow(t, "parallel", c, b, after, tick))
@@ -1314,8 +1306,21 @@ func TestTwoTokensOfOneFlowAfterARestart(t *testing.T) {
 	doc := tick.record(t, store, stop)
 	require.Equal(t, 2, recordedAt(doc, "join"))
 
-	require.Equal(t, Completed, ended(t, afterRestart(t, doc, s)))
+	restored, facts := observedRestart(t, doc, s)
+	requireStill(t, restored, facts, "/joins", without(t, restored, "join", "b"), 1)
 	require.EqualValues(t, 1, after.calls.Load())
+
+	// a second token of the other flow
+	i := slices.IndexFunc(doc.Tracks,
+		func(r checkpoint.TrackRecord) bool { return r.NodeID == "b" })
+	require.GreaterOrEqual(t, i, 0)
+
+	second := doc.Tracks[i]
+	second.ID = "second-b"
+	doc.Tracks = append(doc.Tracks, second)
+
+	require.Equal(t, Completed, ended(t, afterRestart(t, doc, s)))
+	require.EqualValues(t, 3, after.calls.Load())
 }
 
 // FIX-060 T-17: a record of an earlier engine has a token of a scope that has ended.
@@ -1341,17 +1346,24 @@ func TestAnOldRecordWithALeftover(t *testing.T) {
 		`the track "left" is recorded in the scope "/joins/gone", which isn't open`)
 }
 
-// FIX-059 T-22: two tokens wait that have come by one flow. The other branch completes the join, and
-// neither of them is left behind.
-func TestTwoTokensOfOneFlowLeaveNobody(t *testing.T) {
-	for _, kind := range []string{"parallel", "inclusive", "complex 2"} {
+// Two tokens wait that have come by one flow. The other branch completes the join, which
+// takes the first of them. The second one is a round of its own.
+func TestTwoTokensOfOneFlowAreTwoRounds(t *testing.T) {
+	for _, kind := range []string{"inclusive", "complex 2"} {
 		t.Run(kind, func(t *testing.T) {
 			b, c, after := holdCalls(1), holdCalls(), holdCalls()
-			inst, _, _, _ := recorded(t, sameFlow(t, kind, c, b, after, ticker{holdCalls()}))
+			inst, cp := startJoins(t, sameFlow(t, kind, c, b, after, ticker{holdCalls()}))
 			eventually(t, "two tokens wait", func() bool { return atJoin(inst) == 2 })
 			b.release(1)
 
-			require.Equal(t, Completed, ended(t, inst))
+			if kind == "inclusive" {
+				requireJoinsCompleted(t, inst)
+				require.EqualValues(t, 2, after.calls.Load())
+
+				return
+			}
+
+			requireStill(t, inst, &cp.facts, "/joins", without(t, inst, "join", "b"), 1)
 			require.EqualValues(t, 1, after.calls.Load())
 		})
 	}

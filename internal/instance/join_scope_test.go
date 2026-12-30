@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
-	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
@@ -29,6 +28,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
+	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
 const (
@@ -96,6 +96,7 @@ type heldCalls struct {
 	calls atomic.Int32
 	mu    sync.Mutex
 	iters map[int]int // calls by loopCounter, noIteration for a call outside
+	deaf  bool        // a held call goes on although it is canceled
 }
 
 func holdCalls(nn ...int32) *heldCalls {
@@ -157,6 +158,10 @@ func (h *heldCalls) op(t *testing.T, name string) service.Operation {
 			h.count(ctx, r)
 
 			if ch, held := h.hold[h.calls.Add(1)]; held {
+				if h.deaf {
+					ctx = context.WithoutCancel(ctx)
+				}
+
 				select {
 				case <-ch:
 				case <-ctx.Done():
@@ -285,12 +290,22 @@ func startJoins(
 ) (*Instance, *capturingProducer) {
 	t.Helper()
 
+	return startJoinsOn(t, cpRuntime(t), p, opts...)
+}
+
+// startJoinsOn is startJoins with an engine of its own.
+func startJoinsOn(
+	t *testing.T, rt renv.EngineRuntime, p *process.Process, opts ...Option,
+) (*Instance, *capturingProducer) {
+	t.Helper()
+
 	s, err := snapshot.New(p)
 	require.NoError(t, err)
 
 	cp := &capturingProducer{procs: map[string]eventproc.EventProcessor{}}
-	inst, err := New(s, scope.EmptyDataPath, cpRuntime(t), cp, nil, opts...)
+	inst, err := New(s, scope.EmptyDataPath, rt, cp, nil, opts...)
 	require.NoError(t, err)
+	inst.AddObserver(cp.facts.record)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -621,15 +636,10 @@ func arriveAt(
 		return complete
 
 	case exec.ActivationJoin:
-		_, err := j.Record(tr.scopeID, f.ID(), tr.ID())
-		require.NoError(t, err)
+		require.NoError(t, j.Record(tr.scopeID, f.ID(), tr.ID()))
 
 		dec, err := j.Recheck(tr.scopeID,
-			ls.inst.guardEval(t.Context(), ls.inst.sc.root),
-			fixedFlowChecker{occupied: map[string]bool{
-				join.Incoming()[0].Source().ID(): true,
-				join.Incoming()[1].Source().ID(): true,
-			}})
+			ls.inst.guardEval(t.Context(), ls.inst.sc.root))
 		require.NoError(t, err)
 
 		return dec.Fired
@@ -661,8 +671,21 @@ func runningAt(
 
 // lateArrival lets a canceled track go on to the join, as its goroutine does if it has not
 // seen the cancel yet.
-func lateArrival(t *testing.T, tr *track, f *flow.SequenceFlow) {
+func lateArrival(t *testing.T, ls *loopState, tr *track, f *flow.SequenceFlow) {
 	t.Helper()
+
+	// at a Complex join it says so to the loop first
+	if _, ok := tr.currentStep().node.(exec.ActivationJoin); ok {
+		evs := make(chan trackEvent, 1)
+		go forwardEvent(t, ls, evs)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		tr.ctx = ctx
+
+		defer func() { ls.apply(t.Context(), received(t, evs)) }()
+	}
 
 	step := tr.currentStep()
 	step.inFlow = f
@@ -693,7 +716,7 @@ func TestALateArrivalOfACanceledScope(t *testing.T) {
 			late := runningAt(t, ls, join, path)
 			ls.cancelScope(t.Context(), path, observability.PhaseCanceled)
 			open()
-			lateArrival(t, late, ff[0])
+			lateArrival(t, ls, late, ff[0])
 
 			next := runningAt(t, ls, join, path)
 			require.NotEqual(t, late.scopeID, next.scopeID)
@@ -735,7 +758,7 @@ func TestAnInterruptedTokenIsTakenBack(t *testing.T) {
 			"it arrives after the cancel": func(t *testing.T, ls *loopState,
 				_ flow.Node, f *flow.SequenceFlow, tr *track) {
 				ls.interrupt(tr)
-				lateArrival(t, tr, f)
+				lateArrival(t, ls, tr, f)
 				ls.apply(t.Context(), trackEvent{kind: evEnded, track: tr})
 			},
 		} {
@@ -756,8 +779,8 @@ func TestAnInterruptedTokenIsTakenBack(t *testing.T) {
 	}
 }
 
-// FIX-059 T-13: a scope that completes ends only its own leftovers, and an interrupted
-// token without a goroutine leaves the positions at once.
+// FIX-059 T-13: a scope that its completion condition ends takes only its own leftovers
+// along, and an interrupted token without a goroutine leaves the positions at once.
 func TestOnlyTheLeftoversOfTheScopeEnd(t *testing.T) {
 	ls, join, _ := joinLoop(t, "parallel")
 	host := runningAt(t, ls, join, ls.inst.sc.root)
@@ -768,7 +791,8 @@ func TestOnlyTheLeftoversOfTheScopeEnd(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, ls.inst.sc.plane.OpenScope(path))
 
-		ls.openScope(path, &scopeEntry{host: host, node: join})
+		ls.openScope(path, &scopeEntry{
+			host: host, node: join, adHoc: &adHocProgress{stopped: true}})
 		left[seg] = runningAt(t, ls, join, path)
 		left[seg].updateState(TrackAwaitingMerge)
 		left[seg].running = false
@@ -781,9 +805,11 @@ func TestOnlyTheLeftoversOfTheScopeEnd(t *testing.T) {
 	require.NotContains(t, ls.position, left["one"].ID())
 	require.True(t, left["two"].inState(TrackAwaitingMerge))
 	require.Contains(t, ls.position, left["two"].ID())
+	require.NoError(t, ls.inst.LastErr())
 
 	ls.interrupt(left["two"])
 	require.NotContains(t, ls.position, left["two"].ID())
+	require.False(t, ls.tokenLeft(left["two"].scopeID))
 }
 
 // FIX-059 T-4: a join forgets a run of a scope, however the scope ends. Otherwise the
@@ -799,7 +825,7 @@ func TestAJoinForgetsAnEndedScope(t *testing.T) {
 		},
 		"interrupted": func(ls *loopState, _ scope.DataPath, _ *scopeEntry) {
 			ls.interruptScopeSiblings(context.Background(),
-				ls.inst.sc.root, "handler", "/handler")
+				ls.inst.sc.root, "handler")
 		},
 		"instance over": func(ls *loopState, _ scope.DataPath, _ *scopeEntry) {
 			ls.forget()
@@ -1090,99 +1116,6 @@ func TestIterationsShareAJoinNode(t *testing.T) {
 	}
 }
 
-// FIX-059 T-13: a token that is left at a Parallel join when its scope completes is over:
-// the next pass doesn't count it, and no record of that pass has it.
-func TestALeftoverOfAParallelJoin(t *testing.T) {
-	require.NoError(t, data.CreateDefaultStates())
-
-	sub, err := activities.NewSubProcess("body", loopTimes(t, 2))
-	require.NoError(t, err)
-
-	xor, err := gateways.NewExclusiveGateway()
-	require.NoError(t, err)
-
-	a, b, after := holdCalls(2), holdCalls(1), holdCalls()
-	ta, tb, tAfter := a.task(t, "a"), b.task(t, "b"), after.task(t, "after")
-	split, join, aside := fork(t), newJoin(t, "parallel"), endEvent(t, "aside")
-
-	wire(t, sub,
-		[2]flow.Element{startEvent(t, "s"), split},
-		[2]flow.Element{split, ta},
-		[2]flow.Element{split, tb},
-		[2]flow.Element{ta, join},
-		[2]flow.Element{tb, xor},
-		[2]flow.Element{join, tAfter},
-		[2]flow.Element{tAfter, endEvent(t, "e")})
-	require.NoError(t, sub.Add(aside))
-
-	inPass := func(n int) data.FormalExpression {
-		return joinCond(func(ctx context.Context, ds data.Source) bool {
-			return iterationOf(ctx, ds) == n
-		})
-	}
-	linkIf(t, xor, aside, inPass(0))
-	linkIf(t, xor, join, inPass(1))
-
-	s, err := snapshot.New(inProcess(t, sub))
-	require.NoError(t, err)
-
-	rt := cpRuntime(t)
-	saved := &savedRecords{Repository: rt.Repository()}
-	inst, err := New(s, scope.EmptyDataPath, scriptedRuntime{rt, saved}, laxEP(t), nil,
-		WithCheckpointing("engine-A", "engine-A", time.Minute))
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	require.NoError(t, inst.Run(ctx))
-
-	eventually(t, "a of pass 0 waits at the join",
-		func() bool { return atJoin(inst) == 1 && b.calls.Load() == 1 })
-
-	var old string
-
-	for _, tr := range *inst.tracksSnap.Load() {
-		if tr.inState(TrackAwaitingMerge) {
-			old = tr.ID()
-		}
-	}
-
-	require.NotEmpty(t, old)
-	b.release(1)
-
-	eventually(t, "b of pass 1 waits at the join", func() bool {
-		return a.calls.Load() == 2 && b.calls.Load() == 2 && atJoin(inst) == 1
-	})
-	stays(t, "pass 1 waits for its own a", 0, after)
-
-	a.release(2)
-	requireJoinsCompleted(t, inst)
-	require.EqualValues(t, 1, after.calls.Load())
-
-	saved.mu.Lock()
-	defer saved.mu.Unlock()
-
-	inPass1 := false
-
-	for _, payload := range saved.payloads {
-		doc, err := checkpoint.Unmarshal(payload)
-		require.NoError(t, err)
-
-		hasOld, second := false, false
-
-		for _, tr := range doc.Tracks {
-			hasOld = hasOld || tr.ID == old
-			second = second || tr.Iteration != nil && tr.Iteration.Completed == 1
-		}
-
-		inPass1 = inPass1 || second
-
-		require.False(t, second && hasOld, "a record of pass 1 has the old token")
-	}
-
-	require.True(t, inPass1, "there is a record of pass 1")
-}
-
 // FIX-059 T-14: an activity has completed, and the loop interrupts its track before it
 // hears of the move: the activity can still be compensated.
 func TestAnInterruptionKeepsTheCompensation(t *testing.T) {
@@ -1255,6 +1188,14 @@ func TestARefusedArrivalIsAnInvariantFailure(t *testing.T) {
 
 			tr, err := newTrack(join, ls.inst, nil)
 			require.NoError(t, err)
+
+			if _, ok := join.(exec.ActivationJoin); ok { // the loop notes the arrival
+				require.False(t, ls.takeArrival(tr, join))
+				require.True(t, ls.stopping)
+				require.ErrorContains(t, ls.inst.LastErr(), "scopeID is empty")
+
+				return
+			}
 
 			tr.run(t.Context())
 

@@ -3,15 +3,16 @@ package gateways
 import (
 	"context"
 	"errors"
-	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
@@ -30,7 +31,7 @@ type TripleOption func(*Triple) error
 
 // NewTriple builds one activation disjunct requiring count arrivals, refined by
 // WithGuard / WithRequired. It rejects count < 1 and count < len(requiredFlows) — a
-// triple that demands more specific gates than its budget can never fire.
+// triple can't name more flows than it counts.
 func NewTriple(count int, opts ...TripleOption) (Triple, error) {
 	t := Triple{count: count}
 
@@ -87,7 +88,8 @@ func WithGuard(cond data.FormalExpression) TripleOption {
 }
 
 // WithRequired pins the incoming flows that must be among the arrived for the Triple
-// to fire (gate-identity activation). Empty / blank ids are rejected.
+// to fire (gate-identity activation). A blank id and one that is named twice are
+// rejected.
 func WithRequired(incomingFlowIDs ...string) TripleOption {
 	return func(t *Triple) error {
 		if len(incomingFlowIDs) == 0 {
@@ -96,13 +98,21 @@ func WithRequired(incomingFlowIDs ...string) TripleOption {
 				errs.C(errorClass, errs.InvalidParameter))
 		}
 
-		if slices.Contains(incomingFlowIDs, "") {
-			return errs.New(
-				errs.M("WithRequired: an empty flow id isn't allowed"),
-				errs.C(errorClass, errs.InvalidParameter))
-		}
+		for _, id := range incomingFlowIDs {
+			if strings.TrimSpace(id) == "" {
+				return errs.New(
+					errs.M("WithRequired: an empty flow id isn't allowed"),
+					errs.C(errorClass, errs.InvalidParameter))
+			}
 
-		t.required = append(t.required, incomingFlowIDs...)
+			if slices.Contains(t.required, id) {
+				return errs.New(
+					errs.M("WithRequired: the flow %q is named twice", id),
+					errs.C(errorClass, errs.InvalidParameter))
+			}
+
+			t.required = append(t.required, id)
+		}
 
 		return nil
 	}
@@ -186,15 +196,14 @@ func WithActivation(triples ...Triple) ComplexOption {
 
 // ComplexGateway is a BPMN complex gateway (ADR-005, §2.11).
 //
-// Diverging, it is the inclusive split (ADR-005, §2.9) — it forks the
-// conditionally-true outgoing subset. Converging, it is an activation-driven
-// synchronizing join: it owns its arrival state, separate for each execution scope,
-// under its own mutex (ADR-005, §2.4 and §2.4.1, ADR-009) and decides fire / park / abort against its activation rule
-// — a disjunction of Triples — using a data-guard evaluator and reachability supplied
-// by the instance loop. Unlike the OR-join, a token that is lost makes it abort (the arrival
-// count is monotonic), never fire.
+// Diverging, it is the inclusive split (ADR-005, §2.9) — it forks the conditionally-true
+// outgoing subset. Converging, it is an activation-driven synchronizing join: it owns
+// its arrival state, separate for each execution scope, under its own mutex (ADR-005,
+// §2.4 and §2.4.1, ADR-009), and it fires or waits by its activation rule, a disjunction of
+// Triples, whose data guards the instance loop evaluates. Unlike at the OR-join, a token
+// that is lost never makes it fire.
 type ComplexGateway struct {
-	firingScopes
+	joinScopes
 	activation []Triple
 	Gateway
 }
@@ -268,7 +277,7 @@ func (cg *ComplexGateway) Node() flow.Node {
 
 // Exec routes a diverging token through the inclusive split (ADR-005, §2.9); a
 // converging / single-outgoing gateway is the survivor's post-merge continuation
-// (pass-through). The join decision is Activate/Recheck, not Exec.
+// (pass-through). The join decision is Recheck, not Exec.
 func (cg *ComplexGateway) Exec(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
@@ -276,31 +285,24 @@ func (cg *ComplexGateway) Exec(
 	return cg.forkTrueSubset(ctx, re)
 }
 
-// Record registers arrivingTrackID's arrival on incomingFlowID in the scope scopeID and
-// reports whether the gateway has already fired there (the arrival is then a trailing token to consume). It
-// makes no activation decision — reachability and guards are read only by the loop
-// (Recheck), never off the arriving track's goroutine. Atomic under the gateway's own
-// mutex. An empty scopeID or arrivingTrackID is an error.
+// Record notes that arrivingTrackID has come by incomingFlowID in the scope scopeID. It
+// decides nothing (see Recheck). An empty scopeID or arrivingTrackID and a flow that
+// doesn't come into the gateway are errors.
 func (cg *ComplexGateway) Record(
 	scopeID, incomingFlowID, arrivingTrackID string,
-) (firedAlready bool, err error) {
+) error {
 	if err := checkArrival(
 		"ComplexGateway.Record", cg.Incoming(),
 		scopeID, incomingFlowID, arrivingTrackID); err != nil {
-		return false, err
+		return err
 	}
 
 	cg.mu.Lock()
 	defer cg.mu.Unlock()
 
-	st := cg.of(scopeID)
-	if st.fired {
-		return true, nil
-	}
+	cg.of(scopeID).mark(incomingFlowID, arrivingTrackID)
 
-	st.mark(incomingFlowID, arrivingTrackID)
-
-	return false, nil
+	return nil
 }
 
 // RequiresFlows reports whether a triple names incoming flows that must be among the
@@ -310,118 +312,82 @@ func (cg *ComplexGateway) RequiresFlows() bool {
 		func(t Triple) bool { return len(t.required) != 0 })
 }
 
-// Recheck is the loop's activation decision for the scope scopeID (ADR-005, §2.11): it
-// fires when a triple is satisfied (survivor = last-in), aborts when the rule is
-// unsatisfiable, or waits. It runs after an arrival parks and whenever a token of its
-// scope leaves a node: that can make the rule unsatisfiable, and a guard may have become
-// true since. Atomic under the gateway's own mutex.
+// Recheck is the loop's activation decision for the scope scopeID (ADR-005, §2.11): the
+// join fires when a triple is satisfied, and the latest of the tokens that it takes is the
+// survivor; otherwise it waits. It runs after an arrival parks and whenever a token of the
+// scope leaves a node, because a guard may have become true since. Atomic under the
+// gateway's own mutex.
 func (cg *ComplexGateway) Recheck(
-	scopeID string, eval exec.GuardEval, fc exec.FlowChecker,
+	scopeID string, eval exec.GuardEval,
 ) (exec.Decision, error) {
 	cg.mu.Lock()
 	defer cg.mu.Unlock()
 
 	st := cg.states[scopeID]
-	if st == nil || st.fired || len(st.order) == 0 {
+	if st == nil || len(st.arrivals) == 0 {
 		return exec.Decision{}, nil
 	}
 
-	return cg.decide(st, eval, fc)
+	return cg.decide(st, eval)
 }
 
-// decide evaluates the activation rule against the arrivals of one scope and reachability.
-// Fire when some triple is satisfied (survivor = last-in); abort when every triple is
-// dead; otherwise wait. The caller holds cg.mu.
+// decide takes the first triple that the arrivals of one scope satisfy. The caller holds
+// cg.mu.
 func (cg *ComplexGateway) decide(
-	st *joinState, eval exec.GuardEval, fc exec.FlowChecker,
+	st *joinState, eval exec.GuardEval,
 ) (exec.Decision, error) {
-	reachable, err := fc.CheckFlows(cg, st.unmarked(cg.Incoming()))
-	if err != nil {
-		// A reachability error is treated conservatively: wait (no fire, no abort).
-		return exec.Decision{}, nil
-	}
-
-	reachableIDs := flowIDSet(reachable)
-	anyAlive := false
-
 	for _, t := range cg.activation {
-		fireable, alive, err := evalTriple(st, t, eval, reachableIDs)
+		ok, err := satisfied(st, t, eval)
 		if err != nil {
 			return exec.Decision{}, err
 		}
 
-		if fireable {
-			st.fired = true
-			survivor := st.order[len(st.order)-1] // the completing arrival, last-in
-
-			return exec.Decision{
-				Fired:    true,
-				Survivor: survivor,
-				Merged:   absorb(st.order, survivor),
-			}, nil
+		if !ok {
+			continue
 		}
 
-		if alive {
-			anyAlive = true
-		}
-	}
+		taken := st.firing()
+		survivor := taken[len(taken)-1].trackID // the latest of them
 
-	if !anyAlive {
-		// Abort does NOT latch fired: the loop owns the abort action (it fails the
-		// instance), and leaving fired clear lets a later Recheck
-		// re-detect the same abort idempotently.
-		return exec.Decision{Aborted: true}, nil
+		flows := make([]string, len(taken))
+		for i, a := range taken {
+			flows[i] = a.flowID
+		}
+
+		return exec.Decision{
+			Fired:    true,
+			Survivor: survivor,
+			Merged:   absorbed(taken, survivor),
+			Flows:    flows,
+		}, nil
 	}
 
 	return exec.Decision{}, nil
 }
 
-// evalTriple reports whether a triple fires now, and whether it can still fire later
-// (alive). A triple is dead — never fireable — when its count is unreachable
-// (arrived + reachable < count) or a required gate is neither arrived nor reachable.
-// A structurally-satisfiable triple stays alive only while more tokens can still
-// arrive (reachable non-empty); once arrivals are exhausted an unmet count or false
-// guard is terminal (the exhaustion no-match).
-func evalTriple(
-	st *joinState, t Triple, eval exec.GuardEval, reachableIDs map[string]bool,
-) (fireable, alive bool, err error) {
-	countMet := len(st.arrived) >= t.count
-	requiredMet := st.hasAll(t.required)
-
-	guardTrue := true
-	if t.cond != nil {
-		if guardTrue, err = eval(t.cond); err != nil {
-			return false, false, err
-		}
+// satisfied reports whether a triple holds now. Its guard is asked only when its count and
+// its required flows are there (ADR-005, §2.11).
+func satisfied(st *joinState, t Triple, eval exec.GuardEval) (bool, error) {
+	marked := map[string]bool{}
+	for _, a := range st.arrivals {
+		marked[a.flowID] = true
 	}
 
-	if guardTrue && countMet && requiredMet {
-		return true, true, nil
-	}
-
-	if len(st.arrived)+len(reachableIDs) < t.count {
-		return false, false, nil // count can never be reached
+	if len(marked) < t.count {
+		return false, nil
 	}
 
 	for _, req := range t.required {
-		if _, arrived := st.arrived[req]; !arrived && !reachableIDs[req] {
-			return false, false, nil // a required gate can never arrive
+		if !marked[req] {
+			return false, nil
 		}
 	}
 
-	// Structurally satisfiable: alive only while more arrivals can still come.
-	return false, len(reachableIDs) > 0, nil
-}
-
-// hasAll reports whether a token has come by every one of the flows.
-func (st *joinState) hasAll(flowIDs []string) bool {
-	for _, id := range flowIDs {
-		if _, ok := st.arrived[id]; !ok {
-			return false
-		}
+	if t.cond == nil {
+		return true, nil
 	}
 
-	return true
+	return eval(t.cond)
 }
 
 // Validate is the registration-time check (called by Process.Validate once the
@@ -467,19 +433,6 @@ func (cg *ComplexGateway) Validate() error {
 	}
 
 	return nil
-}
-
-// flowIDSet returns the set of ids of the given flows.
-func flowIDSet(flows []*flow.SequenceFlow) map[string]bool {
-	s := make(map[string]bool, len(flows))
-
-	for _, f := range flows {
-		if f != nil {
-			s[f.ID()] = true
-		}
-	}
-
-	return s
 }
 
 // interface checks

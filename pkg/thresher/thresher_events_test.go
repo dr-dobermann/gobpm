@@ -124,6 +124,7 @@ func TestThresher_EventManagement(t *testing.T) {
 		require.Equal(t, thresher.Started, th.State())
 
 		mockProcessor := mockeventproc.NewMockEventProcessor(t)
+		mockProcessor.EXPECT().ID().Return("nobody")
 
 		// Should error when unregistering non-existent event
 		err = th.UnregisterEvent(mockProcessor, "non-existent-event")

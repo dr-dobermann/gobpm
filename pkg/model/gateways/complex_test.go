@@ -63,8 +63,18 @@ func TestNewTriple(t *testing.T) {
 	_, err = gateways.NewTriple(2, gateways.WithGuard(nil)) // nil guard
 	require.Error(t, err)
 
-	_, err = gateways.NewTriple(2, gateways.WithRequired("")) // empty id
-	require.Error(t, err)
+	for _, id := range []string{"", " \t"} { // blank id
+		_, err = gateways.NewTriple(2, gateways.WithRequired(id))
+		require.ErrorContains(t, err, "an empty flow id")
+	}
+
+	for _, twice := range [][]gateways.TripleOption{ // one flow twice
+		{gateways.WithRequired("a", "a")},
+		{gateways.WithRequired("a"), gateways.WithRequired("a")},
+	} {
+		_, err = gateways.NewTriple(2, twice...)
+		require.ErrorContains(t, err, `the flow "a" is named twice`)
+	}
 
 	_, err = gateways.NewTriple(2, gateways.WithRequired()) // no ids
 	require.Error(t, err)
@@ -109,28 +119,39 @@ func TestComplexIsActivationJoin(t *testing.T) {
 	require.NoError(t, err)
 
 	_, ok := any(cg).(exec.ActivationJoin)
-	require.True(t, ok, "ComplexGateway must be an exec.ActivationJoin")
+	require.True(t, ok, "ComplexGateway must be a exec.ActivationJoin")
 }
 
 func TestComplexFiresAtThreshold(t *testing.T) {
 	cg, flows := convergingComplex(t,
 		gateways.WithActivationThreshold(2), "in0", "in1", "in2")
-	reachable := stubChecker{reachable: flows[2:]} // non-empty → "more can arrive"
 
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
-	d, err := cg.Recheck("s", guardTrue, reachable)
+	record(t, cg, flows[0].ID(), "t1")
+	d, err := cg.Recheck("s", guardTrue)
 	require.NoError(t, err)
 	require.Equal(t, exec.Decision{}, d) // 1 of 2 → wait
 
-	require.False(t, record(t, cg, flows[1].ID(), "t2"))
-	d, err = cg.Recheck("s", guardTrue, reachable)
+	record(t, cg, flows[1].ID(), "t2")
+	d, err = cg.Recheck("s", guardTrue)
 	require.NoError(t, err)
 	require.True(t, d.Fired)
 	require.Equal(t, "t2", d.Survivor) // last-in
 	require.Equal(t, []string{"t1"}, d.Merged)
 
-	// already fired → a further arrival is a trailing token.
-	require.True(t, record(t, cg, flows[2].ID(), "t3"))
+	require.Equal(t, []string{flows[0].ID(), flows[1].ID()}, d.Flows)
+
+	// a further arrival belongs to the next round.
+	record(t, cg, flows[2].ID(), "t3")
+	d, err = cg.Recheck("s", guardTrue)
+	require.NoError(t, err)
+	require.Equal(t, exec.Decision{}, d)
+
+	record(t, cg, flows[0].ID(), "t4")
+	d, err = cg.Recheck("s", guardTrue)
+	require.NoError(t, err)
+	require.True(t, d.Fired)
+	require.Equal(t, "t4", d.Survivor)
+	require.Equal(t, []string{"t3"}, d.Merged)
 }
 
 func TestComplexGuardGatesFire(t *testing.T) {
@@ -140,18 +161,17 @@ func TestComplexGuardGatesFire(t *testing.T) {
 
 	cg, flows := convergingComplex(t, gateways.WithActivation(tr),
 		"in0", "in1", "in2")
-	moreToCome := stubChecker{reachable: []*flow.SequenceFlow{flows[2]}}
 
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
-	require.False(t, record(t, cg, flows[1].ID(), "t2"))
+	record(t, cg, flows[0].ID(), "t1")
+	record(t, cg, flows[1].ID(), "t2")
 
-	// count met at 2 but guard false, third still reachable → wait.
-	d, err := cg.Recheck("s", guardFalse, moreToCome)
+	// count met at 2 but guard false → wait.
+	d, err := cg.Recheck("s", guardFalse)
 	require.NoError(t, err)
 	require.Equal(t, exec.Decision{}, d)
 
 	// the guard turns true → fire.
-	d, err = cg.Recheck("s", guardTrue, moreToCome)
+	d, err = cg.Recheck("s", guardTrue)
 	require.NoError(t, err)
 	require.True(t, d.Fired)
 	require.Equal(t, "t2", d.Survivor)
@@ -163,99 +183,53 @@ func TestComplexRequiredFires(t *testing.T) {
 
 	cg, _ := convergingComplex(t, gateways.WithActivation(tr),
 		"in0", "in1", "in2")
-	all := stubChecker{reachable: nil}
 
-	require.False(t, record(t, cg, "in1", "t1"))
-	require.False(t, record(t, cg, "in2", "t2"))
+	record(t, cg, "in1", "t1")
+	record(t, cg, "in2", "t2")
 
-	// in1 + in2 reach count 2 but the required in0 is absent; in0 still reachable →
-	// wait.
-	d, err := cg.Recheck("s", guardTrue,
-		stubChecker{reachable: []*flow.SequenceFlow{cg.Incoming()[0]}})
+	// in1 + in2 reach count 2 but the required in0 is absent → wait.
+	d, err := cg.Recheck("s", guardTrue)
 	require.NoError(t, err)
 	require.Equal(t, exec.Decision{}, d)
 
 	// in0 arrives → required satisfied, count met → fire.
-	require.False(t, record(t, cg, "in0", "t3"))
-	d, err = cg.Recheck("s", guardTrue, all)
+	record(t, cg, "in0", "t3")
+	d, err = cg.Recheck("s", guardTrue)
 	require.NoError(t, err)
 	require.True(t, d.Fired)
 	require.Equal(t, "t3", d.Survivor)
 }
 
-func TestComplexAbortCountUnreachable(t *testing.T) {
-	cg, flows := convergingComplex(t,
-		gateways.WithActivationThreshold(3), "in0", "in1", "in2")
+// FIX-092 T-2: a join whose rule isn't satisfied waits, whatever can still come.
+func TestComplexWaits(t *testing.T) {
+	never := gateways.WithGuard(boolCond(t, func(int) bool { return false }))
 
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
+	for name, tc := range map[string]struct {
+		count int
+		opts  []gateways.TripleOption
+		come  []string
+	}{
+		"the count isn't reached": {3, nil, []string{"in0", "in1"}},
+		"the required flow is empty": {
+			2, []gateways.TripleOption{gateways.WithRequired("in0")}, []string{"in1", "in2"}},
+		"the guard is false": {
+			2, []gateways.TripleOption{never}, []string{"in0", "in1", "in2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr, err := gateways.NewTriple(tc.count, tc.opts...)
+			require.NoError(t, err)
 
-	// one arrival, the rest still reachable → 1 of 3 → wait.
-	d, err := cg.Recheck("s", guardTrue, stubChecker{reachable: flows[1:]})
-	require.NoError(t, err)
-	require.Equal(t, exec.Decision{}, d)
+			cg, _ := convergingComplex(t, gateways.WithActivation(tr), "in0", "in1", "in2")
 
-	// a death makes the rest unreachable → 1 + 0 < 3 → abort.
-	d, err = cg.Recheck("s", guardTrue, stubChecker{reachable: nil})
-	require.NoError(t, err)
-	require.True(t, d.Aborted)
-	require.False(t, d.Fired)
-}
+			for _, f := range tc.come {
+				record(t, cg, f, "t-"+f)
+			}
 
-func TestComplexAbortRequiredUnreachable(t *testing.T) {
-	tr, err := gateways.NewTriple(2, gateways.WithRequired("in0"))
-	require.NoError(t, err)
-
-	cg, flows := convergingComplex(t, gateways.WithActivation(tr),
-		"in0", "in1", "in2")
-	in0Reachable := stubChecker{reachable: []*flow.SequenceFlow{flows[0]}}
-
-	require.False(t, record(t, cg, "in1", "t1"))
-	require.False(t, record(t, cg, "in2", "t2"))
-
-	// count 2 met but the required in0 is absent; in0 still reachable → wait.
-	d, err := cg.Recheck("s", guardTrue, in0Reachable)
-	require.NoError(t, err)
-	require.Equal(t, exec.Decision{}, d)
-
-	// a death makes in0 unreachable → the required gate can never come → abort.
-	d, err = cg.Recheck("s", guardTrue, stubChecker{reachable: nil})
-	require.NoError(t, err)
-	require.True(t, d.Aborted)
-}
-
-func TestComplexExhaustionNoMatch(t *testing.T) {
-	cond := boolCond(t, func(x int) bool { return true })
-	tr, err := gateways.NewTriple(2, gateways.WithGuard(cond))
-	require.NoError(t, err)
-
-	cg, flows := convergingComplex(t, gateways.WithActivation(tr), "in0", "in1")
-
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
-
-	// in0 in, in1 still reachable → wait.
-	d, err := cg.Recheck("s", guardFalse, stubChecker{reachable: flows[1:]})
-	require.NoError(t, err)
-	require.Equal(t, exec.Decision{}, d)
-
-	// in1 arrives: count met but the guard is false and nothing more can arrive →
-	// exhaustion no-match → abort.
-	require.False(t, record(t, cg, flows[1].ID(), "t2"))
-	d, err = cg.Recheck("s", guardFalse, stubChecker{reachable: nil})
-	require.NoError(t, err)
-	require.True(t, d.Aborted)
-	require.False(t, d.Fired)
-}
-
-func TestComplexRecheckReachabilityError(t *testing.T) {
-	cg, flows := convergingComplex(t,
-		gateways.WithActivationThreshold(2), "in0", "in1")
-
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
-
-	// a reachability error is treated conservatively: wait (no fire, no abort).
-	d, err := cg.Recheck("s", guardTrue, stubChecker{err: errStub})
-	require.NoError(t, err)
-	require.Equal(t, exec.Decision{}, d)
+			d, err := cg.Recheck("s", guardFalse)
+			require.NoError(t, err)
+			require.Equal(t, exec.Decision{}, d)
+		})
+	}
 }
 
 func TestComplexGuardError(t *testing.T) {
@@ -265,11 +239,10 @@ func TestComplexGuardError(t *testing.T) {
 
 	cg, flows := convergingComplex(t, gateways.WithActivation(tr), "in0", "in1")
 
-	require.False(t, record(t, cg, flows[0].ID(), "t1"))
+	record(t, cg, flows[0].ID(), "t1")
 
 	// count met at 1, so the guard is evaluated — its error propagates.
-	_, err = cg.Recheck("s", func(_ data.FormalExpression) (bool, error) { return false, errStub },
-		stubChecker{reachable: flows[1:]})
+	_, err = cg.Recheck("s", func(_ data.FormalExpression) (bool, error) { return false, errStub })
 	require.Error(t, err)
 }
 
@@ -278,7 +251,7 @@ func TestComplexRecheckNoArrivals(t *testing.T) {
 		gateways.WithActivationThreshold(2), "in0", "in1")
 
 	// no arrival yet → Recheck is a no-op (neither fire nor abort).
-	d, err := cg.Recheck("s", guardTrue, stubChecker{reachable: nil})
+	d, err := cg.Recheck("s", guardTrue)
 	require.NoError(t, err)
 	require.Equal(t, exec.Decision{}, d)
 }
@@ -340,4 +313,38 @@ func TestComplexSplitSubset(t *testing.T) {
 	flows, err := cg.Exec(context.Background(), re)
 	require.NoError(t, err)
 	require.Equal(t, []*flow.SequenceFlow{a}, flows) // only the true subset
+}
+
+// FIX-061 T-15: a guard isn't asked while its triple lacks a token.
+func TestAGuardIsAskedLast(t *testing.T) {
+	cond := boolCond(t, func(int) bool { return true })
+	two, err := gateways.NewTriple(2, gateways.WithGuard(cond))
+	require.NoError(t, err)
+	named, err := gateways.NewTriple(1,
+		gateways.WithRequired("in1"), gateways.WithGuard(cond))
+	require.NoError(t, err)
+	one, err := gateways.NewTriple(1)
+	require.NoError(t, err)
+
+	broken := func(data.FormalExpression) (bool, error) { return false, errStub }
+
+	cg, _ := convergingComplex(t,
+		gateways.WithActivation(two, named), "in0", "in1")
+	record(t, cg, "in0", "t1")
+
+	d, err := cg.Recheck("s", broken)
+	require.NoError(t, err)
+	require.Equal(t, exec.Decision{}, d)
+
+	record(t, cg, "in1", "t2")
+	_, err = cg.Recheck("s", broken)
+	require.ErrorIs(t, err, errStub)
+
+	cg, _ = convergingComplex(t,
+		gateways.WithActivation(two, one), "in0", "in1")
+	record(t, cg, "in0", "t1")
+
+	d, err = cg.Recheck("s", broken)
+	require.NoError(t, err)
+	require.True(t, d.Fired)
 }

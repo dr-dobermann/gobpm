@@ -443,9 +443,8 @@ func (ls *loopState) dropUnattached(ctx context.Context, host *track) {
 			continue
 		}
 
-		ls.cancelScope(ctx, path, observability.PhaseCanceled)
 		delete(ls.waiting, host.ID())
-		ls.serveScopeQueue(ctx, path, entry)
+		ls.vacateScope(ctx, path)
 	}
 }
 
@@ -912,6 +911,14 @@ func (ls *loopState) completeScope(
 	// a completion condition that was met ends the iteration, also if nothing was left
 	// to cancel
 	early := entry.adHoc != nil && entry.adHoc.stopped
+
+	// a scope with a token at a Parallel join isn't complete (ADR-005, §2.4.1). What takes
+	// the token away runs in the scope or ends it from outside, and its end comes here again
+	// or closes the scope itself.
+	if !early && !ls.stopping && ls.tokenLeft(entry.runID) {
+		return
+	}
+
 	if !ls.takeIteration(ctx, entry, path, early) {
 		return
 	}
@@ -965,9 +972,30 @@ func (ls *loopState) releaseScopeHost(
 	ctx context.Context, path scope.DataPath, entry *scopeEntry,
 ) {
 	if entry.drain != nil {
+		// Until the host has gone on, a record would show it at the activity without a
+		// scope, and a restore would run the body again (ADR-033, §2.2). An iterated host
+		// goes on from its recorded iterations.
+		if !entry.iterating {
+			entry.host.ahead.Add(1)
+		}
+
 		close(entry.drain)
 	}
 
+	ls.serveScopeQueue(ctx, path, entry)
+}
+
+// vacateScope cancels the scope at path because its host leaves it, and gives the place to
+// the next token that waits for it (ADR-025, §2.9.3a). A scope inside one that is ending is
+// only canceled (cancelScope): its waiting tokens end with the outer one. Loop goroutine
+// only.
+func (ls *loopState) vacateScope(ctx context.Context, path scope.DataPath) {
+	entry, open := ls.scopes[path]
+	if !open {
+		return
+	}
+
+	ls.cancelScope(ctx, path, observability.PhaseCanceled)
 	ls.serveScopeQueue(ctx, path, entry)
 }
 
@@ -998,6 +1026,10 @@ func (ls *loopState) serveScopeQueue(
 	}
 
 	next, rest := entry.queue[0], entry.queue[1:]
+
+	// the token before it is still on its way out, so the save follows the turn
+	ls.saveDue = ls.saveDue || next.persist
+	next.persist = false
 
 	ls.handleScopeOpen(ctx, next)
 
@@ -1175,11 +1207,7 @@ func (ls *loopState) reportScope(
 		observability.AttrScopePath: string(path),
 	}
 
-	// a looped composite carries its iteration ordinal so each Standard-Loop
-	// pass is individually observable; a non-looped scope passes -1 to omit it.
-	if loopCounter >= 0 {
-		details[observability.AttrLoopCounter] = strconv.Itoa(loopCounter)
-	}
+	addLoopCounter(details, loopCounter)
 
 	ls.inst.report(observability.Fact{
 		Kind:     observability.KindScope,
@@ -1220,4 +1248,12 @@ func scopeFactOrdinal(entry *scopeEntry) int {
 	}
 
 	return scopeLoopCounter(entry.node, entry.host)
+}
+
+// addLoopCounter adds the ordinal of an iteration, so that each pass is observable by
+// itself; a scope that doesn't iterate passes -1 to omit it.
+func addLoopCounter(details map[string]string, loopCounter int) {
+	if loopCounter >= 0 {
+		details[observability.AttrLoopCounter] = strconv.Itoa(loopCounter)
+	}
 }

@@ -923,6 +923,27 @@ func TestContinuationTrackInputFailureIsLoud(t *testing.T) {
 		`is recorded in the scope "/no/such/scope", which isn't open`)
 }
 
+// A trailing token that a trigger wakes after a restart is trailing still (ADR-005,
+// §2.10.1).
+func TestAWokenTokenIsTrailingStill(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	_, inst, doc, cancel := parkAndInspect(t)
+	cancel()
+
+	rec := doc.Tracks[0]
+	rec.Trailing = []string{"j"}
+
+	node, ok := inst.s.NodeByID(rec.NodeID)
+	require.True(t, ok)
+
+	tr, err := inst.continuationTrack(node, &rec, &PendingTrigger{
+		TrackID: rec.ID, EDef: &events.SignalEventDefinition{},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"j"}, tr.trailing.ids())
+}
+
 // TestValidatedTemplateGuards covers New's collaborator guards, which the
 // SRD-071 refactor moved into validatedTemplate: each missing dependency is a
 // classified error, never a nil-dereference later.

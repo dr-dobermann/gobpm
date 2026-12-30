@@ -25,7 +25,7 @@ The worked run is a parallel-gateway process:
 | **Process** | The static model — flow nodes (events, tasks, gateways) wired by sequence flows. It never runs; you register it as a launch template. | Built once, registered, reused. |
 | **Instance** | One live execution of that definition. Each start clones the template into an independent run with its own data and state. | Created → runs → Completed / Terminated. |
 | **Token** | The "here is where control is" marker. It enters at a start event and flows node → node along the sequence flows. In gobpm a token is a *derived projection* of a track's position, not a stored object. | Alive while its track advances; Consumed when merged or ended. |
-| **Track** | The goroutine that carries a token. A diverging parallel gateway spawns one track per outgoing branch, so branches run *concurrently*; a converging gateway waits for every inbound track before one token leaves. | One per active branch. |
+| **Track** | The goroutine that carries a token. A diverging parallel gateway spawns one track per outgoing branch, so branches run *concurrently*; a converging parallel gateway waits for every inbound track before one token leaves. | One per active branch. |
 
 **"Instance" means the process instance, and nothing else.** An iterating
 activity — a Standard Loop, a Multi-Instance — runs **iterations**, and the node

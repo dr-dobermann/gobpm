@@ -5,7 +5,7 @@
 // that costs no third-party dependency, and the Script Task did not. Lua
 // (adapters/lua, ADR-031, §2.4) is a real script engine and the right choice
 // when a model carries interpreted source — but it brings an interpreter with
-// it, and the core holds to stdlib + uuid (SAD-001 G2). So the in-core option
+// it, and the core holds to the stdlib (SAD-001, §9.1). So the in-core option
 // executes the one language the core already has: Go.
 //
 // It is the same move gooper makes for Service Tasks. The host writes Go,

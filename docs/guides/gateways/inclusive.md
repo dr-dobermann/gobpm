@@ -12,17 +12,17 @@ Converging, it is the **OR-join**: it waits for exactly that subset — no more,
 no less — then continues once. Reach for it when several conditions can hold at
 the same time and you must re-synchronize only the branches that actually ran.
 This page is the developer reference — the type, its constructor, the direction
-option, the join contract it implements, and its runtime behavior.
+option, and its runtime behavior.
 
 ## Taxonomy
 
 | | |
 |---|---|
-| BPMN category | Gateway → **Inclusive (OR) gateway** (§13.3.3) |
+| BPMN category | Gateway → **Inclusive (OR) gateway** (§13.4.3) |
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/gateways` |
 | Type | `gateways.InclusiveGateway` |
 | Embeds | `gateways.Gateway` (which embeds `flow.BaseNode`) — direction, default flow, flow-slot checks |
-| Implements | `flow.Node`; `exec.NodeExecutor` (`Exec`); when converging, `exec.ReachabilityJoin` (`Arrive`, `Recheck`, `IsTrailing`) |
+| Implements | `flow.Node`; `exec.NodeExecutor` (`Exec`) |
 | The work | route a token by the *true subset* of outgoing conditions (split) or reachability-merge the active branches (join) |
 
 Where it sits in the gateway family: [Gateways taxonomy](index.md).
@@ -69,37 +69,19 @@ Most inclusive gateways need only one option — the direction:
 For the complete, always-current signatures run
 `go doc github.com/dr-dobermann/gobpm/pkg/model/gateways`.
 
-## The ReachabilityJoin contract
+## When the join fires
 
-A converging `InclusiveGateway` is an `exec.ReachabilityJoin` — a
-`SynchronizingJoin` whose completion is **non-local**: it fires only when no
-live token can still reach an un-marked incoming flow. The engine drives it;
-you never call these yourself:
+The join fires when no live token can still reach an incoming flow that has brought none. The
+engine finds this out by walking the sequence flows back from the join. It asks when a token
+comes to the join and whenever a token of its scope leaves a node. A token counts too if a
+boundary event of its activity or a Link leads to the join, and so does a failed step until its
+incident is resolved.
 
-```go
-type ReachabilityJoin interface {
-    SynchronizingJoin // Arrive(scopeID, incomingFlowID, arrivingTrackID) (complete bool, merged []string, err error)
-    Recheck(scopeID string, fc FlowChecker) (complete bool, survivor string, merged []string)
-    IsTrailing(scopeID, arrivingTrackID string) bool
-}
-```
+Each execution scope has its own arrivals: the iterations of a Sub-Process share the node and
+not its state ([ADR-005, §2.4.1](../../design/ADR-005-gateways-and-joins.md)).
 
-| Member | Role |
-|---|---|
-| `Arrive(scopeID, flowID, trackID)` | record a token arriving on `flowID`; report count-only completion (every incoming flow marked) and the merged track ids. |
-| `Recheck(scopeID, fc)` | re-prune now-unreachable incoming flows via the loop's `exec.FlowChecker` and fire without a new arrival — this is what lets an OR-join stop waiting on a branch that was never taken. |
-| `IsTrailing(scopeID, trackID)` | report a late arrival that reached the join after a reachability fire, so the loop consumes rather than parks it. |
-| `Withdraw(scopeID, trackID)` | take back the arrival of a canceled token. |
-| `EndScope(scopeID)` | forget the arrivals of a scope that is over. |
-
-`scopeID` names one run of an execution scope: each iteration of a Sub-Process has
-its own, so the iterations share the node and not its arrivals (ADR-005, §2.4.1).
-
-The join owns its arrival state under its own mutex (ADR-005,
-§2.4 / ADR-009); the instance loop supplies reachability and re-checks the join
-when a token parks at it and whenever a token of its scope leaves a node. A token counts too if a
-boundary event of its activity or a Link leads to the join, and so does a failed step
-until its incident is resolved.
+Two joins that each wait for the token at the other one wait for good. The engine reports it:
+[What if a join can't fire](index.md#what-if-a-join-cant-fire).
 
 ## Build it
 
@@ -182,7 +164,6 @@ The engine drives the gateway through these — you rarely call them directly:
 | Method | Role |
 |---|---|
 | `Exec(ctx, re) ([]*flow.SequenceFlow, error)` | diverging: return the true-subset of outgoing flows; converging: route the survivor's post-merge continuation. |
-| `Arrive` / `Recheck` / `IsTrailing` | the OR-join synchronization contract (above). |
 | `Direction()` / `DefaultFlow()` / `UpdateDefaultFlow(f)` | inspect the direction, read/register the default flow (via the embedded `Gateway`). |
 | `Node()` / `NodeType()` / `Clone()` | flow-node introspection and per-instance cloning. |
 
@@ -191,17 +172,17 @@ Behavior worth knowing:
 - **Split — the true subset.** The diverging gateway evaluates every outgoing
   condition and activates exactly those that are true. A single-true run behaves
   like XOR, an all-true run like AND; the OR gateway spans that whole range.
-- **Join — reachability, not a fixed count.** Completion is *count-only* on
-  `Arrive` (every incoming flow already marked) **or** *reachability-based* on
-  `Recheck` — the join fires as soon as no live token can still reach an
+- **Join — reachability, not a fixed count.** The join fires when
+  every incoming flow has brought a token, **or** as soon as no live token can still reach an
   un-marked incoming flow. That is why a never-taken branch (`fast-track` here)
   does not stall it: the engine finds it unreachable and the join stops awaiting
   it, rather than blocking forever.
-- **Fire once.** However many branches merge, the join promotes one survivor
-  track and continues a single token downstream to `finalize`.
-- **Pair the types.** The join derives which branches to await from the split's
-  decision; pairing an OR-join with a different split type breaks that
-  accounting. Keep the split/join both inclusive with matching direction.
+- **Fire once in a round.** However many branches merge, the join promotes one survivor
+  track and continues a single token downstream to `finalize`. Then it begins anew: a token
+  that comes later, by a cycle or by a flow that has brought one before, belongs to the next
+  round and may fire the join once more.
+- **The join needs no matching split.** It doesn't ask what a split has chosen, only
+  which tokens can still reach it.
 
 ## See also
 

@@ -21,8 +21,8 @@ The library carries no runtime baggage; the runtime never reimplements the engin
 
 ## Key characteristics
 
-- **Library, not framework** — embeds into your Go binary; no JVM, containers, or external services. Core depends only on the Go stdlib + `github.com/google/uuid`.
-- **BPMN 2.0 Process Execution Conformance** — the Common Executable Subclass plus the ComplexGateway extension. Authoritative scope: [docs/bpmn-spec/conformance.md](docs/bpmn-spec/conformance.md).
+- **Library, not framework** — embeds into your Go binary; no JVM, containers, or external services. Core depends only on the Go stdlib.
+- **BPMN 2.0 execution semantics** — the operational semantics of BPMN §13, with all five gateways. Authoritative scope: [docs/bpmn-spec/conformance.md](docs/bpmn-spec/conformance.md).
 - **Predictable execution model** — one event-loop goroutine per process instance owns state; each *track* (thread of execution) runs in its own goroutine, and a token is a projection of a track's position, not a stored object; `context.Context` is the cancellation contract. See [ADR-001](docs/design/ADR-001-execution-model.md).
 - **Interface-driven extensibility** — persistence, expressions, messaging, observability, authorization, task distribution, and clock are all behind interfaces with in-core defaults. See [ADR-002](docs/design/ADR-002-extension-architecture.md).
 - **Observable by default** — `Logger` defaults to `slog.Default()`; you opt *out* of telemetry, you don't opt in. Tracer/metrics default to no-op (OpenTelemetry adapter ships separately).
@@ -293,12 +293,12 @@ guide: [**docs/guides/operating/incidents.md**](docs/guides/operating/incidents.
 
 Since the composite-fidelity landing, the checkpoint covers every
 construct **mid-flight**: iterations resume at their recorded pass,
-parallel fan-outs re-open exactly their open instances, a resolving
+parallel fan-outs re-open exactly their open iterations, a resolving
 compensation continues its sweep, an Ad-Hoc container resumes its
 routing at the recorded progress (a pending manual offer included),
 and a Call Activity's child is a durable instance re-linked to its
-caller on recovery — nothing completed ever re-executes, and no
-construct defers the capture.
+caller on recovery — a step that the
+record shows as completed doesn't run again, and no construct defers the capture.
 
 The same switch buys **dehydration** — see
 [`examples/dehydration/`](examples/dehydration/): an instance whose every

@@ -476,7 +476,7 @@ func (mw *messageWaiter) EventProcessors() []eventproc.EventProcessor {
 	mw.m.Lock()
 	defer mw.m.Unlock()
 
-	return mw.processors
+	return slices.Clone(mw.processors)
 }
 
 // Process isn't used by the messageWaiter: messages arrive through the broker

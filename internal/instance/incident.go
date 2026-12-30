@@ -92,6 +92,9 @@ type incident struct {
 	// nodeByID after a restore. Nodes inside a sub-process are NOT in the
 	// snapshot's top-level Nodes map, so the id alone is not enough.
 	node flow.Node
+	// trailing is what the record of the incident says of its token. It counts until the
+	// token has its track again (trailingOf).
+	trailing trailingJoins
 	// data is the failure-time snapshot (ADR-036, §2.1): the variables visible
 	// from the incident's scope at the last raise, so the operator sees what
 	// the attempt saw, immune to later sibling writes. Refreshed per raise.
@@ -369,6 +372,7 @@ func (inst *Instance) incidentRecords() []checkpoint.IncidentRecord {
 			Data:       inc.data,
 			Attempts:   inc.attempts,
 			ScopeGone:  inc.scopeGone,
+			Trailing:   inst.trailingOf(inc).ids(),
 		})
 	}
 
@@ -420,6 +424,7 @@ func (inst *Instance) restoreIncidents(doc *checkpoint.Document) error {
 			attempts:   rec.Attempts,
 			state:      st,
 			scopeGone:  rec.ScopeGone,
+			trailing:   newTrailingJoins(rec.Trailing),
 		}
 	}
 
@@ -591,6 +596,7 @@ func (ls *loopState) resolveIncident(
 		nt.scopeSeg = inc.scopeSeg
 		nt.prev = append(append([]string{}, inc.prev...), inc.trackID)
 		nt.steps[0].inFlow = s.inFlow
+		nt.trailing = ls.inst.trailingOf(inc)
 
 		ls.inst.trackCount.Add(1)
 		ls.spawn(ctx, nt)
@@ -918,6 +924,7 @@ func (ls *loopState) retryIncident(ctx context.Context, inc *incident) {
 	// a node that has failed at a join is past its synchronization: its token is the
 	// survivor, and the others are consumed. A second arrival would wait for ever.
 	nt.steps[0].joined = isJoin(node)
+	nt.trailing = ls.inst.trailingOf(inc)
 
 	ls.transferWatches(inc.trackID, nt)
 
@@ -1054,6 +1061,7 @@ func (ls *loopState) adoptRestoredIncidents(ctx context.Context) error {
 			parkCh:      make(chan struct{}, 1),
 			dehydrateCh: make(chan struct{}),
 			evtCh:       make(chan flow.EventDefinition, eventBufferDepth),
+			trailing:    inc.trailing,
 		}
 
 		ls.inst.tracks[t.ID()] = t

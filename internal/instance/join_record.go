@@ -1,10 +1,7 @@
 package instance
 
 import (
-	"cmp"
-	"errors"
 	"slices"
-	"strings"
 
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
@@ -18,98 +15,6 @@ import (
 
 // joinsSchema is the first schema of a record that has the state of the joins.
 const joinsSchema = 8
-
-// firedJoinRecords lists the joins that have fired in the open scopes. A token at a join
-// has its own record, and arrives again after a restart.
-func (ls *loopState) firedJoinRecords() []checkpoint.JoinRecord {
-	open := map[scope.DataPath]string{
-		ls.inst.sc.root: ls.runIDOf(ls.inst.sc.root),
-	}
-	for path, entry := range ls.scopes {
-		open[path] = entry.runID
-	}
-
-	var out []checkpoint.JoinRecord
-
-	for _, j := range ls.inst.joinGraph().joins {
-		fj, ok := j.(firedJoin)
-		if !ok {
-			continue
-		}
-
-		for path, runID := range open {
-			if fj.HasFired(runID) {
-				out = append(out, checkpoint.JoinRecord{
-					NodeID: fj.ID(), ScopePath: string(path),
-				})
-			}
-		}
-	}
-
-	slices.SortFunc(out, func(a, b checkpoint.JoinRecord) int {
-		return cmp.Or(strings.Compare(a.ScopePath, b.ScopePath),
-			strings.Compare(a.NodeID, b.NodeID))
-	})
-
-	return out
-}
-
-// firedJoin is a node that remembers its firing.
-type firedJoin interface {
-	flow.Node
-	exec.FiringJoin
-}
-
-// restoredJoin is a join that fired in a scope before the restart.
-type restoredJoin struct {
-	join exec.FiringJoin
-	path scope.DataPath
-}
-
-// restoreFiredJoins reads the fired joins from the record. It refuses a node that isn't a
-// join, and a scope that isn't open. The loop restores the joins (adoptRestoredJoins).
-func (inst *Instance) restoreFiredJoins(doc *checkpoint.Document) error {
-	for i := range doc.FiredJoins {
-		rec := &doc.FiredJoins[i]
-
-		n, ok := inst.s.NodeByID(rec.NodeID)
-
-		fj, fires := n.(exec.FiringJoin)
-		if !ok || !fires || !isJoin(n) {
-			return errs.New(
-				errs.M("Restore: the recorded fired join %q isn't a join", rec.NodeID),
-				errs.C(errorClass, errs.InvalidState),
-				errs.D(observability.AttrNodeID, rec.NodeID))
-		}
-
-		path := scope.DataPath(rec.ScopePath)
-		if !inst.scopeIsOpen(path) {
-			return errs.New(
-				errs.M("Restore: the fired join %q is recorded in the scope %q, "+
-					"which isn't open", rec.NodeID, rec.ScopePath),
-				errs.C(errorClass, errs.InvalidState),
-				errs.D(observability.AttrNodeID, rec.NodeID),
-				errs.D(observability.AttrScopePath, rec.ScopePath))
-		}
-
-		inst.restoredJoins = append(
-			inst.restoredJoins, restoredJoin{join: fj, path: path})
-	}
-
-	return nil
-}
-
-// adoptRestoredJoins tells the joins of their firing before the restart. Called after the
-// scopes are adopted, because a scope has a new run, and before a token can arrive.
-func (ls *loopState) adoptRestoredJoins() error {
-	var err error
-
-	for _, rj := range ls.inst.restoredJoins {
-		err = errors.Join(err, rj.join.RestoreFired(ls.runIDOf(rj.path)))
-	}
-
-	return err
-}
 
 // scopeIsOpen reports whether the data plane has the scope open.
 func (inst *Instance) scopeIsOpen(path scope.DataPath) bool {
@@ -212,12 +117,19 @@ func (inst *Instance) recordedArrivals(
 	return aa, nil
 }
 
+// isParallelJoin reports whether the node is a join that waits for all its flows. Its token
+// waits without a goroutine (TrackAwaitingMerge).
+func isParallelJoin(n flow.Node) bool {
+	_, sync := n.(exec.SynchronizingJoin)
+	_, asked := n.(exec.ReachabilityJoin)
+
+	return sync && !asked && isJoin(n)
+}
+
 // checkLeftover refuses a token of a scope that isn't open, unless it waits at a Parallel
 // join: there it was left behind by a scope that has ended.
 func checkLeftover(rec *checkpoint.TrackRecord, n flow.Node) error {
-	// the other joins hold their tokens in the scope until they fire
-	_, fires := n.(exec.FiringJoin)
-	if isJoin(n) && !fires && rec.State == TrackAwaitingMerge.String() {
+	if isParallelJoin(n) && rec.State == TrackAwaitingMerge.String() {
 		return nil
 	}
 

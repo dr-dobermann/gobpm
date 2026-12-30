@@ -17,11 +17,11 @@ developer reference — the type, its constructor, the activation options, the
 
 | | |
 |---|---|
-| BPMN category | Gateway → **Complex Gateway** (§10.5.5) |
+| BPMN category | Gateway → **Complex Gateway** (§13.4.5) |
 | Package | `github.com/dr-dobermann/gobpm/pkg/model/gateways` |
 | Type | `gateways.ComplexGateway` |
 | Embeds | `gateways.Gateway` (direction, default flow, `flow.BaseNode`) |
-| Implements | `flow.Node` (`Node`, `Clone`, `Validate`), `exec.NodeExecutor` (`Exec`), and the activation-join contract (`Record`, `Recheck`) |
+| Implements | `flow.Node` (`Node`, `Clone`, `Validate`), `exec.NodeExecutor` (`Exec`) |
 | The work | an **activation rule** — a disjunction of `Triple`s (or a bare `WithActivationThreshold`) |
 
 Where it sits in the gateway family: [Gateways taxonomy](index.md).
@@ -79,7 +79,7 @@ func NewTriple(count int, opts ...TripleOption) (Triple, error)
 | Triple option | Effect |
 |---|---|
 | `WithGuard(cond data.FormalExpression)` | add a data guard; the triple fires only when `cond` is true. It reads the data visible in the scope of the join, such as `loopCounter` of its iteration. A nil condition is rejected. |
-| `WithRequired(incomingFlowIDs ...string)` | pin the incoming flows that must be among the arrived (gate-identity activation / discriminator). Empty ids rejected. |
+| `WithRequired(incomingFlowIDs ...string)` | pin the incoming flows that must be among the arrived (gate-identity activation / discriminator). A blank id and a flow that is named twice are rejected. |
 
 `NewTriple` rejects `count < 1` and `count < len(required)` — a triple that
 demands more specific gates than its arrival budget can **never** fire, so it is
@@ -153,15 +153,11 @@ order amount = 500 (needs 2 approvals)
 
 ## Methods & runtime behavior
 
-The engine's instance loop drives the join through these — you never call them
-directly:
+The methods that you may meet when you inspect a model:
 
 | Method | Role |
 |---|---|
-| `Record(scopeID, incomingFlowID, arrivingTrackID) (bool, error)` | register an arrival; report whether the gateway already fired in this scope (so the arrival is a trailing token). Makes no decision. Atomic under the gateway's own mutex. |
-| `Recheck(scopeID, eval, fc) (exec.Decision, error)` | the loop's activation decision — fire (survivor = last-in), abort (rule unsatisfiable), or wait. Runs after an arrival parks and whenever a token of the scope leaves a node. Atomic. |
-| `Withdraw(scopeID, trackID)` / `EndScope(scopeID)` | take back the arrival of a canceled token; forget the arrivals of a scope that is over. |
-| `Exec(ctx, re) ([]*flow.SequenceFlow, error)` | diverging: route through the inclusive split; converging: pass-through continuation of the survivor. The *join* decision is `Recheck`, not `Exec`. |
+| `Exec(ctx, re) ([]*flow.SequenceFlow, error)` | diverging: route through the inclusive split; converging: pass-through continuation of the token that goes on after the firing. |
 | `Clone` / `Validate` / `Node` | the `flow.Node` surface — deep-copy per instance, build-time validation, node handle. |
 
 Behavior worth knowing:
@@ -170,17 +166,21 @@ Behavior worth knowing:
   gateway a join. Diverging, a complex gateway behaves as the inclusive split —
   it forks the conditionally-true outgoing subset.
 - **Activation rule.** The rule is a disjunction of `Triple`s; the join fires as
-  soon as *any* triple is satisfied. Guards and reachability are read only by
-  the loop (`Recheck`), never off the arriving track's goroutine — the
-  single-writer discipline that keeps the arrival state race-free.
-- **Fires once.** The gateway keeps its arrival state apart for every execution scope,
-  so for every iteration of a Sub-Process, and flips to *fired* on the first satisfied triple
-  of a scope. Later arrivals are
-  counted (the count is monotonic) but do not re-fire — they are trailing
-  tokens.
-- **A lost token aborts.** Unlike the OR-join, if a branch goes elsewhere the
-  complex join **aborts** rather than firing — that can only make a
-  partial-arrival count unsatisfiable, never newly satisfy it.
+  soon as *any* triple is satisfied. The engine asks
+  after each arrival and whenever a token of the scope leaves a node, because a guard may have become
+  true.
+- **A state for each scope.** The gateway keeps its arrival state apart for every
+  execution scope, so for every iteration of a Sub-Process.
+- **Fires once in a round, then begins anew.** A firing takes one token of each flow
+  that has one. The tokens that can now come only by the other flows are *trailing*:
+  the join consumes them, however late they come, and what they fork too. A token that
+  comes by a cycle is no such token, so the join works in every round
+  ([ADR-005, §2.10.1](../../design/ADR-005-gateways-and-joins.md)). If two rounds are
+  behind the fork at the same time, the join can't tell their tokens apart.
+- **A lost token never fires it.** Unlike the OR-join, the complex join doesn't fire
+  because a branch has gone elsewhere. It waits, also when
+  no triple can be satisfied any more, and also with a token that a firing has left there. The engine
+  reports a scope in which nothing else is left: [What if a join can't fire](index.md#what-if-a-join-cant-fire).
 
 ## See also
 

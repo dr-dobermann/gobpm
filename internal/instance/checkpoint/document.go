@@ -53,12 +53,13 @@ import (
 // lets the search retire once Schema 6 leaves support.
 //
 // 7 → 8 added the state of the joins (ADR-005, §2.4.1): the flow of a token at a
-// converging join, the mark of its survivor and the joins that have fired. An incident
-// says that its scope is gone. The children that a running compensation handler has called
-// moved from Calls into SweepRecord.Calls, and what the handler has opened isn't recorded;
-// Children returns all of them. A Schema ≤ 7 document has none of this. Its waiting tokens
-// get the free flows if their number leaves no doubt; otherwise it refuses to restore
-// (ADR-033, §2.10).
+// converging join, the mark of its survivor, and the Complex joins that consume a token
+// when it comes (ADR-005, §2.10.1). An incident says that its scope is gone. The
+// children that a running compensation handler has called moved from Calls into
+// SweepRecord.Calls, and what the handler has opened isn't recorded; Children returns
+// all of them. A Schema ≤ 7 document has none of this. Its waiting tokens get the free
+// flows if their number leaves no doubt; otherwise it refuses to restore (ADR-033,
+// §2.10).
 const CurrentSchema = 8
 
 // Document is one instance's durable state (ADR-033, §2.1): identity + the
@@ -129,6 +130,13 @@ type Document struct {
 	// in a Schema-1 document, which is why the field is optional rather than a
 	// migration.
 	Boundaries []BoundaryRecord `json:"boundaries,omitempty"`
+	// Handlers are the armed Event Sub-Processes with a timer or a condition (ADR-033,
+	// §2.1, item 10). Any other one is derived. Without the table a timer and a condition
+	// begin anew.
+	Handlers []HandlerRecord `json:"handlers,omitempty"`
+	// Interrupted are the paths of the scopes that an interrupting Event Sub-Process has
+	// taken. No Event Sub-Process is armed there any more, also when the handler is over.
+	Interrupted []string `json:"interrupted,omitempty"`
 	// Incidents is the incident table (Schema 3) — open AND closed: a
 	// dead-lettered incident's record is the durable dead letter (ADR-036,
 	// §2.5), so closing never removes it.
@@ -158,9 +166,6 @@ type Document struct {
 	// table's AdHocActivity assignments (ADR-033, §2.1).
 	AdHoc []AdHocRecord `json:"adhoc,omitempty"`
 
-	// FiredJoins are the joins that have fired in an open scope (Schema 8).
-	FiredJoins []JoinRecord `json:"fired_joins,omitempty"`
-
 	Schema  int `json:"schema"`
 	Version int `json:"version"` // the version pin (ADR-033, §2.1, item 1)
 }
@@ -174,19 +179,21 @@ type IncidentRecord struct {
 	LastAt  time.Time `json:"last_at"`
 	// RetryAt is the scheduled policy-retry deadline; absent when the
 	// incident waits for an operator (the retry slice re-arms it at restore).
-	RetryAt    *time.Time      `json:"retry_at,omitempty"`
-	ID         string          `json:"id"`
-	NodeID     string          `json:"node_id"`
-	TrackID    string          `json:"track_id"`
-	NodeName   string          `json:"node_name,omitempty"`
-	ScopePath  string          `json:"scope_path"`
-	ScopeSeg   string          `json:"scope_seg,omitempty"`
-	Cause      string          `json:"cause"`
-	CauseClass string          `json:"cause_class,omitempty"`
-	State      string          `json:"state"`
-	Prev       []string        `json:"prev,omitempty"`
-	Data       json.RawMessage `json:"data,omitempty"`
-	Attempts   int             `json:"attempts"`
+	RetryAt    *time.Time `json:"retry_at,omitempty"`
+	ID         string     `json:"id"`
+	NodeID     string     `json:"node_id"`
+	TrackID    string     `json:"track_id"`
+	NodeName   string     `json:"node_name,omitempty"`
+	ScopePath  string     `json:"scope_path"`
+	ScopeSeg   string     `json:"scope_seg,omitempty"`
+	Cause      string     `json:"cause"`
+	CauseClass string     `json:"cause_class,omitempty"`
+	State      string     `json:"state"`
+	Prev       []string   `json:"prev,omitempty"`
+	// Trailing is TrackRecord.Trailing of the token that has failed (Schema 8).
+	Trailing []string        `json:"trailing,omitempty"`
+	Data     json.RawMessage `json:"data,omitempty"`
+	Attempts int             `json:"attempts"`
 	// ScopeGone says that the run of the scope in which the step failed is over. The
 	// path may name a later run by now. A document without it reads as before.
 	ScopeGone bool `json:"scope_gone,omitempty"`
@@ -291,6 +298,10 @@ type TrackRecord struct {
 	Prev      []string `json:"prev,omitempty"`
 	MsgDefIDs []string `json:"msg_def_ids,omitempty"`
 
+	// Trailing are the Complex joins that have fired without this token and consume it
+	// when it comes (Schema 8).
+	Trailing []string `json:"trailing,omitempty"`
+
 	LoopCounter int `json:"loop_counter,omitempty"`
 
 	// Survivor says that the token has passed the synchronization of the join at its
@@ -312,13 +323,6 @@ func (d *Document) Children() []string {
 	}
 
 	return ids
-}
-
-// JoinRecord names a join that has fired in an open scope (Schema 8). A token that comes
-// to it later is consumed.
-type JoinRecord struct {
-	NodeID    string `json:"node_id"`
-	ScopePath string `json:"scope_path"`
 }
 
 // ResultRecord is a declared array or map that is being assembled.
@@ -518,6 +522,21 @@ type BoundaryRecord struct {
 	// Fired says that the timer has fired its last time. Its deadline has passed,
 	// and without this a restore would take it for one that was missed.
 	Fired bool `json:"fired,omitempty"`
+	// Met is the last value of a condition. It fires again only after it has been false.
+	Met bool `json:"met,omitempty"`
+}
+
+// HandlerRecord is one armed Event Sub-Process: the scope that it guards, and what the
+// model can't tell of its trigger. An Event Sub-Process has one start with one definition,
+// so its node names the trigger.
+type HandlerRecord struct {
+	Timer     *TimerDescriptor `json:"timer,omitempty"`
+	ScopePath string           `json:"scope_path"`
+	NodeID    string           `json:"node_id"`
+	// Fired says that the timer has fired its last time.
+	Fired bool `json:"fired,omitempty"`
+	// Met is the last value of a condition.
+	Met bool `json:"met,omitempty"`
 }
 
 // TimerDescriptor pins a parked timer wait.

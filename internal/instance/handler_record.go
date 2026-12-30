@@ -40,10 +40,11 @@ func withoutHandlers(doc *checkpoint.Document) *checkpoint.Document {
 			// an earlier run of the scope has left it, and it isn't of this handler
 			return !r.ScopeGone && inside(r.ScopePath)
 		})
-	out.FiredJoins = slices.DeleteFunc(slices.Clone(doc.FiredJoins),
-		func(r checkpoint.JoinRecord) bool { return inside(r.ScopePath) })
 	out.Boundaries = slices.DeleteFunc(slices.Clone(doc.Boundaries),
 		func(r checkpoint.BoundaryRecord) bool { return inside(known[r.HostTrack]) })
+	out.Handlers = slices.DeleteFunc(slices.Clone(doc.Handlers),
+		func(r checkpoint.HandlerRecord) bool { return inside(r.ScopePath) })
+	out.Interrupted = slices.DeleteFunc(slices.Clone(doc.Interrupted), inside)
 	out.Sweeps = slices.DeleteFunc(slices.Clone(doc.Sweeps),
 		func(r checkpoint.SweepRecord) bool { return inside(r.ScopePath) })
 

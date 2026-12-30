@@ -61,7 +61,7 @@ What raises one:
 
 | Failure | Reaction |
 |---|---|
-| **Technical failure** of a node — an in-process task error, a data-flow failure, an expression failure, a gateway or an activity that finds no outgoing flow to take. A Complex join that can't fire is not one ([ADR-005, §2.11](ADR-005-gateways-and-joins.md)) | Incident at the failing node |
+| **Technical failure** of a node — an in-process task error, a data-flow failure, an expression failure, a gateway or an activity that finds no outgoing flow to take. A Complex join that can't fire is not one: it waits. A guard of such a join that can't be evaluated is not one either: it fails the instance ([ADR-005, §2.11](ADR-005-gateways-and-joins.md)) | Incident at the failing node |
 | **Job retries exhausted** — the ADR-021 dispatcher gave up on an external-worker job | Incident at the service task; the job's diagnostic (topic, attempts, last error) becomes the incident's cause |
 | **Uncaught BPMN error thrown by a failing activity** — no boundary, no scope-chain catcher | Incident at the throwing node. The standard leaves the reaction open (§3); halting recoverably dominates dying, because an uncaught activity error is routinely a *deployment* mistake — a missing boundary — fixable by model correction and retry against live state |
 | **Error End Event reaching the root uncaught** | Instance fails, as today. This is the **modeled outcome** — the author explicitly ended the instance in error (the standard names termination as a common reaction, BPMN §10.5.3, Table 10.88; Camunda ends the scope likewise, no incident). Turning the model's own verdict into an operator ticket would invert its intent |

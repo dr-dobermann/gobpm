@@ -9,26 +9,31 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 )
 
-// joinState is what a converging gateway knows of one run of an execution scope.
-type joinState struct {
-	// arrived holds the tracks that came by each incoming flow. Several may come by one
-	// before the join fires.
-	arrived map[string][]string
-	// order lists the tracks as they came.
-	order []string
-	fired bool
+// arrival is a token that waits at a converging gateway.
+type arrival struct {
+	flowID  string
+	trackID string
 }
 
-// mark records a track that comes by the flow. The flow counts once, but the join
-// absorbs every track that has come (ADR-005, §2.10). A track that has come already isn't
-// noted again.
-func (st *joinState) mark(flowID, trackID string) {
-	if slices.Contains(st.order, trackID) {
-		return
-	}
+// joinState is what a converging gateway knows of one run of an execution scope: the
+// tokens that wait, as they came. Several may have come by one flow.
+type joinState struct {
+	arrivals []arrival
+}
 
-	st.arrived[flowID] = append(st.arrived[flowID], trackID)
-	st.order = append(st.order, trackID)
+// mark notes a track that comes by the flow. A track that has come already isn't noted
+// again.
+func (st *joinState) mark(flowID, trackID string) {
+	if !slices.ContainsFunc(st.arrivals,
+		func(a arrival) bool { return a.trackID == trackID }) {
+		st.arrivals = append(st.arrivals, arrival{flowID: flowID, trackID: trackID})
+	}
+}
+
+// marked reports whether a token waits that has come by the flow.
+func (st *joinState) marked(flowID string) bool {
+	return slices.ContainsFunc(st.arrivals,
+		func(a arrival) bool { return a.flowID == flowID })
 }
 
 // unmarked returns the flows by which no token has come.
@@ -36,12 +41,49 @@ func (st *joinState) unmarked(incoming []*flow.SequenceFlow) []*flow.SequenceFlo
 	var ff []*flow.SequenceFlow
 
 	for _, in := range incoming {
-		if _, marked := st.arrived[in.ID()]; !marked {
+		if !st.marked(in.ID()) {
 			ff = append(ff, in)
 		}
 	}
 
 	return ff
+}
+
+// firing takes the earliest token of each flow that has one, and leaves the others for the
+// next round (ADR-005, §2.4.1).
+func (st *joinState) firing() []arrival {
+	var (
+		taken, left []arrival
+		served      = map[string]bool{}
+	)
+
+	for _, a := range st.arrivals {
+		if served[a.flowID] {
+			left = append(left, a)
+
+			continue
+		}
+
+		served[a.flowID] = true
+		taken = append(taken, a)
+	}
+
+	st.arrivals = left
+
+	return taken
+}
+
+// absorbed are the tracks of a firing without the one that goes on.
+func absorbed(taken []arrival, survivor string) []string {
+	var ids []string
+
+	for _, a := range taken {
+		if a.trackID != survivor {
+			ids = append(ids, a.trackID)
+		}
+	}
+
+	return ids
 }
 
 // joinScopes is the arrival state of a converging gateway, separate for each run of an
@@ -63,17 +105,8 @@ func (js *joinScopes) Withdraw(scopeID, trackID string) {
 		return
 	}
 
-	isTrack := func(id string) bool { return id == trackID }
-
-	for flowID, ids := range st.arrived {
-		if ids = slices.DeleteFunc(ids, isTrack); len(ids) == 0 {
-			delete(st.arrived, flowID)
-		} else {
-			st.arrived[flowID] = ids
-		}
-	}
-
-	st.order = slices.DeleteFunc(st.order, isTrack)
+	st.arrivals = slices.DeleteFunc(st.arrivals,
+		func(a arrival) bool { return a.trackID == trackID })
 }
 
 // EndScope forgets the arrivals of a scope that is over. An unknown scope is ignored.
@@ -84,37 +117,22 @@ func (js *joinScopes) EndScope(scopeID string) {
 	delete(js.states, scopeID)
 }
 
-// firingScopes is joinScopes of a gateway that fires once in a scope.
-type firingScopes struct {
-	joinScopes
-}
+// arriveAndCount notes an arrival and fires the join if every incoming flow has a token
+// then. The arriving track goes on: it has brought the last missing flow.
+func (js *joinScopes) arriveAndCount(
+	incoming []*flow.SequenceFlow, scopeID, flowID, trackID string,
+) (complete bool, merged []string) {
+	js.mu.Lock()
+	defer js.mu.Unlock()
 
-// HasFired reports whether the gateway has fired in the scope scopeID.
-func (fs *firingScopes) HasFired(scopeID string) bool {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
+	st := js.of(scopeID)
+	st.mark(flowID, trackID)
 
-	st := fs.states[scopeID]
-
-	return st != nil && st.fired
-}
-
-// RestoreFired says that the gateway fired in the scope scopeID before a restart
-// (ADR-005, §2.4.1). What has arrived there is forgotten. An empty scopeID is an error.
-func (fs *firingScopes) RestoreFired(scopeID string) error {
-	if strings.TrimSpace(scopeID) == "" {
-		return errs.New(
-			errs.M("RestoreFired: scopeID is empty"),
-			errs.C(errorClass, errs.InvalidParameter))
+	if len(st.unmarked(incoming)) != 0 {
+		return false, nil
 	}
 
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-
-	delete(fs.states, scopeID)
-	fs.of(scopeID).fired = true
-
-	return nil
+	return true, absorbed(st.firing(), trackID)
 }
 
 // of returns the state of a scope and creates it on the first arrival. The caller holds
@@ -128,7 +146,7 @@ func (js *joinScopes) of(scopeID string) *joinState {
 		js.states = map[string]*joinState{}
 	}
 
-	st := &joinState{arrived: map[string][]string{}}
+	st := &joinState{}
 	js.states[scopeID] = st
 
 	return st

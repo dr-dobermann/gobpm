@@ -32,6 +32,7 @@ func (ls *loopState) removeScope(path scope.DataPath) {
 	}
 
 	delete(ls.scopes, path)
+	delete(ls.scopeInterrupted, path)
 	ls.endJoins(entry.runID)
 
 	for _, inc := range ls.inst.incidents {
@@ -127,10 +128,10 @@ func cancelAtJoin(t *track) {
 	}
 }
 
-// cancelLeftovers ends the tokens that still wait at a Parallel join of a scope that has
-// completed: such a token doesn't hold its scope (ADR-005, §2.4.1). A record would
-// otherwise carry them under the path of the next pass. They have no goroutine, so the
-// loop is the only writer of their state.
+// cancelLeftovers ends the tokens that still wait at a Parallel join of a scope that
+// ends early by its completion condition: such a token doesn't hold its scope (ADR-005,
+// §2.4.1). A record would otherwise carry them under the path of the next pass. They
+// have no goroutine, so the loop is the only writer of their state.
 func (ls *loopState) cancelLeftovers(runID string) {
 	for id := range ls.position {
 		t := ls.inst.tracks[id]

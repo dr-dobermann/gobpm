@@ -2,6 +2,7 @@ package gateways_test
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/dr-dobermann/gobpm/pkg/errs"
@@ -26,13 +27,9 @@ func arrive(
 // record brings a track to the join in the scope "s".
 func record(
 	t *testing.T, j exec.ActivationJoin, flowID, trackID string,
-) (firedAlready bool) {
+) {
 	t.Helper()
-
-	firedAlready, err := j.Record("s", flowID, trackID)
-	require.NoError(t, err)
-
-	return firedAlready
+	require.NoError(t, j.Record("s", flowID, trackID))
 }
 
 // linkJoin gives the gateway two incoming flows and one outgoing one.
@@ -101,13 +98,10 @@ func joinProbes(t *testing.T) map[string]joinProbe {
 		come: func(t *testing.T, scopeID, flowID, trackID string) (bool, []string) {
 			t.Helper()
 
-			already, err := cg.Record(scopeID, flowID, trackID)
-			require.NoError(t, err)
-			require.False(t, already)
+			require.NoError(t, cg.Record(scopeID, flowID, trackID))
 
-			dec, err := cg.Recheck(scopeID, guardTrue, everyFlow{})
+			dec, err := cg.Recheck(scopeID, guardTrue)
 			require.NoError(t, err)
-			require.False(t, dec.Aborted)
 
 			return dec.Fired, dec.Merged
 		},
@@ -201,9 +195,6 @@ func TestInclusiveRecheckScopes(t *testing.T) {
 	require.Equal(t, "t-s1", survivor)
 	require.Empty(t, merged)
 
-	require.True(t, ig.IsTrailing("s1", "late"))
-	require.False(t, ig.IsTrailing("s2", "late"), "that scope has not fired")
-
 	fired, survivor, _ = ig.Recheck("s2", stubChecker{})
 	require.True(t, fired)
 	require.Equal(t, "t-s2", survivor)
@@ -267,56 +258,15 @@ func arrivalOf(
 			}
 
 	case *gateways.ComplexGateway:
-		return "ComplexGateway.Record", g.Record
+		return "ComplexGateway.Record",
+			func(s, f, id string) (bool, error) {
+				return false, g.Record(s, f, id)
+			}
 	}
 
 	t.Fatal("not a join")
 
 	return "", nil
-}
-
-func TestRestoreFired(t *testing.T) {
-	for name, p := range joinProbes(t) {
-		fj, ok := p.join.(exec.FiringJoin)
-		require.Equal(t, name != "parallel", ok, name)
-
-		if !ok {
-			continue
-		}
-
-		t.Run(name, func(t *testing.T) {
-			var ae *errs.ApplicationError
-
-			err := fj.RestoreFired(" ")
-			require.ErrorContains(t, err, "RestoreFired: scopeID is empty")
-			require.ErrorAs(t, err, &ae)
-			require.True(t, ae.HasClass(errs.InvalidParameter))
-
-			p.come(t, "waits", p.a, "t1")
-			require.False(t, fj.HasFired("waits"))
-			require.False(t, fj.HasFired("none"))
-
-			p.come(t, "waits", p.b, "t2")
-			require.True(t, fj.HasFired("waits"))
-
-			require.NoError(t, fj.RestoreFired("s"))
-			require.True(t, fj.HasFired("s"))
-			require.False(t, fj.HasFired("other"))
-
-			switch j := p.join.(type) {
-			case exec.ReachabilityJoin:
-				require.True(t, j.IsTrailing("s", "late"))
-
-			case exec.ActivationJoin:
-				already, err := j.Record("s", p.a, "late")
-				require.NoError(t, err)
-				require.True(t, already)
-			}
-
-			p.join.EndScope("s")
-			require.False(t, fj.HasFired("s"))
-		})
-	}
 }
 
 func TestRequiresFlows(t *testing.T) {
@@ -362,10 +312,9 @@ func TestUnknownScope(t *testing.T) {
 				require.False(t, fired)
 				require.Empty(t, survivor)
 				require.Empty(t, merged)
-				require.False(t, j.IsTrailing("none", "t1"))
 
 			case exec.ActivationJoin:
-				dec, err := j.Recheck("none", guardTrue, stubChecker{})
+				dec, err := j.Recheck("none", guardTrue)
 				require.NoError(t, err)
 				require.Equal(t, exec.Decision{}, dec)
 			}
@@ -373,16 +322,17 @@ func TestUnknownScope(t *testing.T) {
 	}
 }
 
-// A flow by which two tokens have come counts once, and the firing absorbs both. One of
-// them that is canceled leaves the flow to the other (FIX-059 T-22).
+// A firing takes the earliest token of each flow, and the other one is there for the next
+// firing. One of them that is canceled leaves the flow to the other (FIX-061 T-10,
+// FIX-062 T-4 and T-6).
 func TestTwoTokensOfOneFlow(t *testing.T) {
-	for _, kind := range []string{"inclusive", "complex"} {
+	for kind := range joinProbes(t) {
 		for _, canceled := range []string{"", "t1", "t2"} {
 			t.Run(kind+" "+canceled, func(t *testing.T) {
 				p := joinProbes(t)[kind]
-				want := []string{"t1", "t2"}
+				waiting := []string{"t1", "t2"}
 
-				for _, id := range want {
+				for _, id := range waiting {
 					fired, _ := p.come(t, "s", p.a, id)
 					require.False(t, fired)
 				}
@@ -390,14 +340,51 @@ func TestTwoTokensOfOneFlow(t *testing.T) {
 				if canceled != "" {
 					p.join.Withdraw("s", canceled)
 
-					want = slices.DeleteFunc(want,
+					waiting = slices.DeleteFunc(waiting,
 						func(id string) bool { return id == canceled })
 				}
 
-				fired, merged := p.come(t, "s", p.b, "t3")
-				require.True(t, fired)
-				require.Equal(t, want, merged)
+				for i, id := range waiting {
+					fired, merged := p.come(t, "s", p.b, "b"+strconv.Itoa(i))
+					require.True(t, fired)
+					require.Equal(t, []string{id}, merged)
+				}
+
+				fired, _ := p.come(t, "s", p.b, "last")
+				require.False(t, fired, "nothing is left at the other flow")
 			})
 		}
 	}
+}
+
+// The token that goes on is one of those that the firing takes.
+func TestTheSurvivorOfAFiring(t *testing.T) {
+	ig, err := gateways.NewInclusiveGateway(
+		gateways.WithDirection(gateways.Converging))
+	require.NoError(t, err)
+
+	a, _ := linkJoin(t, ig)
+	arrive(t, ig, a, "t1")
+	arrive(t, ig, a, "t2")
+
+	for _, id := range []string{"t1", "t2"} {
+		fired, survivor, merged := ig.Recheck("s", stubChecker{})
+		require.True(t, fired)
+		require.Equal(t, id, survivor)
+		require.Empty(t, merged)
+	}
+
+	cg, err := gateways.NewComplexGateway(
+		gateways.WithDirection(gateways.Converging), gateways.WithActivationThreshold(2))
+	require.NoError(t, err)
+
+	a, b := linkJoin(t, cg)
+	for _, in := range [][2]string{{a, "t1"}, {b, "t2"}, {a, "t3"}} {
+		record(t, cg, in[0], in[1])
+	}
+
+	dec, err := cg.Recheck("s", guardTrue)
+	require.NoError(t, err)
+	require.Equal(t, exec.Decision{Fired: true, Survivor: "t2",
+		Merged: []string{"t1"}, Flows: []string{a, b}}, dec)
 }

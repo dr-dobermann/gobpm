@@ -61,12 +61,39 @@ The remaining two cover advanced synchronization and deferred choice:
 | `ExclusiveGateway` | route to the first outgoing flow whose condition is true; else the default | pass-through (first arrival flows on) | `NewExclusiveGateway(opts…)` |
 | `ParallelGateway` | fork every outgoing flow unconditionally | synchronize — fire once every incoming flow has arrived | `NewParallelGateway(opts…)` |
 | `InclusiveGateway` | fork every outgoing flow whose condition is true | OR-join — fire once no live token can still reach an un-arrived incoming flow | `NewInclusiveGateway(opts…)` |
-| `ComplexGateway` | the inclusive split (conditionally-true subset) | activation-driven — fire / park / abort against a rule (a disjunction of `Triple`s, or a bare N-of-M threshold) | `NewComplexGateway(opts…)` |
+| `ComplexGateway` | the inclusive split (conditionally-true subset) | activation-driven — fire once a rule holds, wait otherwise (a disjunction of `Triple`s, or a bare N-of-M threshold) | `NewComplexGateway(opts…)` |
 | `EventBasedGateway` | deferred choice — subscribe to every arm's event; the first to fire wins its arm | (diverging only) | `NewEventBasedGateway(opts…)` |
 
 > The bare `gateways.New(opts…)` builds an untyped `Gateway` — the shared base,
 > not a routing kind. Reach for a concrete constructor above for real flow
 > control.
+
+## What if a join can't fire
+
+A join waits for tokens. If a branch has gone another way, or two joins wait for each other, the
+tokens may never come. BPMN has no error for this: the Process isn't complete as long as a token
+is in it. So the engine lets it wait and shows you where it stands.
+
+| Fact | It says | It carries |
+|---|---|---|
+| `Scope` / `Stalled` | nothing is left in this scope but tokens at joins. An event may still end that, such as a timer at the boundary of the Sub-Process | the scope, and `waiting_joins`: each join with its incoming flows without a token |
+| `Scope` / `Deadlocked` | the same holds for the whole instance, and no event can end it any more | the root scope, and `waiting_joins` of all scopes |
+
+Both are written to the log at Warn. What becomes of an instance in a deadlock is your choice:
+
+```go
+eng, err := thresher.New("dev",
+    thresher.WithDeadlockPolicy(thresher.DeadlockTerminate))
+```
+
+- `DeadlockWait`, the default, lets the instance wait, as BPMN says. In production an operator can
+  look at it, and cancel it by its handle.
+- `DeadlockTerminate` ends it as `Terminated`, and `WaitCompletion` returns an error that names the
+  joins and the flows. Use it in development and in tests: a mistake of the model is seen at once,
+  and the test doesn't run into its timeout.
+
+A process that waits for a message nobody sends is no deadlock: the engine can't know that.
+Design: [ADR-005, §2.4.1](../../design/ADR-005-gateways-and-joins.md).
 
 ## Shared attributes
 

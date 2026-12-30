@@ -154,8 +154,6 @@ The engine drives the gateway through these — you rarely call them directly:
 | Method | Role |
 |---|---|
 | `Exec(ctx, re) ([]*flow.SequenceFlow, error)` | activate **every** outgoing flow unconditionally (§13.4.1) — no condition, no default, cannot fail. Drives both the diverging split (1→N) and the surviving track's continuation past a join. |
-| `Arrive(scopeID, incomingFlowID, arrivingTrackID string) (complete bool, merged []string, err error)` | record a token arriving at the join in one execution scope; report whether every incoming flow has now delivered there. Atomic under the gateway's own mutex. |
-| `Withdraw(scopeID, trackID string)` / `EndScope(scopeID string)` | take back the arrival of a canceled token; forget the arrivals of a scope that is over. |
 | `Node() flow.Node` | return the concrete `ParallelGateway` so a track dispatches it as a `NodeExecutor`, not the embedded base `Gateway`. |
 | `Clone() (flow.Node, error)` | per-instance copy — shared immutable config, fresh arrival state. |
 | `Direction() GDirection` / `NodeType()` | introspection (inherited from `Gateway`). |
@@ -166,12 +164,14 @@ Behavior worth knowing:
   (BPMN 2.0 §13.4.1) — one incoming token becomes N branch tokens. No condition
   evaluation, no default flow. Each branch runs on its own **track** (goroutine),
   concurrently and independently.
-- **Converging join = synchronization.** `Arrive` records each arrival under the
-  gateway's own mutex. A non-completing arrival is recorded and **parks**
-  (`complete=false`, `merged=nil`) — it does *not* spawn a continuation. The
-  completing arrival (once every incoming flow has delivered) returns
-  `complete=true` with `merged` — the ids of every track absorbed into the join;
-  the completing arrival itself is the survivor and continues onward.
+- **Converging join = synchronization.** A token waits at the join until every incoming flow has
+  brought one. The token that completes the set goes on, and the others are merged into it.
+- **One token of each flow.** If two tokens come by one flow, the second one waits for the
+  next set.
+- **A join that can't fire waits.** If a branch goes elsewhere, the token of the other one stays at
+  the join, and the instance doesn't complete. The engine reports it:
+  [What if a join can't fire](index.md#what-if-a-join-cant-fire). If a branch may stay away, use an
+  [Inclusive join](inclusive.md).
 - **Concurrency-safe.** Because the gateway owns its arrival state, separate for each execution scope,
   and serializes concurrent arrivals with its own lock, two branches finishing at
   the same moment are handled correctly — exactly one token leaves the join.
