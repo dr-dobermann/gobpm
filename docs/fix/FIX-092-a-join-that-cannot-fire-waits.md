@@ -159,14 +159,16 @@ After the report of the standstills the loop asks whether the instance is in a d
 v.7 §2.4.1 defines it. The question is put only if at least one scope stands still. The answer is
 yes if all of this holds:
 
-- every token waits at a join, or its node is the host of an open scope or the thrower of a running
-  compensation; every scope without such a host or thrower stands still;
+- every token waits at a join, or its node is the host of an open scope, or of one that another
+  token still occupies, or the thrower of a compensation that waits for its handlers;
 - no incident is open or dead-lettered, and no activity of an Ad-Hoc Sub-Process is offered;
-- no armed boundary event and no armed Event Sub-Process has a message, a signal, a timer or a
-  conditional definition.
+- no boundary event and no Event Sub-Process can still fire for a message, a signal, a timer or a
+  condition. A timer that has fired its last time and an interrupting boundary of a scope that has already
+  been interrupted can't.
 
 A deadlock is reported once: `PhaseDeadlocked = "Deadlocked"` of `KindScope`, at Warn, with the root
-scope and `waiting_joins` of all scopes. A restored instance is asked when all its tokens have come back.
+scope and `waiting_joins` of all scopes. A restored instance is asked when all its
+tokens have come back and its events are armed, and it reports the deadlock again.
 
 Under `DeadlockTerminate` the instance then fails in the way of every failed instance: it ends as
 `Terminated`, and `WaitCompletion` returns the error
@@ -212,9 +214,9 @@ release had that behaviour at a Parallel join; the changed behaviour of the Comp
 | T-13 | the instance fails elsewhere, or a Terminate End Event ends it, while a token waits at a Parallel join | no token in `GetTokens` and in the last record |
 | T-14 | an error in the guard of a Complex join | the instance fails, as before |
 | T-15 | the fact in the log | one line at Warn |
-| T-16 | a deadlock under each policy: in the root, in a Sub-Process, in a compensation handler, with joins that wait for each other | one `Deadlocked` with all joins. `DeadlockWait`: the instance stays `Active`. `DeadlockTerminate`: `Terminated`, `WaitCompletion` returns the error with the joins and flows, no token is left |
-| T-17 | a standstill beside which something may still happen: a message, signal, timer or conditional boundary event or Event Sub-Process is armed; a User Task waits; an incident is open; an Ad-Hoc activity is offered; a called instance runs | no `Deadlocked`, and `DeadlockTerminate` doesn't end the instance |
-| T-18 | a standstill in a Sub-Process whose boundary waits only for an error | `Deadlocked` |
+| T-16 | a deadlock under each policy: in the root, in a Sub-Process, also with a second token before it, in every iteration, also with a second token before them, in a compensation handler, also in that of a canceled Transaction, with joins that wait for each other | one `Deadlocked` with all joins. `DeadlockWait`: the instance stays `Active`. `DeadlockTerminate`: `Terminated`, `WaitCompletion` returns the error with the joins and flows, no token is left |
+| T-17 | a standstill beside which something may still happen: a message, signal, timer or conditional boundary event or Event Sub-Process is armed; a User Task waits; an incident is open; an Ad-Hoc activity is offered; a called instance runs or is itself in a deadlock that nobody ends | no `Deadlocked`, and `DeadlockTerminate` doesn't end the instance |
+| T-18 | a standstill in a Sub-Process whose boundary waits only for an error, or whose timer has fired its last time; beside a timer Event Sub-Process that has done so; in the interrupting handler of a Sub-Process with an interrupting boundary | `Deadlocked` |
 | T-19 | a called instance in a deadlock under `DeadlockTerminate` | its caller gets the error at the Call Activity, and an Error boundary there behaves as for every failed call |
 | T-20 | a deadlock under `DeadlockWait`, a crash, a restart under `DeadlockTerminate` | the instance ends after the restart |
 | T-21 | an unknown policy | the option is refused, the error names it |
@@ -248,7 +250,8 @@ left in it. A join decides only whether it fires.
 
 - An instance whose Complex join can't fire no longer ends as `Terminated`. A host that relied on the
   error listens to `Stalled` and cancels the instance.
-- An instance at a standstill stays in memory until something ends it. After a crash it is rebuilt again. A
+- An instance at a standstill without an open or dead-lettered incident stays in memory until something
+  ends it. After a crash it is rebuilt again. A
   shutdown of the engine terminates it, as every instance in memory.
 - `Decision.Aborted` and the parameter `fc` are gone from `pkg/exec`. The repository has no user of them
   outside the engine.

@@ -185,12 +185,13 @@ handler, of which several may go on at once.
   completes nor fails. It stands still until something ends it, for example the host cancels the
   instance, a boundary event interrupts the Sub-Process, an Event Sub-Process interrupts the
   scope, or another iteration of a parallel Multi-Instance meets its completion condition. The
-  token is dropped then without an error. The engine doesn't look for a way out: the model is
-  wrong, and only its author knows what it should do.
+  token is dropped then without an error. The engine doesn't look for a way out:
+  only the author of the model knows what it should do.
 - **A standstill is reported**; this is an engine choice. It is reached when nothing is left in a
   scope but tokens that wait at joins: no running step, no token that waits for an event, no child
   scope, and no open or dead-lettered incident. A
-  boundary event or an Event Sub-Process that is only armed doesn't count: it may still end the
+  scope that is ending, or lies in one that is ending, doesn't stand still; the scopes of a compensation
+  handler are asked as usual. A boundary event or an Event Sub-Process that is only armed doesn't count: it may still end the
   standstill, but nothing in the scope moves. The engine reports a standstill once
   ([ADR-013, §2.6](ADR-013-instance-observability.md)) and names the scope, the joins, and the
   flows of each that have brought no token. The instance goes on, and its tokens show where it
@@ -199,16 +200,22 @@ handler, of which several may go on at once.
 - **A deadlock is a standstill of the whole instance that no event can end.** This is an engine
   choice too. Every token waits at a join, or for a
   scope or a compensation handler of which the same is true. No activity of an Ad-Hoc Sub-Process is
-  offered. No boundary event and no Event Sub-Process waits for a message, a signal, a timer or a
-  condition; one that waits for an error, an escalation, a cancel or a compensation doesn't count,
-  because only a step that runs can throw these. Only the host can end such an instance. The engine reports the deadlock once, after the standstills of the scopes. What
+  offered. There is no open or dead-lettered incident. No
+  boundary event and no Event Sub-Process can still fire for a message, a signal, a timer or a
+  condition. A timer that has fired its last time doesn't count, and neither does an interrupting event
+  of a scope that has already been interrupted. One that waits for an error, an escalation, a cancel or
+  a compensation doesn't count either, because only a step that runs can throw these. The engine judges
+  each process instance by itself: a caller that waits for a called instance in a deadlock isn't in one,
+  and an event of the caller, which may still cancel the called instance, doesn't count for it. Within
+  the instance only the host can end a deadlock. The engine reports it once, after the standstills of the
+  scopes; an instance that is rebuilt after a restart reports it again. What
   happens then is a setting of the engine
   ([SAD-001, §14.3](SAD-001-vision-and-architecture.md)):
 
   | Policy | The instance | For |
   |---|---|---|
   | `DeadlockWait`, the default | goes on waiting, as the standard says | production: an operator looks at the instance and decides |
-  | `DeadlockTerminate` | ends as `Terminated`, with an error that names the joins and the flows without a token | development and tests: the mistake of the model is seen at once, and a test doesn't run into its timeout |
+  | `DeadlockTerminate` | ends as `Terminated`, with an error that names the joins and the flows without a token | development and tests: a join that can never fire, by a mistake of the model or by a limit of §4, is seen at once, and a test doesn't run into its timeout |
 
   The setting isn't a part of the record: after a restart the policy of the present engine holds. A
   called instance that ends so is a failed call for its caller.

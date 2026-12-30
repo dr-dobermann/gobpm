@@ -113,7 +113,8 @@ atomically per instance, containing only what cannot be re-derived:
     ended.
 
 Everything else is **derived at hydration by re-walking the re-cloned
-graph**: how a boundary event is armed, the event sub-processes, routing tables,
+graph**: how a boundary event is armed, the event sub-processes of every open scope
+(none in a scope where an interrupting one already runs), routing tables,
 subscriptions re-registered from the wait descriptors, condition
 re-evaluation wiring. Node definitions are shared and immutable — they
 are never serialized; the registered process (at the pinned version)

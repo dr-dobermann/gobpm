@@ -261,7 +261,7 @@ breaking change — the reconciliation of §1.4.
   Messages are still sent, and conditions and durable timers still work. A pause that
   first brings the instances to rest is decided in ADR-033, §2.6.
 
-### 2.6 The observable-event taxonomy (v.2) — kinds, phases, scope, log echo
+### 2.6 The observable-event taxonomy — kinds, phases, scope, log echo
 
 The canonical catalog. Each **kind** names an object class; its **phases** are
 an open, standard-named set (§2.4 discipline — extend additively, consumers
