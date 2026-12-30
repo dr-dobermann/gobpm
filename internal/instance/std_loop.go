@@ -131,12 +131,6 @@ type loopDecorator struct {
 	// aggregation at all, only a Multi-Instance.
 	results *resultAssembly
 
-	// lastFlows is the flows the most recent LEAF pass produced. A leaf's
-	// node execution is the activity, so the flows it selected on its final
-	// pass are the activity's; a composite re-runs its node once on exit
-	// instead (exitFlows).
-	lastFlows []*flow.SequenceFlow
-
 	composite bool
 }
 
@@ -214,6 +208,10 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 			return nil, err
 		}
 
+		if err := d.savePosition(ctx, pass > first); err != nil {
+			return nil, err
+		}
+
 		// pre-tested (while) tests every pass; post-tested (do-while) skips
 		// the first — one test site for both. A restored pass whose scope is open has
 		// begun, so its test is over: what its body has written since decides about
@@ -259,6 +257,20 @@ func (d *loopDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	t.updateState(TrackProcessStepResults)
 
 	return flows, nil
+}
+
+// savePosition asks for a record of the passes that are over. A leaf pass opens no scope
+// and moves no token, so the loop would see nothing to save (ADR-033, §2.2). The number of
+// the pass and the results so far are on the track, where the record takes them.
+func (d *loopDecorator) savePosition(ctx context.Context, passed bool) error {
+	if d.composite || !passed {
+		return nil
+	}
+
+	_, err := d.t.instance.scopeExchange(ctx,
+		scopeRequest{op: scopeSave, host: d.t, node: d.step.node})
+
+	return err
 }
 
 // iterKind names the shape this decorator drives, for the loop's position
@@ -315,6 +327,7 @@ func (d *loopDecorator) runPass(ctx context.Context, pass int) error {
 	d.step.state = StepCreated
 
 	e := newNodeExec(d.t, d.step, pass)
+	e.iteration = true
 
 	if d.results != nil {
 		e.capture = func(f *scope.Frame) error {
@@ -335,27 +348,17 @@ func (d *loopDecorator) runPass(ctx context.Context, pass int) error {
 		return err
 	}
 
-	flows, err := e.run(ctx)
-	if err != nil {
-		return err
-	}
+	_, err := e.run(ctx)
 
-	d.lastFlows = flows
-
-	return nil
+	return err
 }
 
 // exitFlows follows the activity's outgoing flow ONCE, on exit.
 //
 // A composite re-runs its node: the body already ran in the child scopes and
 // the node execution is what selects the flow. A leaf must NOT — executing
-// the node IS the activity, and the passes already did that, so the flows
-// its LAST pass selected are the activity's.
-//
-// A pre-tested loop whose condition is false at entry runs zero passes and
-// selected nothing, but the token still leaves by the activity's outgoing
-// flow (ADR-025, §2.3). A leaf loop carries no conditional flow selection, so
-// its declared outgoing is the answer.
+// the node IS the activity, and the passes already did that, so it only chooses among
+// its flows (ADR-005, §2.13), also after no pass at all (ADR-025, §2.3).
 func (d *loopDecorator) exitFlows(
 	ctx context.Context,
 ) ([]*flow.SequenceFlow, error) {
@@ -363,11 +366,7 @@ func (d *loopDecorator) exitFlows(
 		return d.t.executeNode(ctx, d.step)
 	}
 
-	if d.lastFlows == nil {
-		return d.step.node.Outgoing(), nil
-	}
-
-	return d.lastFlows, nil
+	return d.t.chooseFlows(ctx, d.step.node)
 }
 
 // awaits reports what the pass currently running awaits — a child scope's

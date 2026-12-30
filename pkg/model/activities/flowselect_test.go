@@ -277,3 +277,32 @@ func TestActivityConditionRejectsANonBooleanResult(t *testing.T) {
 			"asserted into a panic")
 	require.Contains(t, err.Error(), "not boolean")
 }
+
+// iterationRe is the environment of one iteration of an activity.
+type iterationRe struct {
+	*mockrenv.MockRuntimeEnvironment
+}
+
+func (iterationRe) ForIteration() bool { return true }
+
+// FIX-090 T-3: an iteration returns every flow and asks no condition; the activity asks them
+// when it is over.
+func TestAnActivityChoosesForItsIterations(t *testing.T) {
+	ctx := context.Background()
+	a, _ := linked(t, intCond(t), nil)
+
+	got, err := a.selectOutgoing(ctx, iterationRe{selectRe(t)})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+
+	_, err = a.SelectOutgoing(ctx, selectRe(t))
+	require.ErrorContains(t, err, "invalid condition expression type")
+
+	_, err = a.SelectOutgoing(ctx, nil)
+	require.ErrorContains(t, err, "SelectOutgoing")
+
+	var none context.Context
+
+	_, err = a.SelectOutgoing(none, selectRe(t))
+	require.ErrorContains(t, err, "SelectOutgoing")
+}

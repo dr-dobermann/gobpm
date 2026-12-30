@@ -10,6 +10,26 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
+// iterationEnv is an environment that tells whether the node runs for one iteration of an
+// activity.
+type iterationEnv interface{ ForIteration() bool }
+
+// SelectOutgoing chooses the outgoing flows of an activity whose iterations are over
+// (ADR-005, §2.13). It reads the data that re shows.
+func (a *activity) SelectOutgoing(
+	ctx context.Context,
+	re renv.RuntimeEnvironment,
+) ([]*flow.SequenceFlow, error) {
+	if ctx == nil || re == nil {
+		return nil, errs.New(
+			errs.M("SelectOutgoing: neither ctx nor re may be nil"),
+			errs.C(errorClass, errs.EmptyNotAllowed),
+			errs.D(observability.AttrNodeID, a.ID()))
+	}
+
+	return a.selectOutgoing(ctx, re)
+}
+
 // selectOutgoing applies the BPMN activity-completion rule to the activity's
 // outgoing flows (docs/bpmn-spec/semantics/token-flow.md, "Multiple outgoing
 // sequence flows on an activity"): an unconditional flow always fires, a
@@ -18,10 +38,17 @@ import (
 // short-circuits unfiltered — the common case pays nothing. Selecting nothing
 // (all flows conditional, all false, no default) is a classified error, as at
 // an inclusive split (ADR-005, §2.13).
+//
+// One iteration of an activity chooses nothing: the activity does, once, when all of them
+// are over and their results are published (SelectOutgoing).
 func (a *activity) selectOutgoing(
 	ctx context.Context,
 	re renv.RuntimeEnvironment,
 ) ([]*flow.SequenceFlow, error) {
+	if ie, ok := re.(iterationEnv); ok && ie.ForIteration() {
+		return a.Outgoing(), nil
+	}
+
 	out := a.Outgoing()
 	if len(out) <= 1 {
 		return out, nil

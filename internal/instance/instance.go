@@ -178,7 +178,11 @@ type Instance struct {
 	observers  []obsReg
 	trackCount atomic.Int64
 	obsMu      sync.RWMutex
-	obsID      uint64
+	// cut keeps a step from beginning to write its data while the loop reads a record
+	// (ADR-033, §2.2). The loop takes it for the reading and never waits for a track under
+	// it; a track takes it only to set its mark (track.beginCommit).
+	cut   sync.RWMutex
+	obsID uint64
 	// dehydrationPins suppresses release while a synchronous interaction is in
 	// flight (ADR-020, §2.1). A human task is IDLE by definition, so an instance
 	// hydrated to service a Take/Complete would release again before the action
