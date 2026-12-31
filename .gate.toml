@@ -1,0 +1,25 @@
+# How the commits and the pull requests of this project are checked before they are
+# made. The checks read this file from origin/master: a change of it holds after its merge.
+
+# pkg/thresher takes 65 seconds, alone and with eleven others beside it.
+package_time = "120s"
+# Its tests wait more than they compute.
+breaks_at_once = 12
+# Generated mocks, and the examples, which have no tests: they are built, and "make ci" runs them.
+no_operands = '^(generated|examples)/'
+# Documents whose edits are compared with the text around them. A file that is not
+# Markdown is code.
+documents = '^docs/(design|srd|fix)/.*\.md$'
+# No sheet of edits for the translations: they repeat the edits of the English texts.
+no_edits = '^docs/design/ru/'
+# Files that need the checks below, but no milestone and no reviewer.
+light = '(^|/)go\.(mod|sum)$|^\.gate\.toml$'
+# What the reviewers of the branch do not see.
+hidden = '^docs/(design|srd|fix|audit)/'
+code_checks = [
+  "make link-check ref-check examples-module-check",
+  "make lint-core",
+  "make test-core",
+  "make examples-build",
+]
+document_checks = ["make link-check ref-check"]
