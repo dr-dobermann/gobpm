@@ -208,10 +208,6 @@ func TestTwoWaitsAtOneActivityAreLostApart(t *testing.T) {
 
 	waits := hub.subs(t, 2)
 
-	// the instance itself has subscribed for none of them
-	inst.WaitLost(waits[0].def, errLost)
-	require.Never(t, incidents(inst, 1), 20*time.Millisecond, 5*time.Millisecond)
-
 	waits[1].proc.(eventproc.WaitLoser).WaitLost(waits[1].def, errLost)
 	eventually(t, "one of them fails", incidents(inst, 1))
 	require.Never(t, func() bool { return inst.IncidentViews()[0].Attempts != 1 },
@@ -228,7 +224,7 @@ func TestALostWaitIsToldOnce(t *testing.T) {
 	ls.msgIdx[def.ID()] = []msgSub{{track: tr}}
 
 	for range 2 {
-		ls.applyWaitLost(trackEvent{kind: evWaitLost, eDef: def, err: errLost})
+		ls.applyWaitLost(trackEvent{kind: evWaitLost, track: tr, eDef: def, err: errLost})
 	}
 
 	require.Len(t, tr.evtCh, 1)

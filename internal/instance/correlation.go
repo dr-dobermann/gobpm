@@ -18,39 +18,14 @@ import (
 // correlator owns the instance's conversation keys and the message-correlation
 // protocol (ADR-016, §2.4). It has its own lock because it is touched from
 // three goroutine contexts — track goroutines via the msgflow recorder
-// (AssociateConversationKey on a keyed send), the message waiter's structural
-// CorrelationKeys() read, and the loop (validateAndAssociate in dispatch). So it is
+// (AssociateConversationKey on a keyed send), the message waiter's read of
+// the keys of a wait (messageWait), and the loop (validateAndAssociate in dispatch). So it is
 // NOT loop-confined, like the registers of performers and of iterations.
 type correlator struct {
 	inst *Instance
 	keys map[string]string
-	// iterKeys are the parked executions' iteration-correlation values (ADR-006,
-	// §2.9.3), keyed by track id: they join CorrelationKeys() so the hub's
-	// subscription filter sees each waiting iteration's value; the loop drops an
-	// entry when its track flips out of waiting.
-	iterKeys map[string]string
 
 	m sync.Mutex
-}
-
-// addIterKey records a parked execution's iteration-correlation value.
-func (c *correlator) addIterKey(trackID, value string) {
-	c.m.Lock()
-	defer c.m.Unlock()
-
-	if c.iterKeys == nil {
-		c.iterKeys = map[string]string{}
-	}
-
-	c.iterKeys[trackID] = value
-}
-
-// dropIterKey removes a track's iteration-correlation value.
-func (c *correlator) dropIterKey(trackID string) {
-	c.m.Lock()
-	defer c.m.Unlock()
-
-	delete(c.iterKeys, trackID)
 }
 
 // AssociateConversationKey records value under the conversation key named name
@@ -138,50 +113,13 @@ func (c *correlator) adopt(
 	return learned, ""
 }
 
-// values returns a snapshot of the instance's conversation key values (ADR-016,
-// §2.4) and of the keys of its waiting iterations (ADR-006, §2.9.3): the keys its
-// in-instance message receivers subscribe on so a follow-up message routes to this
-// instance. An instance with neither returns nil (a wildcard subscription). Taken
-// under c.m — forked tracks run on concurrent goroutines.
-func (c *correlator) values() []string {
-	// both sets in one step: between two of them a key may come and another go, and an empty
-	// list would subscribe to every message
-	c.m.Lock()
-	defer c.m.Unlock()
-
-	if len(c.keys)+len(c.iterKeys) == 0 {
-		return nil
-	}
-
-	vals := make([]string, 0, len(c.keys)+len(c.iterKeys))
-	for _, v := range c.keys {
-		vals = append(vals, v)
-	}
-
-	// each waiting iteration is reachable by its own key.
-	for _, v := range c.iterKeys {
-		vals = append(vals, v)
-	}
-
-	return vals
-}
-
 // conversation returns the values of the conversation keys, without those of the
 // iterations.
 func (c *correlator) conversation() []string {
 	c.m.Lock()
 	defer c.m.Unlock()
 
-	if len(c.keys) == 0 {
-		return nil
-	}
-
-	vals := make([]string, 0, len(c.keys))
-	for _, v := range c.keys {
-		vals = append(vals, v)
-	}
-
-	return vals
+	return slices.Sorted(maps.Values(c.keys))
 }
 
 // declaredKey returns the correlation key that the process declares under the name,
@@ -240,12 +178,41 @@ func MessageKey(
 	return msgflow.DeriveKey(ctx, eng, key, mr.Message(), payload)
 }
 
-// The Instance is the hub-facing event processor for Message catches.
-var _ eventproc.EventProcessor = (*Instance)(nil)
+// messageWait subscribes the wait of one track for a message in the name of its
+// instance: the message goes through ProcessEvent of the instance, and the keys are those
+// of its conversation (ADR-017, §2). It has the id of the track, so the subscription
+// ends with this wait and not with the others of the instance.
+type messageWait struct {
+	t *track
+	// key is that of the iteration, or empty (ADR-006, §2.9.3). It belongs to this wait
+	// alone: with the key of another one the broker would keep its messages away.
+	key string
+}
 
-// ProcessEvent (eventproc.EventProcessor) is the hub-facing entry for a Message catch: the
-// Instance is the registered processor, because message correlation state is instance-owned
-// (an iterated activity registers its decorator instead: ADR-006, §2.9.5).
+var _ eventproc.EventProcessor = messageWait{}
+
+// ID returns the id of the waiting track.
+func (w messageWait) ID() string { return w.t.ID() }
+
+// ProcessEvent hands the message to the instance.
+func (w messageWait) ProcessEvent(ctx context.Context, eDef flow.EventDefinition) error {
+	return w.t.instance.ProcessEvent(ctx, eDef)
+}
+
+// CorrelationKeys implements eventproc.KeyedProcessor: the broker brings only what is for
+// this wait.
+func (w messageWait) CorrelationKeys() []string {
+	keys := w.t.instance.corr.conversation()
+	if w.key != "" {
+		keys = append(keys, w.key)
+	}
+
+	return keys
+}
+
+// ProcessEvent is the entry for the messages that the waits of the instance bring
+// (messageWait), because message correlation state is instance-owned (an iterated activity
+// registers its decorator instead: ADR-006, §2.9.5).
 // It does NOT touch track state — it emits the fired event to its own loop carrying NO
 // track; the loop resolves the parked track via its msgEDef→track index and runs
 // validateAndAssociate before dispatch. Returns once enqueued, not once applied.
@@ -263,16 +230,6 @@ func (inst *Instance) ProcessEvent(
 	inst.emit(trackEvent{kind: evDeliver, eDef: eDef})
 
 	return nil
-}
-
-// CorrelationKeys returns the conversation key values this instance has established
-// (ADR-016, §2.4) and the keys of its waiting iterations (ADR-006, §2.9.3). The message
-// waiter reads it structurally (the "declared filter") to subscribe this receiver keyed to
-// its conversation; an instance with no keys of either kind yields none, leaving a wildcard
-// subscription. The Instance owns them as it is the message processor — only the message
-// path is keyed.
-func (inst *Instance) CorrelationKeys() []string {
-	return inst.corr.values()
 }
 
 // validateAndAssociate applies the conversation-token rules on a received

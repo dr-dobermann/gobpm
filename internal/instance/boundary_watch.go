@@ -642,11 +642,21 @@ func (ls *loopState) fireDue(
 // failArm fails the instance over a boundary that can't be armed: the activity
 // can't honor what it declares.
 func (ls *loopState) failArm(w *boundaryWatch, node flow.Node, err error) {
-	ls.inst.fail(errs.New(
+	ls.failWatch(errs.New(
 		errs.M("arm boundary %q on activity %q failed",
 			w.boundary.ID(), node.ID()),
 		errs.C(errorClass, errs.OperationFailed),
 		errs.E(err)))
+}
+
+// failWatch stops an instance that can't arm a watch. If the instance is canceled, that is
+// why the watch couldn't be armed, and the instance hasn't failed.
+func (ls *loopState) failWatch(err error) {
+	if ls.inst.ctx == nil || ls.inst.ctx.Err() == nil {
+		ls.inst.fail(err)
+	}
+
+	// it withdraws what was armed before
 	ls.stopAll()
 }
 

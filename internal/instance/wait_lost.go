@@ -16,13 +16,13 @@ type lostWait struct {
 	cause error
 }
 
-// WaitLost implements eventproc.WaitLoser for the messages that the instance has subscribed
-// to for its tracks.
-func (inst *Instance) WaitLost(eDef flow.EventDefinition, cause error) {
-	inst.emit(trackEvent{kind: evWaitLost, eDef: eDef, err: cause})
+// WaitLost implements eventproc.WaitLoser for the wait of one track.
+func (w messageWait) WaitLost(eDef flow.EventDefinition, cause error) {
+	w.t.instance.emit(trackEvent{
+		kind: evWaitLost, track: w.t, eDef: eDef, err: cause})
 }
 
-// WaitLost — see Instance.WaitLost. The wait belongs to the iterations of one activity.
+// WaitLost — see messageWait.WaitLost. The wait belongs to the iterations of one activity.
 func (d *iterDecorator) WaitLost(eDef flow.EventDefinition, cause error) {
 	d.t.instance.emit(trackEvent{
 		kind: evWaitLost, track: d.t, eDef: eDef, err: cause})
@@ -112,15 +112,13 @@ func (ls *loopState) applyWaitLost(ev trackEvent) {
 	}
 }
 
-// loseWaits fails every track that waits for the message of ev: that of ev, or, if there is
-// none, all that the instance has subscribed for.
+// loseWaits fails the track of ev if it still waits for the message.
 func (ls *loopState) loseWaits(ev trackEvent) {
 	id := ev.eDef.ID()
 	lost := &lostWait{EventDefinition: ev.eDef, cause: ev.err}
 
 	for _, sub := range slices.Clone(ls.msgIdx[id]) {
-		if ev.track != nil && sub.track != ev.track ||
-			ev.track == nil && sub.iterProc != nil {
+		if sub.track != ev.track {
 			continue
 		}
 
@@ -155,7 +153,7 @@ func (inst *Instance) refreshKeys(eDefID string) {
 }
 
 var (
-	_ eventproc.WaitLoser = (*Instance)(nil)
+	_ eventproc.WaitLoser = messageWait{}
 	_ eventproc.WaitLoser = (*iterDecorator)(nil)
 	_ eventproc.WaitLoser = (*loopDecorator)(nil)
 	_ eventproc.WaitLoser = (*boundaryWatch)(nil)

@@ -291,8 +291,10 @@ func (inst *Instance) iterationKeyAt(
 		return "", "", err
 	}
 
+	ctx := inst.waitContext(t)
+
 	v, err := inst.ExpressionEngine().Evaluate(
-		context.Background(), expr, newExecEnv(inst, frame, t))
+		ctx, expr, newExecEnv(inst, frame, t))
 	if err != nil {
 		return "", "", errs.New(
 			errs.M("iteration correlation of %q failed", node.Name()),
@@ -302,7 +304,7 @@ func (inst *Instance) iterationKeyAt(
 
 	// Printed, a missing key would be "<nil>" and an empty list "[]", and all
 	// iterations without a key would correlate with each other.
-	key, ok := msgflow.KeyPart(context.Background(), v)
+	key, ok := msgflow.KeyPart(ctx, v)
 	if !ok {
 		return "", "", errs.New(
 			errs.M("iteration correlation of %q gave no scalar key", node.Name()),
@@ -311,4 +313,19 @@ func (inst *Instance) iterationKeyAt(
 	}
 
 	return keyName, key, nil
+}
+
+// waitContext is the context that a cancellation of what waits ends: that of the track, or
+// of the instance if a watch waits or the track doesn't run yet. An instance that is being
+// made has none.
+func (inst *Instance) waitContext(t *track) context.Context {
+	switch {
+	case t != nil && t.ctx != nil:
+		return t.ctx
+
+	case inst.ctx != nil:
+		return inst.ctx
+	}
+
+	return context.Background()
 }

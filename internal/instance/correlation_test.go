@@ -1,7 +1,6 @@
 package instance
 
 import (
-	"sort"
 	"strconv"
 	"sync"
 	"testing"
@@ -28,14 +27,14 @@ func TestCorrelatorAssociateSetIfAbsent(t *testing.T) {
 	require.Len(t, c.keys, 1, "empty inputs must be no-ops")
 }
 
-// TestCorrelatorValuesSnapshot (SRD-040 T-2): values() is nil while no key is
+// TestCorrelatorValuesSnapshot (SRD-040 T-2): conversation is nil while no key is
 // held (a wildcard subscription) and returns every held value afterwards;
 // concurrent associate calls are safe under -race (forked tracks associate
 // concurrently — the correlator's own lock is the guard).
 func TestCorrelatorValuesSnapshot(t *testing.T) {
 	c := correlator{inst: &Instance{}, keys: map[string]string{}}
 
-	require.Nil(t, c.values(), "no held keys → nil (wildcard)")
+	require.Nil(t, c.conversation(), "no held keys → nil (wildcard)")
 
 	var wg sync.WaitGroup
 	for i := range 20 {
@@ -50,8 +49,8 @@ func TestCorrelatorValuesSnapshot(t *testing.T) {
 
 	wg.Wait()
 
-	vals := c.values()
-	sort.Strings(vals)
+	vals := c.conversation()
+	require.IsIncreasing(t, vals)
 	require.Len(t, vals, 20)
 	require.Equal(t, "v0", vals[0])
 }

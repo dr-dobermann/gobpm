@@ -504,8 +504,8 @@ func (mw *messageWaiter) discardSubscription(
 }
 
 // processorKeys reads the correlation keys a processor answers to, if it
-// answers to any: a plain track has none, an instance carrying conversation
-// or iteration keys has several.
+// answers to any: a wait has the keys of its conversation and that of its
+// iteration.
 func processorKeys(ep eventproc.EventProcessor) []string {
 	kp, ok := ep.(eventproc.KeyedProcessor)
 	if !ok {
@@ -757,7 +757,11 @@ func (mw *messageWaiter) processMessageEvent(
 	// Reporting nil returns to the serve loop, whose closed stopCh ends it on
 	// the ordinary stopping path — the same exit it would have taken had that
 	// branch won the select.
-	if err != nil && mw.State() == eventproc.WSStopped {
+	//
+	// The same holds if the served wait has withdrawn on its own goroutine and Stop is
+	// still to come: a waiter without processors is unmapped before it is stopped.
+	if err != nil && (mw.State() == eventproc.WSStopped ||
+		len(mw.EventProcessors()) == 0) {
 		return nil
 	}
 

@@ -15,6 +15,7 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/exec"
+	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/renv"
 	"github.com/dr-dobermann/gobpm/pkg/set"
@@ -49,7 +50,7 @@ type loopState struct {
 	// seeded alongside waiting (by evWaiting / spawn) and a track is cleared from it the moment
 	// it flips out of waiting or ends, so an index entry never outlives its track.
 	msgIdx map[string][]msgSub
-	// served is the last message that an iteration or a watch got, by the id of its
+	// served is the last message that a wait or a watch got, by the id of its
 	// definition (dispatchMessage, fireMessage). It stays when nobody waits any more: the
 	// second subscriber of the message may begin to wait before its copy comes.
 	served map[string]flow.EventDefinition
@@ -305,8 +306,7 @@ func (inst *Instance) start(
 			return true
 		}
 
-		inst.fail(err)
-		ls.stopAll()
+		ls.failWatch(err)
 	}
 
 	ls.applyPendingOps(ctx)
@@ -632,8 +632,10 @@ func (ls *loopState) spawn(ctx context.Context, t *track) {
 	ls.inst.addToSnap(t)
 
 	if ls.stopping || t.interrupted {
-		// no end will be reported, so the holds of a restored wait go here
+		// no end will be reported, so the holds of a restored wait go here, and the
+		// subscriptions of a wait that was armed with the track
 		t.releaseHolds()
+		t.withdrawWait(t.currentStep().node)
 		ls.withdrawRestoredTask(ctx, t)
 		t.stop()
 		t.updateState(TrackCanceled)
@@ -1027,7 +1029,9 @@ func (ls *loopState) applyWaitPlane(ctx context.Context, ev trackEvent) {
 		ls.onCallWaiting(ctx, ev)
 
 	case evDeliver:
-		ls.dispatchToParked(ctx, ev)
+		if ev.track == nil || ls.awaits(ev.track, ev.eDef) {
+			ls.dispatchToParked(ctx, ev)
+		}
 
 	case evDataCommit:
 		// a node's frame commit changed data — sweep the armed conditionals:
@@ -1178,6 +1182,29 @@ func (ls *loopState) dispatchToParked(ctx context.Context, ev trackEvent) {
 	ev.track.evtCh <- ev.eDef
 }
 
+// awaits reports whether the event is for the node at which t waits now. An arm that has
+// lost may tell its event when the track waits already at the next node, and a node takes
+// any event that it is given.
+func (ls *loopState) awaits(t *track, eDef flow.EventDefinition) bool {
+	en, ok := ls.position[t.ID()].(flow.EventNode)
+
+	return ok && slices.ContainsFunc(en.Definitions(),
+		func(d flow.EventDefinition) bool { return sameTrigger(d, eDef) })
+}
+
+// sameTrigger reports whether what has fired is the event of def. A signal comes with the
+// definition of its throw, and its name tells the catchers (ADR-006, §2.1).
+func sameTrigger(def, fired flow.EventDefinition) bool {
+	if def.ID() == fired.ID() {
+		return true
+	}
+
+	d, ok := def.(*events.SignalEventDefinition)
+	f, thrown := fired.(*events.SignalEventDefinition)
+
+	return ok && thrown && d.Signal().Name() == f.Signal().Name()
+}
+
 // dispatchMessage hands a message to the one execution that it is for (ADR-006, §2.9.2),
 // found by the id of the definition, and by the iteration correlation if several wait. If
 // none waits, the message is dropped. So is one whose correlation does not match this
@@ -1188,7 +1215,7 @@ func (ls *loopState) dispatchMessage(
 ) {
 	id := eDef.ID()
 
-	// two decorators of one node, in two iterations of an outer activity, are two
+	// two waits at one node, in two iterations of an outer activity, are two
 	// subscribers, and the hub gives each the same message
 	if ls.served[id] == eDef {
 		return
@@ -1203,6 +1230,8 @@ func (ls *loopState) dispatchMessage(
 		return // losing arm / already delivered → drop
 	}
 
+	ls.served[id] = eDef
+
 	if ls.inst.corr.validateAndAssociate(ctx, eDef) {
 		return
 	}
@@ -1214,7 +1243,6 @@ func (ls *loopState) dispatchMessage(
 		return
 	}
 
-	ls.served[id] = eDef
 	ls.deliverToIteration(sub, id, eDef)
 }
 
@@ -1248,8 +1276,7 @@ func (ls *loopState) flipNotParked(tr *track) {
 }
 
 // clearMsgIdx removes every subscription of tr, so a fired message can no
-// longer resolve to a track that has flipped out of waiting or ended; tr's
-// iteration key leaves the hub-facing filter with it.
+// longer resolve to a track that has flipped out of waiting or ended.
 func (ls *loopState) clearMsgIdx(tr *track) {
 	for id, subs := range ls.msgIdx {
 		kept := subs[:0]
@@ -1268,8 +1295,6 @@ func (ls *loopState) clearMsgIdx(tr *track) {
 
 		ls.msgIdx[id] = kept
 	}
-
-	ls.inst.corr.dropIterKey(tr.ID())
 }
 
 // clearPosition drops tr from the loop-owned position and parked views — a dead track

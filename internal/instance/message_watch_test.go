@@ -447,3 +447,21 @@ func TestAnItemThatCannotBeBoundFailsTheInstance(t *testing.T) {
 	_, _, err = inst.iterationKeyAt(nil, nil, catch, "/no/such/scope")
 	require.Error(t, err)
 }
+
+// FIX-099 T-12: one token of an instance is interrupted while its key expression runs. The
+// instance goes on, so its context doesn't end the expression.
+func TestTheKeyExpressionEndsWithItsTrack(t *testing.T) {
+	inst := newBareLoopInstance()
+	inst.ctx = t.Context()
+	require.Equal(t, inst.ctx, inst.waitContext(nil))
+
+	tr := subjectTrack(t, inst)
+	require.Equal(t, inst.ctx, inst.waitContext(tr), "a track that doesn't run yet")
+
+	ctx, interrupt := context.WithCancel(inst.ctx)
+	tr.ctx = ctx
+
+	interrupt()
+	require.Error(t, inst.waitContext(tr).Err())
+	require.NoError(t, inst.ctx.Err())
+}

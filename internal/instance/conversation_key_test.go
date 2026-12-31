@@ -3,8 +3,6 @@ package instance
 import (
 	"context"
 	"fmt"
-	"slices"
-	"sort"
 	"strconv"
 	"sync"
 	"testing"
@@ -225,35 +223,26 @@ func TestAssociateConversationKeyConcurrent(t *testing.T) {
 	}
 }
 
-// TestConversationKeyValues verifies the snapshot accessor (empty -> nil; all
-// values otherwise) and that the Instance exposes its values as the declared
-// subscription filter (SRD-017 §4.3, SRD-027 FR-8).
+// TestConversationKeyValues verifies the keys that a wait subscribes with: none at first,
+// then those of the conversation, and that of its own iteration only.
 func TestConversationKeyValues(t *testing.T) {
 	inst := &Instance{s: &snapshot.Snapshot{}}
 	inst.corr = correlator{inst: inst, keys: map[string]string{}}
+	one, two := messageWait{t: bareWait(inst)}, messageWait{t: bareWait(inst), key: "b"}
 
-	if vals := inst.corr.values(); vals != nil {
-		t.Fatalf("empty instance: got %v, want nil", vals)
-	}
+	require.Nil(t, one.CorrelationKeys())
+
+	require.Equal(t, []string{"b"}, two.CorrelationKeys())
 
 	inst.AssociateConversationKey("orderKey", "ORD-1")
 	inst.AssociateConversationKey("shipKey", "SHP-2")
 
-	vals := inst.corr.values()
-	sort.Strings(vals)
+	require.Equal(t, []string{"ORD-1", "SHP-2"}, one.CorrelationKeys())
+	require.Equal(t, []string{"ORD-1", "SHP-2", "b"}, two.CorrelationKeys())
+}
 
-	if !slices.Equal(vals, []string{"ORD-1", "SHP-2"}) {
-		t.Fatalf("values: got %v, want [ORD-1 SHP-2]", vals)
-	}
-
-	// the Instance exposes its values as the declared subscription filter — ownership
-	// moved here from the track when the Instance became the message processor (FR-8).
-	tk := inst.CorrelationKeys()
-	sort.Strings(tk)
-
-	if !slices.Equal(tk, []string{"ORD-1", "SHP-2"}) {
-		t.Fatalf("instance keys: got %v, want [ORD-1 SHP-2]", tk)
-	}
+func bareWait(inst *Instance) *track {
+	return &track{BaseElement: *foundation.MustBaseElement(), instance: inst}
 }
 
 // TestDeriveAndAssociate verifies lazy association on delivery (SRD-017 §4.5):

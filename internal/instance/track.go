@@ -619,6 +619,9 @@ func newTrack(
 	// the zero projection. checkNodeType below may add a WaitForEvent entry
 	// for event-start nodes.
 	if err := t.checkNodeType(start, true); err != nil {
+		// nobody else knows of what one arm of a gateway holds already
+		t.releaseHolds()
+
 		return nil, err
 	}
 
@@ -755,7 +758,7 @@ func (t *track) declareWait(
 
 	// Only now may the broker hear of the key: a message that comes for the iteration
 	// before the loop knows the wait finds nobody and is lost (ADR-006, §2.4). The
-	// registration of the instance, that of the decorator and the hold bring it there.
+	// registration of the wait, that of the decorator and the hold bring it there.
 	if keyName != "" && owner != nil {
 		owner.keyed(ord, keyValue)
 	}
@@ -815,10 +818,6 @@ func (t *track) declareWait(
 		})
 	}
 
-	if keyValue != "" && owner == nil {
-		t.instance.corr.addIterKey(t.ID(), keyValue)
-	}
-
 	return en, nil
 }
 
@@ -847,14 +846,22 @@ func (t *track) iterationKey(
 
 // armWaiters subscribes the node's definitions. Per-trigger registration is the
 // one place the hybrid boundary is chosen (ADR-017, §2): a Message catch
-// registers the Instance (it owns correlation), every other trigger registers
-// the track. A Conditional catch registers NOTHING — its trigger source is the
+// registers a messageWait, which speaks for the Instance (it owns correlation),
+// every other trigger registers the track. A Conditional catch registers NOTHING — its trigger source is the
 // instance's own commits, so the subscription is loop-owned, carried on the
 // evWaiting emit (ADR-006, §2.7). A wait the ENGINE can hold is handed over
 // instead, so it survives dehydration (ADR-007, §2.4).
+//
+// A wait that can't be armed whole isn't a wait: what it has subscribed is withdrawn.
 func (t *track) armWaiters(
 	e *nodeExec, en flow.EventNode, defs []flow.EventDefinition,
-) error {
+) (err error) {
+	defer func() {
+		if err != nil {
+			t.withdrawWait(en)
+		}
+	}()
+
 	// A node may arm SEVERAL waits at once — an Event-Based Gateway races its
 	// arms, so Definitions() is their union. The track counts as held only if
 	// EVERY one of them found a holder: releasing the instance while a single arm
@@ -898,8 +905,9 @@ func (t *track) armWaiters(
 		// subscribes for the whole ACTIVITY and holds one subscription across every
 		// pass, where a track's registration is keyed to an arrival an in-place
 		// iteration never repeats. A leaf owns its own wait and answers nil,
-		// leaving the per-trigger rule below to apply: a Message registers the
-		// Instance, which owns correlation, anything else registers the track.
+		// leaving the per-trigger rule below to apply: a Message registers the wait
+		// of the track in the name of the Instance, which owns correlation, anything
+		// else registers the track.
 		proc := eventproc.EventProcessor(t)
 
 		switch {
@@ -907,7 +915,7 @@ func (t *track) armWaiters(
 			proc = owner
 
 		case d.Type() == flow.TriggerMessage:
-			proc = t.instance
+			proc = messageWait{t: t, key: t.msgIterKey}
 		}
 
 		if err := t.instance.RegisterEvent(proc, d); err != nil {
@@ -2016,6 +2024,25 @@ func (t *track) awaitTrigger(
 	}
 }
 
+// withdrawWait takes back the subscriptions of the wait at node if no event has ended it:
+// the track was canceled or has failed. Nobody would take what comes later, and a message
+// would be lost for the others who wait for it (ADR-017, §2). A decorated activity does it
+// itself (endWaits).
+func (t *track) withdrawWait(node flow.Node) {
+	n, ok := node.(flow.EventNode)
+	if !ok || t.activityOwner() != nil {
+		return
+	}
+
+	if err := t.unregisterEvent(nil, n); err != nil {
+		t.instance.Logger().Debug("couldn't withdraw a canceled wait",
+			observability.AttrInstanceID, t.instance.ID(),
+			observability.AttrTrackID, t.ID(),
+			observability.AttrNodeID, n.ID(),
+			observability.AttrError, err.Error())
+	}
+}
+
 // applyTrigger delivers a fired definition on the track's own goroutine,
 // reporting whether the run loop continues.
 func (t *track) applyTrigger(
@@ -2038,6 +2065,14 @@ func (t *track) applyTrigger(
 func (t *track) run(
 	ctx context.Context,
 ) {
+	// the one place for every way out: a stop may come while the wait is being armed, and
+	// then nothing below ever waits for it
+	defer func() {
+		if t.inState(TrackCanceled, TrackFailed) {
+			t.withdrawWait(t.currentStep().node)
+		}
+	}()
+
 	// A stop that came before this goroutine started is seen below, as any other: the
 	// track must end canceled, or it would seem to wait for ever.
 	if !t.inState(TrackReady, TrackWaitForEvent) {
@@ -2119,6 +2154,14 @@ func (t *track) run(
 		err = t.checkFlows(nextFlows)
 		if err != nil {
 			t.lastErr = err
+
+			// a cancellation breaks off the key expression of the next wait
+			if ctx.Err() != nil {
+				t.updateState(TrackCanceled)
+
+				return
+			}
+
 			t.updateState(TrackFailed)
 
 			return
@@ -2810,6 +2853,9 @@ func (t *track) unregisterEvent(e *nodeExec, n flow.Node) error {
 			errs.C(errorClass, errs.TypeCastingError))
 	}
 
+	// one that can't be withdrawn doesn't keep the others
+	var failed []error
+
 	for _, eDef := range en.Definitions() {
 		// a Conditional definition was never hub-registered (ADR-006, §2.7 —
 		// loop-owned); unregistering it would be a guaranteed miss.
@@ -2833,26 +2879,22 @@ func (t *track) unregisterEvent(e *nodeExec, n flow.Node) error {
 			}
 
 			proc = owner
+		} else if eDef.Type() == flow.TriggerMessage {
+			proc = messageWait{t: t}
 		}
 
 		if err := t.instance.UnregisterEvent(proc, eDef.ID()); err != nil {
-			return errs.New(
+			failed = append(failed, errs.New(
 				errs.M("failed to unregister event"),
 				errs.C(errorClass, errs.OperationFailed),
 				errs.D(observability.AttrTrackID, t.ID()),
 				errs.D(observability.AttrEventDefinitionID, eDef.ID()),
 				errs.D(observability.AttrEventDefinitionType, string(eDef.Type())),
-				errs.E(err))
-		}
-
-		// the instance has subscribed for a message, and stays subscribed for the
-		// iterations that still wait
-		if proc == t && eDef.Type() == flow.TriggerMessage && t.msgIterKeyName != "" {
-			t.instance.refreshKeys(eDef.ID())
+				errs.E(err)))
 		}
 	}
 
-	return nil
+	return errors.Join(failed...)
 }
 
 // loadIncomingData checks if the flow.Node n implements flow.NodeDataConsumer
@@ -2888,7 +2930,7 @@ func (t *track) uploadOutgoingData(
 // --------------------- exec.EventProcessor interface -------------------------
 
 // ProcessEvent (eventproc.EventProcessor) is called by a Signal/Timer producer on its OWN
-// goroutine when an event fires (Message is registered at instance granularity instead —
+// goroutine when an event fires (a message comes through messageWait instead —
 // ADR-017, §2). It does NOT touch track state: it hands the event to the per-instance loop,
 // which dispatches it to this track's evtCh, where deliver() applies it on the track's own
 // goroutine. Returns once enqueued, not once applied.
@@ -2896,6 +2938,12 @@ func (t *track) ProcessEvent(
 	_ context.Context,
 	eDef flow.EventDefinition,
 ) error {
+	if eDef == nil {
+		return errs.New(
+			errs.M("track.ProcessEvent: a nil EventDefinition isn't allowed"),
+			errs.C(errorClass, errs.EmptyNotAllowed, errs.InvalidParameter))
+	}
+
 	t.instance.emit(trackEvent{kind: evDeliver, track: t, eDef: eDef})
 
 	return nil

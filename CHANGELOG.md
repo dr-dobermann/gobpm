@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   input item have it as its id. `NewMultiInstance` refuses them.
 - **Breaking: a BPMN file with two `inputDataItem` or two `outputDataItem` in one Multi-Instance is
   refused.** The second one replaced the first without a word.
+- **Breaking: an Event-Based Gateway that leads to an End Event, a throw event or another
+  Event-Based Gateway is refused** at the registration, as ADR-005 says.
 - **Breaking: a wait for a message in the body of a parallel Multi-Instance needs an iteration
   correlation** (#416, ADR-006 v.8). A process with a message catch, a `ReceiveTask`, a message
   boundary or an Event Sub-Process that a message starts, without
@@ -265,6 +267,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A datum keeps the id of its item definition in the record of an instance.** After an
   instance had left memory and come back, an operation didn't find its input message, and
   `GetDataByID` found nothing. A property of the process lost its id as well.
+- **A wait that is over gives its subscription up**, be it served, canceled or failed. The
+  subscription of a catch event or a Receive Task stayed after the wait had ended, and it took the
+  next message, which was for another instance. That message was lost.
+- **A catch event gets its message also while an iteration of the same instance waits by a key.**
+  Its subscription named the key of the iteration, so the broker brought it only messages with
+  that key.
+- **A late event of an Event-Based Gateway doesn't end a wait for something else.** A signal or a
+  timer of an arm that had lost could complete the catch event or the Receive Task behind the
+  gateway.
+- **A cancellation ends the expression of `WithIterationCorrelation`.** It waited until the
+  expression was done.
 - **A message End Event and a message Intermediate Throw Event can send a correlation key**,
   as a Send Task does: `events.WithCorrelationKey` is accepted by them. Their messages went
   out without a key and never reached the instance that waited by one. (#432)

@@ -91,9 +91,7 @@ func (ls *loopState) armScopeHandlers(
 	path scope.DataPath,
 ) {
 	if err := ls.guardScope(ctx, nodes, path); err != nil {
-		ls.inst.fail(err)
-		// the stop withdraws what was armed before the failure
-		ls.stopAll()
+		ls.failWatch(err)
 	}
 }
 

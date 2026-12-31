@@ -260,8 +260,8 @@ const (
 	evTransactionCancel
 	// evWaitLost: the broker has refused what a subscription needed after the wait had begun
 	// (ADR-006, §2.5). The event carries the definition and the reason, and whose wait it is:
-	// the watch or the arm of a boundary, the handler of an Event Sub-Process, the track of an
-	// iterated activity or of a held wait, or nothing for the waits of the instance itself.
+	// the watch or the arm of a boundary, the handler of an Event Sub-Process, or the track
+	// that waits, also if the engine holds its wait.
 	evWaitLost
 	// evDehydrated: a track's run() returned in TrackDehydrated — its long-wait
 	// goroutine was released (ADR-033, §2.4). Decrements ls.active like the
