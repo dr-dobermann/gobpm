@@ -36,9 +36,11 @@ type field struct {
 	Value node   `json:"value"`
 }
 
-// datum is one committed data.Data: its name, data-state and value.
+// datum is one committed data.Data: its name, the id of its item definition,
+// data-state and value. A record from before the id was kept has none.
 type datum struct {
 	Name  string `json:"name"`
+	Item  string `json:"item,omitempty"`
 	State string `json:"state"`
 	Value node   `json:"value"`
 }
@@ -96,6 +98,7 @@ func EncodeData(
 
 		out = append(out, datum{
 			Name:  d.Name(),
+			Item:  itemID(d),
 			State: d.State().Name(),
 			Value: n,
 		})
@@ -111,6 +114,15 @@ func EncodeData(
 	}
 
 	return raw, nil
+}
+
+// itemID is the id of the definition of d, by which an operation finds it, or "".
+func itemID(d data.Data) string {
+	if item := d.ItemDefinition(); item != nil {
+		return item.ID()
+	}
+
+	return ""
 }
 
 // EncodeValue encodes ONE canonical value — the staged outputs or the declared
@@ -162,13 +174,15 @@ func DecodeData(
 
 	out := make([]data.Data, 0, len(in))
 
-	for _, d := range in {
+	for i := range in {
+		d := &in[i]
+
 		v, err := decodeNode(ctx, d.Value)
 		if err != nil {
 			return nil, err
 		}
 
-		p, err := wrapDatum(d.Name, d.State, v)
+		p, err := wrapDatum(d.Name, d.Item, d.State, v)
 		if err != nil {
 			return nil, err
 		}

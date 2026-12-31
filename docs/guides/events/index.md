@@ -152,7 +152,7 @@ Options fall into three groups by *what they apply to*:
 | `WithMessageTrigger` · `WithSignalTrigger` · `WithTimerTrigger` · `WithConditionalTrigger` · `WithErrorTrigger` · `WithEscalationTrigger` · `WithCancelTrigger` · `WithCompensationTrigger` | Start / End | attach a trigger definition (type `EventOption`). Each config add-or-rejects the trigger for that event class. |
 | `WithTerminateTrigger` | End | attach a terminate definition (type `options.Option`). |
 | `WithParallel` | Start | mark a start event parallel-multiple (`isParallelMultiple`). |
-| `WithCorrelationKey` | Start (message) | declare the `CorrelationKey` an instantiating message start correlates on; nil rejected. |
+| `WithCorrelationKey` | Start, End and Intermediate Throw (message) | at a start, the `CorrelationKey` that an incoming message is matched by; at a throw, the one that the sent message carries; nil rejected. |
 | `WithInterrupting` / `WithNonInterrupting` | Event sub-process Start | interrupting (default, §13.5.4) vs concurrent handler. |
 | `foundation.WithID` / `foundation.WithDoc` | any event | stable id / documentation, like every model element. |
 

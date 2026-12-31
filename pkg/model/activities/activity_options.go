@@ -7,13 +7,14 @@ import (
 	hi "github.com/dr-dobermann/gobpm/pkg/model/hinteraction"
 	"github.com/dr-dobermann/gobpm/pkg/model/options"
 	"github.com/dr-dobermann/gobpm/pkg/tasks"
+	"slices"
 )
 
 type (
 	activityConfig struct {
 		loop             LoopCharacteristics
 		roles            map[string]*hi.ResourceRole
-		props            map[string]*data.Property
+		props            []*data.Property
 		dataAssociations map[data.Direction][]*data.Association
 		params           map[data.Direction][]*data.Parameter
 		defaultFlow      *flow.SequenceFlow
@@ -277,7 +278,8 @@ func (ac *activityConfig) AddRole(r *hi.ResourceRole) error {
 
 // AddProperty adds non-empyt property into the activityConfig.
 // if the activityConfig already has the property with the same name it
-// will be overwritten.
+// will be overwritten and keeps its place: the order counts for a lookup by an item
+// definition (ADR-010, §2.1).
 func (ac *activityConfig) AddProperty(p *data.Property) error {
 	if p == nil {
 		return errs.New(
@@ -285,7 +287,13 @@ func (ac *activityConfig) AddProperty(p *data.Property) error {
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
-	ac.props[p.Name()] = p
+	i := slices.IndexFunc(ac.props,
+		func(o *data.Property) bool { return o.Name() == p.Name() })
+	if i < 0 {
+		ac.props = append(ac.props, p)
+	} else {
+		ac.props[i] = p
+	}
 
 	return nil
 }

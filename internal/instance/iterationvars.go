@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 
@@ -116,17 +117,18 @@ func iterationValues(
 		return nil, err
 	}
 
-	return append(binds, miBinding{name: st.inputItem, value: elem}), nil
+	return append(binds, miBinding{
+		name: st.inputItem, value: elem, itemID: st.inputItemID}), nil
 }
 
-// localData makes data out of binds. The item definition of each has the name as its id, so
-// a message that takes its value by that id finds it (ADR-025, §2.9.2).
+// localData makes data out of binds. A message takes its value by the id of an item
+// definition: the one that the model gives, or else the name (ADR-025, §2.9.2).
 func localData(binds []miBinding) ([]data.Data, error) {
 	out := make([]data.Data, 0, len(binds))
 
 	for _, b := range binds {
 		d, err := data.ReadyValueParameter(
-			b.name, datumValue(b.value), foundation.WithID(b.name))
+			b.name, datumValue(b.value), foundation.WithID(cmp.Or(b.itemID, b.name)))
 		if err != nil {
 			return nil, err
 		}

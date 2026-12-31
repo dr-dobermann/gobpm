@@ -111,10 +111,12 @@ func TestAnEventBeforeTheLastSaveIsDropped(t *testing.T) {
 
 	sent := make(chan bool, 1)
 
+	def := sigDefN(t, "s")
+
 	go func() {
 		inst.emit(trackEvent{kind: evDeliver})
 
-		taken, err := inst.FireBoundary("t", "d")
+		taken, err := inst.FireBoundary("t", "d", def)
 		sent <- taken && err == nil
 	}()
 

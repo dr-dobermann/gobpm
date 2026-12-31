@@ -85,6 +85,7 @@ type MultiInstanceLoopCharacteristics struct {
 	loopDataInputRef          string
 	loopDataOutputRef         string
 	inputDataItem             string
+	inputItemDefinition       *data.ItemDefinition
 	outputDataItem            string
 	// result is the declared reading of the instances' results, nil for the
 	// last-wins default (ADR-025, §2.6.1).
@@ -142,8 +143,36 @@ func WithInputCollection(ref, item string) MultiInstanceOption {
 				errs.C(errorClass, errs.InvalidParameter, errs.EmptyNotAllowed))
 		}
 
+		if err := data.CheckReservedName(item, errorClass); err != nil {
+			return err
+		}
+
 		mi.loopDataInputRef = ref
 		mi.inputDataItem = item
+
+		return nil
+	}
+}
+
+// WithInputItemDefinition gives the item of WithInputCollection an
+// ItemDefinition (ADR-025, §2.6). The item has its id in every iteration, so an operation
+// whose input message has an item of the same id takes the element of its iteration. The
+// value of def isn't used.
+func WithInputItemDefinition(def *data.ItemDefinition) MultiInstanceOption {
+	return func(mi *MultiInstanceLoopCharacteristics) error {
+		if def == nil {
+			return errs.New(
+				errs.M("WithInputItemDefinition: a nil item definition isn't "+
+					"allowed"),
+				errs.C(errorClass, errs.InvalidParameter, errs.EmptyNotAllowed))
+		}
+
+		// the values of the engine have their names as ids (ADR-025, §2.9.2)
+		if err := data.CheckReservedName(def.ID(), errorClass); err != nil {
+			return err
+		}
+
+		mi.inputItemDefinition = def
 
 		return nil
 	}
@@ -159,6 +188,10 @@ func WithOutputCollection(ref, item string) MultiInstanceOption {
 				errs.M("WithOutputCollection: both the collection ref and the "+
 					"per-instance item name are required"),
 				errs.C(errorClass, errs.InvalidParameter, errs.EmptyNotAllowed))
+		}
+
+		if err := data.CheckReservedName(item, errorClass); err != nil {
+			return err
 		}
 
 		mi.loopDataOutputRef = ref
@@ -288,6 +321,12 @@ func NewMultiInstance(
 				"required — WithCardinality or WithInputCollection, not both"),
 			errs.C(errorClass, errs.InvalidParameter))
 
+	case hasCardinality && mi.inputItemDefinition != nil:
+		return nil, errs.New(
+			errs.M("NewMultiInstance: WithInputItemDefinition describes the item "+
+				"of a collection — it needs WithInputCollection"),
+			errs.C(errorClass, errs.InvalidParameter))
+
 	case hasCardinality && mi.loopCardinality.ResultType() != resultTypeInt:
 		return nil, errs.New(
 			errs.M("NewMultiInstance: loopCardinality must be an integer "+
@@ -392,6 +431,12 @@ func (mi *MultiInstanceLoopCharacteristics) LoopDataOutputRef() string {
 // InputDataItem returns the per-instance input datum name.
 func (mi *MultiInstanceLoopCharacteristics) InputDataItem() string {
 	return mi.inputDataItem
+}
+
+// InputItemDefinition returns the definition of the per-instance input datum, or nil if
+// the model gives none.
+func (mi *MultiInstanceLoopCharacteristics) InputItemDefinition() *data.ItemDefinition {
+	return mi.inputItemDefinition
 }
 
 // OutputDataItem returns the per-instance output datum name.

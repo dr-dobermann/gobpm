@@ -73,6 +73,7 @@ The full family, from `MultiInstanceOption`:
 |---|---|
 | `WithCardinality(expr data.FormalExpression)` | count from an integer expression (XOR the input collection). |
 | `WithInputCollection(ref, item string)` | count = collection size; element *i* bound to `item` in iteration *i*'s scope. |
+| `WithInputItemDefinition(def *data.ItemDefinition)` | give the element the id of an item definition, so that an operation with an input message can take it (below). |
 | `WithOutputCollection(ref, item string)` | assemble each iteration's `item` into `ref`, in input order. |
 | `WithSequential()` | sequential execution; iteration *i+1* opens only after *i* drains. |
 | `WithCompletionCondition(expr data.FormalExpression)` | boolean re-evaluated after each completion; `true` finishes the activity now. |
@@ -122,6 +123,26 @@ op, _ := gooper.New("tax",
     })
 task, _ := activities.NewServiceTask("tax", op, activities.WithoutParams())
 ```
+
+An operation with an **input message** looks for its datum by the id of the
+message's item, not by a name. The id of the element is its name, here `order`.
+If the item of the message has another id, give the element that one, and each
+iteration hands its own element to the operation, or to the worker of the task:
+
+```go
+order := func() *data.ItemDefinition {
+    return data.MustItemDefinition(values.NewVariable(""), foundation.WithID("order_in"))
+}
+
+mi, _ := activities.NewMultiInstance(
+    activities.WithInputCollection("orders", "order"),
+    activities.WithInputItemDefinition(order()))
+op, _ := gooper.New("ship", ship, // ship gets the element as its input
+    gooper.WithInMessage(bpmncommon.MustMessage("ship order", order())))
+```
+
+An input or a property of the activity with the same item definition comes before
+the element. An imported model does the same by the `itemSubjectRef` of its `inputDataItem`.
 
 ## Run it
 
@@ -251,10 +272,13 @@ Standard Loop over one does the same.
 
 Two shapes are still refused at `snapshot.New`, and for different reasons:
 
-- **A parallel fan-out over a Message catch with no iteration correlation.**
+- **A parallel wait for a message with no iteration correlation**: a `ReceiveTask`
+  as the activity itself, or in its body, at any depth, a `ReceiveTask`, a message
+  catch, a message boundary or an Event Sub-Process that a message starts.
   A message is point-to-point, so with N iterations waiting at once nothing
   says which envelope belongs to which. Declare
-  `activities.WithIterationCorrelation` (see *Events in a parallel body*)
+  `activities.WithIterationCorrelation` or `events.WithIterationCorrelation`
+  (see *Events in a parallel body*)
   and it builds; leave it out and any choice would be a coin toss.
 - **A parallel fan-out over an external-worker Service Task.** Its iterations
   would share one job identity — a job is keyed to the track it belongs to,
@@ -423,7 +447,8 @@ that sharing safe (ADR-006, §2.9):
   — iterations can never observe a sibling's payload. A signal
   broadcast wakes every waiting iteration.
 - **Messages route by iteration correlation.** Declare
-  `events.WithIterationCorrelation(keyName, expr)` on the catch: the
+  `events.WithIterationCorrelation(keyName, expr)` on the catch, on the
+  boundary event or on the start of the Event Sub-Process: the
   named process correlation key derives the envelope-side value, and
   `expr` — evaluated over the iteration's scope, where the split item
   is bound — gives each iteration its own subscription value. A Receive Task,
@@ -431,9 +456,16 @@ that sharing safe (ADR-006, §2.9):
   `activities.WithIterationCorrelation`. An
   arriving message serves exactly the matching iteration. If several
   wait for an equal value, it serves the one with the lowest ordinal,
-  and the next message the next one. A parallel
-  message catch WITHOUT the declaration is refused loudly, because
-  delivery would be ambiguous.
+  and the next message the next one. Without the declaration the process
+  is refused at registration, because delivery would be ambiguous.
+
+To stop **all** iterations by one message, put the boundary event on the
+Multi-Instance activity itself. It waits once, and needs no key, unless this activity is in the
+body of another parallel one.
+
+An Event-Based Gateway has no such option. In a parallel body it works only
+while one iteration at a time waits at it for a message; when a second one
+arrives, the instance fails.
 
 ## Restarts
 

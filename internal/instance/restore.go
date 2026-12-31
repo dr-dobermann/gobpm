@@ -71,8 +71,8 @@ type PendingTrigger struct {
 	// into the woken track's scope before it fires; nil for a timer (a
 	// message binds its payload through the node's ProcessEvent).
 	Data []data.Data
-	// Boundary says that the trigger belongs to a boundary over the track, which
-	// EDef names. The track itself waits again (ADR-007, §2.3).
+	// Boundary says that the trigger belongs to a boundary over the track, armed with
+	// Armed or, without it, with EDef. The track itself waits again (ADR-007, §2.3).
 	Boundary bool
 }
 
@@ -246,9 +246,24 @@ func (inst *Instance) takeFiredArm(p *PendingTrigger) (*PendingTrigger, error) {
 			errs.D(observability.AttrTrackID, p.TrackID))
 	}
 
-	inst.firedArm = &heldArm{trackID: p.TrackID, defID: p.EDef.ID()}
+	if isMessage(p.EDef) &&
+		inst.corr.validateAndAssociate(context.Background(), p.EDef) {
+		return nil, foreignMessage(p)
+	}
+
+	inst.firedArm = &heldArm{trackID: p.TrackID, defID: p.ArmedID(), eDef: p.EDef}
 
 	return nil, nil
+}
+
+// foreignMessage refuses a wake whose message belongs to another conversation (ADR-016,
+// §2.4).
+func foreignMessage(p *PendingTrigger) error {
+	return errs.New(
+		errs.M("Restore: the trigger belongs to another conversation"),
+		errs.C(errorClass, CorrelationDropClass),
+		errs.D(observability.AttrTrackID, p.TrackID),
+		errs.D(observability.AttrEventDefinitionID, p.EDef.ID()))
 }
 
 // withRestoredIdentity keeps the instance's recorded id and switches New into
@@ -375,8 +390,9 @@ func ledgerEntryFromRecord(
 // thing out again. The body runs N extra times per stray record, and nothing
 // fails: the work is simply done more than once.
 //
-// The host is the one the group names; every other record on the same node is
-// an instance. A COMPOSITE group is untouched — its instances were child
+// The host is the one the group names; every other record on the same node in the same
+// scope is an instance, unless another group names it: the activity may run in several
+// iterations of an outer one. A COMPOSITE group is untouched — its instances were child
 // scopes, which adoptRestoredGroups rebuilds from the group's Open paths, and
 // its host is the only track that was ever recorded for the node.
 //
@@ -390,6 +406,11 @@ func legacyLeafIterations(
 ) (map[string]bool, map[string][]int) {
 	if len(doc.MIGroups) == 0 {
 		return nil, nil
+	}
+
+	hosts := map[string]bool{}
+	for i := range doc.MIGroups {
+		hosts[doc.MIGroups[i].HostTrack] = true
 	}
 
 	legacy := map[string]bool{}
@@ -414,7 +435,7 @@ func legacyLeafIterations(
 
 		for j := range doc.Tracks {
 			rec := &doc.Tracks[j]
-			if rec.NodeID == host.NodeID && rec.ID != grp.HostTrack {
+			if rec.NodeID == host.NodeID && rec.ScopePath == host.ScopePath && !hosts[rec.ID] {
 				legacy[rec.ID] = true
 				ordinals[grp.HostTrack] = append(
 					ordinals[grp.HostTrack], rec.LoopCounter)
@@ -622,11 +643,7 @@ func (inst *Instance) continuationTrack(
 	// conversation; this is the authoritative decision.
 	if pending.EDef.Type() == flow.TriggerMessage &&
 		inst.corr.validateAndAssociate(context.Background(), pending.EDef) {
-		return nil, errs.New(
-			errs.M("Restore: the trigger belongs to another conversation"),
-			errs.C(errorClass, CorrelationDropClass),
-			errs.D(observability.AttrTrackID, rec.ID),
-			errs.D(observability.AttrEventDefinitionID, pending.EDef.ID()))
+		return nil, foreignMessage(pending)
 	}
 
 	// preload the trigger: run() enters awaitTrigger, reads it, and fires the

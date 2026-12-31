@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The item of a Multi-Instance iteration can have an item definition** (#418):
+  `activities.WithInputItemDefinition`. An operation whose input message has an item with the same
+  id, in the engine or for a worker, takes the element of its iteration. The BPMN import reads it
+  from the `itemSubjectRef` of the `inputDataItem`, which it reported as dropped; an
+  `itemSubjectRef` that names no item definition is refused now.
 - **`thresher.WithDeadlockPolicy`** (#452) says what becomes of an instance in which only tokens at
   joins are left and that no event can move. `DeadlockWait`, the default, lets it wait.
   `DeadlockTerminate` ends it with an error that names the joins and the flows without a token, which
@@ -44,6 +49,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: the input and the output item of a Multi-Instance can't have a name that the engine
+  publishes** (`loopCounter`, `ITERATION_ID` and the others), nor can the item definition of the
+  input item have it as its id. `NewMultiInstance` refuses them.
+- **Breaking: a BPMN file with two `inputDataItem` or two `outputDataItem` in one Multi-Instance is
+  refused.** The second one replaced the first without a word.
+- **Breaking: a wait for a message in the body of a parallel Multi-Instance needs an iteration
+  correlation** (#416, ADR-006 v.8). A process with a message catch, a `ReceiveTask`, a message
+  boundary or an Event Sub-Process that a message starts, without
+  `WithIterationCorrelation`, is refused at registration. *If one message has to stop all
+  iterations, put the boundary on the Multi-Instance activity itself, which needs no key
+  unless it is in the body of another parallel one.*
 - **Breaking: the values of an iteration stay in the iteration** (ADR-025). A node behind an
   iterated activity no longer reads `loopCounter`, `ITERATION_*`, the counts or the item by
   their plain names. `RUNTIME/ITERATIONS` still tells the total, the completed and the terminated.
@@ -221,6 +237,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A message fires the boundary event of one iteration, not of all** (#416): that of its key. The
+  same holds for an Event Sub-Process.
+- **A message boundary and an Event Sub-Process take part in the conversation of their instance**
+  (#416). The message of another order could interrupt this one.
+- **The steps behind a message boundary can read the message** (#416). It was lost.
+- **An interrupting boundary event can lead back to a Receive Task that it guards**, for a retry
+  or a reminder. The instance failed, because the new token waited for the message before the old
+  one had left.
+- **A signal that fires a boundary event gives its item to the steps behind it too.** It is
+  written into the scope in which the guarded activity stands.
+- **What a message or a signal brings to a boundary event or an Event Sub-Process moves the
+  conditional events** that depend on it. They weren't evaluated until some activity changed data.
+- **One message fires one boundary event**, also if two of them share an event definition and the
+  engine holds their waits. A message for the previous item of an activity no longer fires the
+  event that waits for the next one.
+- **A message whose correlation key can't be read is dropped if the instance has a key of that
+  name already.** It was taken as a message of the conversation.
+- **The key of the first message that an instance sends reaches the waits it already has.**
+- **What an event interrupts can't write over what the event has brought**, neither the step of
+  the guarded activity nor the steps inside it.
+- **What an iteration writes is its result, also under the name of its input item.** The output
+  collection got the input.
+- **Of two data of a node with one item definition the first declared one is found.** It was a
+  random one. The input item of an iteration comes after the inputs and the properties of its
+  activity.
+- **A datum keeps the id of its item definition in the record of an instance.** After an
+  instance had left memory and come back, an operation didn't find its input message, and
+  `GetDataByID` found nothing. A property of the process lost its id as well.
+- **A message End Event and a message Intermediate Throw Event can send a correlation key**,
+  as a Send Task does: `events.WithCorrelationKey` is accepted by them. Their messages went
+  out without a key and never reached the instance that waited by one. (#432)
 - **A joining gateway inside a Sub-Process joins the branches of each iteration.** All
   iterations shared one state of the gateway: behind an Inclusive or a Complex join the
   steps of the later iterations were left out without an error, and parallel iterations

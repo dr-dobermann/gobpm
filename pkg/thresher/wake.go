@@ -190,7 +190,8 @@ func (t *Thresher) deliverResident(
 	}
 
 	if pending.Boundary {
-		return inst.FireBoundary(pending.TrackID, pending.EDef.ID())
+		return inst.FireBoundary(
+			pending.TrackID, pending.ArmedID(), pending.EDef)
 	}
 
 	return inst.WakeParkedTrack(pending.TrackID, pending.EDef)

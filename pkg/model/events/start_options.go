@@ -15,7 +15,7 @@ type (
 	startOption func(*startConfig) error
 
 	startConfig struct {
-		props          map[string]*data.Property
+		props          []*data.Property
 		correlationKey *bpmncommon.CorrelationKey
 		name           string
 		baseOpts       []options.Option
@@ -25,22 +25,43 @@ type (
 	}
 )
 
-// WithCorrelationKey declares the CorrelationKey an instantiating message start
-// event correlates on (ADR-016, §2.2): the engine derives an incoming
-// message's key from it to decide create-or-route-or-join. A nil key is
-// rejected.
+// correlationKeyOption gives a message event its CorrelationKey: a start event that takes
+// a message, or an event that throws one.
+type correlationKeyOption struct {
+	key *bpmncommon.CorrelationKey
+}
+
+// Option marks correlationKeyOption as an options.Option.
+func (correlationKeyOption) Option() {}
+
+// IsNil says that the option itself is always there. A nil key is refused by declared.
+func (correlationKeyOption) IsNil() bool {
+	return false
+}
+
+// declared returns the key of the option, or an error if there is none.
+func (o correlationKeyOption) declared() (*bpmncommon.CorrelationKey, error) {
+	if o.key == nil {
+		return nil, errs.New(
+			errs.M("WithCorrelationKey: a nil CorrelationKey isn't allowed"),
+			errs.C(errorClass, errs.EmptyNotAllowed))
+	}
+
+	return o.key, nil
+}
+
+// WithCorrelationKey declares the CorrelationKey of a message event (ADR-016, §2.2).
+//
+// For a message start event the engine derives the key of an incoming message by it, to
+// decide whether an instance is created or already exists. An End Event or an
+// Intermediate Throw Event stamps the key derived from the payload onto the message it
+// sends, as a Send Task does, so that the message reaches the instance of its
+// conversation. If the payload has no key, the message goes by its name only.
+//
+// A nil key is refused, and so is a key on an End Event or an Intermediate
+// Throw Event that throws no message.
 func WithCorrelationKey(key *bpmncommon.CorrelationKey) options.Option {
-	return startOption(func(sc *startConfig) error {
-		if key == nil {
-			return errs.New(
-				errs.M("WithCorrelationKey: a nil CorrelationKey isn't allowed"),
-				errs.C(errorClass, errs.EmptyNotAllowed))
-		}
-
-		sc.correlationKey = key
-
-		return nil
-	})
+	return correlationKeyOption{key: key}
 }
 
 // eventType implements eventConfig interface
@@ -62,7 +83,8 @@ func (o startOption) IsNil() bool {
 // ------------------ data.PropertyConfigurator interface ----------------------
 
 // AddProperty adds non-empty property in startConfig.
-// if there aleready exists the property with same id it will be overwritten.
+// if there aleready exists the property with same id it will be overwritten and
+// keeps its place.
 func (sc *startConfig) AddProperty(prop *data.Property) error {
 	if prop == nil {
 		return errs.New(
@@ -70,7 +92,7 @@ func (sc *startConfig) AddProperty(prop *data.Property) error {
 			errs.C(errorClass, errs.EmptyNotAllowed))
 	}
 
-	sc.props[prop.ID()] = prop
+	sc.props = setProperty(sc.props, prop)
 
 	return nil
 }
@@ -103,7 +125,7 @@ func (sc *startConfig) Validate() error {
 func (sc *startConfig) startEvent() (*StartEvent, error) {
 	ce, err := newCatchEvent(
 		sc.name,
-		map2slice(sc.props),
+		sc.props,
 		sc.defs,
 		sc.parallel,
 		sc.baseOpts...)

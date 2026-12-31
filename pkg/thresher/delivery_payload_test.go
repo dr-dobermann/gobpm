@@ -442,28 +442,16 @@ func TestIterationCorrelatedRouting(t *testing.T) {
 	require.Equal(t, thresher.StateCompleted, st)
 }
 
-// TestKeylessConcurrentWaitersRefused is SRD-085 T-3: the SECOND
-// keyless subscription for one message definition faults the instance
-// loud — ambiguous delivery is a modeling error, never an arbitrary
-// pick (ADR-006, §2.9.3).
+// FIX-066 T-3: a message catch without a key in the body of a parallel activity is refused
+// when the process is registered.
 func TestKeylessConcurrentWaitersRefused(t *testing.T) {
-	broker := membroker.New()
-	got := make(chan string, 2)
-
-	p := iterCorrProcess(t, "dr-nk", got, false)
-
-	th, _, cancel := msgEngine(t, "engine-NK", memrepo.New(), broker, p)
-	defer cancel()
-
-	h, err := th.StartLatest(p.ID())
+	th, err := thresher.New("engine-NK", thresher.WithoutBanner(),
+		thresher.WithoutStartupConfig())
 	require.NoError(t, err)
 
-	require.Eventually(t, func() bool {
-		// the refusal faults the instance and the fault lands terminal
-		// (fail + stopAll → Terminated), never Completed.
-		return h.State() == thresher.StateTerminated
-	}, 3*time.Second, 5*time.Millisecond,
-		"two keyless waiters on one definition must fault the instance")
+	_, err = th.RegisterProcess(
+		iterCorrProcess(t, "dr-nk", make(chan string, 2), false))
+	require.ErrorContains(t, err, "declares no iteration correlation")
 }
 
 // iterCorrEngine boots a checkpoint-armed engine over the SHARED repo

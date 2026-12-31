@@ -2,7 +2,6 @@ package instance
 
 import (
 	"fmt"
-	"github.com/dr-dobermann/gobpm/pkg/observability"
 
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/datastore"
@@ -12,7 +11,9 @@ import (
 	dataobjects "github.com/dr-dobermann/gobpm/pkg/model/data_objects"
 	"github.com/dr-dobermann/gobpm/pkg/model/expression"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/model/options"
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
 // datumErr classifies a runtime datum build failure at path (a commit path
@@ -148,21 +149,25 @@ func (sc *instanceScope) openFrameAt(
 // downstream node reading that item observes the message payload (ADR-014,
 // §2.2).
 func (sc *instanceScope) bindEventPayload(eDef flow.EventDefinition) error {
-	return sc.bindEventPayloadAt(sc.root, eDef)
+	// a birth-init commit is initial state, not a change: no DataChange facts
+	// (ADR-013, §2.10)
+	_, err := sc.bindEventPayloadAt(sc.root, eDef)
+
+	return err
 }
 
 // bindEventPayloadAt binds a fired event's payload into the scope at path — the
 // generalization behind bindEventPayload (root) and the Event Sub-Process fire
 // (the handler's enclosing scope, ADR-023, §2.10): the handler's inner nodes
 // read the trigger's data by walking up from their own scope. An event with no
-// items binds nothing.
+// items binds nothing. It gives what has changed.
 func (sc *instanceScope) bindEventPayloadAt(
 	path scope.DataPath,
 	eDef flow.EventDefinition,
-) error {
+) ([]data.Change, error) {
 	items := eDef.GetItemsList()
 	if len(items) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	dd := make([]data.Data, 0, len(items))
@@ -170,19 +175,15 @@ func (sc *instanceScope) bindEventPayloadAt(
 	for _, item := range items {
 		datum, err := data.ReadyParameter(item.ID(), item)
 		if err != nil {
-			return datumErr("event payload", item.ID(), path, err)
+			return nil, datumErr("event payload", item.ID(), path, err)
 		}
 
 		dd = append(dd, datum)
 	}
 
 	// Commit returns a self-classifying errs error (container/writable/name
-	// checks); pass it through rather than re-wrapping at this internal seam. A
-	// birth-init commit is initial state, not a change — its changed-path set is
-	// dropped, no DataChange facts (ADR-013, §2.10).
-	_, err := sc.plane.Commit(path, dd...)
-
-	return err
+	// checks); pass it through rather than re-wrapping at this internal seam.
+	return sc.plane.Commit(path, dd...)
 }
 
 // datumValue is the data.Value a datum is bound with: a clone of a value that is
@@ -201,9 +202,9 @@ func datumValue(value any) data.Value {
 // Multi-Instance publishes its assembled output collection through it, so the
 // datum's value IS the collection rather than a Variable wrapping it).
 func (sc *instanceScope) bindValueAt(
-	path scope.DataPath, name string, value data.Value,
+	path scope.DataPath, name string, value data.Value, itemOpts ...options.Option,
 ) error {
-	datum, err := data.ReadyValueParameter(name, value)
+	datum, err := data.ReadyValueParameter(name, value, itemOpts...)
 	if err != nil {
 		return datumErr("value", name, path, err)
 	}

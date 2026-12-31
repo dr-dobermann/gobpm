@@ -109,7 +109,8 @@ func TestCancelledWaitReleasesItsHolds(t *testing.T) {
 
 	// fire the boundary: the sub-process is canceled with its inner track
 	// still parked on the held receive.
-	taken, err := inst.FireBoundary(holders.trackHolding(sdef.ID()), sdef.ID())
+	taken, err := inst.FireBoundary(
+		holders.trackHolding(sdef.ID()), sdef.ID(), sdef)
 	require.NoError(t, err)
 	require.True(t, taken)
 

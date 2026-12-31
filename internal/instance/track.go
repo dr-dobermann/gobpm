@@ -838,50 +838,11 @@ func iterProcessorOf(owner activitySubscriber) iterProcessor {
 func (t *track) iterationKey(
 	e *nodeExec, node flow.Node, msgIDs []string,
 ) (string, string, error) {
-	ic, ok := node.(interface {
-		IterationCorrelation() (string, data.FormalExpression)
-	})
-	if !ok || len(msgIDs) == 0 {
+	if len(msgIDs) == 0 {
 		return "", "", nil
 	}
 
-	keyName, expr := ic.IterationCorrelation()
-	if expr == nil {
-		return "", "", nil
-	}
-
-	frame, err := t.instance.sc.openFrameAt(
-		"iter-corr", node.ID(), t.scopePath)
-	if err != nil {
-		return "", "", err
-	}
-	defer frame.Discard()
-
-	err = bindIterationLocals(frame, iterationDataOf(e))
-	if err != nil {
-		return "", "", err
-	}
-
-	v, err := t.instance.ExpressionEngine().Evaluate(
-		context.Background(), expr, newExecEnv(t.instance, frame, t))
-	if err != nil {
-		return "", "", errs.New(
-			errs.M("iteration correlation of %q failed", node.Name()),
-			errs.C(errorClass, errs.OperationFailed),
-			errs.E(err))
-	}
-
-	// Printed, a missing key would be "<nil>" and an empty list "[]", and all
-	// iterations without a key would correlate with each other.
-	key, ok := msgflow.KeyPart(context.Background(), v)
-	if !ok {
-		return "", "", errs.New(
-			errs.M("iteration correlation of %q gave no scalar key", node.Name()),
-			errs.C(errorClass, errs.OperationFailed),
-			errs.D(observability.AttrNodeID, node.ID()))
-	}
-
-	return keyName, key, nil
+	return t.instance.iterationKeyAt(t, iterationDataOf(e), node, t.scopePath)
 }
 
 // armWaiters subscribes the node's definitions. Per-trigger registration is the
@@ -1897,6 +1858,18 @@ func (t *track) alive() bool {
 // stop terminates track execution.
 func (t *track) stop() {
 	t.stopIt.Store(true)
+}
+
+// cancelRun marks the track as interrupted and cancels its context, so that what its step
+// still returns is thrown away. Loop goroutine only.
+func (t *track) cancelRun() {
+	t.joinGate.Lock()
+	t.interrupted = true
+	t.joinGate.Unlock()
+
+	if t.cancel != nil {
+		t.cancel()
+	}
 }
 
 // errStopped unwinds a unit whose track was taken away while it waited — a

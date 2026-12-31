@@ -36,7 +36,7 @@ func (d *loopDecorator) WaitLost(eDef flow.EventDefinition, cause error) {
 
 // WaitLost implements eventproc.WaitLoser for a boundary event.
 func (w *boundaryWatch) WaitLost(eDef flow.EventDefinition, cause error) {
-	w.host.instance.emit(trackEvent{
+	w.inst.emit(trackEvent{
 		kind: evWaitLost, watch: w, eDef: eDef, err: cause})
 }
 

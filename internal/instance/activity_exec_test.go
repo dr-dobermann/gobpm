@@ -19,7 +19,7 @@ import (
 // that cannot fail on the change it guards is worse than no test, because it
 // reports coverage of something it never checked.
 func TestExecForRoutesByLoopCharacteristics(t *testing.T) {
-	s, _ := routedMIProcess(t, "ef-route", make(chan string, 2), true)
+	s, _ := routedMIProcess(t, "ef-route", make(chan string, 2))
 
 	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
 		&recordingProducer{}, nil)
@@ -149,7 +149,7 @@ func TestLeafDecoratorSatisfiesActivityExec(t *testing.T) {
 // what is testable now is what the guard decides, and that is tested here
 // rather than assumed.
 func TestRefuseIfParked(t *testing.T) {
-	s, _ := routedMIProcess(t, "guard", make(chan string, 2), true)
+	s, _ := routedMIProcess(t, "guard", make(chan string, 2))
 
 	inst, err := New(s, scope.EmptyDataPath, enginert.Default(),
 		&recordingProducer{}, nil)

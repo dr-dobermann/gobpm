@@ -86,9 +86,9 @@ type WaitHolders interface {
 	// conversation is therefore filtered by the broker and never wakes the
 	// instance; an empty slice subscribes wildcard, as an un-keyed wait does.
 	//
-	// iteration tells the iterations at one catch apart: one message is for one of
-	// them (ADR-006, §2.9.3). It is nil for a catch without an iteration
-	// correlation, for a signal and for a boundary.
+	// iteration tells the iterations at one event apart: one message is for one of
+	// them (ADR-006, §2.9.3). It is nil for an event without an iteration
+	// correlation and for a signal.
 	//
 	// An error means the hold was NOT taken and the caller must keep the wait
 	// resident (registering its own subscription) rather than lose the trigger. A

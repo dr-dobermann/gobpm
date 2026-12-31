@@ -49,9 +49,9 @@ type loopState struct {
 	// seeded alongside waiting (by evWaiting / spawn) and a track is cleared from it the moment
 	// it flips out of waiting or ends, so an index entry never outlives its track.
 	msgIdx map[string][]msgSub
-	// served is the last message that an iteration got, by the id of its definition
-	// (dispatchMessage). It stays when nobody waits any more: the second subscriber of
-	// the message may begin to wait before its copy comes.
+	// served is the last message that an iteration or a watch got, by the id of its
+	// definition (dispatchMessage, fireMessage). It stays when nobody waits any more: the
+	// second subscriber of the message may begin to wait before its copy comes.
 	served map[string]flow.EventDefinition
 	// position is the loop-owned token-position view (ADR-017, §2): live trackID → its current
 	// node. Seeded at spawn, advanced by evMoved, and cleared when a track ends, is merged away,
@@ -561,13 +561,7 @@ func (ls *loopState) finish(ctx context.Context) {
 // A restored track has no cancel until it is spawned, and a track spawned before
 // it may already interrupt it.
 func (ls *loopState) interrupt(t *track) {
-	t.joinGate.Lock()
-	t.interrupted = true
-	t.joinGate.Unlock()
-
-	if t.cancel != nil {
-		t.cancel()
-	}
+	t.cancelRun()
 
 	// a dead track has nothing at a join, and it has no position
 	if _, live := ls.position[t.ID()]; live {
@@ -898,7 +892,7 @@ func (ls *loopState) applyOwned(ctx context.Context, ev trackEvent) {
 	case evScopeHandlerFire:
 		// a scope-armed Event Sub-Process handler's trigger fired — the scope-level
 		// peer of evBoundary (ADR-023, §2.10).
-		ls.fireScopeHandler(ctx, ev)
+		ls.applyHandlerFire(ctx, ev)
 
 	case evEscalate, evCompensate:
 		// a non-fault throw propagation: an escalation walks the scope chain
@@ -1868,7 +1862,7 @@ func (ls *loopState) dehydratableParked(ctx context.Context) []*track {
 			// or escalate" would simply never escalate. This is the same per-arm rule
 			// an Event-Based Gateway already applies to its arms, at the granularity a
 			// boundary needs. The kinds that resolve directly — Error, Escalation,
-			// Compensation, Cancel — never enter this map at all (armOne skips
+			// Compensation, Cancel — never enter this map at all (planOne skips
 			// them), so they cost no residency; a loop-owned Conditional watch is
 			// never holdable and correctly keeps its instance resident.
 			if !ls.boundariesHeld(t.ID()) {

@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 
@@ -54,10 +55,16 @@ func (c *correlator) dropIterKey(trackID string) {
 
 // AssociateConversationKey records value under the conversation key named name
 // set-if-absent (ADR-016, §2.4). It is the no-result form the optional msgflow
-// recorder capability uses (first keyed send); the delivery path uses the
-// bool-returning associate to learn whether to extend receivers.
+// recorder capability uses (first keyed send). The waits of the instance get the key too.
 func (inst *Instance) AssociateConversationKey(name, value string) {
-	inst.corr.associate(name, value)
+	// the key of an iteration names no conversation (ADR-006, §2.9.3)
+	if slices.Contains(inst.s.IterationKeys, name) {
+		return
+	}
+
+	if inst.corr.associate(name, value) {
+		inst.corr.extendReceivers(value)
+	}
 }
 
 // associate records value under name if name is not already held, returning
@@ -78,8 +85,14 @@ func (c *correlator) associate(name, value string) bool {
 	c.keys[name] = value
 	c.m.Unlock()
 
-	// A new conversation key was learned. Emitted off c.m so the sink's
-	// echo/fan-out never runs under the correlator lock.
+	c.reportAssociated(name, value)
+
+	return true
+}
+
+// reportAssociated says that a new conversation key was learned. Called off c.m, so the
+// sink's echo/fan-out never runs under the correlator lock.
+func (c *correlator) reportAssociated(name, value string) {
 	c.inst.report(observability.Fact{
 		Kind:  observability.KindCorrelation,
 		Phase: observability.PhaseKeyAssociated,
@@ -88,8 +101,41 @@ func (c *correlator) associate(name, value string) bool {
 			observability.AttrCorrelationValue: value,
 		},
 	})
+}
 
-	return true
+// adopt compares the keys of a message with those of the conversation and stores the new
+// ones, in one step: a track that sends its first message may name the conversation at the
+// same moment. foreign names a key that doesn't fit, and then nothing is stored. A key that
+// can't be read matches nothing, so it doesn't fit a conversation that is named by it
+// (ADR-016, §2.2).
+func (c *correlator) adopt(
+	derived map[string]string, unreadable []string,
+) (learned map[string]string, foreign string) {
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	for _, name := range unreadable {
+		if _, held := c.keys[name]; held {
+			return nil, name
+		}
+	}
+
+	learned = map[string]string{}
+
+	for name, v := range derived {
+		held, ok := c.keys[name]
+		if ok && held != v {
+			return nil, name
+		}
+
+		if !ok && v != "" {
+			learned[name] = v
+		}
+	}
+
+	maps.Copy(c.keys, learned)
+
+	return learned, ""
 }
 
 // values returns a snapshot of the instance's conversation key values (ADR-016,
@@ -98,10 +144,19 @@ func (c *correlator) associate(name, value string) bool {
 // instance. An instance with neither returns nil (a wildcard subscription). Taken
 // under c.m — forked tracks run on concurrent goroutines.
 func (c *correlator) values() []string {
-	vals := c.conversation()
-
+	// both sets in one step: between two of them a key may come and another go, and an empty
+	// list would subscribe to every message
 	c.m.Lock()
 	defer c.m.Unlock()
+
+	if len(c.keys)+len(c.iterKeys) == 0 {
+		return nil
+	}
+
+	vals := make([]string, 0, len(c.keys)+len(c.iterKeys))
+	for _, v := range c.keys {
+		vals = append(vals, v)
+	}
 
 	// each waiting iteration is reachable by its own key.
 	for _, v := range c.iterKeys {
@@ -151,6 +206,12 @@ func (c *correlator) deriveNamed(
 ) (string, bool) {
 	v, ok, err := MessageKey(
 		ctx, c.inst.ExpressionEngine(), c.declaredKey(keyName), eDef)
+	if err != nil {
+		c.inst.Logger().Warn("iteration key derivation failed",
+			observability.AttrInstanceID, c.inst.ID(),
+			observability.AttrCorrelationKey, keyName,
+			observability.AttrError, err.Error())
+	}
 
 	return v, ok && err == nil
 }
@@ -216,9 +277,9 @@ func (inst *Instance) CorrelationKeys() []string {
 
 // validateAndAssociate applies the conversation-token rules on a received
 // message (ADR-016, §2.4). It derives every declared conversation key from the
-// message payload, passing over the keys of iterations (ADR-006, §2.9.3), and works
-// in two passes: first it checks for a mismatch — a key this
-// instance already holds whose derived value differs — and, if any, reports
+// message payload, passing over the keys of iterations (ADR-006, §2.9.3), and has
+// them compared and stored in one step (adopt). A mismatch — a key this
+// instance already holds whose derived value differs — gives
 // mismatch=true and associates nothing (the message isn't for this conversation,
 // so the caller rejects it); otherwise it associates each not-yet-held value
 // (lazy secondary-key initialization), extending currently-parked receivers so
@@ -248,14 +309,15 @@ func (c *correlator) validateAndAssociate(
 
 	derived := make(map[string]string, len(keys))
 
+	var unreadable []string
+
 	for _, key := range keys {
 		// an iteration-granular key is not a conversation key (ADR-006,
 		// §2.9.3): N iterations of one instance legitimately hold N
 		// values of it, so the conversation gate neither associates nor
 		// mismatches on it — the loop's subscription match routes it.
 		// Known from the model, because a message may come before any
-		// track of a rebuilt instance waits. A record of an older engine
-		// may hold a value under such a name: it is passed over too.
+		// track of a rebuilt instance waits.
 		if slices.Contains(c.inst.s.IterationKeys, key.Name) {
 			continue
 		}
@@ -267,35 +329,26 @@ func (c *correlator) validateAndAssociate(
 				observability.AttrInstanceID, c.inst.ID(), observability.AttrCorrelationKey, key.Name,
 				observability.AttrError, err.Error())
 
+			unreadable = append(unreadable, key.Name)
+
 			continue
 		}
 
-		if !ok {
-			continue
+		if ok {
+			derived[key.Name] = v
 		}
-
-		if held, isHeld := c.held(key.Name); isHeld && held != v {
-			// The message belongs to a different conversation — dropped. The producer
-			// echoes this at Debug.
-			c.inst.report(observability.Fact{
-				Kind:  observability.KindCorrelation,
-				Phase: observability.PhaseMismatched,
-				Details: map[string]string{
-					observability.AttrCorrelationKey:   key.Name,
-					observability.AttrCorrelationValue: v,
-				},
-			})
-
-			return true
-		}
-
-		derived[key.Name] = v
 	}
 
-	for name, v := range derived {
-		if c.associate(name, v) {
-			c.extendReceivers(v)
-		}
+	learned, foreign := c.adopt(derived, unreadable)
+	if foreign != "" {
+		c.reportMismatch(foreign, derived[foreign])
+
+		return true
+	}
+
+	for name, v := range learned {
+		c.reportAssociated(name, v)
+		c.extendReceivers(v)
 	}
 
 	// The message correlated to this instance's conversation (no mismatch, at
@@ -430,7 +483,22 @@ func (c *correlator) snapshotKeys() map[string]string {
 	return out
 }
 
-// restoreKeys adopts a checkpoint's recorded conversation key-set.
+// reportMismatch says that a message belongs to another conversation and is dropped. The
+// producer echoes this at Debug.
+func (c *correlator) reportMismatch(name, value string) {
+	c.inst.report(observability.Fact{
+		Kind:  observability.KindCorrelation,
+		Phase: observability.PhaseMismatched,
+		Details: map[string]string{
+			observability.AttrCorrelationKey:   name,
+			observability.AttrCorrelationValue: value,
+		},
+	})
+}
+
+// restoreKeys adopts a checkpoint's recorded conversation key-set. The record of an older
+// engine may have the key of an iteration in it, which names no conversation (ADR-006,
+// §2.9.3): the instance would take messages of others by it.
 func (c *correlator) restoreKeys(keys map[string]string) {
 	if len(keys) == 0 {
 		return
@@ -440,6 +508,8 @@ func (c *correlator) restoreKeys(keys map[string]string) {
 	defer c.m.Unlock()
 
 	for k, v := range keys {
-		c.keys[k] = v
+		if !slices.Contains(c.inst.s.IterationKeys, k) {
+			c.keys[k] = v
+		}
 	}
 }

@@ -180,12 +180,7 @@ func (t *task) instantiateData(f exec.Frame) error {
 			errs.E(err))
 	}
 
-	props := make([]*data.Property, 0, len(t.properties))
-	for _, p := range t.properties {
-		props = append(props, p)
-	}
-
-	if err := f.LoadProperties(props); err != nil {
+	if err := f.LoadProperties(t.properties); err != nil {
 		return errs.New(
 			errs.M("couldn't load task properties"),
 			errs.C(errorClass, errs.OperationFailed),

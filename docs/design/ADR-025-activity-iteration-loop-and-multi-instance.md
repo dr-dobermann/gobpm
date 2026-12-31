@@ -21,8 +21,8 @@ same interface, so a track drives one executor and cannot tell how many
 iterations are behind it. A track therefore means *a token walking a path*, and
 nothing outside the decorator learns that the node iterates.
 
-It is prescriptive and grounded in the BPMN 2.0 object model; names of code
-symbols are deliberately absent.
+It is prescriptive and grounded in the BPMN 2.0 object model; code
+appears only where a user of the library writes it.
 
 ---
 
@@ -245,7 +245,14 @@ concrete engine convention:
 - **Split.** Before each iteration runs, the engine binds that iteration's
   `inputDataItem` to element *`loopCounter`* of the `loopDataInputRef`
   collection. The iteration reads it by name in its input data associations,
-  exactly like any other per-scope datum.
+  exactly like any other datum of the iteration. In the standard `inputDataItem` is a
+  `DataInput` with an `itemSubjectRef` of its own ([data.md](../bpmn-spec/elements/data.md),
+  BPMN §10.3.8), so the model may give the item an `ItemDefinition`.
+  Then the datum has the id of this definition in every iteration, and what looks for its
+  datum by an `ItemDefinition`, such as the input message of an operation, finds it. An input
+  or a property of the activity with the same definition comes first, as it does by name
+  (ADR-010, §2.1). If the model gives none, the id is the name of the item (§2.9.2). The
+  output item takes no definition from the model.
 - **Assemble.** When an iteration completes, the engine writes that iteration's
   `outputDataItem` into slot *`loopCounter`* of the `loopDataOutputRef`
   collection, preserving positional correspondence with the input.
@@ -328,7 +335,7 @@ it, whether the activity is a leaf or a composite. No key is evaluated then. The
 is what the iteration itself has produced: an output that a leaf has filled or a value in
 its frame, a value in the child scope of a composite. The enclosing scope isn't asked, because
 a value there may come from another iteration. An input of the same name
-counts as its result if the iteration leaves it as it is. A result without a value (`null`) counts
+counts as its result if the iteration leaves it as it is; what the iteration writes under that name comes first. A result without a value (`null`) counts
 as no result.
 
 **An iteration of a Sub-Process that is ended from inside is completed**: by a Terminate
@@ -489,9 +496,9 @@ the wording of a table whose own Loop half is silent.
 It **is** a deviation, and the cost is named: a model ported from a 1-based
 engine reads one lower than its author expects. It is not detectable by the
 engine — an off-by-one ordinal is a perfectly valid ordinal — so it is stated
-here, in §2.11, and in the KB page.
+here and in §2.11.
 
-These are read-only in expressions; the engine maintains them as iterations
+The attributes of §2.9 are read-only in expressions; the engine maintains them as iterations
 progress. **Where they live and why they cannot be overwritten is §2.9.2.**
 
 #### 2.9.1 Iteration state is projected onto the token
@@ -534,7 +541,7 @@ can't collide with it by naming a variable the same way. There are two classes.
 | `loopCounter` | the iteration's 0-based ordinal (§2.9a) | to the iteration |
 | `ITERATION_NUMBER` | the same ordinal, under the engine's own name | to the iteration |
 | `ITERATION_ID` | the iteration's **stable identity** (§2.9.3) | to the iteration |
-| `ITERATION_MODE` | the kind of §2.9.3 | to the iteration |
+| `ITERATION_MODE` | the kind of §2.13b.1f | to the iteration |
 | `numberOfInstances` and its three siblings (§2.9) | the counts of the activity | to the iteration, and to the expressions of the activity |
 | `ITERATIONS` | map: activity id → `{kind, total, completed, terminated}` | `RUNTIME/`, from the activation on, also after the activity |
 | `ITERATION_OWNERS` | map: activity id → (ordinal → actual owner) | `RUNTIME/`, during and after |
@@ -543,9 +550,11 @@ can't collide with it by naming a variable the same way. There are two classes.
 (§2.2). No value of an iteration is ever written into the scope around the activity. That
 scope is shared with everything that runs beside the activity, and what is written there
 stays behind when the activity is over. The input item of §2.6 is bound in the same way.
-Each of these values has an item definition whose id is its name. An operation, a Send Task
-or a throw event finds the content of its message by the id of the item definition, so inside
-an iteration a message with the id `item` carries the input item `item`.
+Each of these values has an item definition whose id is its name, unless the model gives the
+input item one of its own (§2.6). An operation, a Send Task or a throw event finds the content
+of its message by the id of the item definition. So inside an iteration a message whose
+own item has the definition `item` carries the input item `item`, and if the model gives the input
+item a definition, a message with that definition carries it.
 
 **The counts have two readers.** The expressions of the activity itself — `loopCondition`,
 `completionCondition`, the conditions of `behavior`, and the conditions of the outgoing
@@ -567,8 +576,8 @@ written at the activation, at every completion, and when the remaining iteration
 before the outgoing flows are chosen. The total of a Standard Loop is 0, because its count isn't known ahead.
 
 **Protection.** The names of the first five rows can't be declared by a model: a property,
-a data object, an output parameter or a data-association target with such a name is refused
-when the process is built, and the error names the element. `RUNTIME` is unwritable by
+a data object, an output parameter, a data-association target, the input or the output item of a
+collection, or an item definition of the input item with such a name or id is refused when the process is built, and the error names the element. `RUNTIME` is unwritable by
 construction. A model with such a name would otherwise get a wrong count far from the line
 that wrote it.
 
@@ -613,9 +622,9 @@ follow, and each is the reason to derive rather than mint:
   needs in order to know whose it is (**§2.9.3a**).
 - **Unique within one activation.** Two tokens at one activity, or one that comes back to it, meet
   the same identities again. A model that needs more adds a value of its own (engine choice).
-- **One value, not a second vocabulary.** `ITERATION_ID` and `ITERATION_MODE`
-  publish what already exists — the ordinal and the record's `kind` — at an
-  address a model can read. Neither introduces state.
+
+`ITERATION_ID` and `ITERATION_MODE` publish what already exists — the ordinal and the
+record's `kind` — at an address a model can read. Neither introduces state.
 
 #### 2.9.3a A restored scope is not recognised by its path
 
@@ -671,6 +680,7 @@ list instead of a hunt.
 | Cardinality-vs-collection exclusivity | §2.4 | lists both attributes without forbidding both | engine validation |
 | Positional output assembly | §2.6 | calls the split/assemble mediator **under-specified** | engine concretization |
 | A slot for every counted iteration, also a cancelled one | §2.6 | silent | engine choice |
+| The id of the input item's definition | §2.6 | `itemSubjectRef` is optional; silent on an item without it | the definition that the model gives, else the name of the item |
 | A negative count is an error | §2.4 | silent | engine choice |
 | The behavior event carries no data | §2.8 | the event implicitly carries the runtime attributes (§13.3.7) | stated **deviation**; `RUNTIME/ITERATIONS` answers |
 | Iteration result semantics — last-wins default, the `reduce` naming, a Standard Loop's array, the map in both kinds | §2.6.1 | defines only MI's ordered output collection (§13.3.7); gives a loop no aggregation (§13.3.6) | engine choice; the parallel default's order-dependence is a documented property, never a guarantee |
@@ -678,7 +688,7 @@ list instead of a hunt.
 | A 0-based `loopCounter` | §2.9a | Table 10.30 words it 1-based | stated **deviation**, so one ordinal base serves the variable, the record, the incident, the ledger and the token projection alike |
 | One token per iterated activity, iteration state projected onto it | §2.9.1 | silent on token multiplicity | engine choice |
 | Publishing the iteration values, their lifetime after the activity, and their write-protection | §2.9.2 | requires them *available to expressions* (§13.3.7); silent on address and lifetime | engine choice, plus the `ITERATION_*` names it does not define |
-| Instance identity and mode | §2.9.3 | defines neither; exposes sequentiality only via `numberOfActiveInstances ≤ 1` | engine extension |
+| Iteration identity and mode | §2.9.3 | defines neither; exposes sequentiality only via `numberOfActiveInstances ≤ 1` | engine extension |
 | The node executor and the decorator | §2.13 | frames loop characteristics as a wrapper (§13.3.7), silent on how one is realized | engine mechanism, invisible to a modeler |
 | Decorator transparency | §2.13a | has no decorator to be transparent about | engine invariant over an engine mechanism |
 | The node execution unit | §2.13b | says what an activity does, never what object performs it | engine mechanism entirely |
@@ -814,8 +824,9 @@ nothing tells which iteration the message is for (ADR-006, §2.9.3).
   are computed again: the split item is the element at that ordinal, and §2.4 has fixed the
   count. The elements themselves are read again, so a process that changes the input
   collection while the activity runs changes what a restored iteration gets. If it has made the collection shorter than the count,
-  the restored activity fails with an error. A restored iteration begins again, so it sees the
-  counts of that moment. Results
+  the restored activity fails with an error. A restored iteration of a
+  leaf begins again, so it sees the counts of that moment. That of a composite goes on in its
+  recorded scope, with the values that it has there (ADR-033, §2.10). Results
   collected so far are recorded too.
 
 **Engine note.** The executor and the decorator are engine mechanisms. BPMN frames loop
@@ -997,9 +1008,12 @@ stateDiagram-v2
     Iterating --> Assembling: every iteration completed
     Assembling --> Completed: output published,<br/>outgoing flows chosen once
     Iterating --> Failed: the decorator's own work failed (§2.14)
+    Activating --> Canceled: context canceled
+    Iterating --> Canceled: context canceled
     Assembling --> Failed: the decorator's own work failed (§2.14)
     Completed --> [*]
     Failed --> [*]
+    Canceled --> [*]
 ```
 
 A decorator in `Iterating` may hold iterations in `Waiting`, `Executing` and
@@ -1220,7 +1234,7 @@ completions **serially, on its own goroutine**, presenting one execution
 context to everything outside the node (§2.13a's transparency, seen from the
 other side).
 
-This is what makes the construct safe rather than what makes it fast. What applies a delivery is the token's: the step list, the node, the waits that the
+This is what makes the construct safe rather than what makes it fast. A delivery is applied to what belongs to the token: its step list, its node and the waits that the
 engine holds. N goroutines that traverse it would be a data race with no natural
 owner. Serial application removes the race instead of synchronising it.
 
@@ -1335,8 +1349,8 @@ For the execution model of §2.12:
 - One iteration concept serves Task, Sub-Process and Call Activity.
 - Two activities that iterate at the same time don't see each other's values. A node after an
   iterated activity can't read the counts by their plain names; it reads `RUNTIME/ITERATIONS`.
-- Parallel Multi-Instance multiplies work: N called instances, N tasks, N scopes. An activity
-  that completes early or never would show an error in the accounting, so there is one barrier and
+- Parallel Multi-Instance multiplies work: N called instances, N tasks, N scopes. An error
+  in the accounting would show as an activity that completes too early or never, so there is one barrier and
   one owner of it (§2.12).
 - A completion condition that fires after two of five iterations of a parallel Call Activity
   terminates three durable instances, each with its own record. The model doesn't show that cost.
@@ -1373,4 +1387,4 @@ None.
 | v.3 | 2026-08-10 | Ruslan Gabitov | **The node execution model** (§2.13) — one model for every node kind and its conjunction with loop characteristics: a node executor runs one instance and owns its wait, a decorator holds N and implements the same interface, and the decorator is the node's single registered event processor, which is what makes an iterated *waiting* activity buildable. With it: §2.2's single isolation rule (a frame per iteration always, a scope only where the activity is a scope host), §2.9.1's one token carrying its iteration state, §2.6.1's result strategies (last-wins default, array/map/reduce declared), §2.9.2's engine-published RUNTIME values, and §2.14's iteration-granular incidents. |
 | v.4 | 2026-08-15 | Ruslan Gabitov | **Decorator transparency as an invariant** (§2.13a): no participant's behaviour branches on the decorator's presence — the decorated node is driven exactly as it would be directly, and no driver learns the node iterates; §2.13a.1 fixes the one sanctioned channel — a node may read iteration state as ordinary published data, but may never ask whether it is decorated. **§2.9 re-grounded on the standard's own attribute set** (Tables 10.27/10.30, §10.3.8) rather than an engine convention, with §2.9a stating the 0-based `loopCounter` as an explicit deviation. **§2.9.3**: an instance's identity is derived (scope path + activity id + ordinal), not minted, so it is stable across restore with nothing stored. |
 | v.5 | 2026-08-16 | Ruslan Gabitov | **The node execution unit** (§2.13b): executing a node is one object's whole job — arm, announce, run, await, route, complete — so decorating an activity wraps one thing rather than wrapping part of it and asking a driver to suppress the rest. §2.13b.1e makes a token's state what its executor awaits, which is what lets residency fall out of the model instead of being implemented beside it. |
-| v.5.1 | 2026-08-17 | Ruslan Gabitov | **§2.2a records the iteration scope as a rejected alternative** — §2.9.2's reserved read-only RUNTIME source already isolates engine-published values, and by *who answers the read* rather than by position in a tree, so a scope would add a level to every per-instance path for isolation a supplier already provides. **§2.15** decides the human-interaction fan-out: the performer expression is evaluated in the iteration's data context, the completion account is kept by assignee while routing stays on the engine-minted task id, §2.15a makes the decorator the node's single execution context (N waits, completions applied serially), and §2.15b names the three consequences ownership acquires when N instances exist at once. The values of an iteration are bound to the iteration and never to the scope around the activity (§2.9.2). An iterated Call Activity runs like a Task that waits, one called instance per iteration (§2.13). Every counted iteration has a slot in the output collection (§2.6), and a negative count is an error (§2.4). |
+| v.5.1 | 2026-08-17 | Ruslan Gabitov | **§2.2a records the iteration scope as a rejected alternative** — §2.9.2's reserved read-only RUNTIME source already isolates engine-published values, and by *who answers the read* rather than by position in a tree, so a scope would add a level to every per-instance path for isolation a supplier already provides. **§2.15** decides the human-interaction fan-out: the performer expression is evaluated in the iteration's data context, the completion account is kept by assignee while routing stays on the engine-minted task id, §2.15a makes the decorator the node's single execution context (N waits, completions applied serially), and §2.15b names the three consequences ownership acquires when N instances exist at once. The values of an iteration are bound to the iteration and never to the scope around the activity (§2.9.2). An iterated Call Activity runs like a Task that waits, one called instance per iteration (§2.13). Every counted iteration has a slot in the output collection (§2.6), and a negative count is an error (§2.4). §2.6: the model may give the split item an `ItemDefinition`, and a datum of the activity with the same one comes first. §2.13: what a restored iteration of a composite sees. §2.9.2: the items of a collection can't take a name of the engine. |

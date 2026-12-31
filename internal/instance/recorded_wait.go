@@ -42,11 +42,11 @@ func WaitRecorded(
 			continue
 		}
 
-		if !slices.Contains(definitionsOf(own, rec.NodeID), p.armedID()) {
+		if !slices.Contains(definitionsOf(own, rec.NodeID), p.ArmedID()) {
 			return false, nil
 		}
 
-		d, named := rec.Timers[p.armedID()]
+		d, named := rec.Timers[p.ArmedID()]
 		if !named && rec.Timer != nil {
 			d = *rec.Timer
 		}
@@ -69,7 +69,7 @@ func boundaryRecorded(
 
 		ids := definitionsOf(s, rec.BoundaryID)
 		if rec.DefIndex < 0 || rec.DefIndex >= len(ids) ||
-			ids[rec.DefIndex] != p.armedID() {
+			ids[rec.DefIndex] != p.ArmedID() {
 			continue
 		}
 
@@ -101,8 +101,8 @@ func definitionsOf(s *snapshot.Snapshot, nodeID string) []string {
 	return ids
 }
 
-// armedID is the id of the definition that the wait was armed with.
-func (p *PendingTrigger) armedID() string {
+// ArmedID is the id of the definition that the wait was armed with.
+func (p *PendingTrigger) ArmedID() string {
 	if p.Armed != nil {
 		return p.Armed.ID()
 	}

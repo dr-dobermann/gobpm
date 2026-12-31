@@ -1789,10 +1789,12 @@ func TestMoveWaits(t *testing.T) {
 	require.NotNil(t, h)
 	require.Len(t, th.subs, 1)
 
-	p, _ := th.pendingOf(h, wakeSignalDef(t, "again"))
+	came := wakeSignalDef(t, "again")
+	p, _ := th.pendingOf(h, came)
 	require.Equal(t, "new", p.TrackID)
 	require.True(t, p.Boundary)
-	require.Same(t, sig, p.EDef, "the definition it was armed with")
+	require.Same(t, came, p.EDef)
+	require.Same(t, sig, p.Armed, "the definition it was armed with")
 
 	th.timerSvc.mu.Lock()
 	require.Contains(t, th.timerSvc.holds, holdKey("i-1", "new", timer.ID()))

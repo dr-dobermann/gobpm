@@ -45,7 +45,7 @@ match, the key drives one of three outcomes:
 |---|---|
 | Keyed message start event, no instance owns the key yet | **Instantiate** — the engine spawns one handler for that key (event-triggered, not `StartLatest`). |
 | Keyed message start event, an instance already owns the key | **Join** — delivered to the existing owner (see ADR-016). |
-| Keyed in-instance receiver (`ReceiveTask` / intermediate catch) | **Route** — delivered to the running instance that seeded the key; never a sibling. |
+| Keyed in-instance receiver (`ReceiveTask`, intermediate catch, boundary event, start of an Event Sub-Process) | **Route** — delivered to the running instance that seeded the key; never a sibling. |
 | No key (only a name) | **Wildcard** — any same-named subscription matches. |
 
 A distinct message *name* per interaction needs no key at all — the key only
@@ -91,12 +91,13 @@ func NewCorrelationKey(
 | `NewCorrelationKey` | a blank name or an empty property set. |
 
 The key is then declared on both sides with a `WithCorrelationKey` option — one
-per side, from the package that owns each end:
+per side, from the package of the element that declares it:
 
 | Option | Side | Behavior |
 |---|---|---|
 | `activities.WithCorrelationKey(key *bpmncommon.CorrelationKey) SndTaskOption` | producer (`SendTask`) | derive the key from the outgoing payload and stamp it onto the published `Envelope`. A nil key is a no-op (name-match only). |
 | `events.WithCorrelationKey(key *bpmncommon.CorrelationKey) options.Option` | consumer (message start event) | the engine derives an incoming message's key from it to decide create-or-route-or-join. A nil key is rejected. |
+| the same `events.WithCorrelationKey` | producer (message end event, intermediate message throw event) | the same as for a `SendTask`. A nil key is rejected, and so is a key on an event that throws no message. |
 
 ## Build it
 
@@ -182,6 +183,9 @@ await, _ := activities.NewReceiveTask("await-payment",
         values.NewVariable(""), foundation.WithID(payItem))),
     activities.WithoutParams())
 ```
+
+A message boundary event and an Event Sub-Process that a message starts follow the
+same rule: once the instance owns the key, only a message with its value fires them.
 
 The driver publishes both messages straight to the broker. `messaging.Envelope`
 carries the routing value in its `CorrelationKey` field (a `string`; empty means

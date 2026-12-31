@@ -68,7 +68,8 @@ checkpoint, so the identity is the same after a restart with nothing stored
 for it — which is what makes it safe to use as a key.
 
 The item definition of each of these values, and of the input item, has the
-value's **name as its id**. A message takes its content by that id, so inside an
+value's **name as its id**. For the input item the model can give another one with
+`WithInputItemDefinition`. A message takes its content by that id, so inside an
 iteration over `WithInputCollection("orders", "order")` a Send Task whose message
 has the item definition `order` sends the order of its iteration.
 

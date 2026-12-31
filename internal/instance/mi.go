@@ -5,16 +5,14 @@ import (
 	"encoding/json"
 	"math"
 
-	"github.com/dr-dobermann/gobpm/pkg/observability"
-
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
-
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
 // multiInstance is the runtime capability a Multi-Instance marker exposes (ADR-025, §2.4, §2.5,
@@ -28,6 +26,7 @@ type multiInstance interface {
 	LoopDataInputRef() string
 	LoopDataOutputRef() string
 	InputDataItem() string
+	InputItemDefinition() *data.ItemDefinition
 	OutputDataItem() string
 	Behavior() activities.MultiInstanceBehavior
 	NoneBehaviorEvent() flow.EventDefinition
@@ -73,6 +72,7 @@ type miState struct {
 	items             map[int]any // what itemOf has given
 	staging           *values.Array[any]
 	inputItem         string
+	inputItemID       string // "" if the model gives the item no definition
 	outputRef         string
 	outputItem        string
 	counts            iterationCounts
@@ -112,10 +112,12 @@ func (st *miState) itemOf(ctx context.Context, ord int) (any, error) {
 	return item, nil
 }
 
-// miBinding is one named value of an iteration or of the counts.
+// miBinding is one named value of an iteration or of the counts. The model may give the
+// input item the id of an item definition.
 type miBinding struct {
-	value any
-	name  string
+	value  any
+	name   string
+	itemID string
 }
 
 // miIterator is the iteration strategy for a Multi-Instance activity: the count
@@ -397,7 +399,13 @@ func (t *track) prepareIteration(
 		}
 	}
 
+	itemID := ""
+	if def := mi.InputItemDefinition(); def != nil {
+		itemID = def.ID()
+	}
+
 	t.miState = &miState{
+		inputItemID:       itemID,
 		collection:        col,
 		inputItem:         mi.InputDataItem(),
 		outputRef:         mi.LoopDataOutputRef(),

@@ -57,7 +57,6 @@ func NewEndEvent(
 
 	ec := endConfig{
 		name:     name,
-		props:    map[string]*data.Property{},
 		baseOpts: []options.Option{},
 		defs:     []flow.EventDefinition{},
 	}
@@ -66,7 +65,7 @@ func NewEndEvent(
 
 	for _, opt := range endEventOptions {
 		switch so := opt.(type) {
-		case foundation.BaseOption, ThrowOption:
+		case foundation.BaseOption, ThrowOption, correlationKeyOption:
 			// a ThrowOption applies to the built throw event, after its
 			// payload parameters exist — newThrowEvent's job
 			ec.baseOpts = append(ec.baseOpts, opt)
