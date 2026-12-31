@@ -36,7 +36,7 @@ code=(. ":!$docs" ':!*.md')
 # the examples and under internal, CONTRIBUTING.md and SECURITY.md. Left out are
 # the records of one landing or of their time (docs/srd, docs/fix, docs/audit,
 # docs/analytics, docs/camunda7, docs/backlog.md, CHANGELOG.md), the extract of the
-# standard (docs/bpmn-spec), and CLAUDE.md, which shows wrong forms as examples.
+# standard (docs/bpmn-spec), and docs/README.md, which shows wrong forms as examples.
 living=("$docs/*.md" docs/index.md 'docs/guides/*.md' 'examples/*.md' 'internal/*.md'
 	'README*.md' CONTRIBUTING.md SECURITY.md)
 

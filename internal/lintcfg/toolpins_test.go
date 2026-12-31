@@ -572,7 +572,7 @@ const (
 		"# the examples and under internal, CONTRIBUTING.md and SECURITY.md. Left out are\n" +
 		"# the records of one landing or of their time (docs/srd, docs/fix, docs/audit,\n" +
 		"# docs/analytics, docs/camunda7, docs/backlog.md, CHANGELOG.md), the extract of the\n" +
-		"# standard (docs/bpmn-spec), and CLAUDE.md, which shows wrong forms as examples.\n" +
+		"# standard (docs/bpmn-spec), and docs/README.md, which shows wrong forms as examples.\n" +
 		"living=(\"$docs/*.md\" docs/index.md 'docs/guides/*.md' 'examples/*.md' 'internal/*.md'\n" +
 		"\t'README*.md' CONTRIBUTING.md SECURITY.md)\n"
 )

@@ -153,7 +153,7 @@ func TestRefcheckScript(t *testing.T) {
 			name: "wrong section in records that are not edited", base: "master",
 			files: map[string]string{
 				"docs/srd/one.md": refWrong, "docs/fix/one.md": refWrong,
-				"CHANGELOG.md": refWrong, "CLAUDE.md": refWrong,
+				"CHANGELOG.md": refWrong, "docs/README.md": refWrong,
 			},
 		},
 		{
