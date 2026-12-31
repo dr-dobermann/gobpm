@@ -199,6 +199,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request to include a statement agreeing that its changes may be relicensed
   under Apache-2.0. Without the statement, the pull request is not merged.
 
+- **`adapters/postgres` is tested with `pgx` v5.14.1** instead of v5.7.5, which
+  carries security advisories. The new version doesn't need `golang.org/x/crypto`,
+  so the module no longer requires it. The adapter itself doesn't import a driver:
+  an application that brings its own `pgx` should check its version too.
+
 - **Go 1.27 is now required.** *Consumers on Go 1.25 or 1.26 must upgrade.*
   Every module declares `go 1.27` and pins `toolchain go1.27.5`; all were on `go 1.25` and
   `go1.25.13`. Go 1.25 is out of support, and the earlier patches carry advisories that the
