@@ -52,7 +52,7 @@ Before pushing, run `make ci` locally. It runs the same checks GitHub Actions ru
     the SRDs and the FIXes. It needs bash 4.4 or newer and a git with PCRE; on
     macOS run `brew install bash git`. It compares with `origin/master`: fetch it,
     or name another base with `make ref-check COVER_BASE=<ref>`. How to write a
-    reference: `CLAUDE.md`, *Design docs — references*
+    reference: [docs/README.md](docs/README.md), §4 and §5
   * `make examples-module-check` — fails when a directory under `examples/` has
     no `go.mod`, since such an example is built but never run
   * `make tidy-check-all` — verifies every module's `go.mod` and `go.sum` are tidy

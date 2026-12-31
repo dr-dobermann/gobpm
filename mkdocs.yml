@@ -41,8 +41,10 @@ theme:
 
 # camunda7/ is internal migration-analysis material, not developer
 # documentation; bpmn-spec/scripts/ is the elements/ generator, not a
-# document. Dot-files (.obsidian/) are excluded by MkDocs' implicit defaults.
+# document; README.md holds the rules for writing the documents. Dot-files
+# (.obsidian/) are excluded by MkDocs' implicit defaults.
 exclude_docs: |
+  /README.md
   /camunda7/
   /bpmn-spec/scripts/
 
