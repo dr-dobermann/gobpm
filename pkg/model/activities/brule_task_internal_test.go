@@ -16,7 +16,7 @@ func TestBusinessRuleTaskCloneError(t *testing.T) {
 		decisionRef: "d",
 		task: task{
 			activity: activity{
-				properties: map[string]*data.Property{"bad": {}},
+				properties: []*data.Property{{}},
 			},
 		},
 	}
@@ -33,7 +33,7 @@ func TestScriptTaskCloneError(t *testing.T) {
 		script:       "return {}",
 		task: task{
 			activity: activity{
-				properties: map[string]*data.Property{"bad": {}},
+				properties: []*data.Property{{}},
 			},
 		},
 	}

@@ -79,6 +79,13 @@ const (
 	PhaseDelivered Phase = "Delivered"
 	PhaseDropped   Phase = "Dropped"
 
+	// PhaseStalled: nothing is left in a scope but tokens that wait at joins (ADR-005,
+	// §2.4.1). The scope goes on waiting; this is a report and not a failure.
+	PhaseStalled Phase = "Stalled" // Scope
+	// PhaseDeadlocked: every scope of the instance stands still, and no event can end
+	// that (ADR-005, §2.4.1). It names the root scope.
+	PhaseDeadlocked Phase = "Deadlocked" // Scope
+
 	PhaseOpened Phase = "Opened" // Scope (its other phases reuse
 	// Completed/Terminated/Canceled)
 
@@ -267,6 +274,9 @@ const (
 	AttrBackoff     = "backoff"
 	AttrDataPath    = "data_path"
 	AttrScopePath   = "scope_path"
+	// AttrWaitingJoins maps the id of every join at which a token of a stalled scope waits
+	// to the ids of its incoming flows without a token, as JSON: {"join":["f1"]}.
+	AttrWaitingJoins = "waiting_joins"
 	// AttrTransactionMethod: the abort coordinator a Transaction scope is bound
 	// to (ADR-028, §2.1), on the abort's Thrown fact — and on the Failed fact a
 	// scope bound to no coordinator reports instead.

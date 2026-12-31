@@ -171,6 +171,13 @@ type Instance struct {
 	// only on the loop goroutine, so it needs no lock. Empty for a fresh
 	// instance and for one restored from a Schema-1 document.
 	boundaryPlans map[boundaryKey]checkpoint.BoundaryRecord
+	// handlerPlans are the recorded timers and conditions of the armed Event Sub-Processes
+	// (ADR-033, §2.1, item 10), consumed as the loop arms them at its start. Nil for an
+	// instance that wasn't restored.
+	handlerPlans map[handlerKey]checkpoint.HandlerRecord
+	// interrupted are the recorded scopes that an interrupting Event Sub-Process has taken.
+	// The loop takes them over at its start.
+	interrupted []string
 	// firedArm is the boundary that the wake came for. The arm fires it at once.
 	// Written by Restore, cleared by the loop when the initial arms are done.
 	firedArm *heldArm
@@ -178,7 +185,11 @@ type Instance struct {
 	observers  []obsReg
 	trackCount atomic.Int64
 	obsMu      sync.RWMutex
-	obsID      uint64
+	// cut keeps a step from beginning to write its data while the loop reads a record
+	// (ADR-033, §2.2). The loop takes it for the reading and never waits for a track under
+	// it; a track takes it only to set its mark (track.beginCommit).
+	cut   sync.RWMutex
+	obsID uint64
 	// dehydrationPins suppresses release while a synchronous interaction is in
 	// flight (ADR-020, §2.1). A human task is IDLE by definition, so an instance
 	// hydrated to service a Take/Complete would release again before the action
@@ -246,10 +257,10 @@ func (inst *Instance) seedBoundaryPlans(rr []checkpoint.BoundaryRecord) {
 	inst.boundaryPlans = make(map[boundaryKey]checkpoint.BoundaryRecord, len(rr))
 
 	for _, r := range rr {
-		// A boundary with no timer restores nothing — it re-arms from the
-		// model like any fresh arm. Only the resolved deadline is state the
-		// model cannot reproduce.
-		if r.Timer == nil {
+		// A boundary with neither restores nothing — it re-arms from the model
+		// like any fresh arm. Only a resolved deadline and a condition that has
+		// been true are state the model cannot reproduce.
+		if r.Timer == nil && !r.Met {
 			continue
 		}
 
@@ -258,6 +269,22 @@ func (inst *Instance) seedBoundaryPlans(rr []checkpoint.BoundaryRecord) {
 			boundaryID: r.BoundaryID,
 			defIndex:   r.DefIndex,
 		}] = r
+	}
+}
+
+// handlerKey names an armed Event Sub-Process across a checkpoint.
+type handlerKey struct {
+	path   scope.DataPath
+	nodeID string
+}
+
+// seedHandlerPlans loads the recorded timers and conditions of the armed Event
+// Sub-Processes. Called by restoreTracks before the loop starts.
+func (inst *Instance) seedHandlerPlans(rr []checkpoint.HandlerRecord) {
+	inst.handlerPlans = make(map[handlerKey]checkpoint.HandlerRecord, len(rr))
+
+	for _, r := range rr {
+		inst.handlerPlans[handlerKey{scope.DataPath(r.ScopePath), r.NodeID}] = r
 	}
 }
 

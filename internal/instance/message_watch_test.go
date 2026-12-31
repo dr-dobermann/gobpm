@@ -339,6 +339,7 @@ func TestAHeldBoundaryNamesItsIteration(t *testing.T) {
 
 	w.held = true
 	ls.watchers[w.host.ID()] = []*boundaryWatch{w}
+	ls.position[w.host.ID()] = w.boundary
 	ls.retakeBoundaryHolds(w.host.ID())
 	require.False(t, w.held)
 	require.ErrorContains(t, inst.LastErr(), "declined")
@@ -407,7 +408,7 @@ func TestAWakeForABoundaryKeepsItsMessage(t *testing.T) {
 	w := &boundaryWatch{host: bareTrack(t, host, nil), def: firedConfirm(t, "d", "")}
 	w.formerHosts = []string{"t"}
 
-	require.True(t, newLoopState(host).occurred(w))
+	require.True(t, newLoopState(host).occurred(t.Context(), w))
 	require.Same(t, p.EDef, w.trigger)
 }
 
@@ -434,8 +435,10 @@ func TestAnItemThatCannotBeBoundFailsTheInstance(t *testing.T) {
 
 	lost := bareTrack(t, inst, host)
 	lost.scopePath = "/no/such/scope"
-	require.Error(t, ls.bindBoundaryItem(t.Context(), lost, bnd, def))
-	require.NoError(t, ls.bindBoundaryItem(t.Context(), lost, bnd, sigDefN(t, "s")))
+	_, err := ls.bindBoundaryItem(t.Context(), lost, bnd, def)
+	require.Error(t, err)
+	_, err = ls.bindBoundaryItem(t.Context(), lost, bnd, sigDefN(t, "s"))
+	require.NoError(t, err)
 
 	catch, err := events.NewIntermediateCatchEvent("c", def,
 		events.WithIterationCorrelation("iterKey", itemExpr()))
@@ -443,4 +446,22 @@ func TestAnItemThatCannotBeBoundFailsTheInstance(t *testing.T) {
 
 	_, _, err = inst.iterationKeyAt(nil, nil, catch, "/no/such/scope")
 	require.Error(t, err)
+}
+
+// FIX-099 T-12: one token of an instance is interrupted while its key expression runs. The
+// instance goes on, so its context doesn't end the expression.
+func TestTheKeyExpressionEndsWithItsTrack(t *testing.T) {
+	inst := newBareLoopInstance()
+	inst.ctx = t.Context()
+	require.Equal(t, inst.ctx, inst.waitContext(nil))
+
+	tr := subjectTrack(t, inst)
+	require.Equal(t, inst.ctx, inst.waitContext(tr), "a track that doesn't run yet")
+
+	ctx, interrupt := context.WithCancel(inst.ctx)
+	tr.ctx = ctx
+
+	interrupt()
+	require.Error(t, inst.waitContext(tr).Err())
+	require.NoError(t, inst.ctx.Err())
 }

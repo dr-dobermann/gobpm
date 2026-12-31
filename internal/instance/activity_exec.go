@@ -11,10 +11,12 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/instance/checkpoint"
 	"github.com/dr-dobermann/gobpm/internal/scope"
 	"github.com/dr-dobermann/gobpm/pkg/errs"
+	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
+	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
 // awaitKind classifies what an activity iteration is currently waiting on.
@@ -147,6 +149,10 @@ type nodeExec struct {
 	// owns no child instance.
 	parked atomic.Bool
 
+	// iteration says that this is one execution of several, so the activity chooses the
+	// outgoing flows and this execution doesn't.
+	iteration bool
+
 	// finished marks an iteration whose run has returned, however it ended.
 	//
 	// It is what separates the two ways of not being parked. An iteration
@@ -248,6 +254,10 @@ type iterDecorator struct {
 	// they should be read (ADR-025, §2.6.1), nil for the last-wins default.
 	results *resultAssembly
 
+	// last is the iteration of a parallel run that completed last. The record names it,
+	// because a restore may have to evaluate the completionCondition over its values.
+	last *int
+
 	// fanned are the iterations of a PARALLEL run that the barrier hasn't
 	// counted yet. `live` names the ONE iteration a sequential pass is
 	// running, which cannot describe N at once — and what the activity
@@ -281,29 +291,73 @@ func newIterDecorator(
 // composite activity, an execution of the node for a leaf.
 func (d *iterDecorator) buildIteration(
 	ctx context.Context, ord int,
-) activityExec {
+) (activityExec, error) {
+	binds, err := iterationValues(ctx, d.t.miState, ord,
+		d.t.scopePath.String(), d.iterKind(), d.step.node)
+	if err != nil {
+		return nil, err
+	}
+
 	if d.composite {
 		e := newScopeExec(d.t, d.step, ord)
 		e.iterKind = d.iterKind()
+		e.binds = binds
 		// the loop stages the output collection of a sequential pass itself
 		// (captureSequentialOutput), so the cell has only the declared result
 		e.capture = newIterationCapture("", d.results, ord)
 
-		return e
+		return e, nil
 	}
 
 	e := newNodeExec(d.t, d.step, ord)
+	e.iteration = true
 
-	// a SEQUENTIAL pass feeds the declared result too, from its own frame —
-	// the fan-out wires this in iterationFor, and a pass that did not would
-	// leave a declared strategy silently assembling nothing.
-	if d.results != nil {
-		e.capture = func(f *scope.Frame) error {
-			return d.results.take(ctx, d.t.instance, f, ord)
-		}
+	if e.local, err = localData(binds); err != nil {
+		return nil, err
 	}
 
-	return e
+	// one pass runs at a time, so it stages its output itself
+	e.capture = d.captureLeaf(ctx, ord, func(v any) error {
+		return d.t.miState.stage(ord, v)
+	})
+
+	return e, nil
+}
+
+// leave chooses the outgoing flows and ends the state of the activity. After an error the
+// state stays: the loop may still be reading it for a scope that drains.
+func (d *iterDecorator) leave(ctx context.Context) ([]*flow.SequenceFlow, error) {
+	flows, err := d.exitFlows(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	d.t.miState = nil
+
+	return flows, nil
+}
+
+// captureLeaf makes the function that takes the results of iteration ord from its frame:
+// the item of the output collection, which goes to put, and the declared result. It runs
+// before the commit makes the name a shared one, and only what the iteration has itself
+// counts (ADR-025, §2.6.1). It is nil when the activity assembles nothing.
+func (d *iterDecorator) captureLeaf(
+	ctx context.Context, ord int, put func(v any) error,
+) func(f *scope.Frame) error {
+	st := d.t.miState
+	if st.staging == nil && d.results == nil {
+		return nil
+	}
+
+	return func(f *scope.Frame) error {
+		if st.staging != nil {
+			if err := put(resultOf(ctx, f.GetOwn, st.outputItem)); err != nil {
+				return err
+			}
+		}
+
+		return d.results.take(ctx, d.t.instance, f, f.GetOwn, ord)
+	}
 }
 
 // iterKind names the shape this decorator drives, for the loop's position
@@ -343,16 +397,51 @@ func (d *iterDecorator) recordIteration(total, completed, terminated int) {
 // A composite re-runs executeNode: its node execution is what selects the
 // flow, and the body already ran in the child scopes. A leaf must NOT —
 // executing the node IS the activity, and the iterations already did that N
-// times (ADR-025, §2.2), so its declared outgoing flows are followed
-// directly.
+// times (ADR-025, §2.2), so it only chooses among its flows (ADR-005, §2.13).
 func (d *iterDecorator) exitFlows(
 	ctx context.Context,
 ) ([]*flow.SequenceFlow, error) {
-	if d.composite {
-		return d.t.executeNode(ctx, d.step)
+	// the conditions of the flows see the counts that the activity has ended with
+	// (ADR-025, §2.9.2)
+	local, err := localData(d.t.miState.counts.binds())
+	if err != nil {
+		return nil, err
 	}
 
-	return d.step.node.Outgoing(), nil
+	if d.composite {
+		return d.t.executeNodeAs(ctx, d.step, activityIteration{
+			exec: newNodeExec(d.t, d.step, 0), local: local})
+	}
+
+	return d.t.chooseFlows(ctx, d.step.node, local)
+}
+
+// chooseFlows lets a leaf activity whose iterations are over choose among its outgoing
+// flows. The conditions read the scope of the activity, with the results that it has
+// published, and local.
+func (t *track) chooseFlows(
+	ctx context.Context, node flow.Node, local []data.Data,
+) ([]*flow.SequenceFlow, error) {
+	chooser, ok := node.(interface {
+		SelectOutgoing(
+			ctx context.Context, re renv.RuntimeEnvironment,
+		) ([]*flow.SequenceFlow, error)
+	})
+	if !ok {
+		return node.Outgoing(), nil
+	}
+
+	f, err := t.instance.sc.openFrameAt("exit", node.ID(), t.scopePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Discard()
+
+	if err := bindIterationLocals(f, local); err != nil {
+		return nil, err
+	}
+
+	return chooser.SelectOutgoing(ctx, newExecEnv(t.instance, f, nil))
 }
 
 // publishResults publishes the output collection and the declared result
@@ -380,19 +469,21 @@ func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		return nil, err
 	}
 
-	d.results = d.t.openResults(d.mi.Result(), max(n, 0))
+	d.results = d.t.openResults(d.mi.Result(), n)
 
-	// N <= 0 runs zero iterations — the activity itself does not execute,
-	// and the token leaves via the activity's outgoing flow. What it assembles is
-	// published all the same, empty (ADR-025, §2.6).
-	if n <= 0 {
+	st := d.t.miState
+
+	d.count(iterationCounts{total: n, active: n - st.completed, completed: st.completed})
+
+	// No iteration: the activity itself does not execute, and the token leaves via the
+	// activity's outgoing flow. What it assembles is published all the same, empty
+	// (ADR-025, §2.6).
+	if n == 0 {
 		if err := d.publishResults(it); err != nil {
 			return nil, err
 		}
 
-		d.t.miState = nil
-
-		return d.exitFlows(ctx)
+		return d.leave(ctx)
 	}
 
 	if !d.mi.IsSequential() {
@@ -407,15 +498,17 @@ func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 	d.t.record(TrackExecutingStep)
 	d.t.updateState(TrackIterating)
 
-	var nextFlows []*flow.SequenceFlow
+	// a restored activity whose condition has held starts nothing more
+	if st.completed < n && start >= n {
+		d.count(iterationCounts{
+			total: n, completed: st.completed, terminated: n - st.completed})
+	}
 
 	for i := start; i < n; i++ {
-		flows, stop, err := d.runIteration(ctx, it, i, n)
-		if err != nil {
-			return nil, err
+		stop, rerr := d.runIteration(ctx, it, i, n)
+		if rerr != nil {
+			return nil, rerr
 		}
-
-		nextFlows = flows
 
 		if stop {
 			break
@@ -426,32 +519,21 @@ func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 		return nil, err
 	}
 
-	d.t.miState = nil
 	d.t.setLoopCounter(0)
 	d.live.Store(nil)
 
-	// a condition-stopped (or zero-flow) run still leaves via the
-	// activity's outgoing flow, exactly once. A composite's iterations
-	// return no flows at all — its node has not executed yet — so the exit
-	// is always the one that produces them.
-	//
 	// The exit runs while the track is STILL iterating, and leaving the
 	// state early is a real error rather than a tidiness question: a
 	// composite's exit executes its node, so it would record a SECOND step
 	// for an activity that is one step of its token.
-	exit := nextFlows
-	if nextFlows == nil || d.composite {
-		flows, ferr := d.exitFlows(ctx)
-		if ferr != nil {
-			return nil, ferr
-		}
-
-		exit = flows
+	flows, ferr := d.leave(ctx)
+	if ferr != nil {
+		return nil, ferr
 	}
 
 	d.t.updateState(TrackProcessStepResults)
 
-	return exit, nil
+	return flows, nil
 }
 
 // runIteration executes iteration i through its own executor, and refuses if
@@ -468,23 +550,30 @@ func (d *iterDecorator) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
 // Its DECISION is tested on its own (refuseIfParked).
 func (d *iterDecorator) runIteration(
 	ctx context.Context, it miIterator, i, n int,
-) ([]*flow.SequenceFlow, bool, error) {
-	d.live.Store(&execHandle{e: d.buildIteration(ctx, i)})
+) (stop bool, err error) {
+	d.count(iterationCounts{total: n, active: 1, completed: d.t.miState.completed})
+
+	e, err := d.buildIteration(ctx, i)
+	if err != nil {
+		return false, err
+	}
+
+	d.live.Store(&execHandle{e: e})
 
 	// cleared when this iteration is done, so the field means what it says:
 	// nil between iterations (see loopDecorator.runPass).
 	defer d.live.Store(nil)
 
-	flows, stop, err := d.runPass(ctx, it, i, n)
+	stop, err = d.runPass(ctx, it, i, n)
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 
 	if perr := d.refuseIfParked(i); perr != nil {
-		return nil, false, perr
+		return false, perr
 	}
 
-	return flows, stop, nil
+	return stop, nil
 }
 
 // refuseIfParked is the guard's decision, separated from its call site so it
@@ -498,8 +587,8 @@ func (d *iterDecorator) refuseIfParked(i int) error {
 	}
 
 	return errs.New(
-		errs.M("instance %d of %q parked mid-iteration: a sequential "+
-			"decorator cannot advance past a waiting instance",
+		errs.M("iteration %d of %q parked in its run: a sequential "+
+			"decorator cannot advance past a waiting iteration",
 			i, d.step.node.Name()),
 		errs.C(errorClass, errs.InvalidState),
 		errs.D(observability.AttrNodeID, d.step.node.ID()))
@@ -522,13 +611,11 @@ func (d *iterDecorator) awaits() awaitKind {
 	// each of them does. The rest of what they do is told by the tracks of their
 	// bodies.
 	if d.composite && len(fanned) > 0 {
-		for _, e := range fanned {
-			if e.awaits() != awaitScope {
-				return awaitNothing
-			}
+		if d.waitsForScopes(nil) {
+			return awaitScope
 		}
 
-		return awaitScope
+		return awaitNothing
 	}
 
 	// the iterations of a leaf share its track: the activity awaits whatever ANY of
@@ -553,6 +640,31 @@ func (d *iterDecorator) awaits() awaitKind {
 	}
 
 	return h.e.awaits()
+}
+
+// waitsForScopes says whether each iteration of a parallel composite waits: for the end of
+// its scope, or for the place of it if its ordinal is among queued.
+func (d *iterDecorator) waitsForScopes(queued map[int]struct{}) bool {
+	d.fannedMu.Lock()
+	fanned := d.fanned
+	d.fannedMu.Unlock()
+
+	for _, e := range fanned {
+		if e.awaits() == awaitScope {
+			continue
+		}
+
+		se, ok := e.(*scopeExec)
+		if !ok {
+			return false
+		}
+
+		if _, inQueue := queued[se.ord]; !inQueue {
+			return false
+		}
+	}
+
+	return len(fanned) > 0
 }
 
 // setFanned records the iteration set a parallel run is awaiting, so the
@@ -675,14 +787,6 @@ func (d *iterDecorator) runParallel(
 	t.record(TrackExecutingStep)
 	t.updateState(TrackIterating)
 
-	// a parallel iteration completes out of order, so its slot is addressed by
-	// ordinal — SetAt replaces rather than appends, which needs the array
-	// pre-sized to N (ADR-025, §2.6); a canceled slot keeps its nil (ADR-025,
-	// §2.7).
-	if st := t.miState; st.staging != nil {
-		st.staging = presizedStaging(ctx, st.staging, n)
-	}
-
 	outs := newIterationOutputs(n)
 
 	// a RESTORED position never re-runs a completed ordinal (ADR-025, §2.13).
@@ -705,6 +809,11 @@ func (d *iterDecorator) runParallel(
 		return d.finishRestored(ctx, it, n, states)
 	}
 
+	// the first post replaces the recorded position, and a second restart may ask for it
+	if d.seed != nil {
+		d.last = d.seed.Last
+	}
+
 	insts, caps, err := d.buildFanOut(ctx, states, outs)
 	if err != nil {
 		return nil, err
@@ -716,7 +825,7 @@ func (d *iterDecorator) runParallel(
 	// restored from an old MIGroupRecord: a record without a set restores as "all N
 	// still to run", and the second would re-run the iterations that the restore
 	// had found complete (ADR-033, §2.10).
-	if perr := d.postPosition(ctx, n-len(insts), states); perr != nil {
+	if perr := d.postPosition(ctx, n-len(insts), 0, states); perr != nil {
 		return nil, perr
 	}
 
@@ -759,7 +868,7 @@ func (d *iterDecorator) runParallel(
 	if d.composite {
 		d.launchAll(runCtx, run)
 
-		return d.awaitParallel(ctx, it, run, step)
+		return d.awaitParallel(ctx, it, run)
 	}
 
 	// THE DECORATOR PARKS EVERY INSTANCE'S WAIT ITSELF, before any of them is
@@ -788,7 +897,7 @@ func (d *iterDecorator) runParallel(
 	if len(parked) == 0 {
 		d.launchAll(runCtx, run)
 
-		return d.awaitParallel(ctx, it, run, step)
+		return d.awaitParallel(ctx, it, run)
 	}
 
 	// A FAN-OUT THAT HOLDS N WAITS applies their completions SERIALLY, on
@@ -855,7 +964,7 @@ func (d *iterDecorator) finishRestored(
 	// a completion that has come meanwhile is for a canceled iteration
 	d.t.drainCompletions(func(int, flow.EventDefinition) {})
 
-	return d.finishParallel(it, parallelRun{n: n}, b, d.step)
+	return d.finishParallel(ctx, it, parallelRun{n: n}, b)
 }
 
 // iterationDone is one parallel iteration reporting its ordinal and verdict.
@@ -929,10 +1038,10 @@ func (d *iterDecorator) cancelIterations(ctx context.Context, met bool) error {
 // collectOutput moves a COMPOSITE iteration's output into its positional
 // slot. The value was read loop-side from a child scope that has since
 // closed; the iteration's drain returning is what makes the cell safe to read
-// here. A no-op for a leaf fan-out, whose iterations capture through their
-// own frames, and for one that produced nothing.
+// here. An iteration that produced nothing empties its slot. A no-op for a leaf fan-out,
+// whose iterations capture through their own frames.
 func (run *parallelRun) collectOutput(ord int) {
-	if c := run.caps[ord]; c != nil && c.filled {
+	if c := run.caps[ord]; c != nil {
 		run.outs.set(ord, c.value)
 	}
 }
@@ -972,9 +1081,10 @@ const (
 // postPosition tells the loop's iteration mirror which iterations are live.
 // A leaf opens no scope and spawns no track, so neither the drain protocol
 // nor the track table can show the capture anything — this post is the only
-// source, and its roundtrip is the fence that makes the read loop-safe.
+// source, and its roundtrip is the fence that makes the read loop-safe. counted
+// says how many iterations the post adds to the completed ones.
 func (d *iterDecorator) postPosition(
-	ctx context.Context, completed int, states []string,
+	ctx context.Context, completed int, counted int32, states []string,
 ) error {
 	insts := make([]checkpoint.IterationEntry, 0, len(states))
 
@@ -983,13 +1093,20 @@ func (d *iterDecorator) postPosition(
 			checkpoint.IterationEntry{Ordinal: ord, State: st})
 	}
 
+	// a composite iteration runs in tracks of its own, and its host writes nothing
+	if d.composite {
+		counted = 0
+	}
+
 	_, err := d.t.instance.scopeExchange(ctx, scopeRequest{
 		op:        scopeIterPost,
+		counted:   counted,
 		host:      d.t,
 		node:      d.step.node,
 		iterKind:  d.iterKind(),
 		completed: completed,
 		insts:     insts,
+		last:      d.last,
 	})
 
 	return err
@@ -1050,7 +1167,7 @@ func (b *parallelBarrier) took(
 
 	b.run.collectOutput(ord)
 
-	if err := b.run.outs.stage(ctx, b.d.t.miState, ord); err != nil {
+	if err := b.d.t.miState.stage(ord, b.run.outs.values[ord]); err != nil {
 		b.fail(ctx, err)
 
 		return
@@ -1059,7 +1176,9 @@ func (b *parallelBarrier) took(
 	// a completed iteration IS the observable transition (ADR-033, §2.2): the
 	// whole N-iteration run is one step execution emitting no track events, so
 	// without this post the position never persists.
-	if err := b.d.postPosition(ctx, b.completed, b.run.states); err != nil {
+	b.d.last = &ord
+
+	if err := b.d.postPosition(ctx, b.completed, 1, b.run.states); err != nil {
 		b.fail(ctx, err)
 
 		return
@@ -1069,7 +1188,11 @@ func (b *parallelBarrier) took(
 		return
 	}
 
-	stop, err := b.d.parallelStep(ctx, it, b.run.n, b.completed, b.terminated)
+	stop, err := b.d.settle(ctx, it, ord, iterationCounts{
+		total:     b.run.n,
+		active:    b.run.n - b.completed - b.terminated,
+		completed: b.completed, terminated: b.terminated,
+	})
 	if err != nil {
 		b.fail(ctx, err)
 
@@ -1269,7 +1392,7 @@ func (d *iterDecorator) applyParallel(
 	// the completionCondition has canceled the rest
 	b.terminated = run.n - b.completed
 
-	return d.finishParallel(it, run, b, step)
+	return d.finishParallel(ctx, it, run, b)
 }
 
 // applyUnparked runs each iteration that holds no wait, in its turn: it has nothing to be
@@ -1405,7 +1528,7 @@ func (d *iterDecorator) applyOne(
 // (ADR-025, §2.7). It drains every launched report whatever happens, so no
 // iteration goroutine is left writing into a run nobody is reading.
 func (d *iterDecorator) awaitParallel(
-	ctx context.Context, it miIterator, run parallelRun, step *stepInfo,
+	ctx context.Context, it miIterator, run parallelRun,
 ) ([]*flow.SequenceFlow, error) {
 	t := d.t
 
@@ -1478,117 +1601,99 @@ func (d *iterDecorator) awaitParallel(
 		return nil, errStopped
 	}
 
-	return d.finishParallel(it, run, b, step)
+	return d.finishParallel(ctx, it, run, b)
 }
 
-// finishParallel settles the activity once every iteration is accounted for:
-// the ADR-025, §2.9 counts, the durable account, the assembled output, and
-// the one traversal of the activity's outgoing flow.
+// finishParallel settles the activity once every iteration is accounted for: the final
+// counts, the assembled output, and the one traversal of the activity's outgoing flow.
 func (d *iterDecorator) finishParallel(
-	it miIterator, run parallelRun, b *parallelBarrier, step *stepInfo,
+	ctx context.Context, it miIterator, run parallelRun, b *parallelBarrier,
 ) ([]*flow.SequenceFlow, error) {
 	t := d.t
 
-	// the terminated count is only whole once every iteration has reported, so
-	// the ADR-025, §2.9 attributes settle here. PARALLEL: every iteration exists
-	// from activation, so outstanding IS running and the derivation satisfies
-	// the sum.
-	if err := t.bindMICounters(
-		run.n, run.n-b.completed-b.terminated,
-		b.completed, b.terminated); err != nil {
-		return nil, err
-	}
-
-	// and the durable account, which outlives the activity the counts end
-	// with (ADR-025, §2.9.2).
-	d.recordIteration(run.n, b.completed, b.terminated)
+	d.count(iterationCounts{
+		total:     run.n,
+		active:    run.n - b.completed - b.terminated,
+		completed: b.completed, terminated: b.terminated,
+	})
 
 	if err := d.publishResults(it); err != nil {
 		return nil, err
 	}
 
-	t.miState = nil
 	t.setLoopCounter(0)
+
+	flows, err := d.leave(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	t.updateState(TrackProcessStepResults)
 
-	// the activity's declared outgoing flow is followed once, on exit —
-	// executing the node IS the activity, and the iterations already did.
-	return step.node.Outgoing(), nil
+	return flows, nil
 }
 
-// sequentialStep publishes the post-drain counts, throws the behavior event
-// and evaluates the completionCondition — the sequential twin of
-// parallelStep, in the same order: bind, throw, evaluate.
-//
-// The ORDER is the point: the rebind comes BEFORE the evaluation, so the
-// condition sees the iteration that just completed (ADR-025, §2.7).
-// Evaluating first would read what bindIteration published at the START of
-// the pass, one completion behind, and `numberOfCompletedInstances >= 2`
-// would stop a five-iteration activity after THREE.
-//
-// active is 0 throughout: the pass has drained and the next one binds its
-// own 1 (ADR-025, §2.9 — a sequential activity honors the cap).
-func (d *iterDecorator) sequentialStep(
-	ctx context.Context, it miIterator, n int,
+// count sets the counts of the activity: what its expressions read from now on, and the
+// account in RUNTIME/ITERATIONS, which outlives it (ADR-025, §2.9.2).
+func (d *iterDecorator) count(c iterationCounts) {
+	d.t.miState.counts = c
+
+	d.recordIteration(c.total, c.completed, c.terminated)
+}
+
+// settle does the work that follows a completed iteration, ord, in this order: it counts
+// the iteration, throws the behavior event and evaluates the completionCondition. So both
+// see the iteration that has just completed (ADR-025, §2.7). It reports whether the
+// condition holds.
+func (d *iterDecorator) settle(
+	ctx context.Context, it miIterator, ord int, c iterationCounts,
 ) (bool, error) {
-	t, mi, step := d.t, d.mi, d.step
+	d.count(c)
 
-	if err := t.bindMICounters(n, 0, t.miState.completed, 0); err != nil {
+	// nobody reads the item after that
+	defer delete(d.t.miState.items, ord)
+
+	node := d.step.node
+	asks := c.completed < c.total && d.mi.CompletionCondition() != nil
+
+	var seen []data.Data
+
+	if asks || d.mi.Behavior() == activities.BehaviorComplex {
+		var err error
+
+		if seen, err = d.t.conditionData(ctx, it, node, ord); err != nil {
+			return false, err
+		}
+	}
+
+	if err := d.t.throwMIBehavior(
+		ctx, d.mi, node, c.completed, seen); err != nil {
 		return false, err
 	}
 
-	d.recordIteration(n, t.miState.completed, 0)
-
-	if err := t.throwMIBehavior(
-		ctx, mi, step.node, t.miState.completed); err != nil {
-		return false, err
-	}
-
-	if t.miState.completed >= n || mi.CompletionCondition() == nil {
+	if !asks {
 		return false, nil
 	}
 
-	met, err := it.evalCompletion(ctx, t, step.node)
+	return it.evalCompletion(ctx, d.t, node, seen)
+}
+
+// sequentialStep settles pass ord. Between two passes nothing runs, so no iteration is
+// active. A condition that holds cancels the passes that will now never run, and they
+// count as terminated (ADR-025, §2.9).
+func (d *iterDecorator) sequentialStep(
+	ctx context.Context, it miIterator, ord, n int,
+) (bool, error) {
+	done := d.t.miState.completed
+
+	met, err := d.settle(ctx, it, ord, iterationCounts{total: n, completed: done})
 	if err != nil || !met {
 		return false, err
 	}
 
-	// a fired completionCondition CANCELS the iterations that will now never
-	// run, and they count as terminated (ADR-025, §2.9); publishing 0 would
-	// leave a terminal state whose counts don't add up to n.
-	if err := t.bindMICounters(
-		n, 0, t.miState.completed, n-t.miState.completed); err != nil {
-		return false, err
-	}
-
-	d.recordIteration(n, t.miState.completed, n-t.miState.completed)
+	d.count(iterationCounts{total: n, completed: done, terminated: n - done})
 
 	return true, nil
-}
-
-// parallelStep is the barrier's per-completion work: publish the running
-// ADR-025, §2.9 counts, throw this completion's behavior event, then test the
-// completionCondition. It reports whether the condition fired.
-func (d *iterDecorator) parallelStep(
-	ctx context.Context, it miIterator, n, completed, terminated int,
-) (bool, error) {
-	t, mi := d.t, d.mi
-
-	// PARALLEL, as above: outstanding is running.
-	if err := t.bindMICounters(
-		n, n-completed-terminated, completed, terminated); err != nil {
-		return false, err
-	}
-
-	if err := t.throwMIBehavior(ctx, mi, d.step.node, completed); err != nil {
-		return false, err
-	}
-
-	if completed >= n || mi.CompletionCondition() == nil {
-		return false, nil
-	}
-
-	return it.evalCompletion(ctx, t, d.step.node)
 }
 
 // iterationFor builds iteration ord: its OWN step (siblings must not race on
@@ -1605,13 +1710,11 @@ func (d *iterDecorator) parallelStep(
 func (d *iterDecorator) iterationFor(
 	ctx context.Context, ord int, outs *iterationOutputs,
 ) (activityExec, *iterationCapture, error) {
-	st := d.t.miState
-
 	if d.composite {
 		return d.compositeIterationFor(ctx, ord)
 	}
 
-	local, err := iterationLocals(ctx, st, ord,
+	local, err := iterationLocals(ctx, d.t.miState, ord,
 		d.t.scopePath.String(), d.iterKind(), d.step.node)
 	if err != nil {
 		return nil, nil, err
@@ -1622,21 +1725,15 @@ func (d *iterDecorator) iterationFor(
 		step:  &stepInfo{node: d.step.node, inFlow: d.step.inFlow},
 		ord:   ord,
 		local: local,
+
+		iteration: true,
 	}
 
-	if st.staging != nil || d.results != nil {
-		e.capture = func(f *scope.Frame) error {
-			if st.staging != nil {
-				outs.take(ctx, ord, f, st.outputItem)
-			}
+	e.capture = d.captureLeaf(ctx, ord, func(v any) error {
+		outs.set(ord, v)
 
-			// the DECLARED result is taken from the same frame, before the commit
-			// makes the name a shared one — and for a map, the key is evaluated here
-			// too, which is what lets it use something this iteration produced
-			// (ADR-025, §2.6.1).
-			return d.results.take(ctx, d.t.instance, f, ord)
-		}
-	}
+		return nil
+	})
 
 	return e, nil, nil
 }
@@ -1645,10 +1742,10 @@ func (d *iterDecorator) iterationFor(
 // child scope, the per-iteration data published there, and the cell its
 // output is read into before that scope closes.
 //
-// The three fields are what separate a fanned-out iteration from a sequential
-// pass, which opens the node's own scope with none of them. The loop applies
-// them; the executor only carries them, because deriving the segment
-// loop-side would move the sequential path's data paths.
+// The segment is what separates a fanned-out iteration from a sequential pass,
+// which opens the node's own scope. The loop applies the fields; the executor only
+// carries them, because deriving the segment loop-side would move the sequential
+// path's data paths.
 func (d *iterDecorator) compositeIterationFor(
 	ctx context.Context, ord int,
 ) (activityExec, *iterationCapture, error) {
@@ -1661,23 +1758,13 @@ func (d *iterDecorator) compositeIterationFor(
 	e.iterKind = d.iterKind()
 	e.segment = scopeSegment(d.step.node) + "-" + strconv.Itoa(ord)
 
-	// the 0-based loopCounter, the engine's own names, and the split input item
-	// when the iteration is collection-driven — bound at the iteration's own scope, which is
-	// what makes them concurrency-safe where the sequential slice's
-	// host-scope binds are not.
-	e.binds = append([]miBinding{{name: data.LoopCounterName, value: ord}},
-		iterationBindings(
-			d.t.scopePath.String(), d.iterKind(), d.step.node, ord)...)
-
-	if st != nil && st.collection != nil {
-		elem, err := st.collection.GetAt(ctx, ord)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		e.binds = append(e.binds,
-			miBinding{name: st.inputItem, value: elem, itemID: st.inputItemID})
+	binds, err := iterationValues(ctx, st, ord,
+		d.t.scopePath.String(), d.iterKind(), d.step.node)
+	if err != nil {
+		return nil, nil, err
 	}
+
+	e.binds = binds
 
 	item := ""
 	if st != nil && st.staging != nil {
@@ -1689,50 +1776,6 @@ func (d *iterDecorator) compositeIterationFor(
 	return e, e.capture, nil
 }
 
-// iterationLocals builds iteration ord's own data: the 0-based loopCounter
-// and, for a collection-driven Multi-Instance, the element split off at that
-// ordinal. They are bound frame-local, so the iterations of one activity
-// cannot overwrite each other's (ADR-025, §2.2).
-func iterationLocals(
-	ctx context.Context, st *miState, ord int,
-	scopePath, kind string, node flow.Node,
-) ([]data.Data, error) {
-	counter, err := data.ReadyValueParameter(
-		data.LoopCounterName, values.NewVariable(ord))
-	if err != nil {
-		return nil, err
-	}
-
-	local := make([]data.Data, 0, 5)
-	local = append(local, counter)
-
-	// the engine's own names for the same execution, built by the one
-	// builder every publication path shares (iterationvars.go).
-	vars, err := iterationVars(scopePath, kind, node, ord)
-	if err != nil {
-		return nil, err
-	}
-
-	local = append(local, vars...)
-
-	if st.collection == nil {
-		return local, nil
-	}
-
-	elem, err := st.collection.GetAt(ctx, ord)
-	if err != nil {
-		return nil, err
-	}
-
-	item, err := data.ReadyValueParameter(
-		st.inputItem, datumValue(elem), itemIDOf(st.inputItemID)...)
-	if err != nil {
-		return nil, err
-	}
-
-	return append(local, item), nil
-}
-
 // iterationOutputs holds each parallel iteration's captured output until the
 // decorator stages it. An iteration writes ONLY its own slot, from its own
 // goroutine, and the decorator reads that slot only after the iteration's
@@ -1741,51 +1784,15 @@ func iterationLocals(
 // is written on the decorator's goroutine alone.
 type iterationOutputs struct {
 	values []any
-	filled []bool
 }
 
 func newIterationOutputs(n int) *iterationOutputs {
-	return &iterationOutputs{values: make([]any, n), filled: make([]bool, n)}
+	return &iterationOutputs{values: make([]any, n)}
 }
 
-// take records iteration ord's declared output, resolved through its own
-// frame. Frame-first resolution is the point: the value a node produced is
-// still the iteration's own there, whereas the same name in the shared
-// container scope is whatever sibling committed last.
-func (o *iterationOutputs) take(
-	ctx context.Context, ord int, f *scope.Frame, name string,
-) {
-	d, err := f.GetData(name)
-	if err != nil {
-		// an iteration that produced no output leaves its slot nil, as a canceled
-		// one does (ADR-025, §2.7) — an activity whose output is optional is not an
-		// error here.
-		return
-	}
-
-	o.set(ord, iterationResult(ctx, d.Value()))
-}
-
-// set records iteration ord's output directly. It is how a COMPOSITE
-// iteration reports: its value was read loop-side from a child scope that
-// has since closed, so there is no frame left to resolve it through.
-func (o *iterationOutputs) set(ord int, v any) {
-	o.values[ord] = v
-	o.filled[ord] = true
-}
-
-// stage writes iteration ord's captured output into its positional slot. A
-// no-op when the activity assembles no output, or when the iteration
-// produced none — that slot keeps its nil, as a canceled one does.
-func (o *iterationOutputs) stage(
-	ctx context.Context, st *miState, ord int,
-) error {
-	if st == nil || st.staging == nil || !o.filled[ord] {
-		return nil
-	}
-
-	return st.staging.SetAt(ctx, ord, o.values[ord])
-}
+// set records the output of iteration ord, nil for one that gave none: its slot stays
+// empty, as that of a canceled one does (ADR-025, §2.6).
+func (o *iterationOutputs) set(ord int, v any) { o.values[ord] = v }
 
 // presizedStaging returns the staging collection pre-sized to n, carrying
 // over whatever a restored position had already staged. SetAt replaces
@@ -1816,6 +1823,9 @@ func presizedStaging(
 func newNodeExec(t *track, step *stepInfo, ordinal int) *nodeExec {
 	return &nodeExec{t: t, step: step, ord: ordinal}
 }
+
+// forIteration reports whether e is one of several executions of its activity.
+func (e *nodeExec) forIteration() bool { return e != nil && e.iteration }
 
 // run executes the node once, as this iteration.
 func (e *nodeExec) run(ctx context.Context) ([]*flow.SequenceFlow, error) {
@@ -1877,17 +1887,10 @@ func (e *nodeExec) state() iterationState {
 // than duplicated into a second driver — see each guard for why it exists.
 func (d *iterDecorator) runPass(
 	ctx context.Context, it miIterator, i, n int,
-) ([]*flow.SequenceFlow, bool, error) {
+) (bool, error) {
 	t, step := d.t, d.step
 
 	t.setLoopCounter(i)
-
-	// bind loopCounter, the ADR-025, §2.9 counts and inputItem=collection[i] at
-	// the host scope — the activity's frame resolves them by walk-up, exactly as
-	// a seeded composite body does.
-	if err := it.bindIteration(ctx, t, i); err != nil {
-		return nil, false, err
-	}
 
 	// re-arm the step for another execution (the same idiom a Standard Loop
 	// pass uses):
@@ -1901,7 +1904,7 @@ func (d *iterDecorator) runPass(
 	// if a future caller breaks that.
 	h := d.live.Load()
 	if h == nil {
-		return nil, false, errs.Invariant(
+		return false, errs.Invariant(
 			"no live instance for %q at ordinal %d", d.step.node.Name(), i)
 	}
 
@@ -1924,18 +1927,12 @@ func (d *iterDecorator) runPass(
 		// parked-work identity: three passes over a User Task are three
 		// offers, one at a time (ADR-020, §2.12).
 		if err := d.classifyPass(h.e, step); err != nil {
-			return nil, false, err
+			return false, err
 		}
 	}
 
-	flows, err := h.e.run(ctx)
-
-	if err != nil {
-		return nil, false, err
-	}
-
-	if err := d.captureOutput(ctx, i); err != nil {
-		return nil, false, err
+	if _, err := h.e.run(ctx); err != nil {
+		return false, err
 	}
 
 	t.miState.completed++
@@ -1950,53 +1947,22 @@ func (d *iterDecorator) runPass(
 	// widen the window in which a capture sees a drained iteration still
 	// counted as running.
 	if !d.composite {
-		if err := d.postPosition(ctx, t.miState.completed, nil); err != nil {
-			return nil, false, err
+		if err := d.postPosition(ctx, t.miState.completed, 1, nil); err != nil {
+			return false, err
 		}
 	}
 
-	// serr, not err: reusing the name would extend the run() error's live
-	// range to the end of the function and turn the two `if err :=` guards
-	// above into shadows.
-	stop, serr := d.sequentialStep(ctx, it, n)
+	stop, serr := d.sequentialStep(ctx, it, i, n)
 	if serr != nil {
-		return nil, false, serr
+		return false, serr
 	}
 
 	if stop {
 		if _, err := t.instance.scopeExchange(ctx,
 			scopeRequest{op: scopeNote, host: t}); err != nil {
-			return nil, false, err
+			return false, err
 		}
 	}
 
-	return flows, stop, nil
-}
-
-// captureOutput reads the iteration's declared output item from the host
-// scope — where the leaf's UploadData just committed it — into the staging
-// slot for ordinal i (ADR-025, §2.6); a no-op when the activity assembles no
-// output.
-//
-// A COMPOSITE iteration's output is not here to be read: it lives in that
-// iteration's child scope, which is already closed by the time this returns.
-// The loop takes it from there before closing (captureSequentialOutput) — the
-// only moment it exists.
-func (d *iterDecorator) captureOutput(ctx context.Context, i int) error {
-	if d.composite {
-		return nil
-	}
-
-	t := d.t
-	st := t.miState
-	if st == nil || st.staging == nil {
-		return nil
-	}
-
-	out, err := t.instance.sc.plane.GetData(t.scopePath, st.outputItem)
-	if err != nil {
-		return err
-	}
-
-	return st.staging.SetAt(ctx, i, iterationResult(ctx, out.Value()))
+	return stop, nil
 }

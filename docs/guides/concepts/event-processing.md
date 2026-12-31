@@ -58,19 +58,23 @@ that definition. That id is the single join point behind every catch.
 
 ## The lifecycle: register → park → deliver → resume
 
-Under every catching element the hub runs a **waiter** in its own goroutine. The
-observable sequence is always the same four steps:
+For a message, a signal and a timer the hub runs a **waiter** in its own goroutine. A
+conditional event, an error, an escalation, a compensation and a link are resolved inside
+the instance. With a waiter there are always the same four steps:
 
-1. **Register.** When a catching node activates, it calls the hub's registration
-   with itself (an `EventProcessor`) and its event definition. The hub creates a
-   **waiter** keyed by that definition and starts its service goroutine.
-2. **Park.** The node's track releases its goroutine and waits — it does not spin.
-   A parked instance holds no CPU; it resumes only on delivery.
+1. **Register.** When a token reaches a catching node, its track registers the wait
+   (an `EventProcessor`) and the event definition at the hub. The hub creates a
+   **waiter** for that definition and starts its service goroutine, or adds the wait
+   to the waiter that is there.
+2. **Park.** The node's track blocks until the event comes — it does not spin. An event
+   that came during the registration is there already.
+   A parked track holds no CPU; it resumes on delivery or when it is canceled.
 3. **Deliver.** When a matching event fires — a broker delivery, a clock tick, a
-   signal broadcast — the waiter fires and reports back to the hub, which invokes
-   the registered processor's `ProcessEvent` with the fired definition.
-4. **Resume.** `ProcessEvent` binds any payload into scope and un-parks the
-   track, which runs on to its outgoing flows.
+   signal broadcast — the waiter calls `ProcessEvent` of the registered processors
+   with the fired definition, and reports the fire to the hub.
+4. **Resume.** `ProcessEvent` hands the event to the loop of the instance, which
+   gives it to the waiting track. The track binds any payload into scope and runs
+   on to its outgoing flows.
 
 > A waiter never removes itself. It sets its own state and reports the fire to
 > the hub; the hub — the sole owner of waiter removal — drops a single-shot
@@ -92,7 +96,7 @@ The same register/park/deliver/resume loop backs every catching event, but the
 |---|---|---|---|
 | Message | message waiter | a broker delivery matching the subscription | **one** subscriber (routed, correlated) |
 | Signal | signal waiter | a broadcast of the matching signal name | **every** waiting catcher at once |
-| Timer | time waiter | a clock tick | the one waiter that armed it |
+| Timer | time waiter | a clock tick | the one subscriber that armed it; two tokens at one timer have a timer each |
 
 A **message** is point-to-point and correlated: the broker delivers it to the
 one subscription whose keys match, buffering it in a bounded inbox if nobody is

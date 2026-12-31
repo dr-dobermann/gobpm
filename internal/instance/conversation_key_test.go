@@ -3,8 +3,6 @@ package instance
 import (
 	"context"
 	"fmt"
-	"slices"
-	"sort"
 	"strconv"
 	"sync"
 	"testing"
@@ -12,6 +10,7 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/enginert"
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
+	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/activities"
 	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
@@ -172,7 +171,7 @@ func msgEDefID(t *testing.T, name, value, id string) *events.MessageEventDefinit
 // of the conversation key-set (SRD-017 FR-1): the first value for a key wins, a
 // later value for a held key does not overwrite, and empty inputs are no-ops.
 func TestAssociateConversationKeySetIfAbsent(t *testing.T) {
-	inst := &Instance{}
+	inst := &Instance{s: &snapshot.Snapshot{}}
 	inst.corr = correlator{inst: inst, keys: map[string]string{}}
 
 	inst.AssociateConversationKey("orderKey", "ORD-1")
@@ -203,7 +202,7 @@ func TestAssociateConversationKeySetIfAbsent(t *testing.T) {
 // TestAssociateConversationKeyConcurrent exercises the correlator's lock under
 // concurrent association from many goroutines (forked tracks run concurrently).
 func TestAssociateConversationKeyConcurrent(t *testing.T) {
-	inst := &Instance{}
+	inst := &Instance{s: &snapshot.Snapshot{}}
 	inst.corr = correlator{inst: inst, keys: map[string]string{}}
 
 	var wg sync.WaitGroup
@@ -224,35 +223,26 @@ func TestAssociateConversationKeyConcurrent(t *testing.T) {
 	}
 }
 
-// TestConversationKeyValues verifies the snapshot accessor (empty -> nil; all
-// values otherwise) and that the Instance exposes its values as the declared
-// subscription filter (SRD-017 §4.3, SRD-027 FR-8).
+// TestConversationKeyValues verifies the keys that a wait subscribes with: none at first,
+// then those of the conversation, and that of its own iteration only.
 func TestConversationKeyValues(t *testing.T) {
-	inst := &Instance{}
+	inst := &Instance{s: &snapshot.Snapshot{}}
 	inst.corr = correlator{inst: inst, keys: map[string]string{}}
+	one, two := messageWait{t: bareWait(inst)}, messageWait{t: bareWait(inst), key: "b"}
 
-	if vals := inst.corr.values(); vals != nil {
-		t.Fatalf("empty instance: got %v, want nil", vals)
-	}
+	require.Nil(t, one.CorrelationKeys())
+
+	require.Equal(t, []string{"b"}, two.CorrelationKeys())
 
 	inst.AssociateConversationKey("orderKey", "ORD-1")
 	inst.AssociateConversationKey("shipKey", "SHP-2")
 
-	vals := inst.corr.values()
-	sort.Strings(vals)
+	require.Equal(t, []string{"ORD-1", "SHP-2"}, one.CorrelationKeys())
+	require.Equal(t, []string{"ORD-1", "SHP-2", "b"}, two.CorrelationKeys())
+}
 
-	if !slices.Equal(vals, []string{"ORD-1", "SHP-2"}) {
-		t.Fatalf("values: got %v, want [ORD-1 SHP-2]", vals)
-	}
-
-	// the Instance exposes its values as the declared subscription filter — ownership
-	// moved here from the track when the Instance became the message processor (FR-8).
-	tk := inst.CorrelationKeys()
-	sort.Strings(tk)
-
-	if !slices.Equal(tk, []string{"ORD-1", "SHP-2"}) {
-		t.Fatalf("instance keys: got %v, want [ORD-1 SHP-2]", tk)
-	}
+func bareWait(inst *Instance) *track {
+	return &track{BaseElement: *foundation.MustBaseElement(), instance: inst}
 }
 
 // TestDeriveAndAssociate verifies lazy association on delivery (SRD-017 §4.5):
@@ -457,3 +447,80 @@ func TestExtendReceiversBranches(t *testing.T) {
 // track stays parked. The gate function itself is covered by
 // TestValidateAndAssociateMismatch; the loop-level drop is covered by
 // TestLoopKeepsParkedOnCorrelationMismatch (inbound_delivery_test.go).
+
+// learningHolders is a holder during whose work the conversation learns a key.
+type learningHolders struct {
+	*fakeHolders
+
+	learn    func()
+	extended []string
+}
+
+func (h *learningHolders) HoldSubscription(
+	instanceID, trackID string, eDef flow.EventDefinition, keys []string,
+	kind exec.WaitKind, iteration *exec.WaitIteration,
+) error {
+	if h.learn != nil {
+		h.learn()
+	}
+
+	return h.fakeHolders.HoldSubscription(instanceID, trackID, eDef, keys, kind, iteration)
+}
+
+func (h *learningHolders) ExtendHolds(_, key string) { h.extended = append(h.extended, key) }
+
+// A key that the conversation learns while the engine takes a hold reaches that hold: the
+// one who has learned it couldn't find the hold yet.
+func TestAHoldGetsTheKeyLearnedMeanwhile(t *testing.T) {
+	require.NoError(t, data.CreateDefaultStates())
+
+	def := msgEDef(t, "reply", "ORD-1")
+
+	for name, hold := range map[string]func(inst *Instance, tr *track) bool{
+		"a track": func(_ *Instance, tr *track) bool {
+			held, err := tr.holdSubscription(def)
+			require.NoError(t, err)
+
+			return held
+		},
+		"a boundary event": func(inst *Instance, tr *track) bool {
+			w := &boundaryWatch{host: tr, def: def}
+			w.corr = &inst.corr
+
+			held, err := newLoopState(inst).holdBoundary(w)
+			require.NoError(t, err)
+
+			return held
+		},
+	} {
+		for _, learns := range []bool{false, true} {
+			t.Run(fmt.Sprint(name, " learns=", learns), func(t *testing.T) {
+				added := &fakeEventProducer{added: map[string]string{}}
+				inst := newBareLoopInstance()
+				inst.parentEventProducer = added
+				inst.corr = correlator{inst: inst, keys: map[string]string{"first": "K-1"}}
+
+				h := &learningHolders{fakeHolders: newFakeHolders()}
+				inst.waitHolders = h
+
+				if learns {
+					h.learn = func() { inst.corr.keys["second"] = "K-2" }
+				}
+
+				tr := &track{BaseElement: *foundation.MustBaseElement(), instance: inst}
+				require.True(t, hold(inst, tr))
+				require.Equal(t, [][]string{{"K-1"}}, h.keys)
+
+				if !learns {
+					require.Empty(t, h.extended)
+					require.Empty(t, added.added)
+
+					return
+				}
+
+				require.Equal(t, []string{"K-2"}, h.extended)
+				require.Equal(t, map[string]string{def.ID(): "K-2"}, added.added)
+			})
+		}
+	}
+}

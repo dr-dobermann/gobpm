@@ -51,7 +51,7 @@ of synthetic variables (`STARTED_AT`, `STATE`, `TRACKS_CNT`, `COMPLETED_BY`,
 
 Not every engine-published value lives there. A value with one answer *per
 execution* — an iterating activity's `loopCounter`, for instance — is published
-into the running instance instead and read as a plain name, because a source is
+into the running iteration instead and read as a plain name, because a source is
 handed an address and nothing else, so it could not say *whose* ordinal was
 asked for. [Iteration runtime variables](../iteration/runtime-variables.md)
 lists which is which, and why.

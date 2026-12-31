@@ -53,17 +53,32 @@ func inBody(
 	return body
 }
 
-// FIX-067 T-1: the input message of an operation takes the item of its iteration.
+// itemNamed is a definition that has the name of the item as its id.
+func itemNamed() *data.ItemDefinition {
+	return data.MustItemDefinition(values.NewVariable(""), foundation.WithID("item"))
+}
+
+// FIX-067 T-1, FIX-097 T-2: the input message of an operation takes the item of its
+// iteration by the id of the definition that the model gives, and otherwise by the name.
 func TestAnOperationTakesTheItemOfItsIteration(t *testing.T) {
 	for _, nested := range []bool{false, true} {
-		for _, sequential := range []bool{false, true} {
-			t.Run(fmt.Sprint("nested=", nested, " sequential=", sequential), func(t *testing.T) {
+		for shape := range 4 {
+			sequential, named := shape&1 != 0, shape&2 != 0
+
+			t.Run(fmt.Sprint("nested=", nested, " sequential=", sequential,
+				" by name=", named), func(t *testing.T) {
 				require.NoError(t, data.CreateDefaultStates())
 
+				wanted := itemNamed()
 				opts := []activities.MultiInstanceOption{
 					activities.WithInputCollection("items", "item"),
-					activities.WithInputItemDefinition(orderItem()),
 				}
+
+				if !named {
+					wanted = orderItem()
+					opts = append(opts, activities.WithInputItemDefinition(orderItem()))
+				}
+
 				if sequential {
 					opts = append(opts, activities.WithSequential())
 				}
@@ -73,12 +88,17 @@ func TestAnOperationTakesTheItemOfItsIteration(t *testing.T) {
 
 				got := make(chan string, 9)
 				op, err := gooper.New("take", func(ctx context.Context,
-					_ service.DataReader, in *data.ItemDefinition,
+					r service.DataReader, in *data.ItemDefinition,
 				) (*data.ItemDefinition, error) {
-					got <- fmt.Sprint(in.Structure().Get(ctx))
+					n, err := r.GetData("loopCounter")
+					if err != nil {
+						return nil, err
+					}
+
+					got <- fmt.Sprint(n.Value().Get(ctx), "=", in.Structure().Get(ctx))
 
 					return nil, nil
-				}, gooper.WithInMessage(bpmncommon.MustMessage("in", orderItem())))
+				}, gooper.WithInMessage(bpmncommon.MustMessage("in", wanted)))
 				require.NoError(t, err)
 
 				p := iterCorrAround(t, "oi", []string{"a", "b", "c"}, inBody(t, nested, mi,
@@ -106,7 +126,7 @@ func TestAnOperationTakesTheItemOfItsIteration(t *testing.T) {
 					slices.Sort(taken)
 				}
 
-				require.Equal(t, []string{"a", "b", "c"}, taken)
+				require.Equal(t, []string{"0=a", "1=b", "2=c"}, taken)
 			})
 		}
 	}
@@ -181,7 +201,7 @@ func TestAnOperationTakesADatumAfterARestore(t *testing.T) {
 					return nil, err
 				}
 
-				got <- d.Name()
+				got <- fmt.Sprint(d.Name(), "=", d.Value().Get(ctx))
 
 				return nil, nil
 			})
@@ -194,7 +214,7 @@ func TestAnOperationTakesADatumAfterARestore(t *testing.T) {
 			take, err := activities.NewServiceTask("take", op, activities.WithoutParams())
 			require.NoError(t, err)
 
-			steps, name := []flow.Element{ut, take}, "items"
+			steps, want := []flow.Element{ut, take}, "items=[a]"
 
 			if nested {
 				mi, err := activities.NewMultiInstance(
@@ -212,7 +232,7 @@ func TestAnOperationTakesADatumAfterARestore(t *testing.T) {
 				require.NoError(t, err)
 				addChain(t, body, start, ut, take, end)
 
-				steps, name = []flow.Element{body}, "item"
+				steps, want = []flow.Element{body}, "item=a"
 			}
 
 			p := iterCorrAround(t, "od", []string{"a"}, steps...)
@@ -226,7 +246,7 @@ func TestAnOperationTakesADatumAfterARestore(t *testing.T) {
 			}, 5*time.Second, 5*time.Millisecond)
 
 			completeTask(t, th, dist.taskIDs()[0])
-			served(t, got, name)
+			served(t, got, want)
 			completes(t, h)
 		})
 	}

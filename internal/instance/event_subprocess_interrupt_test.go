@@ -299,22 +299,10 @@ func TestScopeOpenAppendError(t *testing.T) {
 }
 
 // TestRunScopeHandlerErrorPaths (SRD-052 FR-7): the cancel-and-run's defensive
-// guards fault the instance rather than proceed — an unopenable enclosing path,
-// a payload that cannot bind (its scope is not open), and a handler node that is
-// not a NodeExecutor.
+// guards fault the instance rather than proceed — a payload that
+// cannot bind (its scope is not open), and a handler node that is not a NodeExecutor.
 func TestRunScopeHandlerErrorPaths(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
-
-	t.Run("unopenable enclosing path faults", func(t *testing.T) {
-		inst, ls := openInstance(t)
-		es := sigEventSub(t, "e", &atomic.Int32{})
-		w := &scopeHandlerWatch{inst: inst, handler: es, path: scope.EmptyDataPath}
-
-		ls.runScopeHandler(t.Context(), w, nil)
-
-		require.True(t, ls.stopping)
-		require.Error(t, inst.LastErr())
-	})
 
 	t.Run("payload bind failure faults", func(t *testing.T) {
 		inst, ls := openInstance(t)
@@ -413,6 +401,7 @@ func TestSharedInterruptingBudget(t *testing.T) {
 		}
 		child, err := host.scopePath.Append(scopeSegment(sp))
 		require.NoError(t, err)
+		ls.scopes[child] = &scopeEntry{host: host, node: sp}
 		ls.scopeInterrupted[child] = true // an event-sub already interrupted it
 
 		ls.fireBoundary(t.Context(), trackEvent{track: host, node: bnd})

@@ -1,8 +1,10 @@
 package instance
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -36,6 +38,8 @@ func WithCheckpointing(owner, group string, ttl time.Duration) Option {
 // observable lifecycle transition — the persist points (ADR-033, §2.2;
 // the loop checkpoints AFTER applying one of these).
 var checkpointTransitions = map[trackEventKind]bool{
+	// a token has left a node: the node is completed and its data is committed
+	evMoved:       true,
 	evEnded:       true,
 	evWaiting:     true,
 	evTaskWaiting: true,
@@ -132,6 +136,19 @@ func (ls *loopState) eventOwed() bool {
 	return false
 }
 
+// dataAhead reports whether a track has begun to write the data of a step and the record
+// can't yet show that the step is over (track.beginCommit). A restore would run the step on
+// its own result. The step reports to the loop when it is over, and the save follows that.
+func (ls *loopState) dataAhead() bool {
+	for _, t := range ls.inst.tracks {
+		if t.ahead.Load() > 0 && !t.interrupted && liveTrackStates[t.currentState()] {
+			return true
+		}
+	}
+
+	return false
+}
+
 // writeCheckpoint builds the document of an instance in the state st and saves it. An
 // instance without checkpointing has nothing to save.
 func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
@@ -140,7 +157,23 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 		return saveDone
 	}
 
+	last := persistedStatusOf(inst, st).IsTerminal()
+
+	// no step writes its data while the record is read
+	inst.cut.Lock()
+
+	if !last && ls.dataAhead() {
+		inst.cut.Unlock()
+
+		ls.saveDue = true
+
+		return saveUndecided
+	}
+
 	doc, deferReason := ls.captureDocument(ctx)
+
+	inst.cut.Unlock()
+
 	if deferReason != "" {
 		inst.reportCheckpointDeferred(deferReason)
 
@@ -149,7 +182,7 @@ func (ls *loopState) writeCheckpoint(ctx context.Context, st State) saveResult {
 
 	// asked after the capture: a track may have moved or ended while it was read. After the
 	// last step no event follows, and the record of an end shows no move.
-	if !persistedStatusOf(inst, st).IsTerminal() && ls.eventOwed() {
+	if !last && ls.eventOwed() {
 		ls.saveDue = true
 
 		return saveUndecided
@@ -264,6 +297,8 @@ func (ls *loopState) captureDocument(
 		doc.Ledgers = append(doc.Ledgers, rr...)
 	}
 
+	shown := map[*track]shownStep{}
+
 	for _, t := range inst.tracks {
 		// a sweep handler's track is fully represented by its SweepRecord.Running —
 		// restoring it as a plain track TOO would run the handler twice.
@@ -277,13 +312,14 @@ func (ls *loopState) captureDocument(
 			continue
 		}
 
-		rec, live, err := trackRecord(ctx, ls, t, ls.iter[t.ID()])
+		rec, step, err := trackRecord(ctx, ls, t, ls.iter[t.ID()])
 		if err != nil {
 			return nil, "encode: " + err.Error()
 		}
 
-		if live {
+		if step != nil {
 			doc.Tracks = append(doc.Tracks, rec)
+			shown[t] = shownStep{step: step, pass: rec.Pass}
 		}
 	}
 
@@ -293,9 +329,11 @@ func (ls *loopState) captureDocument(
 	}
 
 	doc.Sweeps = sweeps
-	doc.Calls = ls.callRecords()
+	doc.Calls = ls.callRecords(shown)
 	doc.AdHoc = ls.adHocRecords()
 	doc.Boundaries = ls.boundaryRecords()
+	doc.Handlers = ls.handlerRecords()
+	doc.Interrupted = ls.interruptedRecords()
 	doc.Incidents = inst.incidentRecords()
 
 	return withoutHandlers(doc), ""
@@ -367,6 +405,7 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 				BoundaryID: w.boundary.ID(),
 				DefIndex:   w.defIndex,
 				Fired:      w.fired,
+				Met:        w.cond.holds(),
 			}
 
 			if !w.deadline.IsZero() {
@@ -379,6 +418,56 @@ func (ls *loopState) boundaryRecords() []checkpoint.BoundaryRecord {
 			out = append(out, rec)
 		}
 	}
+
+	return out
+}
+
+// interruptedRecords names the scopes that an interrupting Event Sub-Process has taken
+// (ADR-033, §2.1, item 10).
+func (ls *loopState) interruptedRecords() []string {
+	out := make([]string, 0, len(ls.scopeInterrupted))
+
+	for path := range ls.scopeInterrupted {
+		out = append(out, string(path))
+	}
+
+	slices.Sort(out)
+
+	return out
+}
+
+// handlerRecords captures the armed Event Sub-Processes whose trigger has a state of its
+// own: a timer or a condition (ADR-033, §2.1, item 10).
+func (ls *loopState) handlerRecords() []checkpoint.HandlerRecord {
+	var out []checkpoint.HandlerRecord
+
+	for path, ws := range ls.scopeHandlers {
+		for _, w := range ws {
+			rec := checkpoint.HandlerRecord{
+				ScopePath: string(path),
+				NodeID:    w.handler.ID(),
+				Fired:     w.spent,
+				Met:       w.cond.holds(),
+			}
+
+			switch {
+			case !w.deadline.IsZero():
+				rec.Timer = &checkpoint.TimerDescriptor{
+					Deadline: w.deadline, CyclesLeft: w.cycles,
+				}
+
+			case !w.loopOwned:
+				continue
+			}
+
+			out = append(out, rec)
+		}
+	}
+
+	// the ordered-records discipline
+	slices.SortFunc(out, func(a, b checkpoint.HandlerRecord) int {
+		return cmp.Or(cmp.Compare(a.ScopePath, b.ScopePath), cmp.Compare(a.NodeID, b.NodeID))
+	})
 
 	return out
 }
@@ -432,11 +521,31 @@ func ledgerRecordOf(
 	}, nil
 }
 
+// shownStep is where the record of a track shows it: the visit of the node, and the pass if
+// the activity runs one at a time.
+type shownStep struct {
+	step *stepInfo
+	pass *checkpoint.IterationEntry
+}
+
+// at says whether the caller is still at the call. It moves on its own goroutine, so it may
+// have gone further before the loop hears of it.
+func (s shownStep) at(entry *callEntry) bool {
+	return s.step == entry.step &&
+		(s.pass == nil || s.pass.Ordinal == entry.ord)
+}
+
 // callRecords captures the in-flight Call Activities (ADR-033, §2.1, item 7):
 // the parent's half of the symmetric link — the awaited child, the call node
 // and the parked caller track. The child instance is its own record; ls.calls
 // is loop-owned, so the read is a consistent cut.
-func (ls *loopState) callRecords() []checkpoint.CallRecord {
+//
+// A call whose result the caller has got is recorded as long as the record of the caller,
+// shown, doesn't tell that the result is in: a restore takes it from the child once more
+// and doesn't call again (ADR-025, §2.13).
+func (ls *loopState) callRecords(
+	shown map[*track]shownStep,
+) []checkpoint.CallRecord {
 	if len(ls.calls) == 0 {
 		return nil
 	}
@@ -444,10 +553,15 @@ func (ls *loopState) callRecords() []checkpoint.CallRecord {
 	out := make([]checkpoint.CallRecord, 0, len(ls.calls))
 
 	for id, entry := range ls.calls {
+		if entry.answered && !shown[entry.track].at(entry) {
+			continue
+		}
+
 		out = append(out, checkpoint.CallRecord{
 			ChildID: id,
 			NodeID:  entry.node.ID(),
 			TrackID: entry.track.ID(),
+			Ordinal: entry.ord,
 		})
 	}
 
@@ -512,19 +626,19 @@ func (ls *loopState) sweepRecords(
 	return out, ""
 }
 
-// trackRecord captures one live track; live=false skips it. Every read rides
-// the track mutex: the capture runs on the loop goroutine while the track's
-// own goroutine may be mid-arming (writes guarded on its side too). mirror is
-// the loop-owned iteration position of an own-iteration host, nil for every
+// trackRecord captures one live track, and returns the step that the record shows, nil for
+// a track that isn't live. Every read rides the track mutex: the capture runs on the loop
+// goroutine while the track's own goroutine may be mid-arming (writes guarded on its side
+// too). mirror is the loop-owned iteration position of an own-iteration host, nil for every
 // other track.
 func trackRecord(
 	ctx context.Context, ls *loopState, t *track, mirror *iterMirror,
-) (checkpoint.TrackRecord, bool, error) {
+) (checkpoint.TrackRecord, *stepInfo, error) {
 	t.m.RLock()
 	defer t.m.RUnlock()
 
 	if !liveTrackStates[t.state] {
-		return checkpoint.TrackRecord{}, false, nil
+		return checkpoint.TrackRecord{}, nil, nil
 	}
 
 	rec := checkpoint.TrackRecord{
@@ -571,7 +685,7 @@ func trackRecord(
 	// runs again, a missing one is never made up for.
 	results, err := t.results.Load().record(ctx, t.ID())
 	if err != nil {
-		return checkpoint.TrackRecord{}, false, err
+		return checkpoint.TrackRecord{}, nil, err
 	}
 
 	rec.Results = results
@@ -586,11 +700,11 @@ func trackRecord(
 
 	if mirror != nil && mirror.node == t.steps[len(t.steps)-1].node {
 		if err := recordIteration(ctx, ls, &rec, t, mirror); err != nil {
-			return checkpoint.TrackRecord{}, false, err
+			return checkpoint.TrackRecord{}, nil, err
 		}
 	}
 
-	return rec, true, nil
+	return rec, t.steps[len(t.steps)-1], nil
 }
 
 // recordIteration writes the host's iteration position onto its track record,
@@ -618,6 +732,7 @@ func recordIteration(
 		N:            mirror.n,
 		Completed:    mirror.completed,
 		ConditionMet: mirror.conditionMet,
+		Last:         mirror.last,
 		Staging:      staging,
 		Instances:    withTaskIDs(ls, t, mirror.instances),
 	}

@@ -325,6 +325,28 @@ func TestEventBasedGatewayValidate(t *testing.T) {
 			"intermediate catch event or a Receive Task")
 	})
 
+	// FIX-099 T-8
+	t.Run("arm waits for nothing", func(t *testing.T) {
+		end, err := events.NewEndEvent("end")
+		require.NoError(t, err)
+		throw, err := events.NewIntermediateThrowEvent("throw", signalDef(t, "b"))
+		require.NoError(t, err)
+
+		inner, err := gateways.NewEventBasedGateway()
+		require.NoError(t, err)
+		ebLink(t, inner, signalArm(t, "c"))
+		ebLink(t, inner, signalArm(t, "d"))
+
+		for _, arm := range []flow.SequenceTarget{end, throw, inner} {
+			g, err := gateways.NewEventBasedGateway()
+			require.NoError(t, err)
+			ebLink(t, g, signalArm(t, "a"))
+			ebLink(t, g, arm)
+			require.ErrorContains(t, g.Validate(),
+				"intermediate catch event or a Receive Task")
+		}
+	})
+
 	t.Run("arm cannot catch its event", func(t *testing.T) {
 		g, err := gateways.NewEventBasedGateway()
 		require.NoError(t, err)

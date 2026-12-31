@@ -226,7 +226,7 @@ func TestInclusiveIsReachabilityJoin(t *testing.T) {
 
 	_, ok := any(ig).(exec.ReachabilityJoin)
 	require.True(t, ok,
-		"converging InclusiveGateway must be an exec.ReachabilityJoin (SRD-022)")
+		"converging InclusiveGateway must be a exec.ReachabilityJoin (SRD-022)")
 }
 
 // stubChecker is a hand-written exec.FlowChecker for the OR-join unit tests.

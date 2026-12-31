@@ -57,7 +57,6 @@ func NewEndEvent(
 
 	ec := endConfig{
 		name:     name,
-		props:    map[string]*data.Property{},
 		baseOpts: []options.Option{},
 		defs:     []flow.EventDefinition{},
 	}

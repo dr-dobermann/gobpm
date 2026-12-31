@@ -83,6 +83,7 @@ take a subsystem reject a nil argument rather than erasing the working default.
 | `WithWorkerTrustDefault(mode tasks.TrustMode)` | engine-wide default worker trust mode. |
 | `WithWorkerRetryPolicy(p tasks.RetryPolicy)` | engine-wide default worker retry policy. |
 | `WithWorkerErrorMapper(m tasks.ErrorMapper)` | engine-wide default worker error mapper. |
+| `WithDeadlockPolicy(p DeadlockPolicy)` | what becomes of an instance in a deadlock: `DeadlockWait` (default) or `DeadlockTerminate`. |
 | `WithoutBanner()` | suppress the ASCII wordmark / version banner. |
 | `WithoutStartupConfig()` | suppress the per-extension configuration dump. |
 

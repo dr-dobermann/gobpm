@@ -71,7 +71,7 @@ func (s *savesStore) saved() []*checkpoint.Document {
 
 // recorded runs an instance that saves its records.
 func recorded(
-	t *testing.T, p *process.Process,
+	t *testing.T, p *process.Process, opts ...Option,
 ) (*Instance, *snapshot.Snapshot, *savesStore, context.CancelFunc) {
 	t.Helper()
 
@@ -81,7 +81,7 @@ func recorded(
 	rt := cpRuntime(t)
 	store := &savesStore{Repository: rt.Repository()}
 	inst, err := New(s, scope.EmptyDataPath, savesRuntime{rt, store}, laxEP(t), nil,
-		WithCheckpointing("engine-A", "engine-A", time.Minute))
+		append(opts, WithCheckpointing("engine-A", "engine-A", time.Minute))...)
 	require.NoError(t, err)
 
 	store.inst = inst
@@ -168,15 +168,38 @@ func afterRestart(
 ) *Instance {
 	t.Helper()
 
+	inst, _ := observedRestart(t, doc, s, opts...)
+
+	return inst
+}
+
+// observedRestart is afterRestart with the facts of the restored instance.
+func observedRestart(
+	t *testing.T, doc *checkpoint.Document, s *snapshot.Snapshot, opts ...Option,
+) (*Instance, *obsRecorder) {
+	t.Helper()
+
+	return observedRestartOn(t, cpRuntime(t), doc, s, opts...)
+}
+
+// observedRestartOn is observedRestart with an engine of its own.
+func observedRestartOn(
+	t *testing.T, rt renv.EngineRuntime, doc *checkpoint.Document, s *snapshot.Snapshot,
+	opts ...Option,
+) (*Instance, *obsRecorder) {
+	t.Helper()
+
+	facts := &obsRecorder{}
 	inst, err := Restore(
-		doc, s, scope.EmptyDataPath, cpRuntime(t), laxEP(t), nil, nil, opts...)
+		doc, s, scope.EmptyDataPath, rt, laxEP(t), nil, nil, opts...)
 	require.NoError(t, err)
+	inst.AddObserver(facts.record)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	require.NoError(t, inst.Run(ctx))
 
-	return inst
+	return inst, facts
 }
 
 // restoreError is the error by which the restore refuses the document.
@@ -306,20 +329,20 @@ func TestAJoinGoesOnAfterARestart(t *testing.T) {
 		branches []string
 		toJoin   bool
 		steps    int32
-		end      State
+		ends     bool // else it waits at the join
 		fired    bool // the join fires before the restart
 	}{
-		{"parallel", []string{"a", "b"}, true, 1, Completed, false},
-		{"parallel", []string{"a", "b"}, false, 0, Terminated, false},
-		{"parallel", []string{"a"}, true, 1, Completed, false},
-		{"inclusive", []string{"a", "b"}, true, 1, Completed, false},
-		{"inclusive", []string{"a", "b"}, false, 1, Completed, false},
-		{"inclusive", []string{"a"}, false, 1, Completed, false},
-		{"complex 3", []string{"a", "b"}, true, 1, Completed, false},
-		{"complex 3", []string{"a", "b"}, false, 0, Terminated, false},
-		{"complex 2", []string{"a"}, true, 1, Completed, false},
-		{"complex 1", []string{"a"}, true, 1, Completed, true},
-		{"complex 1", []string{"a"}, false, 1, Completed, true},
+		{"parallel", []string{"a", "b"}, true, 1, true, false},
+		{"parallel", []string{"a", "b"}, false, 0, false, false},
+		{"parallel", []string{"a"}, true, 1, true, false},
+		{"inclusive", []string{"a", "b"}, true, 1, true, false},
+		{"inclusive", []string{"a", "b"}, false, 1, true, false},
+		{"inclusive", []string{"a"}, false, 1, true, false},
+		{"complex 3", []string{"a", "b"}, true, 1, true, false},
+		{"complex 3", []string{"a", "b"}, false, 0, false, false},
+		{"complex 2", []string{"a"}, true, 1, true, false},
+		{"complex 1", []string{"a"}, true, 1, true, true},
+		{"complex 1", []string{"a"}, false, 1, true, true},
 	} {
 		name := tc.kind + ", c comes"
 		if !tc.toJoin {
@@ -351,29 +374,22 @@ func TestAJoinGoesOnAfterARestart(t *testing.T) {
 
 			require.Equal(t, late, trailingAt(doc))
 
-			restored := afterRestart(t, doc, s)
-			require.Equal(t, tc.end, ended(t, restored))
+			restored, facts := observedRestart(t, doc, s)
+			if tc.ends {
+				require.Equal(t, Completed, ended(t, restored))
+			} else {
+				requireStill(t, restored, facts, "/joins", without(t, restored, "join", ""), 1)
+			}
+
 			require.Equal(t, tc.steps, m.after.calls.Load())
 		})
 	}
 }
 
-// completedIterations is what the instance has written about its Multi-Instance, -1
-// if it can't be read.
-func completedIterations(t *testing.T, inst *Instance) int {
-	t.Helper()
-
-	dd, err := inst.sc.plane.OwnData(inst.sc.root)
-	if err != nil {
-		return -1
-	}
-
-	for _, d := range dd {
-		if d.Name() == "numberOfCompletedInstances" {
-			n, _ := d.Value().Get(t.Context()).(int)
-
-			return n
-		}
+// completedIterations is what RUNTIME/ITERATIONS says about the only iterated activity.
+func completedIterations(inst *Instance) int {
+	for _, f := range inst.iterations.records() {
+		return f.Completed
 	}
 
 	return 0
@@ -417,7 +433,7 @@ func TestAJoinOfAnIterationGoesOnAfterARestart(t *testing.T) {
 				if name == "parallel MI" {
 					// until then the record runs the whole iteration again
 					eventually(t, "the other iterations are counted", func() bool {
-						return completedIterations(t, inst) == int(done)
+						return completedIterations(inst) == int(done)
 					})
 				}
 
@@ -674,10 +690,10 @@ func TestALateTokenOfAServedFlowAfterARestart(t *testing.T) {
 	for _, tc := range []struct {
 		kind  string
 		steps int32
-		end   State
+		ends  bool
 	}{
-		{"inclusive", 2, Completed},
-		{"complex 2", 1, Terminated},
+		{"inclusive", 2, true},
+		{"complex 2", 1, false},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			c, after, tick := holdCalls(1), holdCalls(), newTicker()
@@ -690,7 +706,13 @@ func TestALateTokenOfAServedFlowAfterARestart(t *testing.T) {
 			doc := tick.record(t, store, stop)
 			require.Empty(t, trailingAt(doc))
 
-			require.Equal(t, tc.end, ended(t, afterRestart(t, doc, s)))
+			restored, facts := observedRestart(t, doc, s)
+			if tc.ends {
+				require.Equal(t, Completed, ended(t, restored))
+			} else {
+				requireStill(t, restored, facts, "/joins", without(t, restored, "join", "b"), 1)
+			}
+
 			require.Equal(t, tc.steps, after.calls.Load())
 		})
 	}
@@ -1272,10 +1294,9 @@ func TestTwoTokensOfOneFlowAfterARestart(t *testing.T) {
 	doc := tick.record(t, store, stop)
 	require.Equal(t, 2, recordedAt(doc, "join"))
 
-	restored := afterRestart(t, doc, s)
-	require.Equal(t, Terminated, ended(t, restored))
+	restored, facts := observedRestart(t, doc, s)
+	requireStill(t, restored, facts, "/joins", without(t, restored, "join", "b"), 1)
 	require.EqualValues(t, 1, after.calls.Load())
-	require.ErrorContains(t, restored.LastErr(), `parallel join "join"`)
 
 	// a second token of the other flow
 	i := slices.IndexFunc(doc.Tracks,
@@ -1316,26 +1337,22 @@ func TestAnOldRecordWithALeftover(t *testing.T) {
 // Two tokens wait that have come by one flow. The other branch completes the join, which
 // takes the first of them. The second one is a round of its own.
 func TestTwoTokensOfOneFlowAreTwoRounds(t *testing.T) {
-	for _, tc := range []struct {
-		kind string
-		end  State
-	}{
-		{"inclusive", Completed},
-		{"complex 2", Terminated},
-	} {
-		t.Run(tc.kind, func(t *testing.T) {
+	for _, kind := range []string{"inclusive", "complex 2"} {
+		t.Run(kind, func(t *testing.T) {
 			b, c, after := holdCalls(1), holdCalls(), holdCalls()
-			inst, _, _, _ := recorded(t, sameFlow(t, tc.kind, c, b, after, ticker{holdCalls()}))
+			inst, cp := startJoins(t, sameFlow(t, kind, c, b, after, ticker{holdCalls()}))
 			eventually(t, "two tokens wait", func() bool { return atJoin(inst) == 2 })
 			b.release(1)
 
-			require.Equal(t, tc.end, ended(t, inst))
-
-			if tc.end == Completed {
+			if kind == "inclusive" {
+				requireJoinsCompleted(t, inst)
 				require.EqualValues(t, 2, after.calls.Load())
-			} else { // the failure may come before the step has begun
-				require.ErrorContains(t, inst.LastErr(), "unsatisfiable")
+
+				return
 			}
+
+			requireStill(t, inst, &cp.facts, "/joins", without(t, inst, "join", "b"), 1)
+			require.EqualValues(t, 1, after.calls.Load())
 		})
 	}
 }

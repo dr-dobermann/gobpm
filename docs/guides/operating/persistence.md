@@ -145,7 +145,10 @@ One **schema-versioned document per instance**, written by the
 instance's own event loop (the single writer — every cut is consistent
 by construction) after each observable transition: activation, a node's
 completion, the wait parks (event / human task / worker job), scope
-opens, and the terminal state. The document carries:
+opens, and the terminal state. So a crash repeats at most the steps
+that were running or had just ended, and your store sees up to one
+save for each node that a token leaves; quick steps may share one.
+The document carries:
 
 - the **pinned process version** — recovery re-clones exactly the
   version the instance started from;
@@ -362,18 +365,20 @@ the class `errs.NotOwner` when another engine has the instance.
 ## Composite constructs restore at their position
 
 Every composite construct records its position in the checkpoint and
-restores **at that position** (ADR-033, §2.10) — nothing completed
-ever re-executes, and no construct defers the capture:
+restores **at that position** (ADR-033, §2.10) — a step that the
+record shows as completed doesn't run again, and no construct defers the capture:
 
 - A **composite scope** mid-body: the drained scope resumes its host
   exactly once.
 - **Sequential MI / Standard Loop**: the iteration resumes at the
   recorded pass with its collected outputs; a fired
   `completionCondition` is honored.
-- **Parallel MI**: exactly the still-open instances re-open at their
+- **Parallel MI**: exactly the still-open iterations re-open at their
   recorded ordinals; completed outputs (and the holes of canceled
   slots) survive. If its `completionCondition` has held, none re-opens,
   and those still open are canceled.
+- A **repeated Call Activity**: each iteration finds the instance that it has
+  called, also one that ended while the engine was down. None is called twice.
 - A **joining gateway**: the tokens that wait there are recorded with
   the flow that each came by, and every token says for which Complex
   gateways it comes too late, so the join goes on as if there had been
@@ -381,9 +386,12 @@ ever re-executes, and no construct defers the capture:
   an earlier engine (schema ≤ 7) has none of this. It is restored if the
   flows follow from where the other tokens stand; otherwise the restore
   is refused with `the record doesn't say by which flows the tokens at
-  join … came`, because a guess could skip or repeat a step. To avoid
-  that, let instances with a token at a joining gateway finish before
-  the upgrade. An older engine refuses a record of schema 8.
+  join … came`, because a guess could skip or repeat a step. It is always
+  refused if a token waits at a complex gateway with required flows. A
+  record of an earlier engine also doesn't say that a complex gateway has fired: a branch that comes
+  later counts as a first one. To avoid all this, let instances with a
+  token at a joining gateway, or on its way to a complex one that has
+  fired, finish before the upgrade. An older engine refuses a record of schema 8.
 - A **resolving compensation sweep**: the remaining queue resumes in
   reverse completion order; the handler that was RUNNING re-runs (a
   handler is an effect — at-least-once over its immutable snapshot);

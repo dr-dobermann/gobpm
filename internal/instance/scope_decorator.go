@@ -34,7 +34,8 @@ const (
 	//
 	// It serves a parallel Multi-Instance, leaf and composite, and a sequential
 	// leaf one. A sequential composite's position rides the drain
-	// (markIterDrain), and a Standard Loop doesn't post. A leaf has no choice —
+	// (markIterDrain), and a Standard Loop asks by scopeSave: its position is
+	// the pass number that the track has. A leaf has no choice —
 	// it opens no scope, so its mirror cannot ride the open/drain protocol at
 	// all. A parallel COMPOSITE could in principle be derived from
 	// its open scopes, but only between its first open and its last drain: the
@@ -42,9 +43,12 @@ const (
 	// finished activity, and it is exactly where a restore would lose the set.
 	// One authority for both parallel realizations is the simpler contract.
 	scopeIterPost
+	// scopeSave asks for a record after a pass of a Standard Loop over a leaf
+	// (ADR-033, §2.2).
+	scopeSave
 	// scopeCancelInstances tears down the still-open iteration scopes of one
-	// host and reports how many, or withdraws the waits of a leaf's iterations. It is asked by whoever CANCELED rather than by
-	// the iterations themselves: an iteration wakes from awaitDrain on a
+	// host and reports how many, or withdraws the waits of a leaf's iterations. It is
+	// asked by whoever CANCELED rather than by the iterations themselves: an iteration wakes from awaitDrain on a
 	// canceled context, and scopeRoundtrip honors ctx, so a request sent on the
 	// way out would fail and leak the scope it meant to close.
 	scopeCancelInstances
@@ -87,11 +91,12 @@ type scopeRequest struct {
 	// on a scopeIterPost (ADR-025, §2.13) — the per-ordinal states the record
 	// persists, from the one component that knows them all.
 	insts []checkpoint.IterationEntry
+	// last is the parallel iteration that completed last, with insts.
+	last *int
 	// binds are the per-iteration data items published at the CHILD scope
 	// before its body is seeded — the 0-based loopCounter, and the split
-	// input item when the iteration is collection-driven. Concurrency-safe
-	// where the sequential slice's host-scope bind is not, because each
-	// iteration writes only its own scope.
+	// input item when the iteration is collection-driven. Each iteration, one of a
+	// sequential activity too, has a scope of its own.
 	binds []miBinding
 	op    scopeOp
 	// completed is the completed-iteration count a scopeIterPost carries.
@@ -132,6 +137,9 @@ type scopeRequest struct {
 	leaf bool
 	// conditionMet says that a scopeCancelInstances comes from the completionCondition.
 	conditionMet bool
+	// counted is how many executions of the track a scopeIterPost adds to the
+	// completed ones: they are no longer ahead of the record (track.ahead).
+	counted int32
 }
 
 // iterationCapture is one fanned-out composite iteration's output slot.
@@ -142,6 +150,8 @@ type scopeRequest struct {
 // drain, and the iteration reads it only after that drain returns, so the
 // close is the happens-before edge.
 type iterationCapture struct {
+	// value stays nil when the iteration produced no output: its slot is empty then
+	// (ADR-025, §2.6).
 	value any
 	// err says why the result wasn't taken. The executor returns it, so it fails the
 	// activity, as it does for a task, and not the instance.
@@ -152,9 +162,6 @@ type iterationCapture struct {
 	// item is the output data item's name in the child scope.
 	item string
 	ord  int
-	// filled stays false when the iteration produced no output — that slot keeps
-	// its nil, exactly as a canceled one does (ADR-025, §2.7).
-	filled bool
 }
 
 // newIterationCapture makes the cell of iteration ord, or nil when there is nothing
@@ -232,6 +239,16 @@ func (inst *Instance) scopeExchange(
 	return r, r.err
 }
 
+// counts says whether the position that a scopeIterPost brings has iteration ord as
+// completed. Passes that run in turn have no set of iterations.
+func (r *scopeRequest) counts(ord int) bool {
+	if len(r.insts) == 0 {
+		return ord < r.completed
+	}
+
+	return ord < len(r.insts) && r.insts[ord].State == iterationCompleted
+}
+
 // handleScopeRequest is the loop-side half of the scope protocol (mirroring
 // handleTaskRequest): it runs on the loop goroutine and dispatches the decorator's
 // request to the single-writer mutation it names: scopeNote and scopeIterPost
@@ -250,6 +267,10 @@ func (ls *loopState) handleScopeRequest(ctx context.Context, req scopeRequest) {
 		m := ls.ensureIterMirror(req.host, req.iterKind)
 		m.completed = req.completed
 		m.instances = req.insts
+		m.last = req.last
+		// before the answer: the host may begin the next one after it
+		req.host.ahead.Add(-req.counted)
+		ls.settleCalls(req.host, req.counts)
 
 		req.reply <- scopeReply{}
 
@@ -258,6 +279,13 @@ func (ls *loopState) handleScopeRequest(ctx context.Context, req scopeRequest) {
 		// position never persists. That covers the activation post too — a fan-out
 		// that has decided which iterations to run has changed the iteration's
 		// durable position, whether or not any of them has finished.
+		ls.checkpointNow(ctx)
+	case scopeSave:
+		pass := req.host.loopCounterSnap()
+		ls.settleCalls(req.host, func(ord int) bool { return ord < pass })
+
+		req.reply <- scopeReply{}
+
 		ls.checkpointNow(ctx)
 	case scopeCancelInstances:
 		ls.handleCancelIterations(ctx, req)
@@ -344,14 +372,24 @@ func (ls *loopState) seedOpenedScope(
 		return err
 	}
 
-	for _, b := range req.binds {
-		if err := ls.inst.sc.bindDataItemAt(
-			child, b.name, b.value, itemIDOf(b.itemID)...); err != nil {
-			return err
-		}
+	return ls.bindValues(child, req.binds)
+}
+
+// bindValues commits the values of an iteration into its child scope. They are the engine's
+// and no modeled change, so no DataChange facts are raised.
+func (ls *loopState) bindValues(child scope.DataPath, binds []miBinding) error {
+	if len(binds) == 0 {
+		return nil
 	}
 
-	return nil
+	dd, err := localData(binds)
+	if err != nil {
+		return err
+	}
+
+	_, err = ls.inst.sc.plane.Commit(child, dd...)
+
+	return err
 }
 
 // handleScopeOpen opens one child scope — of a plain composite, a serial pass or a
@@ -361,9 +399,7 @@ func (ls *loopState) seedOpenedScope(
 // parked-for-drain, seed the inner tracks, and arm the scope handlers. Scope close
 // stays on the drain path (completeScope), so no close request is needed here.
 //
-// The ordinal of a serial pass is already bound as loopCounter by the decorator (off
-// the loop) before this request, and the seeded body reads it by walk-up; that of a
-// fanned-out iteration comes in req.binds and is bound at the child scope here.
+// The values of an iteration come in req.binds and are bound at the child scope here.
 func (ls *loopState) handleScopeOpen(ctx context.Context, req scopeRequest) {
 	// a terminating instance opens nothing. The requester is REFUSED rather
 	// than dropped: it is parked in its roundtrip, and while loopDone would

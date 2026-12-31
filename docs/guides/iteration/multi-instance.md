@@ -125,8 +125,9 @@ task, _ := activities.NewServiceTask("tax", op, activities.WithoutParams())
 ```
 
 An operation with an **input message** looks for its datum by the id of the
-message's item, not by a name. Give the element that id, and each iteration
-hands its own element to the operation, or to the worker of the task:
+message's item, not by a name. The id of the element is its name, here `order`.
+If the item of the message has another id, give the element that one, and each
+iteration hands its own element to the operation, or to the worker of the task:
 
 ```go
 order := func() *data.ItemDefinition {
@@ -140,7 +141,8 @@ op, _ := gooper.New("ship", ship, // ship gets the element as its input
     gooper.WithInMessage(bpmncommon.MustMessage("ship order", order())))
 ```
 
-An imported model does the same by the `itemSubjectRef` of its `inputDataItem`.
+An input or a property of the activity with the same item definition comes before
+the element. An imported model does the same by the `itemSubjectRef` of its `inputDataItem`.
 
 ## Run it
 
@@ -208,7 +210,8 @@ mi, _ := activities.NewMultiInstance(
     activities.WithComplexBehavior(cbd))
 ```
 
-The condition reads a runtime attribute (below) at the host scope; the thrown
+The condition reads a runtime attribute (below), as well as the ordinal, the input
+item and the output item of the iteration that has just completed; the thrown
 signal is caught by a boundary event on the activity — interrupting (cancels the
 activity) or non-interrupting (a notification; the activity continues).
 
@@ -230,7 +233,8 @@ and consults these accessors:
 Behavior worth knowing:
 
 - **Cardinality is fixed at activation** from exactly one source — an integer
-  `WithCardinality(expr)` or the size of `WithInputCollection(ref, item)`.
+  `WithCardinality(expr)` or the size of `WithInputCollection(ref, item)`. A negative
+  number is an incident of the activity.
 - **The output collection is assembled positionally** (output slot = input
   ordinal), so the result is deterministic even when parallel iterations complete
   out of order. It is published **once** at completion — never visible mid-run.
@@ -244,9 +248,9 @@ Behavior worth knowing:
   [Iteration runtime variables](runtime-variables.md) — and note the names are
   reserved: a model declaring one is refused at build time.
 
-> The marker works on any activity, but a composite (Sub-Process / Call
-> Activity) **opens a child scope per iteration**, so the iterations are
-> individually observable. To watch progress, read a runtime attribute or throw
+> The marker works on any activity, but a Sub-Process **opens a child scope per
+> iteration**, so the iterations are individually observable. A Call Activity
+> starts **a process instance of its own per iteration**. To watch progress, read a runtime attribute or throw
 > a behavior event — reading the output collection mid-run sees nothing until
 > the barrier lifts. An Event Sub-Process cannot carry Multi-Instance: it is
 > instantiated by its trigger, not reached by a token and iterated.
@@ -361,11 +365,13 @@ A Standard Loop gets `WithLoopResultArray(name, item)` and
 `WithLoopResultMap(…)` — BPMN gives a loop no output aggregation at all, so
 those are an engine extension.
 
-An iteration that wrote no `item` leaves a gap: an empty slot of the array of a loop, or
-no entry in the map. For an output collection a missing item is an error. An iteration of
+An iteration that wrote no `item` leaves a gap: an empty slot of an output collection or of
+the array of a loop, or no entry in the map. The result is what the iteration itself has
+written: a datum of the same name around the activity never takes its place. A sequential
+activity that its condition ends early has empty slots for the passes that never ran. An iteration of
 a Sub-Process that a Terminate End Event or the completion condition of an Ad-Hoc
 Sub-Process ends is completed: what it has written until then counts, and what it
-didn't reach is a gap, in an output collection too.
+didn't reach is a gap.
 
 ### The map's key is the iteration's own
 

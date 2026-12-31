@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -14,12 +15,15 @@ import (
 	"github.com/dr-dobermann/gobpm/internal/eventproc"
 	"github.com/dr-dobermann/gobpm/internal/instance/snapshot"
 	"github.com/dr-dobermann/gobpm/internal/scope"
+	"github.com/dr-dobermann/gobpm/pkg/exec"
 	"github.com/dr-dobermann/gobpm/pkg/model/bpmncommon"
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/events"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
 	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
+	"github.com/dr-dobermann/gobpm/pkg/model/gateways"
 	"github.com/dr-dobermann/gobpm/pkg/model/process"
+	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
 // SRD-027 M2 — inbound channel-park delivery. These tests drive the loop's evWaiting/
@@ -186,6 +190,15 @@ func registeredProcessorFor(
 	return captured, inst, tr
 }
 
+// comesTo tells the loop that the track has reached a catch of def.
+func comesTo(t *testing.T, tr *track, def flow.EventDefinition) {
+	t.Helper()
+
+	catch, err := events.NewIntermediateCatchEvent("subject", def)
+	require.NoError(t, err)
+	tr.instance.emit(trackEvent{kind: evMoved, track: tr, node: catch})
+}
+
 // TestLoopDeliversEventToParkedTrack: evWaiting records the track as parked; the
 // following evDeliver dispatches the event to the track's evtCh (SRD-027 FR-1..4).
 func TestLoopDeliversEventToParkedTrack(t *testing.T) {
@@ -194,6 +207,7 @@ func TestLoopDeliversEventToParkedTrack(t *testing.T) {
 
 	sub := subjectTrack(t, inst)
 
+	comesTo(t, sub, def)
 	inst.emit(trackEvent{kind: evWaiting, track: sub})
 	inst.emit(trackEvent{kind: evDeliver, track: sub, eDef: def})
 
@@ -214,6 +228,7 @@ func TestLoopDropsSecondDeliverDeferredChoice(t *testing.T) {
 
 	sub := subjectTrack(t, inst)
 
+	comesTo(t, sub, def)
 	inst.emit(trackEvent{kind: evWaiting, track: sub})
 	inst.emit(trackEvent{kind: evDeliver, track: sub, eDef: def})
 	inst.emit(trackEvent{kind: evDeliver, track: sub, eDef: def})
@@ -403,6 +418,96 @@ func TestLoopKeepsParkedOnCorrelationMismatch(t *testing.T) {
 	}
 }
 
+// FIX-099 T-3: each wait at an event brings the message, and the loop judges it once, also
+// when it belongs to another conversation.
+func TestAForeignMessageIsJudgedOnce(t *testing.T) {
+	inst, _, def := correlated(t, testCorrKey(t, "reply"))
+	inst.corr.keys["orderKey"] = "ORD-1"
+
+	facts := &obsRecorder{}
+	inst.AddObserver(facts.record)
+
+	ls, tr := newLoopState(inst), subjectTrack(t, inst)
+	ls.waiting[tr.ID()] = struct{}{}
+	ls.msgIdx[def.ID()] = []msgSub{{track: tr}}
+
+	foreign := msgEDefID(t, "reply", "ORD-2", def.ID())
+	for range 2 {
+		ls.dispatchMessage(t.Context(), foreign)
+	}
+
+	judged := facts.factsOfKind(observability.KindCorrelation)
+	require.Len(t, judged, 1)
+	require.Equal(t, observability.PhaseMismatched, judged[0].Phase)
+	require.Contains(t, ls.waiting, tr.ID())
+
+	ls.dispatchMessage(t.Context(), msgEDefID(t, "reply", "ORD-1", def.ID()))
+	require.Len(t, tr.evtCh, 1)
+}
+
+// FIX-099 T-6: the signal of an arm that has lost comes when the track waits already at the
+// next node.
+func TestALateEventIsNotForTheNextWait(t *testing.T) {
+	inst := newBareLoopInstance()
+	ls, tr := newLoopState(inst), subjectTrack(t, inst)
+	node, _, own := ebSignalArm(t, "own")
+	_, _, late := ebSignalArm(t, "late")
+
+	ls.waiting[tr.ID()] = struct{}{}
+	ls.position[tr.ID()] = node
+
+	ls.applyWaitPlane(t.Context(), trackEvent{kind: evDeliver, track: tr, eDef: late})
+	require.Empty(t, tr.evtCh)
+	require.Contains(t, ls.waiting, tr.ID())
+
+	// a throw has a definition of its own
+	_, _, thrown := ebSignalArm(t, "own")
+	require.NotEqual(t, own.ID(), thrown.ID())
+	ls.applyWaitPlane(t.Context(), trackEvent{kind: evDeliver, track: tr, eDef: thrown})
+	require.Len(t, tr.evtCh, 1)
+}
+
+// FIX-099 T-7: the hub can't withdraw one arm of a gateway. The others go nevertheless.
+func TestAWithdrawalGoesOnAfterAnError(t *testing.T) {
+	gate, err := gateways.NewEventBasedGateway()
+	require.NoError(t, err)
+
+	defs := []string{}
+
+	for _, name := range []string{"a", "b"} {
+		arm, _, def := ebSignalArm(t, name)
+		link(t, gate, arm)
+
+		defs = append(defs, def.ID())
+	}
+
+	hub := &refusingWithdrawal{fakeEventProducer: fakeEventProducer{added: map[string]string{}},
+		bad: defs[0]}
+	inst := newBareLoopInstance()
+	inst.EngineRuntime, inst.parentEventProducer = enginert.Default(), hub
+
+	tr := subjectTrack(t, inst)
+	tr.steps = []*stepInfo{{node: gate}}
+	err = tr.unregisterEvent(nil, gate)
+	require.ErrorIs(t, err, errLost)
+	require.ElementsMatch(t, defs, hub.asked)
+}
+
+type refusingWithdrawal struct {
+	fakeEventProducer
+	bad   string
+	asked []string
+}
+
+func (p *refusingWithdrawal) UnregisterEvent(_ eventproc.EventProcessor, id string) error {
+	p.asked = append(p.asked, id)
+	if id == p.bad {
+		return errLost
+	}
+
+	return nil
+}
+
 // TestInstanceProcessEventReachesParkedTrack: Instance.ProcessEvent — the Message hub entry
 // (FR-8) — emits a track-less evDeliver that the loop resolves via msgIdx and dispatches; a nil
 // definition is rejected before any emit.
@@ -508,12 +613,14 @@ func TestCheckNodeTypeRegistersPerTrigger(t *testing.T) {
 		catch, err := events.NewIntermediateCatchEvent("m", msgEDef(t, "reply", ""))
 		require.NoError(t, err)
 
-		proc, inst, _ := registeredProcessorFor(t, catch)
+		proc, inst, tr := registeredProcessorFor(t, catch)
 		wait, ok := proc.(messageWait)
 		require.True(t, ok)
 		require.Same(t, inst, wait.t.instance,
 			"a Message catch must register its wait for the Instance (correlation owner)")
-		require.Equal(t, wait.t.ID(), proc.ID())
+		require.Same(t, tr, wait.t)
+		require.Equal(t, tr.ID(), proc.ID())
+		require.Error(t, tr.ProcessEvent(t.Context(), nil))
 	})
 
 	t.Run("signal catch registers the track", func(t *testing.T) {
@@ -559,4 +666,44 @@ func TestLoopMixedArmDeferredChoice(t *testing.T) {
 		t.Fatal("the losing (post-flip) arm must be dropped")
 	case <-time.After(100 * time.Millisecond):
 	}
+}
+
+// FIX-099 T-10: the engine holds one arm of a gateway, and the other one can't subscribe. No
+// track is left that could give the hold up.
+func TestATrackThatIsNotMadeHoldsNothing(t *testing.T) {
+	gate, err := gateways.NewEventBasedGateway()
+	require.NoError(t, err)
+
+	for _, name := range []string{"a", "b"} {
+		arm, _, _ := ebSignalArm(t, name)
+		link(t, gate, arm)
+	}
+
+	hub := mockeventproc.NewMockEventProducer(t)
+	hub.EXPECT().RegisterEvent(mock.Anything, mock.Anything).Return(errLost)
+	hub.EXPECT().UnregisterEvent(mock.Anything, mock.Anything).Return(nil)
+
+	h := &oneHold{fakeHolders: newFakeHolders()}
+	other, _, _ := ebSignalArm(t, "other")
+	_, inst, _ := registeredProcessorFor(t, other)
+	inst.parentEventProducer, inst.waitHolders = hub, h
+
+	_, err = newTrack(gate, inst, nil)
+	require.ErrorIs(t, err, errLost)
+	require.Len(t, h.released, 1)
+	require.Zero(t, h.subCount())
+}
+
+// oneHold takes the first subscription only.
+type oneHold struct{ *fakeHolders }
+
+func (h *oneHold) HoldSubscription(
+	instanceID, trackID string, eDef flow.EventDefinition,
+	keys []string, kind exec.WaitKind, it *exec.WaitIteration,
+) error {
+	if h.subCount() > 0 {
+		return errors.New("declined")
+	}
+
+	return h.fakeHolders.HoldSubscription(instanceID, trackID, eDef, keys, kind, it)
 }

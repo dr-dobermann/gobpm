@@ -75,22 +75,22 @@ func newResultAssembly(r *activities.ResultStrategy, n int) *resultAssembly {
 	return &a
 }
 
-// take records iteration ord's result, read from ITS OWN frame before the
-// commit makes the name a shared one.
+// take records iteration ord's result, read from what the iteration has itself, own,
+// before the commit makes the name a shared one.
 //
 // The map's key is evaluated here, in that same frame, which is the point of
 // the timing: it lets the key use something the iteration PRODUCED — the
 // assignee of a User Task being the motivating case, since it is not known
 // until the task is claimed.
 func (a *resultAssembly) take(
-	ctx context.Context, inst *Instance, f *scope.Frame, ord int,
+	ctx context.Context, inst *Instance, f *scope.Frame, own resultSource, ord int,
 ) error {
 	if a == nil {
 		return nil
 	}
 
-	d, err := f.GetData(a.strategy.Item())
-	if err != nil {
+	v := resultOf(ctx, own, a.strategy.Item())
+	if v == nil {
 		// an iteration that produced no result leaves its slot empty, as a
 		// canceled one does: an activity whose output is optional is not an
 		// error here. The slot is still there: the array of a loop grows by it.
@@ -98,10 +98,10 @@ func (a *resultAssembly) take(
 			return a.set(ord, nil)
 		}
 
+		a.forget(ord)
+
 		return nil
 	}
-
-	v := iterationResult(ctx, d.Value())
 
 	if a.byOrdinal != nil {
 		return a.set(ord, v)
@@ -133,7 +133,7 @@ func (a *resultAssembly) keyed(
 		ctx, a.strategy.Key(), newExecEnv(inst, f, nil))
 	if err != nil {
 		return fmt.Errorf(
-			"the result key of instance %d didn't evaluate: %w", ord, err)
+			"the result key of iteration %d didn't evaluate: %w", ord, err)
 	}
 
 	key, ok := res.Get(ctx).(string)
@@ -142,7 +142,7 @@ func (a *resultAssembly) keyed(
 		// slot for a result with no key, and silently dropping one iteration's
 		// output is the failure the declared strategies exist to make impossible.
 		return errs.New(
-			errs.M("instance %d produced an empty result key: a keyed result "+
+			errs.M("iteration %d produced an empty result key: a keyed result "+
 				"has nowhere to go without one", ord),
 			errs.C(errorClass, errs.InvalidState),
 			errs.D(observability.AttrDataName, a.strategy.Name()))
@@ -151,13 +151,17 @@ func (a *resultAssembly) keyed(
 	return a.put(ord, key, v)
 }
 
-// put files the result of iteration ord under key.
-func (a *resultAssembly) put(ord int, key string, v any) error {
+// forget takes out what iteration ord has given.
+func (a *resultAssembly) forget(ord int) {
 	a.m.Lock()
 	defer a.m.Unlock()
 
-	// An iteration that a restart runs again replaces what it gave before, and
-	// that isn't a second iteration under the same key.
+	a.forgetLocked(ord)
+}
+
+// forgetLocked is forget for one that has a.m. An iteration that a restart runs again
+// replaces what it gave before, and that isn't a second iteration under the same key.
+func (a *resultAssembly) forgetLocked(ord int) {
 	maps.DeleteFunc(a.keyedBy, func(old string, by int) bool {
 		if by != ord {
 			return false
@@ -167,16 +171,24 @@ func (a *resultAssembly) put(ord int, key string, v any) error {
 
 		return true
 	})
+}
 
-	if had, taken := a.keyedBy[key]; taken && a.strategy.ErrorOnKeyRewrite() {
+// put files the result of iteration ord under key.
+func (a *resultAssembly) put(ord int, key string, v any) error {
+	a.m.Lock()
+	defer a.m.Unlock()
+
+	if had, taken := a.keyedBy[key]; taken && had != ord && a.strategy.ErrorOnKeyRewrite() {
 		// declared as a modeling error — a fan-out over participants who must
 		// each answer once — so it names BOTH ordinals and the key.
 		return errs.New(
-			errs.M("instances %d and %d produced the same result key %q, and "+
+			errs.M("iterations %d and %d produced the same result key %q, and "+
 				"the activity declares ErrorOnKeyRewrite", had, ord, key),
 			errs.C(errorClass, errs.InvalidState),
 			errs.D(observability.AttrDataName, a.strategy.Name()))
 	}
+
+	a.forgetLocked(ord)
 
 	// otherwise the later iteration overwrites, consistent with the last-wins
 	// default rather than an exception to it. The loss stays detectable:

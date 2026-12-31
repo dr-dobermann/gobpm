@@ -149,21 +149,25 @@ func (sc *instanceScope) openFrameAt(
 // downstream node reading that item observes the message payload (ADR-014,
 // §2.2).
 func (sc *instanceScope) bindEventPayload(eDef flow.EventDefinition) error {
-	return sc.bindEventPayloadAt(sc.root, eDef)
+	// a birth-init commit is initial state, not a change: no DataChange facts
+	// (ADR-013, §2.10)
+	_, err := sc.bindEventPayloadAt(sc.root, eDef)
+
+	return err
 }
 
 // bindEventPayloadAt binds a fired event's payload into the scope at path — the
 // generalization behind bindEventPayload (root) and the Event Sub-Process fire
 // (the handler's enclosing scope, ADR-023, §2.10): the handler's inner nodes
 // read the trigger's data by walking up from their own scope. An event with no
-// items binds nothing.
+// items binds nothing. It gives what has changed.
 func (sc *instanceScope) bindEventPayloadAt(
 	path scope.DataPath,
 	eDef flow.EventDefinition,
-) error {
+) ([]data.Change, error) {
 	items := eDef.GetItemsList()
 	if len(items) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	dd := make([]data.Data, 0, len(items))
@@ -171,32 +175,15 @@ func (sc *instanceScope) bindEventPayloadAt(
 	for _, item := range items {
 		datum, err := data.ReadyParameter(item.ID(), item)
 		if err != nil {
-			return datumErr("event payload", item.ID(), path, err)
+			return nil, datumErr("event payload", item.ID(), path, err)
 		}
 
 		dd = append(dd, datum)
 	}
 
 	// Commit returns a self-classifying errs error (container/writable/name
-	// checks); pass it through rather than re-wrapping at this internal seam. A
-	// birth-init commit is initial state, not a change — its changed-path set is
-	// dropped, no DataChange facts (ADR-013, §2.10).
-	_, err := sc.plane.Commit(path, dd...)
-
-	return err
-}
-
-// bindDataItemAt publishes a named datum at path as a Ready parameter that the
-// scope — and its descendants, by walk-up — resolve by name. It is the
-// mechanism a looped or Multi-Instance host uses to publish its per-pass data:
-// the loopCounter, a Multi-Instance per-instance item, and the numberOf*
-// runtime attributes (ADR-025, §2.9.2). Like the loop counter these are
-// engine-maintained values, not modeled data changes, so the changed-path set
-// is dropped and no DataChange facts are raised.
-func (sc *instanceScope) bindDataItemAt(
-	path scope.DataPath, name string, value any, itemOpts ...options.Option,
-) error {
-	return sc.bindValueAt(path, name, datumValue(value), itemOpts...)
+	// checks); pass it through rather than re-wrapping at this internal seam.
+	return sc.plane.Commit(path, dd...)
 }
 
 // datumValue is the data.Value a datum is bound with: a clone of a value that is
@@ -211,7 +198,7 @@ func datumValue(value any) data.Value {
 }
 
 // bindValueAt commits a data.Value verbatim as a named Ready datum at path — the
-// counterpart of bindDataItemAt for a value that is already a data.Value (a
+// counterpart of localData for a value that is already a data.Value (a
 // Multi-Instance publishes its assembled output collection through it, so the
 // datum's value IS the collection rather than a Variable wrapping it).
 func (sc *instanceScope) bindValueAt(
@@ -225,15 +212,6 @@ func (sc *instanceScope) bindValueAt(
 	_, err = sc.plane.Commit(path, datum)
 
 	return err
-}
-
-// bindLoopCounterAt publishes the current 0-based Standard-Loop iteration
-// ordinal as a `loopCounter` datum at path (ADR-025, §2.3), so the loop
-// condition and the inner activity resolve it by name via scope walk-up.
-func (sc *instanceScope) bindLoopCounterAt(
-	path scope.DataPath, counter int,
-) error {
-	return sc.bindDataItemAt(path, data.LoopCounterName, counter)
 }
 
 // bindRootData commits the caller-resolved Call Activity inputs into the

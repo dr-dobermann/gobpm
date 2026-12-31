@@ -53,6 +53,21 @@ func TestAThrowEventHasACorrelationKey(t *testing.T) {
 		require.ErrorContains(t, err, "WithCorrelationKey")
 	}
 
+	// a nil key is refused also where a key has a use
+	_, err = events.NewIntermediateThrowEvent("throw", msg, events.WithCorrelationKey(nil))
+	require.ErrorContains(t, err, "nil CorrelationKey")
+	_, err = events.NewEndEvent("end", events.WithMessageTrigger(msg),
+		events.WithCorrelationKey(nil))
+	require.ErrorContains(t, err, "nil CorrelationKey")
+	_, err = events.NewStartEvent("start", events.WithMessageTrigger(msg),
+		events.WithCorrelationKey(nil))
+	require.ErrorContains(t, err, "nil CorrelationKey")
+
+	start, err := events.NewStartEvent("start", events.WithMessageTrigger(msg),
+		events.WithCorrelationKey(key))
+	require.NoError(t, err)
+	require.Same(t, key, start.CorrelationKey())
+
 	_, err = events.NewIntermediateCatchEvent("catch", msg, events.WithCorrelationKey(key))
 	require.Error(t, err, "a catch event has no use for a key")
 }

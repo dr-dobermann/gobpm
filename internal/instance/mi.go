@@ -12,8 +12,6 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/data"
 	"github.com/dr-dobermann/gobpm/pkg/model/data/values"
 	"github.com/dr-dobermann/gobpm/pkg/model/flow"
-	"github.com/dr-dobermann/gobpm/pkg/model/foundation"
-	"github.com/dr-dobermann/gobpm/pkg/model/options"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
 )
 
@@ -71,32 +69,55 @@ func multiInstanceOf(node flow.Node) multiInstance {
 // flight (the publish read after the last drain). nil for a non-MI host.
 type miState struct {
 	collection        data.Collection
+	items             map[int]any // what itemOf has given
 	staging           *values.Array[any]
 	inputItem         string
 	inputItemID       string // "" if the model gives the item no definition
 	outputRef         string
 	outputItem        string
+	counts            iterationCounts
 	numberOfInstances int
 	completed         int
 }
 
-// miBinding is one named per-pass datum a Multi-Instance publishes at the host
-// scope for the body to resolve by name, or by the id of its item definition if the
-// model gives one.
+// stage puts the output of iteration ord into its slot. Without a value the slot is empty
+// (ADR-025, §2.6), also if the iteration has run before a restart and gave one then.
+func (st *miState) stage(ord int, v any) error {
+	if st == nil || st.staging == nil {
+		return nil
+	}
+
+	return st.staging.SetAtT(ord, v)
+}
+
+// itemOf is the item of iteration ord. It is taken from the collection once: the conditions
+// after the iteration read the item that it has worked with, whatever the model has done to
+// the collection meanwhile (ADR-025, §2.9.2).
+func (st *miState) itemOf(ctx context.Context, ord int) (any, error) {
+	if item, ok := st.items[ord]; ok {
+		return item, nil
+	}
+
+	item, err := st.collection.GetAt(ctx, ord)
+	if err != nil {
+		return nil, err
+	}
+
+	if st.items == nil {
+		st.items = map[int]any{}
+	}
+
+	st.items[ord] = item
+
+	return item, nil
+}
+
+// miBinding is one named value of an iteration or of the counts. The model may give the
+// input item the id of an item definition.
 type miBinding struct {
 	value  any
 	name   string
 	itemID string
-}
-
-// itemIDOf is the option that gives a datum the item definition id of the model, and none
-// if the model gives no id (ADR-025, §2.6).
-func itemIDOf(id string) []options.Option {
-	if id == "" {
-		return nil
-	}
-
-	return []options.Option{foundation.WithID(id)}
 }
 
 // miIterator is the iteration strategy for a Multi-Instance activity: the count
@@ -124,7 +145,7 @@ func (it miIterator) kind() string {
 // from completeScope before the child scope closes. A no-op for a non-MI scope or
 // a Multi-Instance that assembles no output. Runs on the loop goroutine.
 func (ls *loopState) captureSequentialOutput(
-	ctx context.Context, entry *scopeEntry, childPath scope.DataPath, early bool,
+	ctx context.Context, entry *scopeEntry, childPath scope.DataPath,
 ) error {
 	st := entry.host.miState
 	if st == nil || st.staging == nil {
@@ -139,16 +160,29 @@ func (ls *loopState) captureSequentialOutput(
 		return nil
 	}
 
-	d, err := ls.inst.sc.plane.GetData(childPath, st.outputItem)
-	if err != nil {
-		if early {
-			return st.staging.SetAtT(entry.host.loopCounterSnap(), nil)
-		}
+	return st.stage(entry.host.loopCounterSnap(),
+		resultOf(ctx, ls.ownAt(childPath), st.outputItem))
+}
 
-		return err
+// resultSource finds what an iteration has itself, by name.
+type resultSource func(name string) (data.Data, error)
+
+// ownAt is the source of a composite iteration: its child scope.
+func (ls *loopState) ownAt(path scope.DataPath) resultSource {
+	return func(name string) (data.Data, error) {
+		return ls.inst.sc.plane.GetOwn(path, name)
+	}
+}
+
+// resultOf is the result of an iteration under name, nil if it has produced none
+// (ADR-025, §2.6.1).
+func resultOf(ctx context.Context, own resultSource, name string) any {
+	d, err := own(name)
+	if err != nil || data.IsNil(d.Value()) {
+		return nil
 	}
 
-	return st.staging.SetAt(ctx, entry.host.loopCounterSnap(), iterationResult(ctx, d.Value()))
+	return iterationResult(ctx, d.Value())
 }
 
 // iterationResult is what an iteration's output is collected as: the payload of a
@@ -162,28 +196,60 @@ func iterationResult(ctx context.Context, v data.Value) any {
 	return v.Get(ctx)
 }
 
-// evalCompletion evaluates the boolean completionCondition at the host scope
-// (where the runtime attributes are published). A non-boolean result is a modeling
-// error surfaced to the caller.
+// evalCompletion evaluates the boolean completionCondition at the host scope, over seen
+// (conditionData). A non-boolean result is a modeling error surfaced to the caller.
 func (it miIterator) evalCompletion(
-	ctx context.Context, host *track, node flow.Node,
+	ctx context.Context, host *track, node flow.Node, seen []data.Data,
 ) (bool, error) {
-	return host.evalBoolAtHost(
-		ctx, "completionCondition", node.ID(), it.mi.CompletionCondition())
+	return host.evalBoolAtHost(ctx, "completionCondition", node.ID(),
+		it.mi.CompletionCondition(), seen)
+}
+
+// conditionData is what the completionCondition and the conditions of the behavior read
+// after iteration ord: the present counts, and the values of that iteration with its
+// output (BPMN §13.3.7). An output that the iteration hasn't given is there without a value,
+// so that nobody takes a value of the enclosing scope for it.
+func (t *track) conditionData(
+	ctx context.Context, it miIterator, node flow.Node, ord int,
+) ([]data.Data, error) {
+	st := t.miState
+
+	binds, err := iterationValues(
+		ctx, st, ord, t.scopePath.String(), it.kind(), node)
+	if err != nil {
+		return nil, err
+	}
+
+	if st.staging != nil {
+		v, err := st.staging.GetAt(ctx, ord)
+		if err != nil {
+			return nil, err
+		}
+
+		binds = append(binds, miBinding{name: st.outputItem, value: v})
+	}
+
+	return localData(binds)
 }
 
 // evalBoolAtHost evaluates a boolean expression against a transient frame at the
-// host scope (where the attributes of ADR-025, §2.9 are published) — the shape
-// shared by the completionCondition and a Complex behavior condition. `what` names
-// the expression in a non-boolean error; a non-boolean result is a modeling error.
+// host scope that has seen besides — the shape shared by the completionCondition and a Complex
+// behavior condition. `what` names the expression in a non-boolean error; a non-boolean
+// result is a modeling error.
 func (t *track) evalBoolAtHost(
 	ctx context.Context, what, nodeID string, expr data.FormalExpression,
+	seen []data.Data,
 ) (bool, error) {
 	frame, err := t.instance.sc.openFrameAt(what, nodeID, t.scopePath)
 	if err != nil {
 		return false, err
 	}
 	defer frame.Discard()
+
+	err = bindIterationLocals(frame, seen)
+	if err != nil {
+		return false, err
+	}
 
 	res, err := t.instance.ExpressionEngine().Evaluate(
 		ctx, expr, newExecEnv(t.instance, frame, nil))
@@ -271,6 +337,15 @@ func (it miIterator) resolveActivation(
 				errs.D(observability.AttrNodeID, node.ID()))
 		}
 
+		// nothing can be meant by it (ADR-025, §2.4)
+		if n < 0 {
+			return 0, nil, errs.New(
+				errs.M("the cardinality of Multi-Instance %q is negative: %d",
+					node.Name(), n),
+				errs.C(errorClass, errs.InvalidParameter),
+				errs.D(observability.AttrNodeID, node.ID()))
+		}
+
 		return n, nil, nil
 	}
 
@@ -289,54 +364,6 @@ func (it miIterator) resolveActivation(
 	}
 
 	return col.Count(), col, nil
-}
-
-// bindIteration publishes iteration i's per-pass data at the host (enclosing)
-// scope, where the body resolves it by name via walk-up: the 0-based
-// loopCounter, the runtime attributes of ADR-025, §2.9, and — when the
-// Multi-Instance is collection-driven — the per-iteration item split from
-// element i (ADR-025, §2.6). Binding at the enclosing scope is safe for a
-// sequential Multi-Instance (one instance runs at a time, each pass rebinds
-// before opening) and mirrors the loopCounter and the Event-Sub-Process payload
-// precedent.
-func (it miIterator) bindIteration(
-	ctx context.Context, host *track, i int,
-) error {
-	st := host.miState
-
-	binds := []miBinding{
-		{name: data.LoopCounterName, value: i},
-		{name: data.NumberOfInstancesName, value: st.numberOfInstances},
-		{name: data.NumberOfActiveInstancesName, value: 1},
-		{name: data.NumberOfCompletedInstancesName, value: st.completed},
-	}
-
-	// the engine's own names for this execution, from the one builder every
-	// publication path shares (iterationvars.go). Bound here rather than
-	// frame-local because this path binds at the activity's own scope, where
-	// a composite iteration's body reads them by walk-up.
-	binds = append(binds, iterationBindings(
-		host.scopePath.String(), it.kind(), host.currentStep().node, i)...)
-
-	if st.collection != nil {
-		elem, err := st.collection.GetAt(ctx, i)
-		if err != nil {
-			return err
-		}
-
-		binds = append(binds, miBinding{
-			name: st.inputItem, value: elem, itemID: st.inputItemID,
-		})
-	}
-
-	for _, b := range binds {
-		if err := host.instance.sc.bindDataItemAt(
-			host.scopePath, b.name, b.value, itemIDOf(b.itemID)...); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }
 
 // prepareIteration resolves the activation, builds the host's miState
@@ -397,6 +424,10 @@ func (t *track) prepareIteration(
 				return 0, 0, err
 			}
 		}
+
+		// one slot for each counted iteration, whichever completes first and whether or
+		// not it completes at all (ADR-025, §2.6)
+		t.miState.staging = presizedStaging(ctx, t.miState.staging, n)
 	}
 
 	if seed == nil || n <= 0 {
@@ -438,11 +469,18 @@ func (t *track) seedSequentialStart(
 			active = n - start
 		}
 
-		if err := t.bindMICounters(n, active, start, 0); err != nil {
+		t.miState.counts = iterationCounts{total: n, active: active, completed: start}
+
+		// the record may be from before the last iteration was counted there
+		t.instance.iterations.record(step.node.ID(),
+			iterationFact{Kind: it.kind(), Total: n, Completed: start})
+
+		seen, err := t.conditionData(ctx, it, step.node, lastCompleted(seed, start))
+		if err != nil {
 			return 0, err
 		}
 
-		met, err := it.evalCompletion(ctx, t, step.node)
+		met, err := it.evalCompletion(ctx, t, step.node, seen)
 		if err != nil {
 			return 0, err
 		}
@@ -457,9 +495,19 @@ func (t *track) seedSequentialStart(
 	return start, nil
 }
 
+// lastCompleted is the iteration that the record shows as completed last. Passes run in
+// turn, so without a name it is the one before the next.
+func lastCompleted(seed *checkpoint.MIRecord, done int) int {
+	if seed.Last != nil {
+		return *seed.Last
+	}
+
+	return done - 1
+}
+
 // seedStaging decodes recorded results into a new collection, each at its
 // recorded position. A parallel activity has recorded a place for each iteration, and
-// one without a result stays empty; a sequential one appends behind the recorded.
+// one without a result stays empty; a sequential one goes on behind the recorded.
 func seedStaging(
 	ctx context.Context, raw json.RawMessage,
 ) (*values.Array[any], error) {
@@ -519,44 +567,4 @@ func drivesOwnIteration(node flow.Node) bool {
 	}
 
 	return multiInstanceOf(node) != nil
-}
-
-// bindMICounters publishes the runtime attributes at the host scope off the
-// loop: the frozen iteration count, and the running / completed / terminated
-// counts. A mutex-safe plane write, like the sequential path's off-loop
-// binds.
-//
-// active is STATED by the caller rather than derived here, because the two
-// iteration kinds cannot share one derivation. The attribute is what is
-// CURRENTLY ACTIVE, capped at 1 for a sequential activity, while the standard
-// also requires the three counts to sum to n — clauses a sequential activity
-// cannot satisfy at once, since its not-yet-started iterations belong to no
-// category (ADR-025, §2.9).
-//
-// A PARALLEL caller passes `n − completed − terminated`: every iteration
-// exists from activation, so what is outstanding is what is running and both
-// clauses hold. A SEQUENTIAL caller passes what is actually running — 1
-// during a pass (bindIteration), 0 between passes and at the end — which
-// honors the cap and makes the sum exact at every terminal state.
-// seedSequentialStart passes what the condition saw before the restart.
-//
-// Deriving it here would publish BOTH readings within one pass: bindIteration
-// sets 1, and this function would then set n − completed, so a behavior event
-// thrown between the two would carry whichever came last.
-func (t *track) bindMICounters(n, active, completed, terminated int) error {
-	binds := []miBinding{
-		{name: data.NumberOfInstancesName, value: n},
-		{name: data.NumberOfActiveInstancesName, value: active},
-		{name: data.NumberOfCompletedInstancesName, value: completed},
-		{name: data.NumberOfTerminatedInstancesName, value: terminated},
-	}
-
-	for _, b := range binds {
-		if err := t.instance.sc.bindDataItemAt(
-			t.scopePath, b.name, b.value); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }

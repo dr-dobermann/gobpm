@@ -15,18 +15,25 @@ import (
 // gatewayDoc is a process whose single gateway is the element under test,
 // with two outgoing flows so a default has something to name.
 func gatewayDoc(kind, attrs string) string {
+	targets := `<bpmn:endEvent id="e1"/><bpmn:endEvent id="e2"/>`
+	if kind == tagEventBasedGtw {
+		targets = `<bpmn:intermediateCatchEvent id="e1"><bpmn:timerEventDefinition id="d1">
+      <bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="e2"><bpmn:timerEventDefinition id="d2">
+      <bpmn:timeDuration>PT2S</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>`
+	}
+
 	return fmt.Sprintf(`<?xml version="1.0"?>
 <bpmn:definitions xmlns:bpmn="%s">
   <bpmn:process id="P" name="P">
     <bpmn:startEvent id="s1"/>
     <bpmn:%s id="g1" %s/>
-    <bpmn:endEvent id="e1"/>
-    <bpmn:endEvent id="e2"/>
+    %s
     <bpmn:sequenceFlow id="f1" sourceRef="s1" targetRef="g1"/>
     <bpmn:sequenceFlow id="f2" sourceRef="g1" targetRef="e1"/>
     <bpmn:sequenceFlow id="f3" sourceRef="g1" targetRef="e2"/>
   </bpmn:process>
-</bpmn:definitions>`, nsBPMN, kind, attrs)
+</bpmn:definitions>`, nsBPMN, kind, attrs, targets)
 }
 
 // TestImportGatewayKinds covers SRD-089.C §FR-3: four of the five gateways

@@ -181,8 +181,8 @@ func sameIteration(a, b *exec.WaitIteration) bool {
 		slices.Equal(a.Ordinals, b.Ordinals)
 }
 
-// checkIteration refuses an iteration that a message can't be compared with. Only the
-// message catch of a node tells its iterations apart (ADR-006, §2.9.3).
+// checkIteration refuses an iteration that a message can't be compared with. Only a
+// wait for a message tells its iterations apart (ADR-006, §2.9.3).
 func checkIteration(
 	eDef flow.EventDefinition, iteration *exec.WaitIteration,
 ) error {

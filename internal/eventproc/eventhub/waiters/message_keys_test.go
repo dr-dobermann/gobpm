@@ -202,6 +202,8 @@ func TestLazyKeyReachesALiveSubscription(t *testing.T) {
 
 	t.Cleanup(func() { _ = w.Stop() })
 
+	// the instance learns the key and names it from now on
+	proc.keys = append(proc.keys, "later")
 	require.NoError(t, keyed(t, w).AddKey("later"))
 
 	require.NoError(t, rt.MessageBroker().Publish(ctx, messaging.Envelope{
@@ -339,8 +341,9 @@ func TestApplyProcessorKeysRejectsAFailedWaiter(t *testing.T) {
 	require.Error(t, err,
 		"a waiter that gave up its subscription must refuse further keys "+
 			"rather than buffer them into a waiter nothing will service")
-	require.NotErrorIs(t, err, messagingtest.ErrInjected,
+	require.ErrorContains(t, err, "finished waiter",
 		"the refusal is the waiter's own state, not another broker call")
+	require.ErrorIs(t, err, messagingtest.ErrInjected, "and it says why")
 }
 
 // TestStopDoesNotHoldTheWaiterLock pins the waiter-side half of the

@@ -63,6 +63,7 @@ func TestRegisterEventAddProcessorError(t *testing.T) {
 
 	w := mockeventproc.NewMockEventWaiter(t)
 	w.EXPECT().AddEventProcessor(ep).Return(errors.New("add boom"))
+	w.EXPECT().EventProcessors().Return(nil)
 	w.EXPECT().ID().Return("w-1").Maybe()
 
 	hub.m.Lock()

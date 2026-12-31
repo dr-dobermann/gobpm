@@ -395,6 +395,17 @@ func (g *EventBasedGateway) Validate() error {
 	return nil
 }
 
+// waitsForNothing reports whether the node has the methods of a catch event without being
+// one: an event that throws, or another gate, which has them from its arms.
+func waitsForNothing(n flow.Node) bool {
+	switch n.(type) {
+	case *events.EndEvent, *events.IntermediateThrowEvent, *EventBasedGateway:
+		return true
+	}
+
+	return false
+}
+
 // validateArm checks a single outgoing arm flow and its target node, reporting whether
 // the arm is a Message intermediate catch event and whether it is a Receive Task (the
 // two that must not coexist), plus any violations (ADR-005, §2.12.5). It is a helper
@@ -415,7 +426,7 @@ func (g *EventBasedGateway) validateArm(
 
 	// (b) an arm must be a catch-capable event node or Receive Task.
 	en, ok := arm.(flow.EventNode)
-	if !ok {
+	if !ok || waitsForNothing(arm) {
 		return false, false, append(ee, errs.New(
 			errs.M("event-based gateway: an arm must be an intermediate "+
 				"catch event or a Receive Task"),

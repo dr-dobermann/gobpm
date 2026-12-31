@@ -21,15 +21,24 @@ import (
 
 // A token that is left at a Parallel join (ADR-005, §2.4.1).
 
-// addLeft wires start → fork → a, b, where a waits at the join, and b goes to away while
-// leaves holds, else to the join by the flow "f-b".
+// addLeft wires start → fork → a, b, where a waits at a Parallel join, and b goes to away
+// while leaves holds, else to the join by the flow "f-b".
 func addLeft(
 	t *testing.T, c elementAdder, b, away flow.Element, after *heldCalls,
 	leaves data.FormalExpression,
 ) {
 	t.Helper()
+	addLeftAt(t, c, newJoin(t, "parallel"), b, away, after, leaves)
+}
 
-	split, xor, join := fork(t), xorGate(t), newJoin(t, "parallel")
+// addLeftAt is addLeft with a join of any kind.
+func addLeftAt(
+	t *testing.T, c elementAdder, join, b, away flow.Element, after *heldCalls,
+	leaves data.FormalExpression,
+) {
+	t.Helper()
+
+	split, xor := fork(t), xorGate(t)
 	a, tAfter := holdCalls().task(t, "a"), after.task(t, "after")
 
 	wire(t, c,
@@ -46,31 +55,28 @@ func addLeft(
 	require.NoError(t, xor.(*gateways.ExclusiveGateway).UpdateDefaultFlow(f))
 }
 
-// requireLeft checks that the instance has failed for the token at the join.
-func requireLeft(t *testing.T, inst *Instance, scope string) {
+// requireLeft checks that the token at the join waits, and that the scope is reported.
+func requireLeft(t *testing.T, inst *Instance, cp *capturingProducer, scope string) {
 	t.Helper()
-	require.Equal(t, Terminated, ended(t, inst))
-	require.ErrorContains(t, inst.LastErr(), `parallel join "join" in scope "`+scope+
-		`" can't fire: no token waits at flow "f-b"`)
-	require.Zero(t, inst.OpenIncidents())
+	requireStill(t, inst, &cp.facts, scope, `{"join":["f-b"]}`, 1)
 }
 
-// FIX-062 T-1: a branch leaves before the join. The instance fails, and nothing behind the
+// FIX-092 T-1: a branch leaves before the join. The instance waits, and nothing behind the
 // scope of the join runs.
 func TestATokenLeftAtAParallelJoin(t *testing.T) {
 	t.Run("in the root", func(t *testing.T) {
 		after, p := holdCalls(), newProcess(t)
 		addLeft(t, p, holdCalls().task(t, "b"), endEvent(t, "away"), after, always(true))
 
-		inst, _ := startJoins(t, p)
-		requireLeft(t, inst, "/joins")
+		inst, cp := startJoins(t, p)
+		requireLeft(t, inst, cp, "/joins")
 		require.Zero(t, after.calls.Load())
 	})
 
 	for name, tc := range map[string]struct {
 		opts   func(t *testing.T) []options.Option
 		leaves int   // the iteration in which b leaves, -1 is the only run
-		steps  int32 // behind the join, if the number is certain
+		steps  int32 // behind the join
 	}{
 		"in a Sub-Process": {
 			func(*testing.T) []options.Option { return nil }, -1, 0},
@@ -85,7 +91,7 @@ func TestATokenLeftAtAParallelJoin(t *testing.T) {
 		"in one of three iterations": {
 			func(t *testing.T) []options.Option {
 				return []options.Option{parallelMI(t, 3)}
-			}, 1, -1},
+			}, 1, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, data.CreateDefaultStates())
@@ -99,7 +105,7 @@ func TestATokenLeftAtAParallelJoin(t *testing.T) {
 				}))
 
 			tBehind := behind.task(t, "behind")
-			inst, _ := startJoins(t, joinProcess(t,
+			inst, cp := startJoins(t, joinProcess(t,
 				[2]flow.Element{startEvent(t, "ps"), sub},
 				[2]flow.Element{sub, tBehind},
 				[2]flow.Element{tBehind, endEvent(t, "pe")}))
@@ -109,12 +115,10 @@ func TestATokenLeftAtAParallelJoin(t *testing.T) {
 				path += "-1"
 			}
 
-			requireLeft(t, inst, path)
+			requireLeft(t, inst, cp, path)
 			require.Zero(t, behind.calls.Load(), "the process doesn't go on")
 
-			if tc.steps >= 0 {
-				require.Equal(t, tc.steps, after.calls.Load())
-			}
+			require.Equal(t, tc.steps, after.calls.Load())
 		})
 	}
 }
@@ -137,8 +141,7 @@ func TestAParallelJoinThatNobodyEnters(t *testing.T) {
 	require.Zero(t, after.calls.Load())
 }
 
-// FIX-062 T-2: two Parallel joins wait for each other. The error names both, in the order of
-// their ids.
+// FIX-092 T-3: two Parallel joins wait for each other. The report names both.
 func TestTwoParallelJoinsThatWaitForEachOther(t *testing.T) {
 	require.NoError(t, data.CreateDefaultStates())
 
@@ -159,10 +162,9 @@ func TestTwoParallelJoinsThatWaitForEachOther(t *testing.T) {
 		[2]flow.Element{joins["j1"], x}, [2]flow.Element{joins["j2"], y},
 		[2]flow.Element{x, joins["j2"]}, [2]flow.Element{y, joins["j1"]})
 
-	inst, _ := startJoins(t, p)
-	require.Equal(t, Terminated, ended(t, inst))
-	require.Regexp(t, `parallel join "j1" .*; parallel join "j2" `,
-		inst.LastErr().Error())
+	inst, cp := startJoins(t, p)
+	requireStill(t, inst, &cp.facts, "/joins",
+		without(t, inst, "j1", "y", "j2", "x"), 1)
 }
 
 // FIX-062 T-3 and T-4: two tokens of one flow need two of the other one.
@@ -176,14 +178,19 @@ func TestTwoTokensOfOneFlowAtAParallelJoin(t *testing.T) {
 		flows := [][2]flow.Element{
 			{startEvent(t, "s"), split},
 			{split, ta}, {split, tc}, {split, tb},
-			{ta, m1}, {tc, m1}, {m1, join}, {tb, m2}, {m2, join},
+			{ta, m1}, {tc, m1}, {m1, join}, {tb, m2},
 			{join, tAfter}, {tAfter, endEvent(t, "e")},
 		}
 		if second {
 			flows = append(flows, [2]flow.Element{tb, m2}) // b forks
 		}
 
-		inst, _ := startJoins(t, joinProcess(t, flows...))
+		p := joinProcess(t, flows...)
+		_, err := flow.Link(m2.(flow.SequenceSource), join.(flow.SequenceTarget),
+			foundation.WithID("f-m2"))
+		require.NoError(t, err)
+
+		inst, cp := startJoins(t, p)
 		eventually(t, "two tokens wait", func() bool { return atJoin(inst) == 2 })
 		b.release(1)
 
@@ -194,8 +201,7 @@ func TestTwoTokensOfOneFlowAtAParallelJoin(t *testing.T) {
 			continue
 		}
 
-		require.Equal(t, Terminated, ended(t, inst))
-		require.ErrorContains(t, inst.LastErr(), `parallel join "join"`)
+		requireStill(t, inst, &cp.facts, "/joins", `{"join":["f-m2"]}`, 1)
 		require.EqualValues(t, 1, after.calls.Load())
 	}
 }
@@ -354,7 +360,7 @@ func TestATokenAtAJoinWaitsForAnIncident(t *testing.T) {
 		addLeft(t, p, failsUntil(t, "b", &ok, errors.New("boom")),
 			endEvent(t, "away"), after, always(leaves))
 
-		inst, _ := startJoins(t, p)
+		inst, cp := startJoins(t, p)
 		id := openIncident(t, inst)
 		waitsAtJoin(t, inst)
 		stays(t, "the incident holds the scope", 0, after)
@@ -364,7 +370,7 @@ func TestATokenAtAJoinWaitsForAnIncident(t *testing.T) {
 		operate(t, inst, IncidentRetry, id)
 
 		if leaves {
-			requireLeft(t, inst, "/joins")
+			requireLeft(t, inst, cp, "/joins")
 
 			continue
 		}
@@ -415,4 +421,25 @@ func TestAnInterruptedTokenIsNotLeftAtAJoin(t *testing.T) {
 	require.NoError(t, ls.inst.LastErr())
 	require.NotContains(t, ls.scopes, path, "the scope is over")
 	require.True(t, tr.inState(TrackCanceled))
+}
+
+// A Terminate End Event ends the token that waits at a Parallel join too (ADR-033, §2.2).
+func TestATerminatedInstanceHasNoTokenAtAJoin(t *testing.T) {
+	b, slow, p := holdCalls(1), holdCalls(1), newProcess(t)
+	split, join := fork(t), newJoin(t, "parallel")
+	tB, tSlow := b.task(t, "b"), slow.task(t, "slow")
+
+	wire(t, p,
+		[2]flow.Element{startEvent(t, "s"), split},
+		[2]flow.Element{split, join}, [2]flow.Element{split, tSlow}, [2]flow.Element{split, tB},
+		[2]flow.Element{tSlow, join}, [2]flow.Element{tB, terminateEnd(t, "stop")},
+		[2]flow.Element{join, endEvent(t, "e")})
+
+	inst, _ := startJoins(t, p)
+	eventually(t, "a token waits", func() bool { return atJoin(inst) == 1 })
+	b.release(1)
+
+	require.Equal(t, Terminated, ended(t, inst))
+	require.NoError(t, inst.LastErr())
+	require.Empty(t, inst.GetTokens(), "an instance that is over has no token")
 }

@@ -182,7 +182,7 @@ func TestRefuseIfParked(t *testing.T) {
 
 	err = d.refuseIfParked(3)
 	require.Error(t, err, "a waiting instance stops the iteration")
-	require.ErrorContains(t, err, "instance 3",
-		"and the refusal names WHICH instance is waiting")
+	require.ErrorContains(t, err, "iteration 3",
+		"and the refusal names WHICH iteration is waiting")
 	require.ErrorContains(t, err, host.Name())
 }

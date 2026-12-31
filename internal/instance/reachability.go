@@ -9,7 +9,7 @@ import (
 // recheck evaluates reachability against the SAME token-position snapshot it used for its
 // in-transit guard. This avoids the recheck double-read race: sampling positions twice would let
 // a token slipping from a branch (reachable) to the join (arrived-pending) be invisible to both
-// reads, yielding a spurious unsatisfiable-rule abort (and the symmetric missed abort).
+// reads, so an Inclusive join would fire without it.
 type fixedFlowChecker struct {
 	occupied map[string]bool
 	links    linkThrows

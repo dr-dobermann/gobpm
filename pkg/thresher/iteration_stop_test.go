@@ -273,14 +273,14 @@ func TestTheConditionCountsTheTerminated(t *testing.T) {
 	require.NoError(t, err)
 
 	p := iterCorrAround(t, "ct", []string{"a", "b", "c"}, ut,
-		reportOf(t, "ct", data.NumberOfTerminatedInstancesName, got))
+		reportOf(t, "ct", "RUNTIME/ITERATIONS", got))
 	th, _, stop := bootTaskEngine(t, "engine", memrepo.New(), dist, p)
 	defer stop()
 
 	h, err := th.StartLatest(p.ID())
 	require.NoError(t, err)
 	completeTask(t, th, offered(t, dist)[0])
-	served(t, got, "2")
+	served(t, got, "map[ct-approve:{mi_parallel 3 1 2}]")
 	completes(t, h)
 }
 

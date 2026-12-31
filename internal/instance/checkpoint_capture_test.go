@@ -754,7 +754,8 @@ func TestRestoreKeysAndLedgerEncodeArms(t *testing.T) {
 
 	t.Run("conversation keys restore",
 		func(t *testing.T) {
-			c := &correlator{keys: map[string]string{}}
+			c := &correlator{keys: map[string]string{},
+				inst: &Instance{s: &snapshot.Snapshot{}}}
 			c.restoreKeys(map[string]string{"orderID": "42"})
 			c.restoreKeys(nil) // the empty guard
 

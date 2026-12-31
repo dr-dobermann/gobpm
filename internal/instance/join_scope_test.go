@@ -28,6 +28,7 @@ import (
 	"github.com/dr-dobermann/gobpm/pkg/model/service"
 	"github.com/dr-dobermann/gobpm/pkg/model/service/gooper"
 	"github.com/dr-dobermann/gobpm/pkg/observability"
+	"github.com/dr-dobermann/gobpm/pkg/renv"
 )
 
 const (
@@ -95,6 +96,7 @@ type heldCalls struct {
 	calls atomic.Int32
 	mu    sync.Mutex
 	iters map[int]int // calls by loopCounter, noIteration for a call outside
+	deaf  bool        // a held call goes on although it is canceled
 }
 
 func holdCalls(nn ...int32) *heldCalls {
@@ -156,6 +158,10 @@ func (h *heldCalls) op(t *testing.T, name string) service.Operation {
 			h.count(ctx, r)
 
 			if ch, held := h.hold[h.calls.Add(1)]; held {
+				if h.deaf {
+					ctx = context.WithoutCancel(ctx)
+				}
+
 				select {
 				case <-ch:
 				case <-ctx.Done():
@@ -284,12 +290,22 @@ func startJoins(
 ) (*Instance, *capturingProducer) {
 	t.Helper()
 
+	return startJoinsOn(t, cpRuntime(t), p, opts...)
+}
+
+// startJoinsOn is startJoins with an engine of its own.
+func startJoinsOn(
+	t *testing.T, rt renv.EngineRuntime, p *process.Process, opts ...Option,
+) (*Instance, *capturingProducer) {
+	t.Helper()
+
 	s, err := snapshot.New(p)
 	require.NoError(t, err)
 
 	cp := &capturingProducer{procs: map[string]eventproc.EventProcessor{}}
-	inst, err := New(s, scope.EmptyDataPath, cpRuntime(t), cp, nil, opts...)
+	inst, err := New(s, scope.EmptyDataPath, rt, cp, nil, opts...)
 	require.NoError(t, err)
+	inst.AddObserver(cp.facts.record)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -623,11 +639,7 @@ func arriveAt(
 		require.NoError(t, j.Record(tr.scopeID, f.ID(), tr.ID()))
 
 		dec, err := j.Recheck(tr.scopeID,
-			ls.inst.guardEval(t.Context(), ls.inst.sc.root),
-			fixedFlowChecker{occupied: map[string]bool{
-				join.Incoming()[0].Source().ID(): true,
-				join.Incoming()[1].Source().ID(): true,
-			}})
+			ls.inst.guardEval(t.Context(), ls.inst.sc.root))
 		require.NoError(t, err)
 
 		return dec.Fired
@@ -786,7 +798,7 @@ func TestOnlyTheLeftoversOfTheScopeEnd(t *testing.T) {
 		left[seg].running = false
 	}
 
-	one, two := left["one"].scopePath, left["two"].scopePath
+	one := left["one"].scopePath
 	ls.completeScope(t.Context(), one, ls.scopes[one])
 
 	require.True(t, left["one"].inState(TrackCanceled))
@@ -797,7 +809,7 @@ func TestOnlyTheLeftoversOfTheScopeEnd(t *testing.T) {
 
 	ls.interrupt(left["two"])
 	require.NotContains(t, ls.position, left["two"].ID())
-	require.NoError(t, ls.leftAtJoins(two))
+	require.False(t, ls.tokenLeft(left["two"].scopeID))
 }
 
 // FIX-059 T-4: a join forgets a run of a scope, however the scope ends. Otherwise the
@@ -813,7 +825,7 @@ func TestAJoinForgetsAnEndedScope(t *testing.T) {
 		},
 		"interrupted": func(ls *loopState, _ scope.DataPath, _ *scopeEntry) {
 			ls.interruptScopeSiblings(context.Background(),
-				ls.inst.sc.root, "handler", "/handler")
+				ls.inst.sc.root, "handler")
 		},
 		"instance over": func(ls *loopState, _ scope.DataPath, _ *scopeEntry) {
 			ls.forget()

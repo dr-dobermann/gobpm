@@ -36,7 +36,7 @@ func TestFrameDelivery(t *testing.T) {
 	f := &Frame{}
 	require.Nil(t, f.Delivery(), "a fresh frame carries no delivery")
 
-	co := exec.NewCallOutcome(nil)
+	co := exec.NewCallOutcome(nil, nil)
 	f.SetDelivery(co)
 	require.Same(t, co, f.Delivery())
 

@@ -59,6 +59,10 @@ type PendingTrigger struct {
 	// Armed is the definition that the wait was armed with, if it isn't EDef: a
 	// signal comes with the definition of its sender.
 	Armed flow.EventDefinition
+	// Lost says that no trigger has come: the subscription that the engine has held for
+	// this wait is gone, for this reason. An instance in memory is told so, and one that is
+	// rebuilt subscribes anew.
+	Lost error
 	// TrackID is the dehydrated track being woken (its recorded node is the
 	// wait node the continuation fork re-enters), or the track that the fired
 	// boundary guards.
@@ -190,10 +194,8 @@ func (inst *Instance) restoreFrom(
 	// a recorded caller re-PARKS instead of re-invoking its child — the adoption
 	// re-links to the recorded child; a second InvokeProcess would duplicate the
 	// child instance (ADR-033, §2.10).
-	for i := range doc.Calls {
-		if tr, ok := inst.tracks[doc.Calls[i].TrackID]; ok {
-			tr.callRestored = true
-		}
+	if err := inst.markRestoredCallers(doc); err != nil {
+		return err
 	}
 
 	// a recorded wait-throw thrower re-PARKS instead of re-entering its throw
@@ -368,8 +370,9 @@ func ledgerEntryFromRecord(
 // thing out again. The body runs N extra times per stray record, and nothing
 // fails: the work is simply done more than once.
 //
-// The host is the one the group names; every other record on the same node is
-// an instance. A COMPOSITE group is untouched — its instances were child
+// The host is the one the group names; every other record on the same node in the same
+// scope is an instance, unless another group names it: the activity may run in several
+// iterations of an outer one. A COMPOSITE group is untouched — its instances were child
 // scopes, which adoptRestoredGroups rebuilds from the group's Open paths, and
 // its host is the only track that was ever recorded for the node.
 //
@@ -383,6 +386,11 @@ func legacyLeafIterations(
 ) (map[string]bool, map[string][]int) {
 	if len(doc.MIGroups) == 0 {
 		return nil, nil
+	}
+
+	hosts := map[string]bool{}
+	for i := range doc.MIGroups {
+		hosts[doc.MIGroups[i].HostTrack] = true
 	}
 
 	legacy := map[string]bool{}
@@ -407,7 +415,7 @@ func legacyLeafIterations(
 
 		for j := range doc.Tracks {
 			rec := &doc.Tracks[j]
-			if rec.NodeID == host.NodeID && rec.ID != grp.HostTrack {
+			if rec.NodeID == host.NodeID && rec.ScopePath == host.ScopePath && !hosts[rec.ID] {
 				legacy[rec.ID] = true
 				ordinals[grp.HostTrack] = append(
 					ordinals[grp.HostTrack], rec.LoopCounter)
@@ -446,6 +454,8 @@ func (inst *Instance) restoreTracks(
 	// §2.4). A Schema-1 document carries none and every boundary simply re-arms
 	// fresh, which is what that document was written expecting.
 	inst.seedBoundaryPlans(doc.Boundaries)
+	inst.seedHandlerPlans(doc.Handlers)
+	inst.interrupted = doc.Interrupted
 
 	pending, err := inst.takeFiredArm(pending)
 	if err != nil {
@@ -591,6 +601,7 @@ func (inst *Instance) continuationTrack(
 			Completed:    rec.Iteration.Completed,
 			ConditionMet: rec.Iteration.ConditionMet,
 			Staging:      rec.Iteration.Staging,
+			Last:         rec.Iteration.Last,
 		}
 	} else {
 		t.miSeed = rec.MI
@@ -687,6 +698,7 @@ func restoredTrack(
 			Completed:    rec.Iteration.Completed,
 			ConditionMet: rec.Iteration.ConditionMet,
 			Staging:      rec.Iteration.Staging,
+			Last:         rec.Iteration.Last,
 		}
 	}
 

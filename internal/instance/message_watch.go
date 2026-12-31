@@ -59,6 +59,8 @@ func (a *messageAddress) iteration() *exec.WaitIteration {
 type messageWatch interface {
 	address() *messageAddress
 	definition() flow.EventDefinition
+	// event is the event that waits.
+	event() flow.Node
 	// fire runs the event with the message that has come.
 	fire(ctx context.Context, ls *loopState, eDef flow.EventDefinition)
 }
@@ -66,6 +68,10 @@ type messageWatch interface {
 func (w *boundaryWatch) definition() flow.EventDefinition { return w.def }
 
 func (w *scopeHandlerWatch) definition() flow.EventDefinition { return w.def }
+
+func (w *boundaryWatch) event() flow.Node { return w.boundary }
+
+func (w *scopeHandlerWatch) event() flow.Node { return w.start }
 
 func (w *boundaryWatch) fire(
 	ctx context.Context, ls *loopState, eDef flow.EventDefinition,
@@ -85,8 +91,9 @@ func isMessage(d flow.EventDefinition) bool {
 }
 
 // addressWatch gives a watch over the scope at path its address, before it is armed. A
-// second watch for one definition needs a key, as the first one does: without it nothing
-// says whose message it is (ADR-006, §2.9.3). Loop goroutine only.
+// second watch of one event needs a key, as the first one does: without it nothing
+// says whose message it is. Of two events with one definition either may get the message
+// (ADR-006, §2.9.3). Loop goroutine only.
 func (ls *loopState) addressWatch(
 	w messageWatch, node flow.Node, path scope.DataPath,
 ) error {
@@ -109,7 +116,7 @@ func (ls *loopState) addressWatch(
 	}
 
 	for _, o := range ls.watchesFor(d.ID()) {
-		if o != w && (name == "" || o.address().key.name == "") {
+		if o != w && o.event().ID() == node.ID() && (name == "" || o.address().key.name == "") {
 			return errs.New(
 				errs.M("event %q waits for one message several times at once, and "+
 					"no iteration correlation says for whom it is (declare "+
@@ -166,7 +173,8 @@ func (ls *loopState) fireMessage(ctx context.Context, eDef flow.EventDefinition)
 		return
 	}
 
-	w := ls.addressee(ctx, eDef)
+	// the broker has given the message away, so a wait that has come after it gets it too
+	w := ls.addressee(ctx, eDef, ls.watchesFor(id))
 	if w == nil {
 		return
 	}
@@ -180,30 +188,34 @@ func (ls *loopState) fireMessage(ctx context.Context, eDef flow.EventDefinition)
 	w.fire(ctx, ls, eDef)
 }
 
-// addressee picks the watch that a message is for: the only one without a key, or of
-// those with the key of the message the one with the lowest ordinals (ADR-006, §2.9.3).
-// All watches of a definition stand at one event, so they have one key. nil if no watch
-// waits for it.
+// addressee picks of the armed watches the one that a message is for: the only one without
+// a key, or of those with the key of the message the one with the lowest ordinals
+// (ADR-006, §2.9.3). Two events with one definition may have keys of their own. nil if no
+// watch waits for it.
 func (ls *loopState) addressee(
-	ctx context.Context, eDef flow.EventDefinition,
+	ctx context.Context, eDef flow.EventDefinition, armed []messageWatch,
 ) messageWatch {
-	armed := ls.watchesFor(eDef.ID())
 	if len(armed) == 0 {
 		return nil
 	}
 
-	name := armed[0].address().key.name
-	if name == "" {
-		return armed[0]
-	}
-
-	value, ok := ls.inst.corr.deriveNamed(ctx, eDef, name)
-
 	var first messageWatch
 
+	values := map[string]string{}
+
 	for _, w := range armed {
-		if ok && w.address().key.value == value && (first == nil ||
-			slices.Compare(w.address().ords, first.address().ords) < 0) {
+		a := w.address()
+		if a.key.name == "" {
+			return w
+		}
+
+		if _, known := values[a.key.name]; !known {
+			// "" is the key of no iteration (iterationKeyAt)
+			values[a.key.name], _ = ls.inst.corr.deriveNamed(ctx, eDef, a.key.name)
+		}
+
+		if a.key.value == values[a.key.name] && (first == nil ||
+			slices.Compare(a.ords, first.address().ords) < 0) {
 			first = w
 		}
 	}
@@ -219,23 +231,24 @@ func (ls *loopState) addressee(
 
 // bindBoundaryItem writes what the trigger of a boundary event carries into the scope of
 // the activity it guards, through the outputs and the associations of the event, before
-// a token leaves by the boundary (ADR-006, §2.9.1). Loop goroutine only.
+// a token leaves by the boundary (ADR-006, §2.9.1). It gives what has changed, for
+// dataChanged. Loop goroutine only.
 func (ls *loopState) bindBoundaryItem(
 	ctx context.Context, host *track, node flow.Node, eDef flow.EventDefinition,
-) error {
+) ([]data.Change, error) {
 	src, ok := node.(exec.NodeDataProducer)
 	if !ok || eDef == nil {
-		return nil
+		return nil, nil
 	}
 
 	item := msgflow.CaptureItem(eDef)
 	if item == nil {
-		return nil
+		return nil, nil
 	}
 
 	f, err := ls.inst.sc.openFrameAt(host.ID(), node.ID(), host.scopePath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	f.SetReceived(item)
@@ -243,12 +256,10 @@ func (ls *loopState) bindBoundaryItem(
 	if err = src.UploadData(ctx, f); err != nil {
 		f.Discard()
 
-		return err
+		return nil, err
 	}
 
-	_, err = f.Commit()
-
-	return err
+	return f.Commit()
 }
 
 // iterationKeyAt evaluates the iteration correlation that node declares over the scope at
@@ -280,8 +291,10 @@ func (inst *Instance) iterationKeyAt(
 		return "", "", err
 	}
 
+	ctx := inst.waitContext(t)
+
 	v, err := inst.ExpressionEngine().Evaluate(
-		context.Background(), expr, newExecEnv(inst, frame, t))
+		ctx, expr, newExecEnv(inst, frame, t))
 	if err != nil {
 		return "", "", errs.New(
 			errs.M("iteration correlation of %q failed", node.Name()),
@@ -291,7 +304,7 @@ func (inst *Instance) iterationKeyAt(
 
 	// Printed, a missing key would be "<nil>" and an empty list "[]", and all
 	// iterations without a key would correlate with each other.
-	key, ok := msgflow.KeyPart(context.Background(), v)
+	key, ok := msgflow.KeyPart(ctx, v)
 	if !ok {
 		return "", "", errs.New(
 			errs.M("iteration correlation of %q gave no scalar key", node.Name()),
@@ -300,4 +313,19 @@ func (inst *Instance) iterationKeyAt(
 	}
 
 	return keyName, key, nil
+}
+
+// waitContext is the context that a cancellation of what waits ends: that of the track, or
+// of the instance if a watch waits or the track doesn't run yet. An instance that is being
+// made has none.
+func (inst *Instance) waitContext(t *track) context.Context {
+	switch {
+	case t != nil && t.ctx != nil:
+		return t.ctx
+
+	case inst.ctx != nil:
+		return inst.ctx
+	}
+
+	return context.Background()
 }

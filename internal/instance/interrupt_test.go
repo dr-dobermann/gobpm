@@ -441,45 +441,42 @@ func TestIncidentIsPublishedBeforeItsFact(t *testing.T) {
 }
 
 // TestPartlyArmedBoundariesAreWithdrawn (FIX-043 T-35): when the second boundary
-// of an activity can't be armed, the first one is kept for the end of the track,
-// which withdraws it.
+// of an activity can't be armed, the first one is withdrawn, once.
 func TestPartlyArmedBoundariesAreWithdrawn(t *testing.T) {
-	ep := &recordingProducer{}
+	ep := &refusesSecond{}
 	inst, host, bev, _, def := guardedHostInstance(t, ep, nil)
 
 	tr := bareTrack(t, inst, host)
 	ls := newLoopState(inst)
 
-	second := &twoBoundaries{ActivityNode: host, first: bev, ep: ep}
+	second := &twoBoundaries{ActivityNode: host, first: bev}
 
 	ls.armBoundaries(t.Context(), tr, second)
 
 	require.True(t, ls.stopping)
-	require.Len(t, ls.watchers[tr.ID()], 1)
-
 	ls.disarmBoundaries(tr.ID())
 	require.Equal(t, []string{def.ID()}, ep.unregisteredDefs())
 }
 
-// twoBoundaries lists the same boundary twice and makes the second registration
-// fail.
+// twoBoundaries lists the same boundary twice.
 type twoBoundaries struct {
 	flow.ActivityNode
 	first flow.BoundaryEvent
-	ep    *recordingProducer
 }
 
 func (h *twoBoundaries) BoundaryEvents() []flow.BoundaryEvent {
-	return []flow.BoundaryEvent{h.first, &failingBoundary{BoundaryEvent: h.first, ep: h.ep}}
+	return []flow.BoundaryEvent{h.first, h.first}
 }
 
-type failingBoundary struct {
-	flow.BoundaryEvent
-	ep *recordingProducer
-}
+// refusesSecond is a hub that takes one registration.
+type refusesSecond struct{ recordingProducer }
 
-func (b *failingBoundary) Definitions() []flow.EventDefinition {
-	b.ep.regErr = errRegRejected
+func (r *refusesSecond) RegisterEvent(
+	p eventproc.EventProcessor, d flow.EventDefinition,
+) error {
+	if len(r.regIDs) > 0 {
+		return errRegRejected
+	}
 
-	return b.BoundaryEvent.Definitions()
+	return r.recordingProducer.RegisterEvent(p, d)
 }

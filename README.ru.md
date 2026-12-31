@@ -23,8 +23,8 @@
 
 ## Ключевые характеристики
 
-- **Библиотека, а не фреймворк** — встраивается в ваш Go-бинарь; ни JVM, ни контейнеров, ни внешних сервисов. Ядро зависит только от stdlib Go + `github.com/google/uuid`.
-- **BPMN 2.0 Process Execution Conformance** — Common Executable Subclass плюс расширение ComplexGateway. Авторитетная область: [docs/bpmn-spec/conformance.md](docs/bpmn-spec/conformance.md).
+- **Библиотека, а не фреймворк** — встраивается в ваш Go-бинарь; ни JVM, ни контейнеров, ни внешних сервисов. Ядро зависит только от stdlib Go.
+- **Семантика исполнения BPMN 2.0** — операционная семантика BPMN §13, со всеми пятью шлюзами. Авторитетная область: [docs/bpmn-spec/conformance.md](docs/bpmn-spec/conformance.md).
 - **Предсказуемая модель выполнения** — одна goroutine event-loop'а на инстанс процесса владеет состоянием; каждый *трек* (поток выполнения) работает в своей goroutine, а токен — это проекция позиции трека, а не хранимый объект; `context.Context` — контракт отмены. См. [ADR-001](docs/design/ADR-001-execution-model.md).
 - **Расширяемость через интерфейсы** — персистентность, выражения, обмен сообщениями, observability, авторизация, распределение задач и часы — всё за интерфейсами с дефолтами в ядре. См. [ADR-002](docs/design/ADR-002-extension-architecture.md).
 - **Наблюдаемость по умолчанию** — `Logger` по умолчанию `slog.Default()`; вы *отказываетесь* от телеметрии, а не подключаете её. Tracer/metrics по умолчанию no-op (адаптер OpenTelemetry поставляется отдельно).
@@ -194,15 +194,17 @@ defer sub.Cancel() // deregister + drain; sub.Dropped() counts any overflow
 проходе ([`examples/standard-loop/`](examples/standard-loop/)). **Multi-Instance**
 (§13.3.7) вместо этого выполняет активность по разу на каждый элемент коллекции
 (или фиксированное число раз), привязывая каждый элемент по имени и собирая
-выходы экземпляров в выходную коллекцию — **последовательно**
+выходы итераций в выходную коллекцию — **последовательно**
 ([`examples/multi-instance-sequential/`](examples/multi-instance-sequential/)) или
-**параллельно**, все экземпляры сразу в отдельных областях, с `completionCondition`,
+**параллельно**, все итерации сразу в отдельных областях, с `completionCondition`,
 отменяющим остаток
 ([`examples/multi-instance-parallel/`](examples/multi-instance-parallel/)). Атрибут
 `behavior` у Multi-Instance дополнительно может **бросать событие, перехватываемое на
-границе** активности по мере завершения экземпляров — например, сигнал *quorum-reached*,
+границе** активности по мере завершения итераций — например, сигнал *quorum-reached*,
 перехватываемый непрерывающей границей
 ([`examples/multi-instance-behavior/`](examples/multi-instance-behavior/)).
+Call Activity с итерацией запускает по одному экземпляру процесса на итерацию, каждый со
+своим входом.
 
 По условным событиям (**ожидание, управляемое данными** — ветка освобождается закоммиченными данными самого процесса, без опроса) см. [`examples/conditional-events/`](examples/conditional-events/) — промежуточный условный catch паркует ветку, пока коммит соседней задачи не переключит его условие из false в true; условные триггеры также охраняют активности как **граничные события** и участвуют в гонке как **дуги event-based-шлюза**. Руководство — [**docs/guides/events/conditional.md**](docs/guides/events/conditional.md) (EN).
 

@@ -72,6 +72,7 @@ type thresherConfig struct {
 	engineGroup           string
 	scriptEngines         []script.Engine
 	workerTrustDefault    tasks.TrustMode
+	deadlockPolicy        DeadlockPolicy
 	groupJoinOnly         bool
 	noDefaultExprEngines  bool
 	suppressBanner        bool
@@ -589,6 +590,11 @@ func (c *thresherConfig) WorkerRetryPolicy() tasks.RetryPolicy { return c.worker
 // loop reads through a capability assertion (ADR-036, §2.3); nil =
 // operator-only.
 func (c *thresherConfig) IncidentRetryPolicy() tasks.RetryPolicy { return c.incidentRetryPolicy }
+
+// TerminatesOnDeadlock is read by the instance loop through a capability assertion.
+func (c *thresherConfig) TerminatesOnDeadlock() bool {
+	return c.deadlockPolicy == DeadlockTerminate
+}
 
 func (c *thresherConfig) WorkerTrustDefault() tasks.TrustMode { return c.workerTrustDefault }
 
